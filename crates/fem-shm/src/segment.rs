@@ -46,10 +46,21 @@ impl Memory {
         }
     }
 
-    fn fd(&self) -> Option<BorrowedFd<'_>> {
+    pub(crate) fn fd(&self) -> Option<BorrowedFd<'_>> {
         match self {
             Memory::Mapped { fd: Some(fd), .. } | Memory::EmptyShared { fd, .. } => {
                 Some(fd.as_fd())
+            }
+            _ => None,
+        }
+    }
+
+    /// The POSIX shared-memory name (macOS), if this memory has one.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub(crate) fn shm_name(&self) -> Option<&std::ffi::CStr> {
+        match self {
+            Memory::Mapped { shm_name, .. } | Memory::EmptyShared { shm_name, .. } => {
+                shm_name.as_deref()
             }
             _ => None,
         }
@@ -140,7 +151,7 @@ impl Segment {
             "segments are 64-byte aligned"
         );
         let share_name = match kind {
-            BackingKind::Shared => mem.fd().map(|fd| os::share_name(fd, id)),
+            BackingKind::Shared => os::share_name(&mem),
             _ => None,
         };
         Segment(Arc::new(SegmentInner {

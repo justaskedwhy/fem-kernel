@@ -122,18 +122,39 @@ fn create_shared(id: SegmentId) -> Result<(OwnedFd, Option<CString>), ShmError> 
 
 #[cfg(not(target_os = "linux"))]
 fn create_shared(id: SegmentId) -> Result<(OwnedFd, Option<CString>), ShmError> {
-    // macOS limits names to 31 characters.
-    let name =
-        CString::new(format!("/fem-{:x}-{:x}", std::process::id(), id.0)).expect("no NUL in name");
-    // shm_open accepts only O_RDONLY, O_RDWR, O_CREAT, O_EXCL and O_TRUNC;
-    // close-on-exec is set afterwards.
-    let flags = libc::O_CREAT | libc::O_EXCL | libc::O_RDWR;
-    // SAFETY: `name` is a valid NUL-terminated string; the mode argument is
-    // the variadic third argument shm_open expects with O_CREAT.
-    let fd = unsafe { libc::shm_open(name.as_ptr(), flags, 0o600 as libc::c_uint) };
-    if fd < 0 {
-        return Err(ShmError::last_os("shm_open"));
-    }
+    // Names must be unique in the whole machine, and segment ids are only
+    // unique per allocator, so a process-wide counter goes into the name too.
+    // macOS limits names to 31 characters; hex keeps them short.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // A name can still exist from a crashed earlier run whose pid was
+    // reused, so on EEXIST try again with the next counter value.
+    let mut attempts = 0;
+    let (fd, name) = loop {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = CString::new(format!("/fem-{:x}-{:x}-{:x}", std::process::id(), n, id.0))
+            .expect("no NUL in name");
+        // shm_open accepts only O_RDONLY, O_RDWR, O_CREAT, O_EXCL and O_TRUNC;
+        // close-on-exec is set afterwards.
+        let flags = libc::O_CREAT | libc::O_EXCL | libc::O_RDWR;
+        // SAFETY: `name` is a valid NUL-terminated string; the mode argument
+        // is the variadic third argument shm_open expects with O_CREAT.
+        let fd = unsafe { libc::shm_open(name.as_ptr(), flags, 0o600 as libc::c_uint) };
+        if fd >= 0 {
+            break (fd, name);
+        }
+        let err = ShmError::last_os("shm_open");
+        attempts += 1;
+        if !matches!(
+            err,
+            ShmError::Os {
+                errno: libc::EEXIST,
+                ..
+            }
+        ) || attempts >= 8
+        {
+            return Err(err);
+        }
+    };
     // SAFETY: `fd` was just returned by shm_open and is owned by nobody else.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
     set_cloexec(&fd);
@@ -150,13 +171,14 @@ fn unlink(name: &Option<CString>) {
 /// The name a T1 module opens (the descriptor itself normally travels with
 /// SCM_RIGHTS, D-081).
 #[cfg(target_os = "linux")]
-pub(crate) fn share_name(fd: BorrowedFd<'_>, _id: SegmentId) -> String {
-    format!("/proc/{}/fd/{}", std::process::id(), fd.as_raw_fd())
+pub(crate) fn share_name(mem: &Memory) -> Option<String> {
+    mem.fd()
+        .map(|fd| format!("/proc/{}/fd/{}", std::process::id(), fd.as_raw_fd()))
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn share_name(_fd: BorrowedFd<'_>, id: SegmentId) -> String {
-    format!("/fem-{:x}-{:x}", std::process::id(), id.0)
+pub(crate) fn share_name(mem: &Memory) -> Option<String> {
+    mem.shm_name().map(|n| n.to_string_lossy().into_owned())
 }
 
 /// Seals a shared segment for other processes: no new writable mapping, no
