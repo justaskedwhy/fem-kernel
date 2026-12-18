@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://iface/1.0",
+  "title": "Interface",
+  "description": "One interface descriptor, schemas/iface/<type>/<major>.toml (D-096). fem-plan wires and checks ports from it, the conformance runner knows what to call, and the SDK generators make one typed base class per module type from it.",
+  "type": "object",
+  "required": ["interface", "type", "operation"],
+  "properties": {
+    "interface": {
+      "type": "string",
+      "description": "<type>/<major>.<minor>, e.g. linalg/1.0",
+      "pattern": "^[a-z_]+/[0-9]+\\.[0-9]+$"
+    },
+    "type": {
+      "type": "string",
+      "description": "The module type this interface belongs to (D-095, D-118)",
+      "enum": [
+        "mesher", "mesh_transform", "element", "quadrature", "function_space",
+        "formulation", "form_transform", "form_compiler", "bc", "linalg",
+        "time_integrator", "postprocessor", "writer", "monolithic"
+      ]
+    },
+    "summary": { "type": "string" },
+    "stateful": {
+      "type": "boolean",
+      "description": "May keep state between calls (for example a factorization)"
+    },
+    "operation": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/Operation" }
+    },
+    "capabilities": {
+      "type": "object",
+      "description": "Capability keys; each has a type and a default, so a manifest that leaves one out still means something definite",
+      "additionalProperties": { "$ref": "#/$defs/Capability" }
+    },
+    "checks": {
+      "type": "array",
+      "description": "What the kernel checks for this interface (interfaces doc, kernel checks column)",
+      "items": { "type": "string" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Operation": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z_]+$" },
+        "required": {
+          "type": "boolean",
+          "description": "False: optional; the kernel calls it only when the module declares it"
+        },
+        "since": {
+          "type": "string",
+          "description": "Minor version that added it; the kernel never calls an operation newer than the negotiated minor",
+          "pattern": "^[0-9]+\\.[0-9]+$"
+        },
+        "summary": { "type": "string" },
+        "inputs": { "$ref": "#/$defs/Ports" },
+        "outputs": { "$ref": "#/$defs/Ports" },
+        "params": {
+          "type": "object",
+          "description": "Plain JSON values the run call carries besides the ports (t, dt, cell_type ...)",
+          "additionalProperties": { "type": "string" }
+        },
+        "services": {
+          "type": "array",
+          "description": "Core services an implementation typically calls inside this operation (informational)",
+          "items": { "type": "string", "pattern": "^core\\." }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Ports": {
+      "type": "object",
+      "description": "port name = type. A type ending in ? is optional, [] is a list, | gives alternatives (D-014)",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9]*(\\[\\])?( \\| [A-Za-z][A-Za-z0-9]*(\\[\\])?)*\\??$"
+      }
+    },
+    "Capability": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["bool", "int", "string", "enum", "enum[]", "string[]", "int[]", "table"]
+        },
+        "values": { "type": "array", "items": { "type": "string" } },
+        "default": {},
+        "description": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

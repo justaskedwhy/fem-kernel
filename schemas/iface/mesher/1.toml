@@ -1,0 +1,27 @@
+# mesher/1: makes the first mesh of a run (interfaces doc; D-097).
+interface = "mesher/1.0"
+type      = "mesher"
+summary   = "Builds a Mesh from the [geometry] table and optional files"
+stateful  = false
+
+checks = [
+  "stage 2 contract on the mesh: finite coordinates, indices in range, every tag named in the problem exists",
+  "node ordering converted once to pxf-1 (D-017)",
+  "an inverted cell is an error with a diagnostic (D-077)",
+]
+
+[[operation]]
+name     = "generate"
+required = true
+summary  = "geometry is the [geometry] table as JSON; file paths are absolute and checked at plan time (D-097)"
+inputs   = { geometry = "Params", files = "Params?" }
+outputs  = { mesh = "Mesh", refcells = "RefCell[]?" }
+services = ["core.memory.alloc"]
+
+[capabilities]
+deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
+max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
+dims          = { type = "int[]", default = [], description = "Topological dimensions it can mesh" }
+cell_types    = { type = "string[]", default = [] }
+max_order     = { type = "int", default = 1 }
+node_ordering = { type = "enum", values = ["pxf-1", "vtk", "gmsh"], default = "pxf-1", description = "Converted once to pxf-1 by the kernel (D-017)" }

@@ -1,0 +1,40 @@
+# element/1: reference basis functions (D-024, D-043).
+interface = "element/1.0"
+type      = "element"
+summary   = "Describes and tabulates a finite element on a reference cell"
+stateful  = false
+
+checks = [
+  "entity permutations cover every orientation code (D-024)",
+  "the basis is unisolvent on its own dof points",
+]
+
+[[operation]]
+name     = "describe"
+required = true
+params   = { cell_type = "string", order = "int" }
+outputs  = { spec = "ElementSpec" }
+
+[[operation]]
+name     = "tabulate"
+required = true
+params   = { nderiv = "int" }
+inputs   = { points = "Array" }
+outputs  = { table = "BasisTable" }
+
+[[operation]]
+name     = "evaluate"
+required = false
+inputs   = { dofs = "Array", points = "Array" }
+outputs  = { values = "Array" }
+
+[capabilities]
+deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
+max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
+families     = { type = "string[]", default = [] }
+cell_types   = { type = "string[]", default = [] }
+max_order    = { type = "int", default = 1 }
+value_shapes = { type = "string[]", default = ["scalar"] }
+continuity   = { type = "enum", values = ["H1", "Hdiv", "Hcurl", "L2"], default = "H1" }
+mapping      = { type = "enum", values = ["identity", "covariant_piola", "contravariant_piola", "double_covariant_piola", "double_contravariant_piola"], default = "identity" }
+polytopes    = { type = "bool", default = false }

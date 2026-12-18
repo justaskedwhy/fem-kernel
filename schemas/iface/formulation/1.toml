@@ -1,0 +1,38 @@
+# formulation/1: local matrices and vectors from a batch of cells (D-063, D-086).
+interface = "formulation/1.0"
+type      = "formulation"
+summary   = "Evaluates local matrices and vectors on a CellBatch, the same arrays the LocalKernel plug gets"
+stateful  = false
+
+checks = [
+  "output shapes and finiteness (stage 5)",
+  "strict mode compares with the reference evaluator (D-030)",
+]
+
+[[operation]]
+name     = "local"
+required = true
+inputs   = { block = "CellBatch" }
+outputs  = { matrices = "LocalMatrices?", vectors = "LocalVectors?" }
+
+[[operation]]
+name     = "local_facets"
+required = false
+inputs   = { block = "FacetBatch" }
+outputs  = { matrices = "LocalMatrices?", vectors = "LocalVectors?" }
+
+[[operation]]
+name     = "action"
+required = false
+inputs   = { block = "CellBatch", u = "Vector" }
+outputs  = { vectors = "LocalVectors" }
+
+[capabilities]
+deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
+max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
+terms            = { type = "string[]", default = [] }
+symmetric        = { type = "bool", default = false }
+needs            = { type = "string[]", default = [], description = "basis order, geometry, coefficients, qp_state" }
+facets           = { type = "bool", default = false }
+multi_block      = { type = "bool", default = true, description = "false: a pipelined stream instead of one call per block (O-1)" }
+assembles_global = { type = "bool", default = false }

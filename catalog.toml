@@ -8,11 +8,203 @@
 version = "0.0.0"
 spec = "0.27"
 
-# Kernel services, named core.<object>.<verb> (D-115).
-# Example entry:
-# [services."core.mesh.get"]
-# summary = "..."
+# Kernel services, named core.<object>.<verb> (D-115). Params and results are
+# in schemas/msg/services/core/1.0.json; `cargo xtask check` fails if the two
+# lists differ. The spec's services table is the authority. `batch` is an
+# envelope method, not a service (schemas/msg/envelope/1.0.json, D-101).
 [services]
+
+[services."core.memory.alloc"]
+version = "1.0"
+returns = "Buffer"
+from    = "D-055, D-115"
+summary = "Allocate a buffer from the kernel budget; it is shared with the caller before the reply"
+
+[services."core.log.message"]
+version = "1.0"
+returns = "none"
+from    = "D-115"
+summary = "Structured log line from the module"
+
+[services."core.log.progress"]
+version = "1.0"
+returns = "none"
+from    = "D-115"
+summary = "Progress of the current call"
+
+[services."core.assemble.matrix"]
+version = "1.0"
+returns = "CsrMatrix"
+from    = "D-038"
+summary = "Assemble a named matrix of the system (M, K, ...) as CSR"
+
+[services."core.assemble.rhs"]
+version = "1.0"
+returns = "Vector"
+from    = "Q-015, D-115"
+summary = "Assemble the right-hand side F(t, u)"
+
+[services."core.assemble.jacobian"]
+version = "1.0"
+returns = "CsrMatrix | Vector"
+from    = "D-038, D-115"
+summary = "dF/du at (t, u), as a matrix or its action on v (D-030, D-038, D-115)"
+
+[services."core.assemble.term"]
+version = "1.0"
+returns = "CsrMatrix | Vector"
+from    = "Q-025"
+summary = "Assemble one weak-form term with coefficient fields the module built"
+
+[services."core.assemble.action"]
+version = "1.0"
+returns = "Vector"
+from    = "D-033, D-089"
+summary = "y = scale * op x without storing op (matrix-free)"
+
+[services."core.assemble.combination"]
+version = "1.0"
+returns = "CsrMatrix | Vector"
+from    = "D-038"
+summary = "sum c_k op_k in one pass over the cells, as a matrix or its action"
+
+[services."core.assemble.lumped"]
+version = "1.0"
+returns = "Vector"
+from    = "D-101"
+summary = "Diagonal of a lumped matrix, in one pass"
+
+[services."core.linalg.factorize"]
+version = "1.0"
+returns = "Handle"
+from    = "D-103"
+summary = "Set up (factorize) a matrix in a linalg slot; the handle is reused while dt stays fixed"
+
+[services."core.linalg.solve"]
+version = "1.0"
+returns = "Vector"
+from    = "Q-015, D-118"
+summary = "Solve A x = b with a linalg slot module (nested call)"
+
+[services."core.linalg.matvec"]
+version = "1.0"
+returns = "Vector"
+from    = "Q-015"
+summary = "y = A x for a CSR matrix"
+
+[services."core.linalg.eigen"]
+version = "1.0"
+returns = "EigenResult"
+from    = "D-117, D-118"
+summary = "Eigenpairs of (A, B) with a linalg slot module (D-117: on the reduced system)"
+
+[services."core.nonlinear.solve"]
+version = "1.0"
+returns = "Vector"
+from    = "D-101"
+summary = "Newton loop kept in the kernel: residual, Jacobian, linear solve, update"
+
+[services."core.vector.combine"]
+version = "1.0"
+returns = "Vector"
+from    = "D-101"
+summary = "y = sum c_k x_k over kernel vectors"
+
+[services."core.vector.dot"]
+version = "1.0"
+returns = "Scalar"
+from    = "D-101"
+summary = "Dot product over free dofs, fixed reduction order (D-054)"
+
+[services."core.vector.norm"]
+version = "1.0"
+returns = "Scalar"
+from    = "D-101"
+summary = "Norm over free dofs: l2, max or wrms with per-dof atol and rtol"
+
+[services."core.constraints.values"]
+version = "1.0"
+returns = "Vector"
+from    = "D-033, D-101"
+summary = "Values of the constrained dofs at t; derivative order 0, 1 or 2"
+
+[services."core.constraints.apply"]
+version = "1.0"
+returns = "Vector"
+from    = "D-101"
+summary = "Write constraint values at t into a vector, or zeros (homogeneous) for a Newton increment"
+
+[services."core.history.open"]
+version = "1.0"
+returns = "Handle"
+from    = "D-035, D-115"
+summary = "Open a history series, optionally reserving capacity in steps"
+
+[services."core.history.append"]
+version = "1.0"
+returns = "none"
+from    = "D-035"
+summary = "Append one entry (staged until the step commits, D-099)"
+
+[services."core.history.read"]
+version = "1.0"
+returns = "Vector"
+from    = "D-035"
+summary = "Read entry k (0 = oldest); never changes anything"
+
+[services."core.history.combine"]
+version = "1.0"
+returns = "Vector"
+from    = "D-035, D-080"
+summary = "sum c_j u_j over stored entries, streamed from RAM or disk, Kahan summation in fixed order (D-080)"
+
+[services."core.history.drop_oldest"]
+version = "1.0"
+returns = "none"
+from    = "D-035, D-115"
+summary = "Drop the n oldest entries"
+
+[services."core.history.drop_newest"]
+version = "1.0"
+returns = "none"
+from    = "D-035, D-115"
+summary = "Drop the n newest entries"
+
+[services."core.history.info"]
+version = "1.0"
+returns = "Info"
+from    = "D-115"
+summary = "Stored entry count, bytes in RAM and on disk"
+
+[services."core.history.close"]
+version = "1.0"
+returns = "none"
+from    = "D-035, D-115"
+summary = "End a history's lifetime"
+
+[services."core.cache.put"]
+version = "1.0"
+returns = "none"
+from    = "D-039"
+summary = "Store data under hash(module id, version, key inputs); never evicted automatically"
+
+[services."core.cache.get"]
+version = "1.0"
+returns = "Object"
+from    = "D-039"
+summary = "Look up a cache entry"
+
+[services."core.output.emit"]
+version = "1.0"
+returns = "none"
+from    = "D-101, D-115"
+summary = "Hand the state at t to postprocessors and writers (monolithic modules and spans only, D-101)"
+
+[services."core.form.eval"]
+version = "1.0"
+returns = "Array"
+from    = "spec services table"
+summary = "Evaluate an expression of the weak form at given values of its variables (e.g. alpha points)"
 
 # Error codes live in their own file, schemas/error/catalog.toml (D-106,
 # E-02): `cargo xtask gen` turns it into Rust constants and the SDKs into

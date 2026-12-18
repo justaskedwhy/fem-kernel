@@ -1,0 +1,6 @@
+# The smallest descriptor: one operation, no ports.
+interface = "quadrature/1.2"
+type = "quadrature"
+[[operation]]
+name = "rule"
+since = "1.0"

@@ -1,0 +1,22 @@
+# postprocessor/1: derived fields and scalars after each output step.
+interface = "postprocessor/1.0"
+type      = "postprocessor"
+summary   = "Fields, scalars and error indicators from a solution"
+stateful  = false
+
+checks = [
+  "field sizes match their location (stage 9)",
+]
+
+[[operation]]
+name     = "run"
+required = true
+inputs   = { solution = "Solution", mesh = "Mesh", space = "DofMap?" }
+outputs  = { fields = "Field[]", scalars = "Scalars", indicator = "ErrorIndicator?" }
+
+[capabilities]
+deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
+max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
+locations     = { type = "enum[]", values = ["node", "cell", "dof", "qp"], default = ["node"] }
+needs_space   = { type = "bool", default = false }
+uses_evaluate = { type = "bool", default = false, description = "D-026" }

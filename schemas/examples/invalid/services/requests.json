@@ -1,0 +1,5 @@
+[
+  {"method": "core.vector.dot", "params": {"x": "obj:1"}},
+  {"method": "core.vector.norm", "params": {"x": "vector-7", "kind": "l3"}},
+  {"method": "core.history.read", "params": {"handle": "h:1", "k": 0, "keep": true}}
+]

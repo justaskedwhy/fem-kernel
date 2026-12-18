@@ -1,0 +1,3 @@
+interface = "linalg/1"
+[[operation]]
+name = "solve"

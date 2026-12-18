@@ -1,0 +1,51 @@
+# function_space/1: the global parts of a space (D-060, D-082, D-083).
+interface = "function_space/1.0"
+type      = "function_space"
+summary   = "Builds the DofMap, extraction, weights, implied constraints and optional geometry map"
+stateful  = false
+
+checks = [
+  "shared dofs agree between cells",
+  "constraints merge without conflict (D-022)",
+  "index limits (D-076)",
+]
+
+[[operation]]
+name     = "build"
+required = true
+inputs   = { mesh = "Mesh", elements = "ElementSpec[]" }
+outputs  = { parts = "SpaceParts" }
+
+[[operation]]
+name     = "interpolate"
+required = false
+inputs   = { f = "Field" }
+outputs  = { values = "Vector" }
+
+[[operation]]
+name     = "transfer"
+required = false
+inputs   = { from = "DofMap", to = "DofMap", u = "Vector", parent = "CellMap?" }
+outputs  = { values = "Vector" }
+
+[[operation]]
+name     = "geometry"
+required = false
+params   = { block = "int" }
+inputs   = { cells = "Array", points = "Array" }
+outputs  = { geometry = "Array" }
+
+[[operation]]
+name     = "extract"
+required = false
+summary  = "Called only when the extraction kind is module (D-083)"
+inputs   = { block = "Array", local = "LocalMatrices | LocalVectors" }
+outputs  = { local = "LocalMatrices | LocalVectors" }
+
+[capabilities]
+deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
+max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
+extraction        = { type = "enum", values = ["none", "tensor", "table", "module"], default = "none" }
+provides_geometry = { type = "bool", default = false }
+interpolate       = { type = "bool", default = false }
+transfer          = { type = "bool", default = false }

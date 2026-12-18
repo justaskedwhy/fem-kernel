@@ -408,6 +408,88 @@
           "type": "string"
         }
       }
+    },
+    "BatchParams": {
+      "type": "object",
+      "description": "params of a batch request (D-100, D-101): a straight-line list of service requests, run in order, stopping at the first failure; at most [runtime] batch_max_entries (default 256) entries. A later entry may use an earlier entry's result through {\"$ref\": \"<id>\"}; refs only point backwards. A batch counts as one nesting level (D-098).",
+      "required": [
+        "requests"
+      ],
+      "properties": {
+        "requests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BatchEntry"
+          }
+        }
+      }
+    },
+    "BatchEntry": {
+      "type": "object",
+      "required": [
+        "id",
+        "method"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Local id, unique in the batch"
+        },
+        "method": {
+          "type": "string",
+          "description": "A service name (core.* or ext.*)"
+        },
+        "params": {
+          "type": "object",
+          "description": "The service's params; any value may be {\"$ref\": \"<earlier id>\"}"
+        },
+        "keep": {
+          "type": "boolean",
+          "description": "Keep the result after the batch even when only other entries use it (default false)"
+        }
+      }
+    },
+    "BatchResult": {
+      "type": "object",
+      "description": "result of a batch request: one entry per request, in order",
+      "required": [
+        "results"
+      ],
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BatchEntryResult"
+          }
+        }
+      }
+    },
+    "BatchEntryResult": {
+      "type": "object",
+      "required": [
+        "id",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "error",
+            "skipped"
+          ]
+        },
+        "result": {
+          "description": "The service result when status is ok"
+        },
+        "error": {
+          "type": "object",
+          "description": "The ErrorObject when status is error"
+        }
+      }
     }
   }
 }
