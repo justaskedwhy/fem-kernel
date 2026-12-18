@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use fem_ids::{ModuleId, codes};
 use fem_pxf::{DType, PxfBuilder, types};
-use fem_shm::{Allocator, Backing, NoopHook, SegmentSpec};
+use fem_shm::{Allocator, Backing, NoopHook, SegmentSpec, ShmError};
 use fem_transport::*;
 use serde_json::{Value, json};
 
@@ -102,7 +102,11 @@ fn shared_segments_reach_the_module_by_descriptor() {
             .as_mut_slice::<f64>()
             .unwrap()
             .copy_from_slice(&[1.0, 2.0, 3.5, 4.0]);
-        seg.seal().unwrap();
+        // memfd seals exist on Linux only; macOS relies on hash checks (D-065).
+        match seg.seal() {
+            Ok(()) | Err(ShmError::SealUnsupported) => {}
+            Err(e) => panic!("seal failed: {e}"),
+        }
         p.share(&seg).await.unwrap();
         p.share(&seg).await.unwrap(); // second time: nothing sent
         let name = fem_pxf::shm::segment_name(&seg);
