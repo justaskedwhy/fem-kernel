@@ -247,10 +247,21 @@ impl FunctionSpace {
         Ok(v)
     }
 
+    /// The builder's own transfer from `from`, if it has one.
+    pub(crate) fn builder_transfer(
+        &self,
+        from: &FunctionSpace,
+        values: &[f64],
+    ) -> Option<Result<Vec<f64>>> {
+        self.interp
+            .as_ref()
+            .and_then(|b| b.transfer(from, self, values))
+    }
+
     /// Moves `values` from `from` into this space: the builder's own
     /// transfer, else evaluation at this space's functional points. The
-    /// fallback needs both spaces on the same mesh (a mesh change goes
-    /// through a CellMap in fem-plan).
+    /// fallback needs both spaces on the same mesh; after a refine or
+    /// coarsen step use [`FunctionSpace::transfer_mapped`].
     pub fn transfer(
         &self,
         _ctx: &TaskCtx,
@@ -267,8 +278,9 @@ impl FunctionSpace {
         let same_mesh = Arc::ptr_eq(&self.mesh, &from.mesh)
             || self.mesh.source().content_hash() == from.mesh.source().content_hash();
         if !same_mesh {
-            return Err(SpaceError::NoFunctionals(
-                "transfer between different meshes needs the CellMap path in fem-plan".into(),
+            return Err(SpaceError::CellMap(
+                "the spaces are on different meshes: use transfer_mapped with the step's CellMap"
+                    .into(),
             ));
         }
         if from.parts.extraction.is_some() || self.parts.extraction.is_some() {

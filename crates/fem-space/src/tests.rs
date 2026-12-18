@@ -1013,3 +1013,93 @@ fn hanging_faces_give_a_continuous_field_in_3d() {
         }
     });
 }
+
+/// One hex on [0,2]^3 and its eight children (the 2x2x2 grid).
+fn coarse_and_fine(seed: u64) -> (Arc<Mesh>, Arc<Mesh>) {
+    let (pts, id) = grid_points([1, 1, 1]);
+    let pts: Vec<[f64; 3]> = pts.iter().map(|p| p.map(|v| 2.0 * v)).collect();
+    let conn: Vec<i32> = (0..8)
+        .map(|i| id(i & 1, (i >> 1) & 1, (i >> 2) & 1))
+        .collect();
+    (mesh(3, &pts, "hex8", &conn, false, 0), hex_mesh(2, seed))
+}
+
+#[test]
+fn transfer_through_a_cell_map_refines_and_coarsens_exactly() {
+    with_ctx(2, |ctx| {
+        let f = |x: &[f64; 3], o: &mut [f64]| o[0] = 1.0 + x[0] * x[0] - 0.5 * x[1] * x[2] + x[2];
+        for seed in [0, 5, 13] {
+            let (cm, fm) = coarse_and_fine(seed);
+            let coarse = space(ctx, cm, 2, true);
+            let fine = space(ctx, fm, 2, true);
+            let uc = coarse.interpolate(ctx, &f).unwrap();
+            let want = fine.interpolate(ctx, &f).unwrap();
+            let refine = CellMap {
+                kind: CellMapKind::Refine,
+                parent: vec![0; 8],
+            };
+            let uf = fine.transfer_mapped(ctx, &coarse, &uc, &refine).unwrap();
+            for (a, b) in uf.iter().zip(&want) {
+                assert!((a - b).abs() < 1e-11, "seed {seed}: {a} vs {b}");
+            }
+            let coarsen = CellMap {
+                kind: CellMapKind::Coarsen,
+                parent: vec![0; 8],
+            };
+            let back = coarse.transfer_mapped(ctx, &fine, &uf, &coarsen).unwrap();
+            for (a, b) in back.iter().zip(&uc) {
+                assert!((a - b).abs() < 1e-11, "seed {seed}: {a} vs {b}");
+            }
+            // Different meshes need the map; a wrong map is refused.
+            assert_eq!(
+                fine.transfer(ctx, &coarse, &uc).unwrap_err().code(),
+                codes::SPACE_CELL_MAP
+            );
+            let short = CellMap {
+                kind: CellMapKind::Refine,
+                parent: vec![0; 7],
+            };
+            assert_eq!(
+                fine.transfer_mapped(ctx, &coarse, &uc, &short)
+                    .unwrap_err()
+                    .code(),
+                codes::SPACE_CELL_MAP
+            );
+        }
+        // A point outside every mapped cell: map the fine mesh onto a
+        // coarse cell that does not contain it.
+        let (cm, _) = coarse_and_fine(0);
+        let small = space(ctx, hex_mesh(1, 0), 1, false);
+        let coarse = space(ctx, cm, 1, false);
+        let u = coarse.interpolate(ctx, &f).unwrap();
+        let e = small
+            .transfer_mapped(
+                ctx,
+                &coarse,
+                &u,
+                &CellMap {
+                    kind: CellMapKind::Refine,
+                    parent: vec![0],
+                },
+            )
+            .unwrap();
+        assert_eq!(e.len(), 8, "[0,1]^3 lies inside [0,2]^3");
+        let big = space(ctx, hex_mesh(2, 0), 1, false);
+        let e = small
+            .transfer_mapped(
+                ctx,
+                &big,
+                &big.interpolate(ctx, &f).unwrap(),
+                &CellMap {
+                    kind: CellMapKind::Refine,
+                    parent: vec![7],
+                },
+            )
+            .unwrap_err();
+        assert_eq!(e.code(), codes::SPACE_CELL_MAP);
+        assert!(
+            e.to_string().contains("lies in none of the old cells"),
+            "{e}"
+        );
+    });
+}
