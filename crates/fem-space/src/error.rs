@@ -64,6 +64,10 @@ pub enum SpaceError {
     /// Interpolation needs functionals the element does not have.
     #[error("{0}")]
     NoFunctionals(String),
+    /// A CellMap that does not fit the meshes, or a point it cannot place
+    /// (D-097).
+    #[error("cell map: {0}")]
+    CellMap(String),
     /// Constraints that depend on each other in a loop.
     #[error("{source_name}: constraints form a loop through dofs {dofs:?}")]
     ConstraintCycle {
@@ -91,6 +95,7 @@ impl SpaceError {
             SpaceError::ShareMismatch { .. } => codes::SPACE_SHARE_MISMATCH,
             SpaceError::ExtractionShape { .. } => codes::SPACE_EXTRACTION_SHAPE,
             SpaceError::NoFunctionals(_) => codes::SPACE_NO_FUNCTIONALS,
+            SpaceError::CellMap(_) => codes::SPACE_CELL_MAP,
             SpaceError::ConstraintCycle { .. } => codes::SPACE_CONSTRAINT_CYCLE,
             SpaceError::Mesh(e) => e.code(),
             SpaceError::Pxf(e) => e.code(),

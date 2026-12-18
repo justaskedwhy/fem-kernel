@@ -23,6 +23,7 @@ mod geometry;
 mod lagrange;
 mod poly;
 mod space;
+mod transfer;
 
 pub use constraints::Constraints;
 pub use dofmap::{DefaultSpace, DofMap};
@@ -32,6 +33,7 @@ pub use extraction::Extraction;
 pub use geometry::{GeomTable, GeometryMap, NodeGeometry};
 pub use lagrange::Lagrange;
 pub use space::{BlockElements, FunctionSpace, SpaceBuilder, SpaceParts, check};
+pub use transfer::{CellMap, CellMapKind};
 
 #[cfg(test)]
 mod tests;

@@ -25,15 +25,12 @@ pub(crate) enum Memory {
         ptr: NonNull<u8>,
         len: usize,
         /// The shared-memory or file descriptor, kept for sharing and sealing.
+        /// On macOS the shm_open name is unlinked right after creation, so
+        /// this descriptor is the only way to the memory (LLD fem-transport).
         fd: Option<OwnedFd>,
-        /// macOS: the shm_open name, unlinked on drop.
-        shm_name: Option<std::ffi::CString>,
     },
     /// A shared segment of zero bytes: a descriptor but no mapping.
-    EmptyShared {
-        fd: OwnedFd,
-        shm_name: Option<std::ffi::CString>,
-    },
+    EmptyShared { fd: OwnedFd },
 }
 
 impl Memory {
@@ -58,17 +55,6 @@ impl Memory {
         match self {
             Memory::Mapped { fd: Some(fd), .. } | Memory::EmptyShared { fd, .. } => {
                 Some(fd.as_fd())
-            }
-            _ => None,
-        }
-    }
-
-    /// The POSIX shared-memory name (macOS), if this memory has one.
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
-    pub(crate) fn shm_name(&self) -> Option<&std::ffi::CStr> {
-        match self {
-            Memory::Mapped { shm_name, .. } | Memory::EmptyShared { shm_name, .. } => {
-                shm_name.as_deref()
             }
             _ => None,
         }
@@ -131,8 +117,11 @@ pub struct Segment(Arc<SegmentInner>);
 /// name is the fallback and is what tests use).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShareHandle {
-    /// Linux: a `/proc/<pid>/fd/<n>` path; macOS: the shm_open name; files:
-    /// the file path.
+    /// A path to the kernel's descriptor: `/proc/<pid>/fd/<n>` on Linux,
+    /// `/dev/fd/<n>` on macOS (valid in this process and in a child that
+    /// inherits the descriptor; modules get the descriptor itself over
+    /// SCM_RIGHTS, D-081). There is no global name: on macOS the shm_open
+    /// name is unlinked as soon as the segment exists.
     pub name: String,
     /// Size in bytes.
     pub len: usize,

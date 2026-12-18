@@ -54,7 +54,7 @@ pub use eval::{eval_scalar, gamma};
 pub use graph::{DepSet, ExprId, GeomQty, Graph, GraphCtx, Node, NodeKind, Side, TimeOp};
 pub use interp::{
     BasisView, CellBatch, CoefNeed, CoefSource, CoefView, GeomNeeds, GeomView, KernelNeeds,
-    LocalKernel, LocalOut, OutKind, RefKernel,
+    LocalKernel, LocalOut, OpEval, OutKind, QpNeed, QpStateView, RefKernel, SideView,
 };
 pub use lower::{Measure, MeasureKind, Term, WeakForm, lower, parse_form, text};
 pub use ops::Op;

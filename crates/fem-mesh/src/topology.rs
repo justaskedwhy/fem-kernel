@@ -14,7 +14,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use fem_ids::warnings;
+use fem_pxf::{ArrayRead, DType, PxfArray};
 use fem_runtime::TaskCtx;
+use fem_shm::{Allocator, NoopHook};
 use smallvec::SmallVec;
 
 use crate::mesh::{CellBlock, Mesh};
@@ -23,18 +25,83 @@ use crate::{MeshError, Result};
 
 /// Compressed rows: `targets[offsets[i]..offsets[i + 1]]` is row `i`
 /// (i64 offsets, i32 targets, D-076).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// Both arrays live in fem-shm Segments as sealed [`PxfArray`]s, from the
+/// topology's allocator, so the budget counts them and fem-host can hand
+/// them to a module (shared memory when the topology was built with
+/// `shared`). A `Csr` keeps one read lease on each array for its lifetime
+/// (the arrays are sealed, so the lease never blocks anyone) and hands out
+/// plain slices.
+#[derive(Debug)]
 pub struct Csr {
-    /// `rows + 1` offsets.
-    pub offsets: Vec<i64>,
-    /// Flat targets.
-    pub targets: Vec<i32>,
+    offsets: PxfArray,
+    targets: PxfArray,
+    ro: ArrayRead,
+    rt: ArrayRead,
 }
 
 impl Csr {
+    /// Wraps two finished arrays: `(R+1,)` i64 offsets and i32 targets.
+    pub fn from_arrays(offsets: PxfArray, targets: PxfArray) -> Result<Csr> {
+        let bad = |m: String| MeshError::Check(format!("CSR table: {m}"));
+        if offsets.dtype() != DType::I64 || targets.dtype() != DType::I32 {
+            return Err(bad("offsets must be i64 and targets i32".into()));
+        }
+        let (ro, rt) = (offsets.read()?, targets.read()?);
+        {
+            let o = ro.as_slice::<i64>()?;
+            if o.is_empty()
+                || o[0] != 0
+                || o.windows(2).any(|w| w[1] < w[0])
+                || *o.last().expect("not empty") as usize != targets.len()
+            {
+                return Err(bad(format!(
+                    "{} offsets do not rise from 0 to {} targets",
+                    o.len(),
+                    targets.len()
+                )));
+            }
+        }
+        Ok(Csr {
+            offsets,
+            targets,
+            ro,
+            rt,
+        })
+    }
+
+    /// Copies rows held in vectors into segments from `alloc`.
+    pub fn from_vecs(
+        alloc: &Allocator,
+        shared: bool,
+        offsets: &[i64],
+        targets: &[i32],
+    ) -> Result<Csr> {
+        Csr::from_arrays(
+            PxfArray::from_slice(alloc, shared, &[offsets.len()], None, offsets)?,
+            PxfArray::from_slice(alloc, shared, &[targets.len()], None, targets)?,
+        )
+    }
+
     /// Row `i`.
     pub fn row(&self, i: usize) -> &[i32] {
-        &self.targets[self.offsets[i] as usize..self.offsets[i + 1] as usize]
+        let o = self.offsets();
+        &self.targets()[o[i] as usize..o[i + 1] as usize]
+    }
+
+    /// The `rows + 1` offsets.
+    pub fn offsets(&self) -> &[i64] {
+        self.ro.as_slice::<i64>().expect("checked to be i64")
+    }
+
+    /// The flat targets.
+    pub fn targets(&self) -> &[i32] {
+        self.rt.as_slice::<i32>().expect("checked to be i32")
+    }
+
+    /// The two arrays, to share with a module or put in a PXF object.
+    pub fn arrays(&self) -> (&PxfArray, &PxfArray) {
+        (&self.offsets, &self.targets)
     }
 
     /// Number of rows.
@@ -52,8 +119,29 @@ impl Csr {
         self.offsets.len() * 8 + self.targets.len() * 4
     }
 
-    fn from_rows(rows: impl Iterator<Item = impl AsRef<[i32]>>) -> Csr {
-        let mut c = Csr {
+    /// The transpose: row `j` lists every `i` whose row holds `j`, in
+    /// increasing order.
+    pub fn transpose(&self, ncols: usize, alloc: &Allocator, shared: bool) -> Result<Csr> {
+        CsrVec::transpose_of(self.offsets(), self.targets(), ncols).into_csr(alloc, shared)
+    }
+}
+
+impl PartialEq for Csr {
+    fn eq(&self, other: &Csr) -> bool {
+        self.offsets() == other.offsets() && self.targets() == other.targets()
+    }
+}
+
+/// A CSR table being built, in plain vectors (scratch, never kept).
+#[derive(Debug, Default)]
+pub(crate) struct CsrVec {
+    offsets: Vec<i64>,
+    targets: Vec<i32>,
+}
+
+impl CsrVec {
+    fn from_rows(rows: impl Iterator<Item = impl AsRef<[i32]>>) -> CsrVec {
+        let mut c = CsrVec {
             offsets: vec![0],
             targets: Vec::new(),
         };
@@ -64,28 +152,30 @@ impl Csr {
         c
     }
 
-    /// The transpose: row `j` lists every `i` whose row holds `j`, in
-    /// increasing order.
-    pub fn transpose(&self, ncols: usize) -> Csr {
+    fn transpose_of(offsets: &[i64], targets: &[i32], ncols: usize) -> CsrVec {
         let mut counts = vec![0i64; ncols + 1];
-        for &t in &self.targets {
+        for &t in targets {
             counts[t as usize + 1] += 1;
         }
         for i in 0..ncols {
             counts[i + 1] += counts[i];
         }
         let mut fill = counts.clone();
-        let mut targets = vec![0i32; self.targets.len()];
-        for i in 0..self.len() {
-            for &t in self.row(i) {
-                targets[fill[t as usize] as usize] = i as i32;
+        let mut out = vec![0i32; targets.len()];
+        for i in 0..offsets.len().saturating_sub(1) {
+            for &t in &targets[offsets[i] as usize..offsets[i + 1] as usize] {
+                out[fill[t as usize] as usize] = i as i32;
                 fill[t as usize] += 1;
             }
         }
-        Csr {
+        CsrVec {
             offsets: counts,
-            targets,
+            targets: out,
         }
+    }
+
+    fn into_csr(self, alloc: &Allocator, shared: bool) -> Result<Csr> {
+        Csr::from_vecs(alloc, shared, &self.offsets, &self.targets)
     }
 }
 
@@ -95,7 +185,7 @@ type Key = SmallVec<[i32; 4]>;
 #[derive(Debug)]
 struct Entities {
     keys: Vec<Key>,
-    cells: Csr,
+    cells: Arc<Csr>,
 }
 
 /// Where each tagged facet sits: `(cell, local facet)` per facet, per
@@ -118,10 +208,25 @@ pub struct HangingEdge {
     pub vertex: i32,
 }
 
+/// A coarse face split 2:1 into four fine faces (D-078): a quad by its
+/// edge midpoints and its centre, a triangle by its edge midpoints. The
+/// function space turns these into constraints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HangingFace {
+    /// The coarse face.
+    pub parent: i32,
+    /// The four fine faces.
+    pub children: Vec<i32>,
+    /// The hanging vertices: the edge midpoints, then (quads) the centre.
+    pub vertices: Vec<i32>,
+}
+
 /// Derived connectivity of one mesh (LLD `Topology`).
 #[derive(Debug)]
 pub struct Topology {
     mesh: Arc<Mesh>,
+    alloc: Allocator,
+    shared: bool,
     tdim: u8,
     base: OnceLock<Arc<Base>>,
     entities: [OnceLock<Arc<Entities>>; 3],
@@ -129,6 +234,7 @@ pub struct Topology {
     orient: OnceLock<Arc<Orientations>>,
     facet_map: OnceLock<Arc<FacetMap>>,
     hanging: OnceLock<Arc<Vec<HangingEdge>>>,
+    hanging_faces: OnceLock<Arc<Vec<HangingFace>>>,
     declared_done: AtomicBool,
 }
 
@@ -136,14 +242,34 @@ pub struct Topology {
 struct Base {
     vertex_points: Vec<i32>,
     point_vertex: Vec<i32>,
-    cell_vertices: Csr,
+    cell_vertices: Arc<Csr>,
     cell_block: Vec<u16>,
+    /// Global number of the first cell of each block.
+    block_start: Vec<usize>,
 }
 
-/// Local sub-entities of one cell, as local vertex lists.
-fn local_entities(mesh: &Mesh, block: usize, nverts: usize, d: u8) -> Vec<SmallVec<[u8; 8]>> {
+impl Base {
+    /// Block and number inside the block of global cell `c`.
+    fn local(&self, c: usize) -> (usize, usize) {
+        let b = self.cell_block[c] as usize;
+        (b, c - self.block_start[b])
+    }
+}
+
+/// Local sub-entities of one cell (`cell` counted inside its block), as
+/// local vertex lists.
+pub(crate) fn local_entities(
+    mesh: &Mesh,
+    block: usize,
+    cell: usize,
+    nverts: usize,
+    d: u8,
+) -> Vec<SmallVec<[u8; 8]>> {
     match &mesh.blocks()[block] {
         CellBlock::Fixed { refcell, .. } => refcell.sub_entities(d).to_vec(),
+        CellBlock::Poly {
+            faces: Some(pf), ..
+        } => pf.local(cell, d).to_vec(),
         CellBlock::Poly { .. } => match d {
             1 => (0..nverts)
                 .map(|i| SmallVec::from_slice(&[i as u8, ((i + 1) % nverts) as u8]))
@@ -155,10 +281,20 @@ fn local_entities(mesh: &Mesh, block: usize, nverts: usize, d: u8) -> Vec<SmallV
 }
 
 impl Topology {
-    /// Topology of a mesh. Nothing is computed until asked for.
+    /// Topology of a mesh, its tables in private heap memory outside any
+    /// budget (tools and tests). Nothing is computed until asked for.
     pub fn new(mesh: Arc<Mesh>) -> Topology {
+        Topology::with_allocator(mesh, Allocator::new(Arc::new(NoopHook)), false)
+    }
+
+    /// Topology whose tables come from `alloc` (fem-store's, so the budget
+    /// sees them), in shared memory when `shared` so fem-host can pass them
+    /// to T1 modules (D-121).
+    pub fn with_allocator(mesh: Arc<Mesh>, alloc: Allocator, shared: bool) -> Topology {
         Topology {
             tdim: mesh.dim,
+            alloc,
+            shared,
             mesh,
             base: OnceLock::new(),
             entities: Default::default(),
@@ -166,6 +302,7 @@ impl Topology {
             orient: OnceLock::new(),
             facet_map: OnceLock::new(),
             hanging: OnceLock::new(),
+            hanging_faces: OnceLock::new(),
             declared_done: AtomicBool::new(false),
         }
     }
@@ -173,6 +310,11 @@ impl Topology {
     /// The mesh.
     pub fn mesh(&self) -> &Arc<Mesh> {
         &self.mesh
+    }
+
+    /// The allocator the tables come from, and whether they are shared.
+    pub fn allocator(&self) -> (&Allocator, bool) {
+        (&self.alloc, self.shared)
     }
 
     /// Topological dimension.
@@ -234,11 +376,9 @@ impl Topology {
         let base = Arc::new(Base {
             vertex_points: used,
             point_vertex,
-            cell_vertices: Csr {
-                offsets,
-                targets: rows,
-            },
+            cell_vertices: Arc::new(Csr::from_vecs(&self.alloc, self.shared, &offsets, &rows)?),
             cell_block,
+            block_start: mesh.block_starts(),
         });
         Ok(self.base.get_or_init(|| base))
     }
@@ -285,7 +425,8 @@ impl Topology {
         let ncells = mesh.num_cells();
         let keys_of = |c: usize| -> Vec<Key> {
             let v = base.cell_vertices.row(c);
-            local_entities(mesh, base.cell_block[c] as usize, v.len(), d)
+            let (b, lc) = base.local(c);
+            local_entities(mesh, b, lc, v.len(), d)
                 .iter()
                 .map(|l| {
                     let mut k: Key = l.iter().map(|&i| v[i as usize]).collect();
@@ -322,7 +463,7 @@ impl Topology {
         );
         let e = Arc::new(Entities {
             keys,
-            cells: Csr::from_rows(ids.iter()),
+            cells: Arc::new(CsrVec::from_rows(ids.iter()).into_csr(&self.alloc, self.shared)?),
         });
         Ok(slot.get_or_init(|| e))
     }
@@ -348,20 +489,29 @@ impl Topology {
         } else if from == t {
             self.entities(ctx, to)?.cells.clone()
         } else if to == 0 {
-            Csr::from_rows(self.entities(ctx, from)?.keys.iter())
+            Arc::new(
+                CsrVec::from_rows(self.entities(ctx, from)?.keys.iter())
+                    .into_csr(&self.alloc, self.shared)?,
+            )
         } else if from < to {
             let n = self.count(ctx, from)?;
-            self.connectivity(ctx, to, from)?.transpose(n)
+            Arc::new(
+                self.connectivity(ctx, to, from)?
+                    .transpose(n, &self.alloc, self.shared)?,
+            )
         } else {
             self.jit(&format!("({from}, {to})"));
-            self.down(ctx, from, to)?
+            Arc::new(
+                self.down(ctx, from, to)?
+                    .into_csr(&self.alloc, self.shared)?,
+            )
         };
-        Ok(slot.get_or_init(|| Arc::new(csr)).clone())
+        Ok(slot.get_or_init(|| csr).clone())
     }
 
     /// (from, to) for t > from > to > 0: through the first cell of each
     /// `from` entity.
-    fn down(&self, ctx: &TaskCtx, from: u8, to: u8) -> Result<Csr> {
+    fn down(&self, ctx: &TaskCtx, from: u8, to: u8) -> Result<CsrVec> {
         let base = self.base()?.clone();
         let up = self.connectivity(ctx, from, self.tdim)?;
         let c_from = self.connectivity(ctx, self.tdim, from)?;
@@ -370,15 +520,15 @@ impl Topology {
         let rows: Vec<Vec<i32>> = (0..n)
             .map(|e| {
                 let c = up.row(e)[0] as usize;
-                let b = base.cell_block[c] as usize;
+                let (b, lc) = base.local(c);
                 let nv = base.cell_vertices.row(c).len();
                 let local = c_from
                     .row(c)
                     .iter()
                     .position(|&x| x as usize == e)
                     .expect("entity in its cell");
-                let fl = &local_entities(&self.mesh, b, nv, from)[local];
-                local_entities(&self.mesh, b, nv, to)
+                let fl = &local_entities(&self.mesh, b, lc, nv, from)[local];
+                local_entities(&self.mesh, b, lc, nv, to)
                     .iter()
                     .enumerate()
                     .filter(|(_, l)| l.iter().all(|v| fl.contains(v)))
@@ -386,7 +536,7 @@ impl Topology {
                     .collect()
             })
             .collect();
-        Ok(Csr::from_rows(rows.iter()))
+        Ok(CsrVec::from_rows(rows.iter()))
     }
 
     /// Per-cell edge flips and face permutation codes (D-024).
@@ -402,33 +552,59 @@ impl Topology {
             .mesh
             .blocks()
             .iter()
-            .filter_map(|b| b.refcell())
-            .map(|r| if r.dim == 3 { r.count(2) } else { 0 })
+            .map(|b| match (b.refcell(), b.poly_faces()) {
+                (Some(r), _) if r.dim == 3 => r.count(2),
+                (_, Some(pf)) => pf.max_faces(),
+                _ => 0,
+            })
             .max()
             .unwrap_or(0);
         let mut face_perms = vec![0u8; n * max_faces];
+        let has_poly = self
+            .mesh
+            .blocks()
+            .iter()
+            .any(|b| matches!(b, CellBlock::Poly { .. }));
+        let (mut poly_off, mut poly_flips) = (vec![0i64], Vec::<u8>::new());
         for (c, flips) in edge_flips.iter_mut().enumerate() {
             let v = base.cell_vertices.row(c);
-            let b = base.cell_block[c] as usize;
+            let (b, lc) = base.local(c);
+            let poly = has_poly && matches!(self.mesh.blocks()[b], CellBlock::Poly { .. });
             if self.tdim >= 2 {
-                for (i, e) in local_entities(&self.mesh, b, v.len(), 1)
+                for (i, e) in local_entities(&self.mesh, b, lc, v.len(), 1)
                     .iter()
                     .enumerate()
-                    .take(32)
                 {
-                    if v[e[0] as usize] > v[e[1] as usize] {
+                    let flip = v[e[0] as usize] > v[e[1] as usize];
+                    if flip && i < 32 {
                         *flips |= 1 << i;
+                    }
+                    if poly {
+                        poly_flips.push(flip as u8);
                     }
                 }
             }
+            if has_poly {
+                poly_off.push(poly_flips.len() as i64);
+            }
             if self.tdim == 3 {
-                for (i, f) in local_entities(&self.mesh, b, v.len(), 2).iter().enumerate() {
+                for (i, f) in local_entities(&self.mesh, b, lc, v.len(), 2)
+                    .iter()
+                    .enumerate()
+                {
                     let g: SmallVec<[i32; 8]> = f.iter().map(|&l| v[l as usize]).collect();
                     face_perms[c * max_faces + i] = face_code(&g);
                 }
             }
         }
-        let o = Arc::new(Orientations::new(edge_flips, face_perms, max_faces));
+        let o = Arc::new(Orientations::new(
+            &self.alloc,
+            self.shared,
+            &edge_flips,
+            &face_perms,
+            max_faces,
+            has_poly.then_some((&poly_off[..], &poly_flips[..])),
+        )?);
         Ok(self.orient.get_or_init(|| o).clone())
     }
 
@@ -499,17 +675,18 @@ impl Topology {
         Ok(self.facet_map.get_or_init(|| fm).clone())
     }
 
-    /// Hanging edges of a non-conforming mesh (D-078): a coarse edge on one
-    /// cell whose midpoint region holds a vertex shared by two fine edges,
-    /// each also on one cell. v1 detects 2:1 edge splits (2D meshes and
-    /// the edges of 3D meshes); hanging faces in 3D come later.
+    /// Hanging edges of a non-conforming mesh (D-078): a coarse edge
+    /// `(a, b)` and the two fine edges `(a, m)`, `(m, b)` through a vertex
+    /// `m` at its midpoint region (on the segment). A conforming mesh never
+    /// has a vertex inside an edge, so any such triple is a hanging edge;
+    /// this covers 2:1 refined edges in 2D and in 3D (around hanging faces
+    /// and alone).
     pub fn hanging_edges(&self, ctx: &TaskCtx) -> Result<Arc<Vec<HangingEdge>>> {
         if let Some(h) = self.hanging.get() {
             return Ok(h.clone());
         }
         let mut out = Vec::new();
         if self.tdim >= 2 && self.mesh.has_hanging_faces() {
-            let e2c = self.connectivity(ctx, 1, self.tdim)?;
             let ent = self.entities(ctx, 1)?;
             let base = self.base()?;
             let r = self.mesh.points().read()?;
@@ -518,25 +695,19 @@ impl Topology {
                 let p = base.vertex_points[v as usize] as usize * 3;
                 [x[p], x[p + 1], x[p + 2]]
             };
-            let lonely: Vec<usize> = (0..ent.keys.len())
-                .filter(|&e| e2c.row(e).len() == 1)
-                .collect();
             let find = |a: i32, b: i32| -> Option<usize> {
                 let k: Key = SmallVec::from_slice(&[a.min(b), a.max(b)]);
-                ent.keys
-                    .binary_search(&k)
-                    .ok()
-                    .filter(|&e| e2c.row(e).len() == 1)
+                ent.keys.binary_search(&k).ok()
             };
-            // Edges on one cell, by vertex.
+            // Edges by vertex.
             let mut by_vertex: Vec<Vec<usize>> = vec![Vec::new(); base.vertex_points.len()];
-            for &e in &lonely {
-                for &v in &ent.keys[e] {
+            for (e, k) in ent.keys.iter().enumerate() {
+                for &v in k {
                     by_vertex[v as usize].push(e);
                 }
             }
-            for &e in &lonely {
-                let (a, b) = (ent.keys[e][0], ent.keys[e][1]);
+            for (e, k) in ent.keys.iter().enumerate() {
+                let (a, b) = (k[0], k[1]);
                 for &e1 in &by_vertex[a as usize] {
                     if e1 == e {
                         continue;
@@ -566,6 +737,124 @@ impl Topology {
         }
         let h = Arc::new(out);
         Ok(self.hanging.get_or_init(|| h).clone())
+    }
+
+    /// Hanging faces of a non-conforming 3D mesh (D-078): a coarse face
+    /// whose edges are all hanging (see [`Topology::hanging_edges`]) and
+    /// whose area is covered by the four faces of a 2:1 split, each a face
+    /// of the mesh: for a quad, one per corner through the two edge
+    /// midpoints and a shared centre vertex; for a triangle, one per
+    /// corner and the middle one. Anisotropic splits are not detected.
+    pub fn hanging_faces(&self, ctx: &TaskCtx) -> Result<Arc<Vec<HangingFace>>> {
+        if let Some(h) = self.hanging_faces.get() {
+            return Ok(h.clone());
+        }
+        let mut out = Vec::new();
+        if self.tdim == 3 && self.mesh.has_hanging_faces() {
+            let edges = self.hanging_edges(ctx)?;
+            let mid: std::collections::HashMap<i32, i32> =
+                edges.iter().map(|h| (h.parent, h.vertex)).collect();
+            let faces = self.entities(ctx, 2)?.clone();
+            let f2e = self.connectivity(ctx, 2, 1)?;
+            let v2f = self.connectivity(ctx, 0, 2)?;
+            let e2v = self.connectivity(ctx, 1, 0)?;
+            let find = |mut k: Key| -> Option<i32> {
+                k.sort_unstable();
+                faces.keys.binary_search(&k).ok().map(|f| f as i32)
+            };
+            for (f, key) in faces.keys.iter().enumerate() {
+                let fe = f2e.row(f);
+                let Some(ms) = fe
+                    .iter()
+                    .map(|e| mid.get(e).copied())
+                    .collect::<Option<Vec<i32>>>()
+                else {
+                    continue;
+                };
+                // Midpoint of the edge between two corners of the face.
+                let m_of = |a: i32, b: i32| -> Option<i32> {
+                    fe.iter()
+                        .zip(&ms)
+                        .find(|(e, _)| {
+                            let v = e2v.row(**e as usize);
+                            (v[0] == a && v[1] == b) || (v[0] == b && v[1] == a)
+                        })
+                        .map(|(_, &m)| m)
+                };
+                let found = if key.len() == 3 {
+                    let (v0, v1, v2) = (key[0], key[1], key[2]);
+                    let (Some(m01), Some(m12), Some(m02)) =
+                        (m_of(v0, v1), m_of(v1, v2), m_of(v0, v2))
+                    else {
+                        continue;
+                    };
+                    [
+                        [v0, m01, m02],
+                        [v1, m01, m12],
+                        [v2, m02, m12],
+                        [m01, m12, m02],
+                    ]
+                    .iter()
+                    .map(|c| find(SmallVec::from_slice(c)))
+                    .collect::<Option<Vec<i32>>>()
+                    .map(|ch| (ch, vec![m01, m12, m02]))
+                } else {
+                    // Each corner and its two neighbours along the face's edges.
+                    let mut children = Vec::new();
+                    let mut centre = None;
+                    let mut ok = true;
+                    for &v in key {
+                        let nb: Vec<i32> = fe
+                            .iter()
+                            .map(|e| e2v.row(*e as usize))
+                            .filter(|ev| ev.contains(&v))
+                            .map(|ev| if ev[0] == v { ev[1] } else { ev[0] })
+                            .collect();
+                        let (Some(m1), Some(m2)) = (
+                            nb.first().and_then(|&b| m_of(v, b)),
+                            nb.get(1).and_then(|&b| m_of(v, b)),
+                        ) else {
+                            ok = false;
+                            break;
+                        };
+                        // A four-vertex face through v, m1 and m2.
+                        let child = v2f.row(v as usize).iter().copied().find(|&g| {
+                            let k = &faces.keys[g as usize];
+                            k.len() == 4 && k.contains(&m1) && k.contains(&m2)
+                        });
+                        let Some(g) = child else {
+                            ok = false;
+                            break;
+                        };
+                        let c = faces.keys[g as usize]
+                            .iter()
+                            .copied()
+                            .find(|&u| u != v && u != m1 && u != m2)
+                            .expect("four vertices");
+                        if centre.is_some_and(|x| x != c) {
+                            ok = false;
+                            break;
+                        }
+                        centre = Some(c);
+                        children.push(g);
+                    }
+                    (ok && children.len() == 4).then(|| {
+                        let mut vs = ms.clone();
+                        vs.push(centre.expect("set"));
+                        (children, vs)
+                    })
+                };
+                if let Some((children, vertices)) = found {
+                    out.push(HangingFace {
+                        parent: f as i32,
+                        children,
+                        vertices,
+                    });
+                }
+            }
+        }
+        let h = Arc::new(out);
+        Ok(self.hanging_faces.get_or_init(|| h).clone())
     }
 
     /// Bytes held by everything built so far.

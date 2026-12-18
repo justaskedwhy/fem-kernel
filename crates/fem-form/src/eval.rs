@@ -263,7 +263,14 @@ pub(crate) fn apply(op: &Op, args: &[(&[f64], Shape)]) -> Result<Val> {
             let v: SmallVec<[f64; 3]> = args.iter().map(|a| sc(a.0)).collect();
             SmallVec::from_slice(&[fold(op, &v).unwrap_or(f64::NAN)])
         }
-        Op::Grad | Op::Div | Op::Curl | Op::Jump | Op::Avg | Op::Restrict(_) | Op::Ext(_) => {
+        Op::Grad
+        | Op::Div
+        | Op::Curl
+        | Op::Jump
+        | Op::Avg
+        | Op::Restrict(_)
+        | Op::Ext(_)
+        | Op::Fd(..) => {
             return Err(FormError::Unsupported(format!(
                 "the reference evaluator cannot apply '{}' here",
                 op.json_name()

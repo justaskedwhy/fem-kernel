@@ -197,6 +197,17 @@ fn layouts_have_the_right_node_counts() {
         assert_eq!(n(CellTypeId::TET), (q + 1) * (q + 2) * (q + 3) / 6);
         assert_eq!(n(CellTypeId::HEX), (q + 1).pow(3));
         assert_eq!(n(CellTypeId::WEDGE), (q + 1) * (q + 1) * (q + 2) / 2);
+        assert_eq!(n(CellTypeId::PYRAMID), (q + 1) * (q + 2) * (2 * q + 3) / 6);
+        // Pyramid: quad base (p-1)^2, triangles (p-1)(p-2)/2 inside.
+        let pyr = reg.get(CellTypeId::PYRAMID).layout(p).unwrap();
+        assert_eq!(pyr.vertex_nodes.len(), 5);
+        assert!(pyr.entity_nodes[1].iter().all(|e| e.len() == q - 1));
+        let mut faces: Vec<usize> = pyr.entity_nodes[2].iter().map(Vec::len).collect();
+        faces.sort_unstable();
+        let tri = (q - 1) * q.saturating_sub(2) / 2;
+        let mut want = vec![tri, tri, tri, tri, (q - 1).pow(2)];
+        want.sort_unstable();
+        assert_eq!(faces, want, "pyramid order {p}");
         // Entity interiors: edges p-1, quad faces (p-1)^2, hex interior (p-1)^3.
         let hex = reg.get(CellTypeId::HEX).layout(p).unwrap();
         assert!(hex.entity_nodes[1].iter().all(|e| e.len() == q - 1));
@@ -269,12 +280,7 @@ fn numbering_is_the_same_for_any_thread_count() {
             let c2f = t.connectivity(ctx, 3, 2).unwrap();
             let f2e = t.connectivity(ctx, 2, 1).unwrap();
             let o = t.orientations(ctx).unwrap();
-            (
-                c2e.as_ref().clone(),
-                c2f.as_ref().clone(),
-                f2e.as_ref().clone(),
-                o.as_ref().clone(),
-            )
+            (c2e, c2f, f2e, o)
         })
     };
     let one = run(1);
@@ -314,7 +320,7 @@ fn two_triangles_by_hand() {
         (c2e, e2v, (o.edge_flips(0), o.edge_flips(1)))
     });
     // Edges sorted by vertex pair: (0,1) (0,2) (1,2) (1,3) (2,3).
-    assert_eq!(e2v.targets, [0, 1, 0, 2, 1, 2, 1, 3, 2, 3]);
+    assert_eq!(e2v.targets(), [0, 1, 0, 2, 1, 2, 1, 3, 2, 3]);
     // Local edges of a triangle: (0,1) (0,2) (1,2).
     assert_eq!(c2e.row(0), [0, 1, 2]);
     assert_eq!(c2e.row(1), [3, 2, 4]);
@@ -467,22 +473,47 @@ fn orderings_round_trip() {
     let v = o.to_pxf1("vtk", "tet10", &reg).unwrap();
     let g = o.to_pxf1("gmsh", "tet10", &reg).unwrap();
     assert_eq!((v[8], v[9]), (g[9], g[8]));
-    for t in OrderingTable::vtk()
-        .cells
-        .keys()
-        .chain(OrderingTable::gmsh().cells.keys())
-    {
-        let p = o.to_pxf1("vtk", t, &reg).unwrap();
-        let mut s = p.clone();
-        s.sort();
-        assert_eq!(s, (0..p.len() as u16).collect::<Vec<_>>(), "{t}");
+    // Every entry of both tables whose pxf-1 layout exists is a permutation
+    // that puts each external node on its stated reference position.
+    let mut checked = 0;
+    for (fmt, table) in [
+        ("vtk", OrderingTable::vtk()),
+        ("gmsh", OrderingTable::gmsh()),
+    ] {
+        for (t, pos) in &table.cells {
+            let (id, order, _) = reg.resolve(t).unwrap();
+            let layout = reg.get(id).layout(order).unwrap();
+            let p = o.to_pxf1(fmt, t, &reg).unwrap();
+            let mut s = p.clone();
+            s.sort();
+            assert_eq!(s, (0..p.len() as u16).collect::<Vec<_>>(), "{fmt} {t}");
+            for (j, &i) in p.iter().enumerate() {
+                let (x, y) = (pos[j], layout.points[i as usize]);
+                assert!(
+                    (0..3).all(|k| (x[k] - y[k]).abs() < 1e-9),
+                    "{fmt} {t} node {j}"
+                );
+            }
+            checked += 1;
+        }
+        assert!(
+            table.cell_types.len() == table.cells.len(),
+            "{fmt}: a type id per cell"
+        );
     }
+    assert!(checked >= 107, "{checked} tables checked");
+    // Orders above 2 (D-017): VTK's Lagrange quad of order 3 lists the
+    // vertices, then each edge's nodes along its direction, then the
+    // interior row by row; pxf-1 is the tensor order.
     assert_eq!(
-        o.to_pxf1("vtk", "hex64", &reg)
-            .err()
-            .map(|e| e.code())
-            .unwrap(),
-        codes::MESH_ORDERING_UNKNOWN
+        o.to_pxf1("vtk", "quad16", &reg).unwrap(),
+        [0, 3, 15, 12, 1, 2, 7, 11, 13, 14, 4, 8, 5, 6, 9, 10]
+    );
+    assert_eq!(OrderingTable::vtk().cell_types["hex64"], 72);
+    assert_eq!(OrderingTable::gmsh().cell_types["hex64"], 92);
+    assert!(
+        !OrderingTable::vtk().cells.contains_key("pyramid14"),
+        "VTK has no Lagrange pyramid"
     );
 
     // A whole mesh: pxf-1 -> vtk -> gmsh -> pxf-1 is the identity.
@@ -649,4 +680,266 @@ fn bad_connections_are_refused() {
     let mut s = quad_grid(1, 1);
     s.blocks[0].0 = "tri3";
     assert!(mesh(&s).is_err());
+}
+
+/// Two unit cubes side by side along x, as polyhedra (D-021). Points
+/// `i + 3 j + 6 k` at `(i, j, k)`. `faces` lists each cell's faces as point
+/// rings, counter-clockwise seen from outside.
+fn cube_faces(x0: i32) -> Vec<Vec<i32>> {
+    let p = |i: i32, j: i32, k: i32| x0 + i + 3 * j + 6 * k;
+    vec![
+        vec![p(0, 0, 0), p(0, 1, 0), p(1, 1, 0), p(1, 0, 0)], // z = 0, normal -z
+        vec![p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)], // z = 1
+        vec![p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1)], // y = 0
+        vec![p(0, 1, 0), p(0, 1, 1), p(1, 1, 1), p(1, 1, 0)], // y = 1
+        vec![p(0, 0, 0), p(0, 0, 1), p(0, 1, 1), p(0, 1, 0)], // x = 0
+        vec![p(1, 0, 0), p(1, 1, 0), p(1, 1, 1), p(1, 0, 1)], // x = 1
+    ]
+}
+
+fn polyhedra(
+    a: &Allocator,
+    cells: &[Vec<Vec<i32>>],
+    extra: Option<i32>,
+) -> fem_pxf::Result<PxfObject> {
+    let meta = json!({"dim": 3, "gdim": 3, "node_ordering": "pxf-1",
+        "cell_blocks": [{"cell_type": "polyhedron"}],
+        "facet_blocks": [{"cell_type": "quad4"}], "tag_names": {"1": "left"}});
+    let mut b = PxfBuilder::of::<types::Mesh>(a, meta);
+    let pts: Vec<f64> = (0..12)
+        .flat_map(|n| [(n % 3) as f64, ((n / 3) % 2) as f64, (n / 6) as f64])
+        .collect();
+    let (mut off, mut verts) = (vec![0i64], Vec::<i32>::new());
+    let (mut cf, mut fo, mut fv) = (vec![0i64], vec![0i64], Vec::<i32>::new());
+    for faces in cells {
+        let mut vs: Vec<i32> = faces.iter().flatten().copied().collect();
+        if off.len() == 1 {
+            vs.extend(extra);
+        }
+        vs.sort_unstable();
+        vs.dedup();
+        verts.extend(&vs);
+        off.push(verts.len() as i64);
+        for f in faces {
+            fv.extend(f);
+            fo.push(fv.len() as i64);
+        }
+        cf.push(fo.len() as i64 - 1);
+    }
+    let p = b.array("points", DType::F64, &[12, 3], Some("m".parse().unwrap()))?;
+    let o = b.array("blocks/0/offsets", DType::I64, &[off.len()], None)?;
+    let v = b.array("blocks/0/vertices", DType::I32, &[verts.len()], None)?;
+    let c = b.array("blocks/0/cell_faces", DType::I64, &[cf.len()], None)?;
+    let f = b.array("blocks/0/face_offsets", DType::I64, &[fo.len()], None)?;
+    let g = b.array("blocks/0/faces", DType::I32, &[fv.len()], None)?;
+    // The x = 0 face of the first cube, in tensor (pxf-1) order.
+    let fc = b.array("facets/0/connectivity", DType::I32, &[1, 4], None)?;
+    let ft = b.array("facets/0/tags", DType::I32, &[1], None)?;
+    b.fill_from(p, &pts)?;
+    b.fill_from(o, &off)?;
+    b.fill_from(v, &verts)?;
+    b.fill_from(c, &cf)?;
+    b.fill_from(f, &fo)?;
+    b.fill_from(g, &fv)?;
+    b.fill_from(fc, &[0, 3, 6, 9])?;
+    b.fill_from(ft, &[1])?;
+    b.finish()
+}
+
+fn poly_mesh(cells: &[Vec<Vec<i32>>]) -> Result<Arc<Mesh>> {
+    poly_mesh_with(cells, None)
+}
+
+fn poly_mesh_with(cells: &[Vec<Vec<i32>>], extra: Option<i32>) -> Result<Arc<Mesh>> {
+    let obj = polyhedra(&alloc(), cells, extra).unwrap();
+    Mesh::from_pxf(obj, &RefCellRegistry::builtin()).map(Arc::new)
+}
+
+#[test]
+fn polyhedra_topology() {
+    let m = poly_mesh(&[cube_faces(0), cube_faces(1)]).unwrap();
+    assert_eq!(m.blocks()[0].cell_name(), "polyhedron");
+    // V - E + F - C = 12 - 20 + 11 - 2 = 1 for a ball.
+    assert_eq!(counts(1, m.clone()), [12, 20, 11, 2]);
+    assert_eq!(counts(4, m.clone()), [12, 20, 11, 2]);
+    let (f2c, c2e, ori, fm) = with_ctx(2, move |ctx| {
+        let t = Topology::new(m);
+        (
+            t.connectivity(ctx, 2, 3).unwrap(),
+            t.connectivity(ctx, 3, 1).unwrap(),
+            t.orientations(ctx).unwrap(),
+            t.facet_map(ctx).unwrap(),
+        )
+    });
+    // Exactly one face is shared by both cells.
+    assert_eq!((0..11).filter(|&f| f2c.row(f).len() == 2).count(), 1);
+    assert_eq!(c2e.row(0).len(), 12);
+    assert_eq!(ori.faces_per_cell(), 6);
+    // The tagged facet is face 4 (x = 0) of cell 0.
+    assert_eq!(fm.blocks[0], vec![(0, 4)]);
+}
+
+#[test]
+fn polyhedra_are_checked() {
+    // A missing face: the surface does not close.
+    let mut open = cube_faces(0);
+    open.pop();
+    let e = poly_mesh(&[open, cube_faces(1)]).unwrap_err();
+    assert!(e.to_string().contains("do not close"), "{e}");
+    // One face turned around: not consistently oriented.
+    let mut flipped = cube_faces(0);
+    flipped[1].reverse();
+    let e = poly_mesh(&[flipped, cube_faces(1)]).unwrap_err();
+    assert!(e.to_string().contains("consistently oriented"), "{e}");
+    // All faces turned inward: an inverted cell.
+    let inward: Vec<Vec<i32>> = cube_faces(0)
+        .into_iter()
+        .map(|mut f| {
+            f.reverse();
+            f
+        })
+        .collect();
+    let e = poly_mesh(&[inward, cube_faces(1)]).unwrap_err();
+    assert_eq!(e.code(), codes::MESH_INVERTED_CELL, "{e}");
+    // A cell vertex on no face.
+    let e = poly_mesh_with(&[cube_faces(0), cube_faces(1)], Some(11)).unwrap_err();
+    assert!(e.to_string().contains("is on no face"), "{e}");
+    // Faces must be simple polygons.
+    let sq = |o: &[usize]| -> Vec<[f64; 3]> {
+        let c = [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]];
+        o.iter().map(|&i| c[i]).collect()
+    };
+    assert!(crate::poly::face_is_simple(&sq(&[0, 1, 2, 3])));
+    assert!(!crate::poly::face_is_simple(&sq(&[0, 2, 1, 3])), "bow tie");
+    assert!(
+        !crate::poly::face_is_simple(&[[0., 0., 0.], [1., 0., 0.], [2., 0., 0.]]),
+        "degenerate"
+    );
+}
+
+/// Topology tables live in Segments from the given allocator (D-121):
+/// shared memory a module can map, counted by the allocator's hook.
+#[test]
+fn topology_tables_live_in_shared_segments() {
+    #[derive(Default)]
+    struct Count(std::sync::atomic::AtomicUsize);
+    impl fem_shm::ReleaseHook for Count {
+        fn allocated(&self, _: fem_ids::SegmentId, bytes: usize, _: fem_shm::BackingKind) {
+            self.0
+                .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+        }
+        fn released(&self, _: fem_ids::SegmentId, _: usize, _: fem_shm::BackingKind) {}
+    }
+    let m = mesh(&cube_grid(2, false)).unwrap();
+    let hook = Arc::new(Count::default());
+    let alloc = Allocator::new(hook.clone());
+    let (c2f, ori, bytes) = with_ctx(2, move |ctx| {
+        let t = Topology::with_allocator(m, alloc, true);
+        let c2f = t.connectivity(ctx, 3, 2).unwrap();
+        let ori = t.orientations(ctx).unwrap();
+        (c2f, ori, 0usize)
+    });
+    let bytes = bytes + c2f.nbytes() + ori.nbytes();
+    let (off, tgt) = c2f.arrays();
+    for a in [off, tgt, ori.arrays().0, ori.arrays().1] {
+        assert_eq!(a.segment().backing(), fem_shm::BackingKind::Shared);
+        assert!(a.segment().is_sealed());
+        assert!(a.segment().share_handle().is_some());
+    }
+    assert_eq!(c2f.len(), 8);
+    assert_eq!(c2f.row(0).len(), 6);
+    assert!(hook.0.load(std::sync::atomic::Ordering::Relaxed) >= bytes);
+}
+
+/// One prism over a regular n-gon: 2n vertices, 3n edges, n + 2 faces.
+/// The vertices are numbered in a scrambled order so many edges flip.
+fn ngon_prism(n: usize) -> Arc<Mesh> {
+    let a = alloc();
+    let id = |k: usize| ((k * 5) % (2 * n)) as i32; // a permutation when gcd(5, 2n) = 1
+    let mut pts = vec![0.0; 2 * n * 3];
+    for k in 0..2 * n {
+        let (i, z) = (k % n, (k / n) as f64);
+        let t = std::f64::consts::TAU * i as f64 / n as f64;
+        let g = id(k) as usize;
+        pts[g * 3..g * 3 + 3].copy_from_slice(&[t.cos(), t.sin(), z]);
+    }
+    let bottom: Vec<i32> = (0..n).rev().map(id).collect();
+    let top: Vec<i32> = (n..2 * n).map(id).collect();
+    let mut faces = vec![bottom, top];
+    for i in 0..n {
+        let j = (i + 1) % n;
+        faces.push(vec![id(i), id(j), id(j + n), id(i + n)]);
+    }
+    let mut verts: Vec<i32> = (0..2 * n as i32).collect();
+    verts.sort_unstable();
+    let (mut fo, mut fv) = (vec![0i64], Vec::<i32>::new());
+    for f in &faces {
+        fv.extend(f);
+        fo.push(fv.len() as i64);
+    }
+    let meta = json!({"dim": 3, "gdim": 3, "node_ordering": "pxf-1",
+        "cell_blocks": [{"cell_type": "polyhedron"}],
+        "facet_blocks": [], "tag_names": {}});
+    let mut b = PxfBuilder::of::<types::Mesh>(&a, meta);
+    let p = b
+        .array(
+            "points",
+            DType::F64,
+            &[2 * n, 3],
+            Some("m".parse().unwrap()),
+        )
+        .unwrap();
+    let o = b.array("blocks/0/offsets", DType::I64, &[2], None).unwrap();
+    let v = b
+        .array("blocks/0/vertices", DType::I32, &[2 * n], None)
+        .unwrap();
+    let c = b
+        .array("blocks/0/cell_faces", DType::I64, &[2], None)
+        .unwrap();
+    let f = b
+        .array("blocks/0/face_offsets", DType::I64, &[fo.len()], None)
+        .unwrap();
+    let g = b
+        .array("blocks/0/faces", DType::I32, &[fv.len()], None)
+        .unwrap();
+    b.fill_from(p, &pts).unwrap();
+    b.fill_from(o, &[0i64, 2 * n as i64]).unwrap();
+    b.fill_from(v, &verts).unwrap();
+    b.fill_from(c, &[0i64, faces.len() as i64]).unwrap();
+    b.fill_from(f, &fo).unwrap();
+    b.fill_from(g, &fv).unwrap();
+    Arc::new(Mesh::from_pxf(b.finish().unwrap(), &RefCellRegistry::builtin()).unwrap())
+}
+
+#[test]
+fn polyhedra_with_more_than_32_edges_keep_every_edge_flip() {
+    let m = ngon_prism(21);
+    let ori = with_ctx(2, {
+        let m = m.clone();
+        move |ctx| Topology::new(m).orientations(ctx).unwrap()
+    });
+    let v: Vec<i32> = (0..42).collect();
+    let edges = crate::topology::local_entities(&m, 0, 0, v.len(), 1);
+    assert_eq!(edges.len(), 63);
+    let (off, flips) = ori.poly_edge_flips().expect("poly flips");
+    assert_eq!(off.len(), 2);
+    assert_eq!(flips.len(), 63);
+    let mut late = 0;
+    for (e, ev) in edges.iter().enumerate() {
+        let want = v[ev[0] as usize] > v[ev[1] as usize];
+        assert_eq!(ori.edge_flip(0, e), want, "edge {e}");
+        if e < 32 {
+            assert_eq!((ori.edge_flips(0) >> e) & 1 == 1, want);
+        } else if want {
+            late += 1;
+        }
+    }
+    assert!(late > 0, "some edge past the 32nd is flipped");
+    // Meshes without Poly blocks carry no extra table.
+    let hex = with_ctx(1, |ctx| {
+        Topology::new(mesh(&cube_grid(1, false)).unwrap())
+            .orientations(ctx)
+            .unwrap()
+    });
+    assert!(hex.poly_edge_flips().is_none());
 }

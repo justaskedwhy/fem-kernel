@@ -22,7 +22,14 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
 proptest.workspace = true
+
+# Topology build time and memory on a large hex mesh (LLD fem-mesh Tests).
+# `cargo bench -p fem-mesh`; FEM_BENCH_CELLS sets the size (default 10M).
+[[bench]]
+name = "topology"
+harness = false
 
 [lints]
 workspace = true

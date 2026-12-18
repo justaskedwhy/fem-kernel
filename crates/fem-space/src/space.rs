@@ -3,8 +3,9 @@
 
 use std::collections::HashMap;
 use std::fmt::Debug;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+use fem_ids::ObjectId;
 use fem_mesh::{Mesh, Topology};
 use fem_runtime::TaskCtx;
 use fem_units::Unit;
@@ -77,6 +78,7 @@ pub struct FunctionSpace {
     unit: Unit,
     builder: String,
     interp: Option<Arc<dyn SpaceBuilder>>,
+    id: OnceLock<ObjectId>,
 }
 
 impl Debug for FunctionSpace {
@@ -115,6 +117,7 @@ impl FunctionSpace {
             unit,
             builder: name,
             interp: Some(builder),
+            id: OnceLock::new(),
         })
     }
 
@@ -178,6 +181,19 @@ impl FunctionSpace {
         &self.builder
     }
 
+    /// The store id of this space (LLD 9, D-121), once assigned.
+    pub fn id(&self) -> Option<ObjectId> {
+        self.id.get().copied()
+    }
+
+    /// Records the store id. The planner puts `dofmap().to_pxf(..)` in
+    /// the store and passes the id it got back; the id is set once and a
+    /// second call with another id is refused (returns the id already set).
+    pub fn assign_id(&self, id: ObjectId) -> std::result::Result<(), ObjectId> {
+        let have = *self.id.get_or_init(|| id);
+        if have == id { Ok(()) } else { Err(have) }
+    }
+
     /// Interpolates `f(x, out)` (out has `block_size` values): the
     /// builder's own interpolation, else point functionals. Fails with
     /// `space.no_functionals` when neither exists; fem-plan then projects
@@ -197,7 +213,7 @@ impl FunctionSpace {
             )));
         }
         let dm = &self.parts.dofmap;
-        let bs = dm.block_size;
+        let bs = dm.block_size();
         let gdim = self.geometry.gdim() as usize;
         let mut v = vec![0.0; dm.num_dofs()];
         let starts = self.mesh.block_starts();
@@ -231,10 +247,21 @@ impl FunctionSpace {
         Ok(v)
     }
 
+    /// The builder's own transfer from `from`, if it has one.
+    pub(crate) fn builder_transfer(
+        &self,
+        from: &FunctionSpace,
+        values: &[f64],
+    ) -> Option<Result<Vec<f64>>> {
+        self.interp
+            .as_ref()
+            .and_then(|b| b.transfer(from, self, values))
+    }
+
     /// Moves `values` from `from` into this space: the builder's own
     /// transfer, else evaluation at this space's functional points. The
-    /// fallback needs both spaces on the same mesh (a mesh change goes
-    /// through a CellMap in fem-plan).
+    /// fallback needs both spaces on the same mesh; after a refine or
+    /// coarsen step use [`FunctionSpace::transfer_mapped`].
     pub fn transfer(
         &self,
         _ctx: &TaskCtx,
@@ -251,8 +278,9 @@ impl FunctionSpace {
         let same_mesh = Arc::ptr_eq(&self.mesh, &from.mesh)
             || self.mesh.source().content_hash() == from.mesh.source().content_hash();
         if !same_mesh {
-            return Err(SpaceError::NoFunctionals(
-                "transfer between different meshes needs the CellMap path in fem-plan".into(),
+            return Err(SpaceError::CellMap(
+                "the spaces are on different meshes: use transfer_mapped with the step's CellMap"
+                    .into(),
             ));
         }
         if from.parts.extraction.is_some() || self.parts.extraction.is_some() {
@@ -261,11 +289,11 @@ impl FunctionSpace {
             ));
         }
         let (dt, ds) = (&self.parts.dofmap, &from.parts.dofmap);
-        let bs = dt.block_size;
-        if ds.block_size != bs {
+        let bs = dt.block_size();
+        if ds.block_size() != bs {
             return Err(SpaceError::Units(format!(
                 "transfer between block sizes {} and {bs}",
-                ds.block_size
+                ds.block_size()
             )));
         }
         let mut v = vec![0.0; dt.num_dofs()];
@@ -324,15 +352,15 @@ pub fn check(
         }
     }
     // Range and use.
-    let mut used = vec![false; dm.num_nodes];
+    let mut used = vec![false; dm.num_nodes()];
     for c in 0..ncells {
         for &nd in dm.cell(c) {
-            if nd < 0 || nd as usize >= dm.num_nodes {
+            if nd < 0 || nd as usize >= dm.num_nodes() {
                 return Err(SpaceError::DofRange {
                     source_name: source.into(),
                     cell: c,
                     dof: i64::from(nd),
-                    num: dm.num_nodes,
+                    num: dm.num_nodes(),
                 });
             }
             used[nd as usize] = true;
@@ -403,10 +431,10 @@ pub fn check(
         x.check(ncells, len0, basis, source)?;
     }
     if let Some(w) = &parts.weights {
-        if w.len() != dm.num_nodes {
+        if w.len() != dm.num_nodes() {
             return Err(SpaceError::ExtractionShape {
                 source_name: source.into(),
-                msg: format!("{} NURBS weights for {} nodes", w.len(), dm.num_nodes),
+                msg: format!("{} NURBS weights for {} nodes", w.len(), dm.num_nodes()),
             });
         }
     }

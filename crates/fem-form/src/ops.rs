@@ -82,6 +82,11 @@ pub enum Op {
     Restrict(Side),
     /// A module operator `ext.<module>.<op>` (D-032)
     Ext(String),
+    /// Directional derivative of module operator `.0` in its argument
+    /// `.1`, along the last argument, by central differences. Made by
+    /// `derivative()` only for operators whose manifest sets `allow_fd`
+    /// (D-086, L-37). Arguments: the operator's own, then the direction.
+    Fd(String, u8),
 }
 
 /// Built-in names callable from the text, with their arity.
@@ -198,6 +203,7 @@ impl Op {
             Op::Avg => "avg".into(),
             Op::Restrict(_) => "restrict".into(),
             Op::Ext(n) => n.clone(),
+            Op::Fd(..) => "fd".into(),
         }
     }
 
@@ -356,6 +362,10 @@ pub(crate) fn infer(
         Op::IfElse | Op::Indicator => 3,
         Op::Ext(n) => match ctx.ops.get(n) {
             Some(sig) => sig.args.len(),
+            None => return Err(FormError::UnknownOp(format!("unknown operator '{n}'"))),
+        },
+        Op::Fd(n, _) => match ctx.ops.get(n) {
+            Some(sig) => sig.args.len() + 1,
             None => return Err(FormError::UnknownOp(format!("unknown operator '{n}'"))),
         },
         _ => 2,
@@ -608,6 +618,38 @@ pub(crate) fn infer(
                         u(a.1)
                     )));
                 }
+            }
+            (sig.result.shape, sig.result.unit)
+        }
+        Op::Fd(n, k) => {
+            let sig = &ctx.ops[n];
+            let k = *k as usize;
+            let want = sig
+                .args
+                .get(k)
+                .ok_or_else(|| shape_err(format!("{n} has no argument {}", k + 1)))?;
+            for (i, (a, w)) in args.iter().zip(&sig.args).enumerate() {
+                if a.0 != w.shape || a.1 != w.unit {
+                    return Err(shape_err(format!(
+                        "fd of {n}: argument {} must be {} in {}, found {} in {}",
+                        i + 1,
+                        w.shape,
+                        u(w.unit),
+                        a.0,
+                        u(a.1)
+                    )));
+                }
+            }
+            let d = args[sig.args.len()];
+            if d.0 != want.shape || d.1 != want.unit {
+                return Err(shape_err(format!(
+                    "fd of {n}: the direction must be {} in {} like argument {}, found {} in {}",
+                    want.shape,
+                    u(want.unit),
+                    k + 1,
+                    d.0,
+                    u(d.1)
+                )));
             }
             (sig.result.shape, sig.result.unit)
         }

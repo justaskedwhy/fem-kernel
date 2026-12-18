@@ -183,6 +183,12 @@
           "items": {
             "$ref": "#/$defs/Service"
           }
+        },
+        "operator": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Operator"
+          }
         }
       },
       "additionalProperties": false
@@ -413,6 +419,77 @@
         },
         "meaning": {
           "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "OperatorArg": {
+      "type": "object",
+      "required": [
+        "shape",
+        "units"
+      ],
+      "properties": {
+        "shape": {
+          "type": "string",
+          "description": "scalar, vector(n) or matrix(r,c)",
+          "pattern": "^(scalar|vector\\([1-9]\\)|matrix\\([1-9],[1-9]\\))$"
+        },
+        "units": {
+          "type": "string",
+          "description": "Unit (D-015)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Operator": {
+      "type": "object",
+      "description": "An opaque weak-form operator (D-032)",
+      "required": [
+        "name",
+        "args",
+        "result"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "ext.<module id>.<op>",
+          "pattern": "^ext\\."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OperatorArg"
+          }
+        },
+        "result": {
+          "$ref": "#/$defs/OperatorArg"
+        },
+        "class": {
+          "type": "string",
+          "enum": [
+            "space",
+            "time"
+          ],
+          "description": "Default space"
+        },
+        "linear": {
+          "type": "boolean",
+          "description": "Linear in all arguments jointly"
+        },
+        "derivative": {
+          "type": "string",
+          "pattern": "^ext\\.",
+          "description": "Operator giving the derivative, called as d(args..., d_arg) (D-086)"
+        },
+        "allow_fd": {
+          "type": "boolean",
+          "description": "Without a derivative, the kernel may take central differences of the operator for a Jacobian; without either, form.no_derivative at plan time (D-086, L-37)"
+        },
+        "eval_service": {
+          "type": "string",
+          "pattern": "^ext\\.",
+          "description": "Service that evaluates the operator at a batch of points, so the reference evaluator can use it (D-032)"
         }
       },
       "additionalProperties": false

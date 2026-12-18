@@ -2,8 +2,9 @@
 //! (the mesh's own node layout, so the default geometry map is a Lagrange
 //! field over the mesh nodes, D-082).
 //!
-//! Orders 1 to 8 on line, tri, quad, tet, hex and wedge; order 1 on the
-//! pyramid (rational basis).
+//! Orders 1 to 8 on every built-in cell. The pyramid uses the rational
+//! space of Bergot, Cohen and Durufle (see `poly::eval_pyramid`), which
+//! conforms with hexahedra and tetrahedra of the same order.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,6 +24,8 @@ pub struct Lagrange {
     exps: Vec<[usize; 3]>,
     /// `coeffs[m * n + i]`: coefficient of polynomial m in basis function i.
     coeffs: Vec<f64>,
+    /// Rational pyramid space instead of polynomials.
+    pyramid: bool,
     block: usize,
     perms: HashMap<(u8, usize, u8), Vec<u16>>,
     functionals: LocalFunctionals,
@@ -51,32 +54,25 @@ impl Lagrange {
             .layout(order)
             .ok_or_else(|| unsupported(&name, order, "no pxf-1 node layout of this order"))?
             .clone();
-        let (exps, coeffs) = if name == "pyramid" {
-            if order != 1 {
-                return Err(unsupported(&name, order, "pyramids support order 1 only"));
-            }
-            (Vec::new(), Vec::new())
-        } else {
-            let exps = poly::exponents(&name, order as usize)
-                .ok_or_else(|| unsupported(&name, order, "not a built-in cell"))?;
-            let n = layout.len();
-            if exps.len() != n {
-                return Err(unsupported(
-                    &name,
-                    order,
-                    &format!("{} nodes but a space of dimension {}", n, exps.len()),
-                ));
-            }
-            // Vandermonde V[node][poly]; basis = polys * V^-1.
-            let mut v = vec![0.0; n * n];
-            for (a, p) in layout.points.iter().enumerate() {
-                let e = poly::eval_space(&exps, order as usize, p);
-                v[a * n..(a + 1) * n].copy_from_slice(&e.v);
-            }
-            let inv = poly::invert(&v, n)
-                .ok_or_else(|| unsupported(&name, order, "singular Vandermonde matrix"))?;
-            (exps, inv)
-        };
+        let pyramid = name == "pyramid";
+        let exps = poly::exponents(&name, order as usize)
+            .ok_or_else(|| unsupported(&name, order, "not a built-in cell"))?;
+        let n = layout.len();
+        if exps.len() != n {
+            return Err(unsupported(
+                &name,
+                order,
+                &format!("{} nodes but a space of dimension {}", n, exps.len()),
+            ));
+        }
+        // Vandermonde V[node][poly]; basis = polys * V^-1.
+        let mut v = vec![0.0; n * n];
+        for (a, p) in layout.points.iter().enumerate() {
+            let e = eval(pyramid, &exps, order as usize, p);
+            v[a * n..(a + 1) * n].copy_from_slice(&e.v);
+        }
+        let coeffs = poly::invert(&v, n)
+            .ok_or_else(|| unsupported(&name, order, "singular Vandermonde matrix"))?;
         // Most dofs on any entity of the dimension (a wedge's quad faces
         // carry more than its triangles).
         let counts = |d: usize| -> usize {
@@ -109,6 +105,7 @@ impl Lagrange {
             layout,
             exps,
             coeffs,
+            pyramid,
             block: 1,
             perms: HashMap::new(),
             functionals,
@@ -162,42 +159,13 @@ impl Lagrange {
         }
         out
     }
+}
 
-    fn tab_pyramid(&self, p: &[f64; 3]) -> ([f64; 5], [[f64; 3]; 5]) {
-        let (x, y, z) = (p[0], p[1], p[2]);
-        let w = 1.0 - z;
-        if w.abs() < 1e-14 {
-            // The apex: limits of the rational functions.
-            return (
-                [0.0, 0.0, 0.0, 0.0, 1.0],
-                [
-                    [-1.0, -1.0, -1.0],
-                    [1.0, 0.0, 0.0],
-                    [0.0, 1.0, 0.0],
-                    [0.0, 0.0, 0.0],
-                    [0.0, 0.0, 1.0],
-                ],
-            );
-        }
-        let v = [
-            (w - x) * (w - y) / w,
-            x * (w - y) / w,
-            (w - x) * y / w,
-            x * y / w,
-            z,
-        ];
-        let d = [
-            [
-                -(w - y) / w,
-                -(w - x) / w,
-                (-(w - y) - (w - x)) / w + (w - x) * (w - y) / (w * w),
-            ],
-            [(w - y) / w, -x / w, -x / w + x * (w - y) / (w * w)],
-            [-y / w, (w - x) / w, -y / w + (w - x) * y / (w * w)],
-            [y / w, x / w, x * y / (w * w)],
-            [0.0, 0.0, 1.0],
-        ];
-        (v, d)
+fn eval(pyramid: bool, exps: &[[usize; 3]], k: usize, p: &[f64; 3]) -> poly::PolyEval {
+    if pyramid {
+        poly::eval_pyramid(exps, k, p)
+    } else {
+        poly::eval_space(exps, k, p)
     }
 }
 
@@ -286,12 +254,11 @@ impl Element for Lagrange {
     fn tabulate(&self, pts: &[[f64; 3]], nderiv: u8, out: &mut BasisTable) -> Result<()> {
         let n = self.ndofs();
         let dim = self.refcell.dim as usize;
-        let pyramid = self.exps.is_empty();
-        if pyramid && nderiv > 1 {
+        if self.pyramid && nderiv > 1 && pts.iter().any(|p| (1.0 - p[2]).abs() < 1e-14) {
             return Err(unsupported(
                 "pyramid",
-                1,
-                "second derivatives of the rational basis are not tabulated",
+                self.spec.order,
+                "second derivatives of the rational basis are unbounded at the apex",
             ));
         }
         *out = BasisTable {
@@ -313,18 +280,7 @@ impl Element for Lagrange {
             },
         };
         for (q, p) in pts.iter().enumerate() {
-            if pyramid {
-                let (v, d) = self.tab_pyramid(p);
-                for i in 0..n {
-                    out.values[q * n + i] = v[i];
-                    if nderiv >= 1 {
-                        let row = (q * n + i) * dim;
-                        out.derivs[row..row + dim].copy_from_slice(&d[i][..dim]);
-                    }
-                }
-                continue;
-            }
-            let e = poly::eval_space(&self.exps, self.spec.order as usize, p);
+            let e = eval(self.pyramid, &self.exps, self.spec.order as usize, p);
             for i in 0..n {
                 let mut v = 0.0;
                 let mut g = [0.0; 3];

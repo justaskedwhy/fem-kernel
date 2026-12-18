@@ -311,6 +311,11 @@ fn history_append_read_drop_and_capacity() {
     });
 }
 
+/// The values of a combined vector.
+fn vals(a: fem_pxf::PxfArray) -> Vec<f64> {
+    a.read().unwrap().as_slice::<f64>().unwrap().to_vec()
+}
+
 fn combine_run(cores: usize, mode: SumMode) -> (Vec<f64>, Vec<f64>) {
     with_ctx(cores, move |ctx| {
         let (_d, mut s) = store(1 << 22);
@@ -328,7 +333,11 @@ fn combine_run(cores: usize, mode: SumMode) -> (Vec<f64>, Vec<f64>) {
         let free = s.budget().free();
         s.make_room(ctx, free + 1).ok();
         let w: Vec<f64> = (0..20).map(|k| 1.0 / (1.0 + k as f64)).collect();
-        let got = s.history_combine(ctx, h, &w, mode).unwrap();
+        let a = s.history_combine(ctx, h, &w, mode).unwrap();
+        assert!(a.segment().is_sealed());
+        assert_eq!(a.shape(), &[n][..]);
+        assert_eq!(a.meta().unit, Some(Unit::parse("m").unwrap()));
+        let got = vals(a);
         (got, plain_combine(&entries, &w))
     })
 }
@@ -528,7 +537,7 @@ fn checkpoint_restore_round_trip() {
         let ck = d.path().join("ck1");
         s.checkpoint(ctx, &ck, &[a], &[h]).unwrap();
         let w = vec![0.5, 0.25, 0.125];
-        let want = s.history_combine(ctx, h, &w, SumMode::Kahan).unwrap();
+        let want = vals(s.history_combine(ctx, h, &w, SumMode::Kahan).unwrap());
 
         // Restart: a new store reads the checkpoint.
         let (_d2, mut s2) = store(1 << 20);
@@ -539,7 +548,7 @@ fn checkpoint_restore_round_trip() {
         assert_eq!(s2.history_info(h).unwrap().len, 5);
         assert_eq!(s2.history_info(h).unwrap().capacity, Some(8));
         assert_eq!(
-            s2.history_combine(ctx, h, &w, SumMode::Kahan).unwrap(),
+            vals(s2.history_combine(ctx, h, &w, SumMode::Kahan).unwrap()),
             want
         );
         let q = s2.qp_committed("q").unwrap().try_read().unwrap();
@@ -593,7 +602,7 @@ fn tiny_budget_spills_and_gives_identical_results() {
                 .any(|w| w.code == warnings::STORE_SPILLING);
             let w = vec![1.0; 12];
             (
-                s.history_combine(ctx, h, &w, SumMode::Kahan).unwrap(),
+                vals(s.history_combine(ctx, h, &w, SumMode::Kahan).unwrap()),
                 hashes,
                 spilled,
             )

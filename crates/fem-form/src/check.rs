@@ -71,6 +71,10 @@ fn deg(
                 } else {
                     match op {
                         Op::IfElse if ds[0] == Deg::Zero => add(ds[1], ds[2]),
+                        // Linear in the direction, constant in the rest.
+                        Op::Fd(..) if ds[..ds.len() - 1].iter().all(|d| *d == Deg::Zero) => {
+                            ds[ds.len() - 1]
+                        }
                         Op::Ext(name) if g.ctx().ops.get(name).is_some_and(|s| s.linear) => ds
                             .into_iter()
                             .reduce(|a, b| match (a, b) {

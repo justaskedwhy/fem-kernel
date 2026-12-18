@@ -5,8 +5,8 @@
 
 use std::sync::Arc;
 
-use fem_mesh::{CellBlock, Topology};
-use fem_pxf::{DType, PxfBuilder, PxfObject, types};
+use fem_mesh::{CellBlock, Csr, Topology};
+use fem_pxf::{ArrayPath, ArrayRead, DType, PxfArray, PxfObject, PxfType, types};
 use fem_runtime::TaskCtx;
 use fem_shm::Allocator;
 use fem_units::Unit;
@@ -19,36 +19,141 @@ use crate::poly;
 use crate::space::{BlockElements, SpaceBuilder, SpaceParts};
 use crate::{Result, SpaceError};
 
-/// Which global dofs each cell touches. Stored per node: with a block size
-/// `b`, node `n` carries dofs `n*b .. n*b + b` (interleaved, L-35).
-#[derive(Clone, Debug, PartialEq)]
+/// Which global dofs each cell touches (LLD `DofMap`). Stored per node:
+/// with a block size `b`, node `n` carries dofs `n*b .. n*b + b`
+/// (interleaved, L-35).
+///
+/// The cell-to-node table is a [`Csr`] of sealed PxfArrays in fem-shm
+/// Segments, from the topology's allocator (D-121), so the budget counts
+/// it and fem-host can hand it to a module; so are the node coordinates.
+#[derive(Debug)]
 pub struct DofMap {
-    /// Per global cell: offsets into `cell_nodes` (`C + 1` entries).
-    pub offsets: Vec<i64>,
-    /// Node numbers of every cell, in the element's local order.
-    pub cell_nodes: Vec<i32>,
-    /// Number of nodes.
-    pub num_nodes: usize,
-    /// Interleaved components per node.
-    pub block_size: usize,
-    /// Physical coordinates of each node (nodal spaces).
-    pub dof_coords: Option<Vec<[f64; 3]>>,
+    cells: Csr,
+    num_nodes: usize,
+    block_size: usize,
+    coords: Option<(PxfArray, ArrayRead)>,
+}
+
+impl PartialEq for DofMap {
+    fn eq(&self, o: &DofMap) -> bool {
+        self.cells == o.cells
+            && self.num_nodes == o.num_nodes
+            && self.block_size == o.block_size
+            && self.dof_coords() == o.dof_coords()
+    }
 }
 
 impl DofMap {
+    /// A map from finished arrays: the cell-to-node table, and optionally
+    /// `(num_nodes, 3)` f64 node coordinates. What a module-backed builder
+    /// returns.
+    pub fn from_arrays(
+        cells: Csr,
+        num_nodes: usize,
+        block_size: usize,
+        coords: Option<PxfArray>,
+    ) -> Result<DofMap> {
+        let coords = match coords {
+            Some(a) => {
+                if a.dtype() != DType::F64 || a.shape() != [num_nodes, 3] {
+                    return Err(SpaceError::Pxf(fem_pxf::PxfError::Shape {
+                        path: "dof_coords".into(),
+                        message: format!(
+                            "{:?} {:?} for {num_nodes} nodes (want f64 ({num_nodes}, 3))",
+                            a.dtype(),
+                            a.shape()
+                        ),
+                    }));
+                }
+                let r = a.read()?;
+                Some((a, r))
+            }
+            None => None,
+        };
+        Ok(DofMap {
+            cells,
+            num_nodes,
+            block_size: block_size.max(1),
+            coords,
+        })
+    }
+
+    /// A map from plain vectors, copied into segments from `alloc`
+    /// (shared memory when `shared`).
+    pub fn from_vecs(
+        alloc: &Allocator,
+        shared: bool,
+        offsets: &[i64],
+        cell_nodes: &[i32],
+        num_nodes: usize,
+        block_size: usize,
+        coords: Option<&[[f64; 3]]>,
+        length_unit: Option<Unit>,
+    ) -> Result<DofMap> {
+        let cells = Csr::from_vecs(alloc, shared, offsets, cell_nodes)?;
+        let coords = match coords {
+            Some(x) => Some(PxfArray::from_slice(
+                alloc,
+                shared,
+                &[x.len(), 3],
+                length_unit,
+                x.as_flattened(),
+            )?),
+            None => None,
+        };
+        DofMap::from_arrays(cells, num_nodes, block_size, coords)
+    }
+
     /// Nodes of cell `c`.
     pub fn cell(&self, c: usize) -> &[i32] {
-        &self.cell_nodes[self.offsets[c] as usize..self.offsets[c + 1] as usize]
+        self.cells.row(c)
+    }
+
+    /// The cell-to-node table.
+    pub fn cells(&self) -> &Csr {
+        &self.cells
+    }
+
+    /// Per global cell: offsets into [`DofMap::cell_nodes`] (`C + 1`).
+    pub fn offsets(&self) -> &[i64] {
+        self.cells.offsets()
+    }
+
+    /// Node numbers of every cell, in the element's local order.
+    pub fn cell_nodes(&self) -> &[i32] {
+        self.cells.targets()
     }
 
     /// Number of cells.
     pub fn num_cells(&self) -> usize {
-        self.offsets.len() - 1
+        self.cells.len()
+    }
+
+    /// Number of nodes.
+    pub fn num_nodes(&self) -> usize {
+        self.num_nodes
+    }
+
+    /// Interleaved components per node.
+    pub fn block_size(&self) -> usize {
+        self.block_size
     }
 
     /// Total dofs (nodes x block size).
     pub fn num_dofs(&self) -> usize {
         self.num_nodes * self.block_size
+    }
+
+    /// Physical coordinates of each node (nodal spaces).
+    pub fn dof_coords(&self) -> Option<&[[f64; 3]]> {
+        self.coords.as_ref().map(|(_, r)| {
+            bytemuck::cast_slice::<f64, [f64; 3]>(r.as_slice::<f64>().expect("f64 array"))
+        })
+    }
+
+    /// The node coordinates array, to share with a module.
+    pub fn dof_coords_array(&self) -> Option<&PxfArray> {
+        self.coords.as_ref().map(|(a, _)| a)
     }
 
     /// Dofs of cell `c`, components interleaved: node 0 comp 0, node 0
@@ -62,50 +167,70 @@ impl DofMap {
     }
 
     /// The map as a `DofMap/1.0` object (node numbers; `block_size` in the
-    /// meta). Uniform cells give `cell_dofs (C, L)`, mixed ones CSR.
+    /// meta). Uniform cells give `cell_dofs (C, L)`, mixed ones CSR. The
+    /// cell table's segments are shared, not copied; `dof_coords` (one row
+    /// per dof) is a copy when the block size is above 1.
     pub fn to_pxf(&self, alloc: &Allocator, length_unit: Unit) -> Result<PxfObject> {
         let meta = json!({"num_dofs": self.num_dofs(), "block_size": self.block_size});
-        let mut b = PxfBuilder::of::<types::DofMap>(alloc, meta);
         let c = self.num_cells();
-        let lens: Vec<i64> = self.offsets.windows(2).map(|w| w[1] - w[0]).collect();
+        let o = self.offsets();
+        let lens: Vec<i64> = o.windows(2).map(|w| w[1] - w[0]).collect();
         let uniform = lens.windows(2).all(|w| w[0] == w[1]);
-        let mut fills = Vec::new();
+        let mut arrays = std::collections::BTreeMap::new();
+        let (off, tgt) = self.cells.arrays();
         if uniform {
             let l = lens.first().copied().unwrap_or(0) as usize;
-            let s = b.array("cell_dofs", DType::I32, &[c, l], None)?;
-            fills.push(s);
+            arrays.insert(ArrayPath::new("cell_dofs")?, tgt.reshaped(&[c, l])?);
         } else {
-            let s1 = b.array("offsets", DType::I64, &[c + 1], None)?;
-            let s2 = b.array("dofs", DType::I32, &[self.cell_nodes.len()], None)?;
-            b.fill_from(s1, &self.offsets)?;
-            fills.push(s2);
+            arrays.insert(ArrayPath::new("offsets")?, off.clone());
+            arrays.insert(ArrayPath::new("dofs")?, tgt.clone());
         }
-        let coords = match &self.dof_coords {
-            Some(x) => Some((
-                b.array(
-                    "dof_coords",
-                    DType::F64,
-                    &[x.len() * self.block_size, 3],
-                    Some(length_unit),
-                )?,
-                x,
-            )),
-            None => None,
-        };
-        for s in fills {
-            b.fill_from(s, &self.cell_nodes)?;
+        if let Some(x) = self.dof_coords() {
+            let a = if self.block_size == 1
+                && self
+                    .coords
+                    .as_ref()
+                    .is_some_and(|(a, _)| a.unit() == Some(length_unit))
+            {
+                self.coords.as_ref().expect("some").0.clone()
+            } else {
+                // One row per dof: each node's point repeated for its components.
+                let flat: Vec<f64> = x
+                    .iter()
+                    .flat_map(|p| std::iter::repeat_n(p, self.block_size))
+                    .flatten()
+                    .copied()
+                    .collect();
+                PxfArray::from_slice(alloc, false, &[flat.len() / 3, 3], Some(length_unit), &flat)?
+            };
+            arrays.insert(ArrayPath::new("dof_coords")?, a);
         }
-        if let Some((s, x)) = coords {
-            // One row per dof: each node's point repeated for its components.
-            let flat: Vec<f64> = x
-                .iter()
-                .flat_map(|p| std::iter::repeat_n(p, self.block_size))
-                .flatten()
-                .copied()
-                .collect();
-            b.fill_from(s, &flat)?;
-        }
-        Ok(b.finish()?)
+        Ok(PxfObject::assemble(
+            fem_pxf::Header::new(types::DofMap::SCHEMA, meta),
+            arrays,
+        )?)
+    }
+}
+
+/// A dof map being built by the default space, in plain vectors.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct NodeMap {
+    pub(crate) offsets: Vec<i64>,
+    pub(crate) cell_nodes: Vec<i32>,
+    pub(crate) num_nodes: usize,
+    pub(crate) block_size: usize,
+    pub(crate) dof_coords: Option<Vec<[f64; 3]>>,
+}
+
+impl NodeMap {
+    /// Nodes of cell `c`.
+    pub(crate) fn cell(&self, c: usize) -> &[i32] {
+        &self.cell_nodes[self.offsets[c] as usize..self.offsets[c + 1] as usize]
+    }
+
+    /// Number of cells.
+    pub(crate) fn num_cells(&self) -> usize {
+        self.offsets.len() - 1
     }
 }
 
@@ -153,10 +278,7 @@ impl SpaceBuilder for DefaultSpace {
             if !ok {
                 return Err(SpaceError::ElementCell {
                     element: format!("{} order {}", el.spec().family, el.spec().order),
-                    cell: match blk {
-                        CellBlock::Fixed { refcell, .. } => refcell.name.clone(),
-                        CellBlock::Poly { .. } => "polygon".into(),
-                    },
+                    cell: blk.cell_name().to_string(),
                     msg: format!("block {b} holds other cells than the element is defined on"),
                 });
             }
@@ -251,7 +373,7 @@ impl SpaceBuilder for DefaultSpace {
                         };
                         for (e, &g) in conn.row(c).iter().enumerate() {
                             let code = match (d, &orient) {
-                                (1, Some(o)) => ((o.edge_flips(c) >> e) & 1) as u8,
+                                (1, Some(o)) => o.edge_flip(c, e) as u8,
                                 (2, Some(o)) if tdim == 3 => o.face_perm(c, e),
                                 _ => 0,
                             };
@@ -273,7 +395,7 @@ impl SpaceBuilder for DefaultSpace {
                 a
             },
         );
-        let mut dm = DofMap {
+        let mut dm = NodeMap {
             offsets,
             cell_nodes,
             num_nodes,
@@ -290,13 +412,36 @@ impl SpaceBuilder for DefaultSpace {
         let h1 = elems.iter().all(|e| e.spec().continuity == "H1");
         if h1 && tdim >= 2 {
             hanging(ctx, topo, &dm, &base, &counts, &mut cons)?;
+            if tdim == 3 {
+                hanging_faces(
+                    ctx,
+                    topo,
+                    &dm,
+                    elems,
+                    &cell_block,
+                    &base,
+                    &counts,
+                    &mut cons,
+                )?;
+            }
         }
         if self.renumber {
             let new_of_old = rcm(&dm);
             apply_renumber(&mut dm, &mut cons, &new_of_old);
         }
+        let (alloc, shared) = topo.allocator();
+        let dofmap = DofMap::from_vecs(
+            alloc,
+            shared,
+            &dm.offsets,
+            &dm.cell_nodes,
+            dm.num_nodes,
+            dm.block_size,
+            dm.dof_coords.as_deref(),
+            Some(mesh.length_unit()),
+        )?;
         Ok(SpaceParts {
-            dofmap: dm,
+            dofmap,
             extraction: None,
             weights: None,
             constraints: cons,
@@ -307,7 +452,7 @@ impl SpaceBuilder for DefaultSpace {
 }
 
 fn node_coords(
-    dm: &DofMap,
+    dm: &NodeMap,
     elems: &BlockElements,
     geom: &NodeGeometry,
     starts: &[usize],
@@ -340,7 +485,7 @@ fn node_coords(
 fn hanging(
     ctx: &TaskCtx,
     topo: &Topology,
-    dm: &DofMap,
+    dm: &NodeMap,
     base: &[Vec<i64>],
     counts: &[Vec<u32>],
     cons: &mut Constraints,
@@ -406,10 +551,159 @@ fn hanging(
     Ok(())
 }
 
+/// Hanging-face constraints (D-078): every node on the four fine faces of
+/// a 2:1 split (hanging vertices, fine edges, fine face interiors) is
+/// written through the coarse face's trace space, Q_k on a quad and P_k on
+/// a triangle, interpolating at the coarse face's own nodes. Nodes on the
+/// halves of the coarse edges get the same values as from their hanging
+/// edge (the trace of the face space on an edge is the edge's 1D space).
+#[allow(clippy::too_many_arguments)]
+fn hanging_faces(
+    ctx: &TaskCtx,
+    topo: &Topology,
+    dm: &NodeMap,
+    elems: &BlockElements,
+    cell_block: &[u16],
+    base: &[Vec<i64>],
+    counts: &[Vec<u32>],
+    cons: &mut Constraints,
+) -> Result<()> {
+    let hang = topo.hanging_faces(ctx)?;
+    if hang.is_empty() {
+        return Ok(());
+    }
+    let coords = dm.dof_coords.as_ref().ok_or_else(|| {
+        SpaceError::NoFunctionals("hanging-face constraints need nodal dof coordinates".into())
+    })?;
+    let f2v = topo.connectivity(ctx, 2, 0)?;
+    let f2e = topo.connectivity(ctx, 2, 1)?;
+    let f2c = topo.connectivity(ctx, 2, 3)?;
+    let e2v = topo.connectivity(ctx, 1, 0)?;
+    let nodes_of = |d: usize, g: usize| -> Vec<i32> {
+        if counts.get(d).is_none_or(|c| c.is_empty()) {
+            return Vec::new();
+        }
+        let k = i64::from(counts[d][g]);
+        (base[d][g]..base[d][g] + k).map(|n| n as i32).collect()
+    };
+    // Every node of a face: vertices, edge interiors, face interior.
+    let face_nodes = |f: usize| -> Vec<i32> {
+        let mut out: Vec<i32> = f2v
+            .row(f)
+            .iter()
+            .flat_map(|&v| nodes_of(0, v as usize))
+            .collect();
+        for &e in f2e.row(f) {
+            out.extend(nodes_of(1, e as usize));
+        }
+        out.extend(nodes_of(2, f));
+        out
+    };
+    let bs = dm.block_size as i32;
+    let mut rows: Vec<(i32, Vec<(i32, f64)>)> = Vec::new();
+    for h in hang.iter() {
+        let p = h.parent as usize;
+        let masters = face_nodes(p);
+        let mut slaves: Vec<i32> = h
+            .children
+            .iter()
+            .flat_map(|&c| face_nodes(c as usize))
+            .collect();
+        slaves.sort_unstable();
+        slaves.dedup();
+        slaves.retain(|s| !masters.contains(s));
+        // The coarse cell's element gives the order of the trace space.
+        let cell = f2c.row(p)[0] as usize;
+        let order = elems[cell_block[cell] as usize].spec().order as usize;
+        let corners = f2v.row(p);
+        let quad = corners.len() == 4;
+        let exps = poly::exponents(if quad { "quad" } else { "tri" }, order)
+            .expect("built-in face spaces");
+        if exps.len() != masters.len() {
+            return Err(SpaceError::ShareMismatch {
+                source_name: "default function space".into(),
+                msg: format!(
+                    "hanging face {p}: {} nodes on the coarse face, the order-{order} trace space has {}",
+                    masters.len(),
+                    exps.len()
+                ),
+            });
+        }
+        // Face frame: corner a, and its neighbours along the face's edges
+        // (quads) or the other two corners (triangles).
+        let a = corners[0];
+        let (b, d) = if quad {
+            let nb: Vec<i32> = f2e
+                .row(p)
+                .iter()
+                .map(|&e| e2v.row(e as usize))
+                .filter(|v| v.contains(&a))
+                .map(|v| if v[0] == a { v[1] } else { v[0] })
+                .collect();
+            (nb[0], nb[1])
+        } else {
+            (corners[1], corners[2])
+        };
+        let x_of = |v: i32| coords[nodes_of(0, v as usize)[0] as usize];
+        let (xa, xb, xd) = (x_of(a), x_of(b), x_of(d));
+        let sub = |p: [f64; 3], q: [f64; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+        let dot = |p: [f64; 3], q: [f64; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+        let (u, v) = (sub(xb, xa), sub(xd, xa));
+        let (g11, g12, g22) = (dot(u, u), dot(u, v), dot(v, v));
+        let det = g11 * g22 - g12 * g12;
+        let local = |n: i32| -> [f64; 3] {
+            let r = sub(coords[n as usize], xa);
+            let (r1, r2) = (dot(r, u), dot(r, v));
+            [
+                (r1 * g22 - r2 * g12) / det,
+                (g11 * r2 - g12 * r1) / det,
+                0.0,
+            ]
+        };
+        let m = masters.len();
+        let mut vand = vec![0.0; m * m];
+        for (i, &n) in masters.iter().enumerate() {
+            let e = poly::eval_space(&exps, order, &local(n));
+            vand[i * m..(i + 1) * m].copy_from_slice(&e.v);
+        }
+        let inv = poly::invert(&vand, m).ok_or_else(|| SpaceError::ShareMismatch {
+            source_name: "default function space".into(),
+            msg: format!("hanging face {p}: the coarse face's nodes are not unisolvent"),
+        })?;
+        for &s in &slaves {
+            let e = poly::eval_space(&exps, order, &local(s));
+            let w: Vec<(i32, f64)> = (0..m)
+                .map(|i| {
+                    (
+                        masters[i],
+                        (0..m).map(|k| e.v[k] * inv[k * m + i]).sum::<f64>(),
+                    )
+                })
+                .filter(|(_, w)| w.abs() > 1e-14)
+                .collect();
+            rows.push((s, w));
+        }
+    }
+    rows.sort_by_key(|r| r.0);
+    rows.dedup_by_key(|r| r.0);
+    // Nodes on the coarse edges' halves already have their hanging-edge row.
+    let done: std::collections::HashSet<i32> = cons.rows.iter().copied().collect();
+    for (s, m) in rows {
+        if done.contains(&(s * bs)) {
+            continue;
+        }
+        for k in 0..bs {
+            let mk: Vec<(i32, f64)> = m.iter().map(|&(n, w)| (n * bs + k, w)).collect();
+            cons.push(s * bs + k, &mk, None);
+        }
+    }
+    Ok(())
+}
+
 /// Reverse Cuthill-McKee on the node graph (nodes sharing a cell are
 /// neighbours). Deterministic: start at the lowest-degree unvisited node
 /// (lowest number on ties), visit neighbours by (degree, number).
-fn rcm(dm: &DofMap) -> Vec<i32> {
+fn rcm(dm: &NodeMap) -> Vec<i32> {
     let n = dm.num_nodes;
     // Node -> cells.
     let mut cnt = vec![0i64; n + 1];
@@ -478,7 +772,7 @@ fn rcm(dm: &DofMap) -> Vec<i32> {
     new_of_old
 }
 
-fn apply_renumber(dm: &mut DofMap, cons: &mut Constraints, new_of_old: &[i32]) {
+fn apply_renumber(dm: &mut NodeMap, cons: &mut Constraints, new_of_old: &[i32]) {
     for nd in dm.cell_nodes.iter_mut() {
         *nd = new_of_old[*nd as usize];
     }

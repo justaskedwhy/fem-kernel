@@ -25,6 +25,14 @@ outputs = { poles = "Array<f64>", weights = "Array<f64>" }
 pure = true
 cost = "expensive"
 
+[[provides.operator]]
+name = "ext.org.gokul.expsum.relax"
+args = [{ shape = "matrix(2,2)", units = "1" }]
+result = { shape = "matrix(2,2)", units = "Pa" }
+linear = false
+allow_fd = true
+eval_service = "ext.org.gokul.expsum.relax.eval"
+
 [requires.services]
 "core.assemble.jacobian" = ">=1.0"
 "core.history.append" = "^1.0"

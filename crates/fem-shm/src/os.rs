@@ -61,7 +61,6 @@ fn huge_heap(bytes: usize, huge: HugePages) -> Option<Memory> {
         ptr: NonNull::new(p.cast())?,
         len: bytes,
         fd: None,
-        shm_name: None,
     })
 }
 
@@ -73,17 +72,15 @@ fn huge_heap(_: usize, _: HugePages) -> Option<Memory> {
 // ---------------------------------------------------------------- shared
 
 pub(crate) fn shared(bytes: usize, id: SegmentId) -> Result<Memory, ShmError> {
-    let (fd, shm_name) = create_shared(id)?;
+    let fd = create_shared(id)?;
     if bytes > 0 {
         let len = libc::off_t::try_from(bytes).map_err(|_| ShmError::OutOfMemory { bytes })?;
         // SAFETY: `fd` is a valid, open shared-memory descriptor we own.
         if unsafe { libc::ftruncate(fd.as_raw_fd(), len) } != 0 {
-            let err = ShmError::last_os("ftruncate");
-            unlink(&shm_name);
-            return Err(err);
+            return Err(ShmError::last_os("ftruncate"));
         }
     } else {
-        return Ok(Memory::EmptyShared { fd, shm_name });
+        return Ok(Memory::EmptyShared { fd });
     }
     match map(&fd, bytes, true) {
         // New shared memory is zero-filled by the OS.
@@ -91,23 +88,19 @@ pub(crate) fn shared(bytes: usize, id: SegmentId) -> Result<Memory, ShmError> {
             ptr,
             len: bytes,
             fd: Some(fd),
-            shm_name,
         }),
-        Err(e) => {
-            unlink(&shm_name);
-            Err(match e {
-                ShmError::Os {
-                    errno: libc::ENOMEM,
-                    ..
-                } => ShmError::OutOfMemory { bytes },
-                other => other,
-            })
-        }
+        Err(e) => Err(match e {
+            ShmError::Os {
+                errno: libc::ENOMEM,
+                ..
+            } => ShmError::OutOfMemory { bytes },
+            other => other,
+        }),
     }
 }
 
 #[cfg(target_os = "linux")]
-fn create_shared(id: SegmentId) -> Result<(OwnedFd, Option<CString>), ShmError> {
+fn create_shared(id: SegmentId) -> Result<OwnedFd, ShmError> {
     let name =
         CString::new(format!("fem-{}-{}", std::process::id(), id.0)).expect("no NUL in name");
     // SAFETY: `name` is a valid NUL-terminated string; flags are constants.
@@ -117,11 +110,14 @@ fn create_shared(id: SegmentId) -> Result<(OwnedFd, Option<CString>), ShmError> 
         return Err(ShmError::last_os("memfd_create"));
     }
     // SAFETY: `fd` was just returned by memfd_create and is owned by nobody else.
-    Ok((unsafe { OwnedFd::from_raw_fd(fd) }, None))
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
+/// macOS: shm_open with a fresh name, then shm_unlink at once. Only the
+/// descriptor travels to modules (LLD fem-transport, "How a buffer reaches a
+/// module"), so nothing is left behind in the system if the kernel crashes.
 #[cfg(not(target_os = "linux"))]
-fn create_shared(id: SegmentId) -> Result<(OwnedFd, Option<CString>), ShmError> {
+fn create_shared(id: SegmentId) -> Result<OwnedFd, ShmError> {
     // Names must be unique in the whole machine, and segment ids are only
     // unique per allocator, so a process-wide counter goes into the name too.
     // macOS limits names to 31 characters; hex keeps them short.
@@ -157,15 +153,11 @@ fn create_shared(id: SegmentId) -> Result<(OwnedFd, Option<CString>), ShmError> 
     };
     // SAFETY: `fd` was just returned by shm_open and is owned by nobody else.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    // SAFETY: `name` is the valid NUL-terminated name just created; the open
+    // descriptor keeps the memory alive after the name is gone.
+    unsafe { libc::shm_unlink(name.as_ptr()) };
     set_cloexec(&fd);
-    Ok((fd, Some(name)))
-}
-
-fn unlink(name: &Option<CString>) {
-    if let Some(n) = name {
-        // SAFETY: `n` is a valid NUL-terminated name we created.
-        unsafe { libc::shm_unlink(n.as_ptr()) };
-    }
+    Ok(fd)
 }
 
 /// The name a T1 module opens (the descriptor itself normally travels with
@@ -178,7 +170,7 @@ pub(crate) fn share_name(mem: &Memory) -> Option<String> {
 
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn share_name(mem: &Memory) -> Option<String> {
-    mem.shm_name().map(|n| n.to_string_lossy().into_owned())
+    mem.fd().map(|fd| format!("/dev/fd/{}", fd.as_raw_fd()))
 }
 
 /// Seals a shared segment for other processes: no new writable mapping, no
@@ -227,7 +219,6 @@ pub(crate) fn open_shared(handle: &ShareHandle, writable: bool) -> Result<Memory
         ptr,
         len: handle.len,
         fd: Some(fd),
-        shm_name: None,
     })
 }
 
@@ -244,8 +235,20 @@ fn open_by_name(name: &CString, flags: libc::c_int) -> Result<OwnedFd, ShmError>
 
 #[cfg(not(target_os = "linux"))]
 fn open_by_name(name: &CString, flags: libc::c_int) -> Result<OwnedFd, ShmError> {
-    // SAFETY: `name` is a valid NUL-terminated name; no O_CREAT, so no mode.
-    let fd = unsafe { libc::shm_open(name.as_ptr(), flags & !libc::O_CLOEXEC) };
+    // A `/dev/fd/<n>` handle names an inherited descriptor: duplicate it.
+    // Shared segments have no other name on macOS (unlinked at creation).
+    let fd = match name
+        .to_str()
+        .ok()
+        .and_then(|s| s.strip_prefix("/dev/fd/"))
+        .and_then(|n| n.parse::<libc::c_int>().ok())
+    {
+        // SAFETY: dup only reads the descriptor number; a closed or invalid
+        // number gives -1 (EBADF), which is handled below.
+        Some(n) => unsafe { libc::dup(n) },
+        // SAFETY: `name` is a valid NUL-terminated name; no O_CREAT, so no mode.
+        None => unsafe { libc::shm_open(name.as_ptr(), flags & !libc::O_CLOEXEC) },
+    };
     if fd < 0 {
         return Err(ShmError::last_os("shm_open"));
     }
@@ -300,7 +303,6 @@ pub(crate) fn map_file(path: &Path, writable: bool) -> Result<Memory, ShmError> 
         ptr,
         len,
         fd: Some(fd),
-        shm_name: None,
     })
 }
 
@@ -360,23 +362,14 @@ pub(crate) fn free(mem: Memory) {
             // and is freed once (Memory is moved out of the segment on drop).
             unsafe { std::alloc::dealloc(ptr.as_ptr(), layout) };
         }
-        Memory::Mapped {
-            ptr,
-            len,
-            fd,
-            shm_name,
-        } => {
+        Memory::Mapped { ptr, len, fd } => {
             // SAFETY: `ptr .. ptr + len` is a mapping we created and nobody
             // references any more (the last segment reference is being
             // dropped, and guards hold references).
             unsafe { libc::munmap(ptr.as_ptr().cast(), len) };
             drop(fd);
-            unlink(&shm_name);
         }
-        Memory::EmptyShared { fd, shm_name } => {
-            drop(fd);
-            unlink(&shm_name);
-        }
+        Memory::EmptyShared { fd } => drop(fd),
     }
 }
 

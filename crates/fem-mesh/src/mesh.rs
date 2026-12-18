@@ -6,6 +6,7 @@ use std::sync::Arc;
 use fem_pxf::{PxfArray, PxfObject, PxfType, types};
 use fem_units::{Dim, Unit};
 use serde::Deserialize;
+use smallvec::SmallVec;
 
 use crate::refcell::{CellTypeId, RefCell, RefCellRegistry};
 use crate::{MeshError, Result};
@@ -26,10 +27,11 @@ pub enum CellBlock {
         /// `(C,)` i32 tags, if given.
         tags: Option<PxfArray>,
     },
-    /// Polygons (D-021): CSR offsets into a flat vertex list, walking
-    /// around each polygon.
+    /// Polytopal cells (D-021): CSR offsets into a flat vertex list. A
+    /// polygon lists its vertices walking around it; a polyhedron lists
+    /// its vertices in any order and adds a face list in CSR.
     Poly {
-        /// Topological dimension (2 in v1).
+        /// Topological dimension: 2 for polygons, 3 for polyhedra.
         dim: u8,
         /// `(C+1,)` i64.
         offsets: PxfArray,
@@ -37,7 +39,47 @@ pub enum CellBlock {
         conn: PxfArray,
         /// `(C,)` i32 tags, if given.
         tags: Option<PxfArray>,
+        /// Polyhedra only: the faces of every cell.
+        faces: Option<Arc<PolyFaces>>,
     },
+}
+
+/// The faces of a block of polyhedra (D-021): `cell_faces` (C+1,) i64 picks
+/// each cell's rows of `face_offsets` (G+1,) i64, which is CSR into `faces`
+/// (i32 point indices). Each face is a ring, counter-clockwise seen from
+/// outside the cell.
+#[derive(Clone, Debug)]
+pub struct PolyFaces {
+    /// `(C+1,)` i64.
+    pub cell_faces: PxfArray,
+    /// `(G+1,)` i64.
+    pub face_offsets: PxfArray,
+    /// i32 point indices.
+    pub faces: PxfArray,
+    /// Per cell: its faces and its edges as local vertex lists (positions
+    /// in the cell's vertex list). Four-vertex faces are stored in tensor
+    /// order like a hex face; other faces as rings. Edges follow the faces,
+    /// each once, in the order first met.
+    pub(crate) local: Vec<(Vec<LocalList>, Vec<LocalList>)>,
+}
+
+/// A local vertex list: positions in a cell's vertex list.
+pub type LocalList = SmallVec<[u8; 8]>;
+
+impl PolyFaces {
+    /// Local faces (`d = 2`) or edges (`d = 1`) of cell `cell` of the block.
+    pub fn local(&self, cell: usize, d: u8) -> &[LocalList] {
+        match d {
+            1 => &self.local[cell].1,
+            2 => &self.local[cell].0,
+            _ => &[],
+        }
+    }
+
+    /// The largest number of faces of one cell.
+    pub fn max_faces(&self) -> usize {
+        self.local.iter().map(|l| l.0.len()).max().unwrap_or(0)
+    }
 }
 
 impl CellBlock {
@@ -66,6 +108,23 @@ impl CellBlock {
         match self {
             CellBlock::Fixed { refcell, .. } => Some(refcell),
             CellBlock::Poly { .. } => None,
+        }
+    }
+
+    /// The faces of a polyhedron block.
+    pub fn poly_faces(&self) -> Option<&Arc<PolyFaces>> {
+        match self {
+            CellBlock::Poly { faces, .. } => faces.as_ref(),
+            CellBlock::Fixed { .. } => None,
+        }
+    }
+
+    /// The cell type name: the reference cell's, or `polygon` / `polyhedron`.
+    pub fn cell_name(&self) -> &str {
+        match self {
+            CellBlock::Fixed { refcell, .. } => &refcell.name,
+            CellBlock::Poly { dim: 3, .. } => "polyhedron",
+            CellBlock::Poly { .. } => "polygon",
         }
     }
 }
@@ -189,17 +248,41 @@ impl Mesh {
                         bm.cell_type
                     )));
                 };
-                if bm.cell_type == "polyhedron" || meta.dim != 2 {
-                    return Err(MeshError::UnknownCellType {
-                        name: bm.cell_type.clone(),
-                        hint: Some("polytopal cells are polygons in a 2D mesh in v1".into()),
-                    });
+                let dim = if bm.cell_type == "polygon" { 2 } else { 3 };
+                if dim != meta.dim {
+                    return Err(MeshError::Check(format!(
+                        "block {b}: {} cells are {dim}D in a {}D mesh (mixed-dimensional meshes come in v2, D-078)",
+                        bm.cell_type, meta.dim
+                    )));
                 }
+                let faces = if dim == 3 {
+                    let (Some(cf), Some(fo), Some(fv)) =
+                        (get("cell_faces"), get("face_offsets"), get("faces"))
+                    else {
+                        return Err(MeshError::Array(format!(
+                            "block {b} (polyhedron) needs blocks/{b}/cell_faces, blocks/{b}/face_offsets and blocks/{b}/faces"
+                        )));
+                    };
+                    Some(Arc::new(crate::poly::build_faces(
+                        b, &offsets, &conn, cf, fo, fv,
+                    )?))
+                } else {
+                    if ["cell_faces", "face_offsets", "faces"]
+                        .iter()
+                        .any(|n| get(n).is_some())
+                    {
+                        return Err(MeshError::Array(format!(
+                            "block {b}: polygons take no face list (only polyhedra do)"
+                        )));
+                    }
+                    None
+                };
                 blocks.push(CellBlock::Poly {
-                    dim: 2,
+                    dim,
                     offsets,
                     conn,
                     tags,
+                    faces,
                 });
                 continue;
             }
@@ -458,12 +541,26 @@ impl Mesh {
             if err.is_some() || self.dim != self.gdim || self.dim < 2 {
                 return;
             }
-            let name = match &self.blocks[b] {
-                CellBlock::Fixed { refcell, .. } => refcell.name.as_str(),
-                CellBlock::Poly { .. } => "polygon",
-            };
+            let block = &self.blocks[b];
             let p: Vec<[f64; 3]> = v.iter().map(|&i| pt(i)).collect();
-            if let Some((vertex, det)) = crate::geometry::worst_corner(name, &p) {
+            let worst = match block.poly_faces() {
+                Some(pf) => {
+                    let faces = pf.local(c, 2);
+                    if let Some(k) = faces.iter().position(|f| {
+                        let r = crate::poly::ring(f);
+                        let q: Vec<[f64; 3]> = r.iter().map(|&l| p[l as usize]).collect();
+                        !crate::poly::face_is_simple(&q)
+                    }) {
+                        err = Some(MeshError::Check(format!(
+                            "block {b} (polyhedron), cell {c}: face {k} is degenerate or crosses itself"
+                        )));
+                        return;
+                    }
+                    Some((0, crate::poly::volume(&p, faces)))
+                }
+                None => crate::geometry::worst_corner(block.cell_name(), &p),
+            };
+            if let Some((vertex, det)) = worst {
                 if det <= 0.0 {
                     let n = p.len() as f64;
                     let mut at = [0.0; 3];
