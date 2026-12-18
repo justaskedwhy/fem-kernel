@@ -1,0 +1,203 @@
+# The error-code catalog: the single source for every error and warning code
+# (D-106, E-02). `cargo xtask gen` turns it into Rust constants in fem-ids; the
+# SDKs generate their constants from it too. Tests assert on codes, never on
+# message text.
+#
+# Rules (error catalog doc):
+# - Format <domain>.<name>, lower case, `_` between words.
+# - A code is never renamed or reused. A code no longer raised stays here with
+#   `retired = true`.
+# - The category is fixed per code. `inherit` is only for the two wrappers
+#   (host.service_failed, host.module_error), which take the category of the
+#   error they carry in `cause`.
+# - Module-defined codes live under the module's own id and are not listed here.
+#
+# Categories and their JSON-RPC numbers (D-096) are listed in [categories].
+
+[catalog]
+version = "1.0"
+
+[categories]
+invalid_params    = { jsonrpc = -32001, meaning = "The request itself is wrong" }
+unsupported       = { jsonrpc = -32002, meaning = "Valid request the receiver cannot do" }
+invalid_input     = { jsonrpc = -32003, meaning = "Input data breaks a contract" }
+invalid_output    = { jsonrpc = -32004, meaning = "A module's output broke its stage contract" }
+numerical         = { jsonrpc = -32005, meaning = "No convergence, singular matrix, NaN" }
+timeout_cancelled = { jsonrpc = -32006, meaning = "Deadline passed or cancelled" }
+crash             = { jsonrpc = -32007, meaning = "Process died, library signalled, panic" }
+internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
+
+
+# ---------- Problem file and schemas ----------
+[errors]
+"schema.syntax"               = { category = "invalid_params", from = "D-070", meaning = "TOML or JSON does not parse" }
+"schema.unknown_key"          = { category = "invalid_params", from = "D-070", meaning = "Key not in the schema (with did-you-mean)" }
+"schema.invalid"              = { category = "invalid_params", from = "D-070", meaning = "Wrong type, missing required key, value out of range" }
+"schema.unsupported_version"  = { category = "unsupported", from = "D-070", meaning = "File or message uses a newer major schema version" }
+"problem.include_conflict"    = { category = "invalid_params", from = "D-104", meaning = "Same key set in two included files" }
+"problem.include_missing"     = { category = "invalid_params", from = "D-104", meaning = "Included file not found" }
+"problem.override_invalid"    = { category = "invalid_params", from = "D-104", meaning = "--set path or value does not fit the schema" }
+"problem.scale_unrelated"     = { category = "invalid_input", from = "D-104", meaning = "Two time values in units with no exact scale between them" }
+
+# ---------- Units ----------
+"units.syntax"                = { category = "invalid_params", from = "D-067", meaning = "Unit string does not parse" }
+"units.unknown_symbol"        = { category = "invalid_params", from = "D-067", meaning = "Unknown unit or alias" }
+"units.non_integer_exponent"  = { category = "invalid_params", from = "D-037", meaning = "Real exponent; only integers allowed" }
+"units.overflow"              = { category = "invalid_params", from = "D-067", meaning = "Exponent or exact scale out of range" }
+"units.time_scale_not_time"   = { category = "invalid_params", from = "D-037", meaning = "time_scale is not a time" }
+"units.alias_invalid"         = { category = "invalid_params", from = "D-067", meaning = "Unit alias shadows a built-in, is recursive or does not parse" }
+"units.mismatch"              = { category = "invalid_input", from = "D-015", meaning = "Producer and consumer units differ (behaviour follows [units] check)" }
+"units.missing"               = { category = "invalid_input", from = "D-015", meaning = "Array or value with physical meaning has no unit" }
+
+# ---------- Memory and objects ----------
+"shm.oom"                     = { category = "internal", from = "D-065", meaning = "Operating system refused memory (exit 4)" }
+"shm.os"                      = { category = "internal", from = "D-074", meaning = "Other OS error creating or mapping a segment" }
+"shm.seal_unsupported"        = { category = "unsupported", from = "D-065", meaning = "memfd seals not available" }
+"shm.busy"                    = { category = "internal", from = "D-064", meaning = "Seal asked for while a writer holds the segment (a kernel bug)" }
+"shm.file_map"                = { category = "internal", from = "D-074", meaning = "Mapping a spill or input file failed" }
+"shm.bad_view"                = { category = "invalid_input", from = "D-064", meaning = "Window outside its segment, or length not a multiple of the element size" }
+"pxf.schema"                  = { category = "invalid_input", from = "D-075", meaning = "Object header invalid" }
+"pxf.version"                 = { category = "invalid_input", from = "D-075", meaning = "Object header has an unsupported version" }
+"pxf.missing_array"           = { category = "invalid_input", from = "D-075", meaning = "Required array missing" }
+"pxf.shape"                   = { category = "invalid_input", from = "D-075", meaning = "Array has the wrong shape" }
+"pxf.dtype"                   = { category = "invalid_input", from = "D-075", meaning = "Array has the wrong dtype" }
+"pxf.unit_missing"            = { category = "invalid_input", from = "D-015", meaning = "Array without units" }
+"pxf.index_range"             = { category = "invalid_input", from = "D-076", meaning = "Index out of range" }
+"pxf.index_overflow"          = { category = "invalid_input", from = "D-076", meaning = "Object over 2^31-1 entries" }
+"pxf.bad_ref"                 = { category = "invalid_input", from = "D-075", meaning = "Reference to unknown object" }
+"pxf.bin_corrupt"             = { category = "invalid_input", from = "D-057", meaning = "Corrupt kernel binary file" }
+"store.over_budget"           = { category = "invalid_input", from = "D-056", meaning = "Memory budget exhausted (exit 4)" }
+"store.reserve_impossible"    = { category = "invalid_input", from = "D-056", meaning = "Reservation can never fit (exit 4)" }
+"store.alloc"                 = { category = "internal", from = "D-056", meaning = "Allocation failed" }
+"store.spill_io"              = { category = "internal", from = "D-079", meaning = "Spill write failed" }
+"store.not_found"             = { category = "internal", from = "D-045", meaning = "Object id unknown" }
+"store.history_full"          = { category = "invalid_input", from = "D-035", meaning = "History reserve exhausted" }
+"store.history_unknown"       = { category = "invalid_input", from = "D-035", meaning = "Unknown history name" }
+"store.cache_corrupt"         = { category = "invalid_input", from = "D-039", meaning = "Cache entry hash mismatch; entry is dropped and recomputed" }
+"store.checkpoint"            = { category = "internal", from = "D-035", meaning = "Checkpoint write failed" }
+"store.checkpoint_incomplete" = { category = "internal", from = "D-035", meaning = "Incomplete checkpoint found" }
+"store.restore"               = { category = "internal", from = "D-035", meaning = "Restore failed" }
+
+# ---------- Mesh, topology and spaces ----------
+"mesh.check"                  = { category = "invalid_input", from = "D-077", meaning = "Mesh fails stage-2 checks" }
+"mesh.array"                  = { category = "invalid_input", from = "D-077", meaning = "Mesh array invalid" }
+"mesh.bad_index"              = { category = "invalid_input", from = "D-076", meaning = "Mesh index out of range" }
+"mesh.inverted_cell"          = { category = "invalid_input", from = "D-077", meaning = "Cell with non-positive measure, with its id and location" }
+"mesh.duplicate_vertex"       = { category = "invalid_input", from = "D-077", meaning = "Duplicate points" }
+"mesh.facet_not_found"        = { category = "invalid_input", from = "D-077", meaning = "Tagged facet not in the mesh" }
+"mesh.unknown_cell_type"      = { category = "invalid_input", from = "D-042", meaning = "Cell type not registered" }
+"mesh.refcell_invalid"        = { category = "invalid_input", from = "D-042", meaning = "Bad RefCell descriptor" }
+"mesh.ordering_unknown"       = { category = "unsupported", from = "D-017", meaning = "Node ordering without a converter" }
+"mesh.units"                  = { category = "invalid_input", from = "D-015", meaning = "Coordinates without units" }
+"mesh.content_hash"           = { category = "invalid_input", from = "D-067", meaning = "Mesh content hash mismatch" }
+"mesh.cellmap_missing"        = { category = "invalid_output", from = "D-097", meaning = "Refining or coarsening transform returned no CellMap" }
+"topo.connectivity"           = { category = "internal", from = "D-077", meaning = "Topology connectivity build failed" }
+"topo.orientations"           = { category = "internal", from = "D-024", meaning = "Topology orientation build failed" }
+"topo.facet_map"              = { category = "internal", from = "D-077", meaning = "Facet map build failed" }
+"space.element_cell"          = { category = "invalid_input", from = "D-060", meaning = "Element does not support the cell" }
+"space.units"                 = { category = "invalid_input", from = "D-015", meaning = "Function space unit problem" }
+"space.dof_range"             = { category = "invalid_output", from = "D-076", meaning = "DofMap out of range" }
+"space.dof_unused"            = { category = "invalid_output", from = "D-060", meaning = "Dofs nobody uses" }
+"space.share_mismatch"        = { category = "invalid_output", from = "D-060", meaning = "Inconsistent dof sharing" }
+"space.extraction_shape"      = { category = "invalid_output", from = "D-083", meaning = "Extraction matrix has the wrong shape" }
+"space.no_functionals"        = { category = "invalid_output", from = "D-043", meaning = "Element gives no functionals for interpolation" }
+"space.constraint_cycle"      = { category = "invalid_input", from = "D-022", meaning = "Constraints depend on each other in a loop" }
+
+# ---------- Weak form and assembly ----------
+"form.parse"                  = { category = "invalid_params", from = "D-028", meaning = "Weak form does not parse (with location)" }
+"form.unknown_symbol"         = { category = "invalid_params", from = "D-031", meaning = "Undefined name (did-you-mean)" }
+"form.unknown_op"             = { category = "invalid_params", from = "D-032", meaning = "Undefined operator (did-you-mean)" }
+"form.units"                  = { category = "invalid_input", from = "D-015", meaning = "Term units disagree" }
+"form.shape"                  = { category = "invalid_input", from = "D-031", meaning = "Term shapes disagree" }
+"form.not_linear_in_test"     = { category = "invalid_input", from = "D-028", meaning = "A term is not linear in the test function" }
+"form.time_term"              = { category = "unsupported", from = "D-031", meaning = "Time term outside the v1 limit" }
+"form.no_derivative"          = { category = "unsupported", from = "D-086", meaning = "Opaque operator has no derivative and allow_fd is off" }
+"form.kernel_mismatch"        = { category = "invalid_output", from = "D-030", meaning = "Compiled kernel differs from the reference evaluator" }
+"assembly.kernel"             = { category = "invalid_output", from = "D-063", meaning = "Local kernel returned an error or wrong shape" }
+"assembly.nonfinite"          = { category = "numerical", from = "D-089", meaning = "NaN or infinity in a local result, with cell id" }
+"assembly.space_mismatch"     = { category = "internal", from = "D-089", meaning = "Operator and space disagree" }
+"assembly.pattern_miss"       = { category = "internal", from = "D-089", meaning = "Entry outside the sparsity pattern" }
+"assembly.scratch"            = { category = "internal", from = "D-089", meaning = "Scratch buffer too small" }
+
+# ---------- Modules, transport and services ----------
+"host.manifest"               = { category = "invalid_params", from = "D-016", meaning = "Module manifest invalid" }
+"host.lock_mismatch"          = { category = "invalid_input", from = "D-016", meaning = "Installed folder hash differs from modules.lock" }
+"host.abi_version"            = { category = "unsupported", from = "D-088", meaning = "T2 ABI too old or new" }
+"host.no_tier"                = { category = "unsupported", from = "D-088", meaning = "No usable tier" }
+"host.port_type"              = { category = "invalid_input", from = "D-014", meaning = "Port connection type mismatch" }
+"host.port_units"             = { category = "invalid_input", from = "D-015", meaning = "Port connection units mismatch" }
+"host.service_missing"        = { category = "unsupported", from = "D-029", meaning = "Module asked for a service no one provides" }
+"host.service_failed"         = { category = "inherit", from = "D-098", meaning = "A service call failed; category and cause come from the inner error" }
+"host.module_error"           = { category = "inherit", from = "D-096", meaning = "Module replied with an error; category from the module" }
+"host.nesting_depth"          = { category = "invalid_params", from = "D-098", meaning = "Service nesting over the limit, with the call chain" }
+"host.service_cycle"          = { category = "invalid_params", from = "D-098", meaning = "Service calls form a cycle" }
+"registry.id_duplicate"       = { category = "invalid_params", from = "D-105", meaning = "Two installed modules with one id" }
+"registry.id_reserved"        = { category = "invalid_params", from = "D-105", meaning = "Id uses fem. or ext. without permission" }
+"registry.version_reused"     = { category = "invalid_input", from = "D-105", meaning = "Same id@version, different content hash" }
+"registry.update_blocked"     = { category = "invalid_params", from = "D-105", meaning = "Update not allowed by [modules] update" }
+"transport.spawn"             = { category = "crash", from = "D-081", meaning = "Process would not start" }
+"transport.closed"            = { category = "crash", from = "D-081", meaning = "Process died (exit code, signal, last stderr lines)" }
+"transport.frame_too_large"   = { category = "invalid_params", from = "D-081", meaning = "Frame over 16 MiB" }
+"transport.bad_message"       = { category = "invalid_params", from = "D-081", meaning = "Frame is not JSON or has the wrong shape" }
+"transport.timeout"           = { category = "timeout_cancelled", from = "D-081", meaning = "Optional per-module deadline passed" }
+"transport.fd_pass"           = { category = "internal", from = "D-081", meaning = "Passing a memory fd failed" }
+"transport.t0_failed"         = { category = "crash", from = "D-081", meaning = "T0 program exited non-zero" }
+"transport.t0_missing_output" = { category = "invalid_output", from = "D-081", meaning = "T0 program wrote no output" }
+"batch.too_many"              = { category = "invalid_params", from = "D-100", meaning = "More entries than batch_max_entries" }
+"batch.bad_ref"               = { category = "invalid_params", from = "D-101", meaning = "$ref to a later or unknown entry" }
+"batch.duplicate_id"          = { category = "invalid_params", from = "D-101", meaning = "Repeated local id in a batch" }
+"batch.type_mismatch"         = { category = "invalid_params", from = "D-101", meaning = "A referenced result does not fit the parameter" }
+
+# ---------- Planning, runtime and time stepping ----------
+"plan.problem"                = { category = "invalid_params", from = "D-091", meaning = "Problem file fails a plan-time rule" }
+"plan.module_missing"         = { category = "invalid_params", from = "D-087", meaning = "use does not resolve to an installed module" }
+"plan.port_mismatch"          = { category = "invalid_input", from = "D-014", meaning = "Ports cannot be wired" }
+"plan.span"                   = { category = "invalid_input", from = "D-014", meaning = "Span overlaps or is not contiguous" }
+"plan.service_missing"        = { category = "unsupported", from = "D-029", meaning = "A [requires.services] entry has no provider" }
+"plan.time_system"            = { category = "unsupported", from = "D-033", meaning = "Integrator does not accept the TimeSystem" }
+"plan.initial_conditions"     = { category = "invalid_input", from = "D-036", meaning = "Initial data missing for the time order, or not matching constraints" }
+"plan.cycle"                  = { category = "internal", from = "D-091", meaning = "Task graph has a cycle" }
+"plan.loop_control"           = { category = "internal", from = "D-091", meaning = "Malformed loop node" }
+"plan.budget"                 = { category = "invalid_input", from = "D-055", meaning = "Plan-time buffers do not fit the budget" }
+"plan.json"                   = { category = "internal", from = "D-091", meaning = "Writing plan.json failed" }
+"step.rejected_too_often"     = { category = "numerical", from = "D-099", meaning = "More than [time] max_rejects rejections in a row" }
+"step.past_end"               = { category = "invalid_output", from = "D-103", meaning = "Integrator stepped past t_end" }
+"step.output_time_missed"     = { category = "invalid_output", from = "D-103", meaning = "An exact integrator did not land on a requested output time" }
+"step.bad_status"             = { category = "invalid_output", from = "D-101", meaning = "Step result status not accepted, rejected or stop" }
+"nonlinear.not_converged"     = { category = "numerical", from = "D-101", meaning = "core.nonlinear.solve hit max iterations" }
+"nonlinear.diverged"          = { category = "numerical", from = "D-101", meaning = "Residual grew past the divergence limit" }
+"runtime.invalid_config"      = { category = "invalid_params", from = "D-071", meaning = "Bad thread settings" }
+"runtime.pool_build"          = { category = "internal", from = "D-073", meaning = "Thread pool could not start" }
+"runtime.budget"              = { category = "internal", from = "D-052", meaning = "A task asked for more cores than the budget holds" }
+"runtime.cancelled"           = { category = "timeout_cancelled", from = "D-052", meaning = "Task cancelled" }
+"runtime.panicked"            = { category = "internal", from = "D-052", meaning = "A kernel task panicked; caught and reported" }
+
+# ---------- Standard codes for module authors ----------
+"linalg.not_converged"        = { category = "numerical", from = "D-107", meaning = "Iterative linear solve hit its limit" }
+"linalg.singular"             = { category = "numerical", from = "D-107", meaning = "Matrix singular or factorization broke down" }
+"linalg.breakdown"            = { category = "numerical", from = "D-107", meaning = "Krylov breakdown" }
+"linalg.eigen_not_converged"  = { category = "numerical", from = "D-118", meaning = "Fewer eigenpairs converged than requested; details give how many" }
+"mesher.geometry_invalid"     = { category = "invalid_input", from = "D-107", meaning = "[geometry] cannot be meshed" }
+"element.unsupported_degree"  = { category = "unsupported", from = "D-107", meaning = "Degree not supported for this cell" }
+"integrator.step_failed"      = { category = "numerical", from = "D-107", meaning = "Integrator gives up on a step (it may still reject first)" }
+"module.out_of_memory"        = { category = "crash", from = "D-107", meaning = "Module ran out of its own memory" }
+"module.not_implemented"      = { category = "unsupported", from = "D-107", meaning = "Optional operation not implemented" }
+"module.unhandled_exception"  = { category = "crash", from = "D-108", meaning = "Uncaught exception inside a module (SDK safety net)" }
+
+# ---------- Warnings: never stop a run; --deny-warnings makes them errors ----------
+[warnings]
+"schema.deprecated"           = { from = "D-070", meaning = "A deprecated key or message field is used" }
+"schema.newer_minor"          = { from = "D-070", meaning = "A message from a newer minor schema version has fields this kernel ignores" }
+"units.mismatch"              = { from = "D-015", meaning = "Same check as the error, when [units] check = \"warn\"" }
+"plan.initial_extra"          = { from = "D-036", meaning = "More initial-data entries than the time order needs" }
+"plan.output_dt_mismatch"     = { from = "D-103", meaning = "Fixed dt of a grid integrator does not divide the output interval" }
+"output.snapped"              = { from = "D-103", meaning = "An output was written at the nearest step instead of the requested time" }
+"store.high_usage"            = { from = "D-066", meaning = "Memory use above the warning threshold, or growing like a leak" }
+"store.spilling"              = { from = "D-079", meaning = "Objects are being spilled to disk" }
+"host.lease_leak"             = { from = "D-107", meaning = "Leases still held at call end were ended by the kernel" }
+"form.compiler_fallback"      = { from = "D-030", meaning = "Compiled kernel rejected; reference evaluator used" }
+"form.finite_difference"      = { from = "D-086", meaning = "An opaque operator's derivative uses finite differences" }
+"mesh.topology_jit"           = { from = "D-077", meaning = "Topology not declared, built during the run" }
+"registry.unpinned"           = { from = "D-105", meaning = "Dev-mode module run without a lock entry" }
+"registry.hash_changed"       = { from = "D-105", meaning = "A module's content hash changed since the last run of this problem" }
+"host.nesting_deep"           = { from = "D-098", meaning = "Service nesting reached three quarters of the limit" }

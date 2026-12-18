@@ -1,0 +1,20 @@
+[package]
+name = "xtask"
+description = "Developer tasks: generate code from schemas/ and check it is up to date (D-070)."
+version.workspace = true
+edition.workspace = true
+# typify needs a newer compiler than the kernel's minimum; xtask is a
+# developer tool only, never a dependency of the kernel.
+rust-version = "1.89"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+schemars.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+typify.workspace = true
+
+[lints]
+workspace = true

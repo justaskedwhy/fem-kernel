@@ -1,0 +1,6 @@
+{"jsonrpc": "2.0", "id": 7, "method": "run", "params": {
+  "operation": "local",
+  "call": 7731, "stage": "local_forms", "cores": 4,
+  "inputs": {"block": {"type": "CellBatch", "schema": "1.0", "header": {"meta": {"cells": 65536}}}},
+  "outputs": {"matrices": {"type": "LocalMatrices", "schema": "1.0", "prealloc": {"bytes": 1024}}},
+  "deadline_s": null}}

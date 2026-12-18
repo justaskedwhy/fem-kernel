@@ -14,11 +14,11 @@ spec = "0.27"
 # summary = "..."
 [services]
 
-# Error codes from the error catalog.
-# Example entry:
-# [errors.E0001]
-# name = "..."
+# Error codes live in their own file, schemas/error/catalog.toml (D-106,
+# E-02): `cargo xtask gen` turns it into Rust constants and the SDKs into
+# theirs.
 [errors]
+file = "schemas/error/catalog.toml"
 
 # The 14 module types (architecture overview).
 [module_types]

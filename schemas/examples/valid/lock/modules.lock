@@ -1,0 +1,16 @@
+lock_version = 1
+
+[[module]]
+id = "fem.ref.bdf"
+version = "1.3.0"
+path = "~/.fem/modules/fem.ref.bdf-1.3.0"
+hash = "4f1c2b3a9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a"
+license = "Apache-2.0"
+interfaces = ["time_integrator/1.0"]
+conformance = { suite = "time_integrator/1", level = "basic", passed = true, kernel_api = "1.0.0" }
+
+[[module]]
+id = "org.example.quadtree_mesher"
+version = "0.3.1"
+hash = "0000000000000000000000000000000000000000000000000000000000000001"
+source = { git = "https://github.com/example/quadtree_mesher", commit = "9b2f1e0" }

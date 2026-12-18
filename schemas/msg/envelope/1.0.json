@@ -1,0 +1,413 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://msg/envelope/1.0",
+  "title": "Message",
+  "description": "One JSON-RPC 2.0 message between kernel and module (D-081, D-096). Messages are lenient: unknown fields from a newer minor version are ignored (D-070).",
+  "type": "object",
+  "required": [
+    "jsonrpc"
+  ],
+  "properties": {
+    "jsonrpc": {
+      "const": "2.0"
+    },
+    "id": {
+      "$ref": "#/$defs/Id"
+    },
+    "method": {
+      "type": "string",
+      "description": "Present on requests and notifications"
+    },
+    "params": {
+      "type": "object",
+      "description": "Method parameters"
+    },
+    "result": {
+      "description": "Present on a successful response"
+    },
+    "error": {
+      "$ref": "#/$defs/RpcError"
+    }
+  },
+  "$defs": {
+    "Id": {
+      "description": "Request id",
+      "oneOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "Request": {
+      "type": "object",
+      "description": "A request: kernel to module, or a service call",
+      "required": [
+        "jsonrpc",
+        "id",
+        "method"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object",
+          "description": "Method parameters"
+        }
+      }
+    },
+    "Response": {
+      "type": "object",
+      "description": "A response: result or error",
+      "required": [
+        "jsonrpc",
+        "id"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "result": {
+          "description": "Result on success"
+        },
+        "error": {
+          "$ref": "#/$defs/RpcError"
+        }
+      }
+    },
+    "Notification": {
+      "type": "object",
+      "description": "A message without id",
+      "required": [
+        "jsonrpc",
+        "method"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object",
+          "description": "Method parameters"
+        }
+      }
+    },
+    "RpcError": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "integer",
+          "description": "JSON-RPC number, one per category (D-096)"
+        },
+        "message": {
+          "type": "string"
+        },
+        "data": {
+          "type": "object",
+          "description": "The ErrorObject, schema fem://error/1.0"
+        }
+      }
+    },
+    "ObjRef": {
+      "type": "object",
+      "description": "A port value: type, schema version and inline header; arrays by ref",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "PXF type"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "header": {
+          "type": "object",
+          "description": "PXF header, inline (D-096)"
+        },
+        "prealloc": {
+          "type": "object",
+          "description": "Present when the kernel already allocated the output (D-055)"
+        }
+      }
+    },
+    "InitializeParams": {
+      "type": "object",
+      "required": [
+        "kernel_api"
+      ],
+      "properties": {
+        "kernel_api": {
+          "type": "string"
+        },
+        "pxf": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "interfaces": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "transports": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "host": {
+          "type": "object",
+          "description": "os, threads, run_id"
+        }
+      }
+    },
+    "InitializeResult": {
+      "type": "object",
+      "required": [
+        "module",
+        "version",
+        "kernel_api"
+      ],
+      "properties": {
+        "module": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "kernel_api": {
+          "type": "string"
+        },
+        "pxf": {
+          "type": "string"
+        },
+        "interface": {
+          "type": "string"
+        },
+        "transport": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "object",
+          "description": "May narrow the manifest, never widen it"
+        }
+      }
+    },
+    "ConfigureParams": {
+      "type": "object",
+      "properties": {
+        "params": {
+          "type": "object",
+          "description": "Parameters, already validated"
+        },
+        "settings": {
+          "type": "object",
+          "description": "Run settings"
+        }
+      }
+    },
+    "RunParams": {
+      "type": "object",
+      "required": [
+        "operation"
+      ],
+      "properties": {
+        "operation": {
+          "type": "string"
+        },
+        "call": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stage": {
+          "type": "string"
+        },
+        "cores": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ObjRef"
+          }
+        },
+        "outputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ObjRef"
+          }
+        },
+        "deadline_s": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "t": {
+          "type": "number"
+        },
+        "dt": {
+          "type": "number"
+        },
+        "t_next_output": {
+          "type": "number"
+        },
+        "t_end": {
+          "type": "number"
+        }
+      }
+    },
+    "RunResult": {
+      "type": "object",
+      "properties": {
+        "outputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ObjRef"
+          }
+        },
+        "metrics": {
+          "type": "object",
+          "description": "wall_time_s, peak_rss_mb"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "A warning object"
+          }
+        }
+      }
+    },
+    "CancelParams": {
+      "type": "object",
+      "required": [
+        "call"
+      ],
+      "properties": {
+        "call": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "SegmentOpenParams": {
+      "type": "object",
+      "required": [
+        "name",
+        "len"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "len": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sealed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SegmentClosedParams": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "LeaseParams": {
+      "type": "object",
+      "properties": {
+        "segment": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "read",
+            "write"
+          ]
+        },
+        "lease": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "LogParams": {
+      "type": "object",
+      "required": [
+        "level",
+        "message"
+      ],
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warn",
+            "info",
+            "debug",
+            "trace"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "object",
+          "description": "Structured fields"
+        }
+      }
+    },
+    "ProgressParams": {
+      "type": "object",
+      "required": [
+        "fraction"
+      ],
+      "properties": {
+        "fraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

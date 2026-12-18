@@ -1,0 +1,4 @@
+# `cargo xtask <task>` runs the workspace's own developer tool (xtask/).
+# It regenerates code from schemas/ and checks that committed code is current.
+[alias]
+xtask = "run --quiet --package xtask --"

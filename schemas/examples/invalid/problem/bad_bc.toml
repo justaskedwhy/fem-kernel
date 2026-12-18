@@ -1,0 +1,5 @@
+schema = "fem.problem/1.0"
+
+[[bc]]
+on = "left"
+value = "300 K"
