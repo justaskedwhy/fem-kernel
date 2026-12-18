@@ -389,7 +389,23 @@ mod os_backed {
             .for_each(|(i, x)| *x = i as f64);
         let sealed_by_os = seg.seal().is_ok();
         let h = seg.share_handle().unwrap();
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        if !cfg!(target_os = "linux") {
+            // macOS: the shm_open name was unlinked at creation, so the
+            // child gets the descriptor itself (a module gets it over
+            // SCM_RIGHTS) and opens it as `/dev/fd/<n>`.
+            assert!(h.name.starts_with("/dev/fd/"), "{}", h.name);
+            let raw = std::os::fd::AsRawFd::as_raw_fd(&seg.share_fd().unwrap());
+            // SAFETY: runs in the forked child before exec; fcntl is
+            // async-signal-safe and only clears close-on-exec on `raw`.
+            unsafe {
+                std::os::unix::process::CommandExt::pre_exec(&mut cmd, move || {
+                    libc::fcntl(raw, libc::F_SETFD, 0);
+                    Ok(())
+                });
+            }
+        }
+        let out = cmd
             .args([
                 "--exact",
                 "tests::os_backed::child_entry",
