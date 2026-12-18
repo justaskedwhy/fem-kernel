@@ -650,3 +650,138 @@ fn bad_connections_are_refused() {
     s.blocks[0].0 = "tri3";
     assert!(mesh(&s).is_err());
 }
+
+/// Two unit cubes side by side along x, as polyhedra (D-021). Points
+/// `i + 3 j + 6 k` at `(i, j, k)`. `faces` lists each cell's faces as point
+/// rings, counter-clockwise seen from outside.
+fn cube_faces(x0: i32) -> Vec<Vec<i32>> {
+    let p = |i: i32, j: i32, k: i32| x0 + i + 3 * j + 6 * k;
+    vec![
+        vec![p(0, 0, 0), p(0, 1, 0), p(1, 1, 0), p(1, 0, 0)], // z = 0, normal -z
+        vec![p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)], // z = 1
+        vec![p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1)], // y = 0
+        vec![p(0, 1, 0), p(0, 1, 1), p(1, 1, 1), p(1, 1, 0)], // y = 1
+        vec![p(0, 0, 0), p(0, 0, 1), p(0, 1, 1), p(0, 1, 0)], // x = 0
+        vec![p(1, 0, 0), p(1, 1, 0), p(1, 1, 1), p(1, 0, 1)], // x = 1
+    ]
+}
+
+fn polyhedra(
+    a: &Allocator,
+    cells: &[Vec<Vec<i32>>],
+    extra: Option<i32>,
+) -> fem_pxf::Result<PxfObject> {
+    let meta = json!({"dim": 3, "gdim": 3, "node_ordering": "pxf-1",
+        "cell_blocks": [{"cell_type": "polyhedron"}],
+        "facet_blocks": [{"cell_type": "quad4"}], "tag_names": {"1": "left"}});
+    let mut b = PxfBuilder::of::<types::Mesh>(a, meta);
+    let pts: Vec<f64> = (0..12)
+        .flat_map(|n| [(n % 3) as f64, ((n / 3) % 2) as f64, (n / 6) as f64])
+        .collect();
+    let (mut off, mut verts) = (vec![0i64], Vec::<i32>::new());
+    let (mut cf, mut fo, mut fv) = (vec![0i64], vec![0i64], Vec::<i32>::new());
+    for faces in cells {
+        let mut vs: Vec<i32> = faces.iter().flatten().copied().collect();
+        if off.len() == 1 {
+            vs.extend(extra);
+        }
+        vs.sort_unstable();
+        vs.dedup();
+        verts.extend(&vs);
+        off.push(verts.len() as i64);
+        for f in faces {
+            fv.extend(f);
+            fo.push(fv.len() as i64);
+        }
+        cf.push(fo.len() as i64 - 1);
+    }
+    let p = b.array("points", DType::F64, &[12, 3], Some("m".parse().unwrap()))?;
+    let o = b.array("blocks/0/offsets", DType::I64, &[off.len()], None)?;
+    let v = b.array("blocks/0/vertices", DType::I32, &[verts.len()], None)?;
+    let c = b.array("blocks/0/cell_faces", DType::I64, &[cf.len()], None)?;
+    let f = b.array("blocks/0/face_offsets", DType::I64, &[fo.len()], None)?;
+    let g = b.array("blocks/0/faces", DType::I32, &[fv.len()], None)?;
+    // The x = 0 face of the first cube, in tensor (pxf-1) order.
+    let fc = b.array("facets/0/connectivity", DType::I32, &[1, 4], None)?;
+    let ft = b.array("facets/0/tags", DType::I32, &[1], None)?;
+    b.fill_from(p, &pts)?;
+    b.fill_from(o, &off)?;
+    b.fill_from(v, &verts)?;
+    b.fill_from(c, &cf)?;
+    b.fill_from(f, &fo)?;
+    b.fill_from(g, &fv)?;
+    b.fill_from(fc, &[0, 3, 6, 9])?;
+    b.fill_from(ft, &[1])?;
+    b.finish()
+}
+
+fn poly_mesh(cells: &[Vec<Vec<i32>>]) -> Result<Arc<Mesh>> {
+    poly_mesh_with(cells, None)
+}
+
+fn poly_mesh_with(cells: &[Vec<Vec<i32>>], extra: Option<i32>) -> Result<Arc<Mesh>> {
+    let obj = polyhedra(&alloc(), cells, extra).unwrap();
+    Mesh::from_pxf(obj, &RefCellRegistry::builtin()).map(Arc::new)
+}
+
+#[test]
+fn polyhedra_topology() {
+    let m = poly_mesh(&[cube_faces(0), cube_faces(1)]).unwrap();
+    assert_eq!(m.blocks()[0].cell_name(), "polyhedron");
+    // V - E + F - C = 12 - 20 + 11 - 2 = 1 for a ball.
+    assert_eq!(counts(1, m.clone()), [12, 20, 11, 2]);
+    assert_eq!(counts(4, m.clone()), [12, 20, 11, 2]);
+    let (f2c, c2e, ori, fm) = with_ctx(2, move |ctx| {
+        let t = Topology::new(m);
+        (
+            t.connectivity(ctx, 2, 3).unwrap(),
+            t.connectivity(ctx, 3, 1).unwrap(),
+            t.orientations(ctx).unwrap(),
+            t.facet_map(ctx).unwrap(),
+        )
+    });
+    // Exactly one face is shared by both cells.
+    assert_eq!((0..11).filter(|&f| f2c.row(f).len() == 2).count(), 1);
+    assert_eq!(c2e.row(0).len(), 12);
+    assert_eq!(ori.faces_per_cell(), 6);
+    // The tagged facet is face 4 (x = 0) of cell 0.
+    assert_eq!(fm.blocks[0], vec![(0, 4)]);
+}
+
+#[test]
+fn polyhedra_are_checked() {
+    // A missing face: the surface does not close.
+    let mut open = cube_faces(0);
+    open.pop();
+    let e = poly_mesh(&[open, cube_faces(1)]).unwrap_err();
+    assert!(e.to_string().contains("do not close"), "{e}");
+    // One face turned around: not consistently oriented.
+    let mut flipped = cube_faces(0);
+    flipped[1].reverse();
+    let e = poly_mesh(&[flipped, cube_faces(1)]).unwrap_err();
+    assert!(e.to_string().contains("consistently oriented"), "{e}");
+    // All faces turned inward: an inverted cell.
+    let inward: Vec<Vec<i32>> = cube_faces(0)
+        .into_iter()
+        .map(|mut f| {
+            f.reverse();
+            f
+        })
+        .collect();
+    let e = poly_mesh(&[inward, cube_faces(1)]).unwrap_err();
+    assert_eq!(e.code(), codes::MESH_INVERTED_CELL, "{e}");
+    // A cell vertex on no face.
+    let e = poly_mesh_with(&[cube_faces(0), cube_faces(1)], Some(11)).unwrap_err();
+    assert!(e.to_string().contains("is on no face"), "{e}");
+    // Faces must be simple polygons.
+    let sq = |o: &[usize]| -> Vec<[f64; 3]> {
+        let c = [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]];
+        o.iter().map(|&i| c[i]).collect()
+    };
+    assert!(crate::poly::face_is_simple(&sq(&[0, 1, 2, 3])));
+    assert!(!crate::poly::face_is_simple(&sq(&[0, 2, 1, 3])), "bow tie");
+    assert!(
+        !crate::poly::face_is_simple(&[[0., 0., 0.], [1., 0., 0.], [2., 0., 0.]]),
+        "degenerate"
+    );
+}

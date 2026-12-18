@@ -135,6 +135,38 @@
         "index_of": "N"
       },
       {
+        "path": "blocks/*/cell_faces",
+        "dtype": "i64",
+        "shape": [
+          "C*+1"
+        ],
+        "required": false,
+        "unit": "index",
+        "description": "Polyhedra (D-021): cell c owns face rows cell_faces[c]..cell_faces[c+1] of face_offsets"
+      },
+      {
+        "path": "blocks/*/face_offsets",
+        "dtype": "i64",
+        "shape": [
+          "G*+1"
+        ],
+        "required": false,
+        "unit": "index",
+        "offsets_into": "blocks/*/faces",
+        "description": "Polyhedra (D-021): one row per face, CSR into faces"
+      },
+      {
+        "path": "blocks/*/faces",
+        "dtype": "i32",
+        "shape": [
+          "P*"
+        ],
+        "required": false,
+        "unit": "index",
+        "index_of": "N",
+        "description": "Polyhedra (D-021): each face's points as a ring, counter-clockwise seen from outside the cell"
+      },
+      {
         "path": "blocks/*/cell_tags",
         "dtype": "i32",
         "shape": [

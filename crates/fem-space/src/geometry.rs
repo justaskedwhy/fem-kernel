@@ -81,10 +81,9 @@ impl NodeGeometry {
                 CellBlock::Poly { .. } => {
                     return Err(SpaceError::ElementCell {
                         element: "default geometry map".into(),
-                        cell: "polygon".into(),
-                        msg:
-                            "polygon blocks need a function_space module with its own geometry map"
-                                .into(),
+                        cell: b.cell_name().into(),
+                        msg: "polytopal blocks need a function_space module with its own geometry map"
+                            .into(),
                     });
                 }
             }

@@ -138,12 +138,32 @@ struct Base {
     point_vertex: Vec<i32>,
     cell_vertices: Csr,
     cell_block: Vec<u16>,
+    /// Global number of the first cell of each block.
+    block_start: Vec<usize>,
 }
 
-/// Local sub-entities of one cell, as local vertex lists.
-fn local_entities(mesh: &Mesh, block: usize, nverts: usize, d: u8) -> Vec<SmallVec<[u8; 8]>> {
+impl Base {
+    /// Block and number inside the block of global cell `c`.
+    fn local(&self, c: usize) -> (usize, usize) {
+        let b = self.cell_block[c] as usize;
+        (b, c - self.block_start[b])
+    }
+}
+
+/// Local sub-entities of one cell (`cell` counted inside its block), as
+/// local vertex lists.
+fn local_entities(
+    mesh: &Mesh,
+    block: usize,
+    cell: usize,
+    nverts: usize,
+    d: u8,
+) -> Vec<SmallVec<[u8; 8]>> {
     match &mesh.blocks()[block] {
         CellBlock::Fixed { refcell, .. } => refcell.sub_entities(d).to_vec(),
+        CellBlock::Poly {
+            faces: Some(pf), ..
+        } => pf.local(cell, d).to_vec(),
         CellBlock::Poly { .. } => match d {
             1 => (0..nverts)
                 .map(|i| SmallVec::from_slice(&[i as u8, ((i + 1) % nverts) as u8]))
@@ -239,6 +259,7 @@ impl Topology {
                 targets: rows,
             },
             cell_block,
+            block_start: mesh.block_starts(),
         });
         Ok(self.base.get_or_init(|| base))
     }
@@ -285,7 +306,8 @@ impl Topology {
         let ncells = mesh.num_cells();
         let keys_of = |c: usize| -> Vec<Key> {
             let v = base.cell_vertices.row(c);
-            local_entities(mesh, base.cell_block[c] as usize, v.len(), d)
+            let (b, lc) = base.local(c);
+            local_entities(mesh, b, lc, v.len(), d)
                 .iter()
                 .map(|l| {
                     let mut k: Key = l.iter().map(|&i| v[i as usize]).collect();
@@ -370,15 +392,15 @@ impl Topology {
         let rows: Vec<Vec<i32>> = (0..n)
             .map(|e| {
                 let c = up.row(e)[0] as usize;
-                let b = base.cell_block[c] as usize;
+                let (b, lc) = base.local(c);
                 let nv = base.cell_vertices.row(c).len();
                 let local = c_from
                     .row(c)
                     .iter()
                     .position(|&x| x as usize == e)
                     .expect("entity in its cell");
-                let fl = &local_entities(&self.mesh, b, nv, from)[local];
-                local_entities(&self.mesh, b, nv, to)
+                let fl = &local_entities(&self.mesh, b, lc, nv, from)[local];
+                local_entities(&self.mesh, b, lc, nv, to)
                     .iter()
                     .enumerate()
                     .filter(|(_, l)| l.iter().all(|v| fl.contains(v)))
@@ -402,16 +424,19 @@ impl Topology {
             .mesh
             .blocks()
             .iter()
-            .filter_map(|b| b.refcell())
-            .map(|r| if r.dim == 3 { r.count(2) } else { 0 })
+            .map(|b| match (b.refcell(), b.poly_faces()) {
+                (Some(r), _) if r.dim == 3 => r.count(2),
+                (_, Some(pf)) => pf.max_faces(),
+                _ => 0,
+            })
             .max()
             .unwrap_or(0);
         let mut face_perms = vec![0u8; n * max_faces];
         for (c, flips) in edge_flips.iter_mut().enumerate() {
             let v = base.cell_vertices.row(c);
-            let b = base.cell_block[c] as usize;
+            let (b, lc) = base.local(c);
             if self.tdim >= 2 {
-                for (i, e) in local_entities(&self.mesh, b, v.len(), 1)
+                for (i, e) in local_entities(&self.mesh, b, lc, v.len(), 1)
                     .iter()
                     .enumerate()
                     .take(32)
@@ -422,7 +447,10 @@ impl Topology {
                 }
             }
             if self.tdim == 3 {
-                for (i, f) in local_entities(&self.mesh, b, v.len(), 2).iter().enumerate() {
+                for (i, f) in local_entities(&self.mesh, b, lc, v.len(), 2)
+                    .iter()
+                    .enumerate()
+                {
                     let g: SmallVec<[i32; 8]> = f.iter().map(|&l| v[l as usize]).collect();
                     face_perms[c * max_faces + i] = face_code(&g);
                 }

@@ -153,10 +153,7 @@ impl SpaceBuilder for DefaultSpace {
             if !ok {
                 return Err(SpaceError::ElementCell {
                     element: format!("{} order {}", el.spec().family, el.spec().order),
-                    cell: match blk {
-                        CellBlock::Fixed { refcell, .. } => refcell.name.clone(),
-                        CellBlock::Poly { .. } => "polygon".into(),
-                    },
+                    cell: blk.cell_name().to_string(),
                     msg: format!("block {b} holds other cells than the element is defined on"),
                 });
             }
