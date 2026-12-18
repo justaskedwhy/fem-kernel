@@ -51,6 +51,8 @@ fem-plan = { path = "crates/fem-plan" }
 blake3 = "1"
 bytemuck = { version = "1", features = ["derive"] }
 codespan-reporting = "0.13"
+# Benchmarks only (LLD fem-mesh Tests: topology on a 10M-cell hex mesh).
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 core_affinity = "0.8"
 crossbeam-channel = "0.5"
 json-serde = "1"
