@@ -211,8 +211,7 @@ fn lagrange_partition_of_unity_and_polynomial_exactness() {
     ];
     for (id, name) in cells {
         let dim = reg.get(id).dim as usize;
-        let orders = if name == "pyramid" { 1..=1 } else { 1..=4 };
-        for k in orders {
+        for k in 1..=4 {
             let el = Lagrange::new(id, k).unwrap();
             // Random points inside the cell.
             let pts: Vec<[f64; 3]> = (0..6)
@@ -237,22 +236,22 @@ fn lagrange_partition_of_unity_and_polynomial_exactness() {
                 })
                 .collect();
             let mut t = BasisTable::default();
-            el.tabulate(&pts, if name == "pyramid" { 1 } else { 2 }, &mut t)
-                .unwrap();
+            el.tabulate(&pts, 2, &mut t).unwrap();
             let n = el.ndofs();
             // A polynomial in the space: degree k in x, plus lower terms.
             let f = |p: &[f64; 3]| -> f64 {
                 let lin = 1.0 + 0.5 * p[0] - 0.25 * p[1] + 0.75 * p[2];
-                if name == "pyramid" {
-                    lin
-                } else {
-                    lin + p[0].powi(k as i32)
-                        + if dim > 1 {
-                            p[1].powi(k as i32 - 1) * p[0]
-                        } else {
-                            0.0
-                        }
-                }
+                lin + p[0].powi(k as i32)
+                    + if dim > 1 {
+                        p[1].powi(k as i32 - 1) * p[0]
+                    } else {
+                        0.0
+                    }
+                    + if dim > 2 {
+                        p[2].powi(k as i32 - 1) * p[1]
+                    } else {
+                        0.0
+                    }
             };
             let nodal: Vec<f64> = el.layout().points.iter().map(f).collect();
             for (q, p) in pts.iter().enumerate() {
@@ -275,10 +274,74 @@ fn lagrange_partition_of_unity_and_polynomial_exactness() {
             }
         }
     }
-    assert_eq!(
-        Lagrange::new(CellTypeId::PYRAMID, 2).unwrap_err().code(),
-        codes::SPACE_ELEMENT_CELL
-    );
+}
+
+/// The rational pyramid basis (orders 1 to 4): first and second
+/// derivatives match central differences, the trace on the base is Q_k and
+/// on a triangle P_k (interpolating a function from that trace space
+/// leaves it unchanged on the face), and the apex refuses Hessians.
+#[test]
+fn pyramid_rational_basis() {
+    for k in 1..=4u8 {
+        let el = Lagrange::new(CellTypeId::PYRAMID, k).unwrap();
+        let n = el.ndofs();
+        let p0 = [0.21, 0.17, 0.33];
+        let h = 1e-5;
+        let mut t = BasisTable::default();
+        el.tabulate(&[p0], 2, &mut t).unwrap();
+        let mut tp = BasisTable::default();
+        let mut tm = BasisTable::default();
+        for a in 0..3 {
+            let (mut xp, mut xm) = (p0, p0);
+            xp[a] += h;
+            xm[a] -= h;
+            el.tabulate(&[xp], 1, &mut tp).unwrap();
+            el.tabulate(&[xm], 1, &mut tm).unwrap();
+            for i in 0..n {
+                let fd = (tp.value(0, i) - tm.value(0, i)) / (2.0 * h);
+                assert!((fd - t.deriv(0, i, a)).abs() < 1e-6, "P{k} d{a} of {i}");
+                for b in 0..3 {
+                    let fd2 = (tp.deriv(0, i, b) - tm.deriv(0, i, b)) / (2.0 * h);
+                    let hh = t.hess[(i * 3 + a) * 3 + b];
+                    assert!(
+                        (fd2 - hh).abs() < 1e-4 * (1.0 + hh.abs()),
+                        "P{k} d{a}d{b} of {i}"
+                    );
+                }
+            }
+        }
+        // Traces: on the base z = 0 a Q_k function, on the face y = 0 a
+        // P_k function in (x, z).
+        let nodal = |f: &dyn Fn(&[f64; 3]) -> f64| -> Vec<f64> {
+            el.layout().points.iter().map(f).collect()
+        };
+        let kk = k as i32;
+        let qk = |p: &[f64; 3]| (p[0] * p[1]).powi(kk) + p[0].powi(kk);
+        let pk = |p: &[f64; 3]| p[0].powi(kk - 1) * p[2] + p[2].powi(kk);
+        for (f, pt) in [
+            (&qk as &dyn Fn(&[f64; 3]) -> f64, [0.37, 0.61, 0.0]),
+            (&pk as &dyn Fn(&[f64; 3]) -> f64, [0.23, 0.0, 0.41]),
+        ] {
+            let u = nodal(f);
+            el.tabulate(&[pt], 0, &mut t).unwrap();
+            let v: f64 = (0..n).map(|i| t.value(0, i) * u[i]).sum();
+            assert!(
+                (v - f(&pt)).abs() < 1e-10,
+                "P{k} trace at {pt:?}: {v} vs {}",
+                f(&pt)
+            );
+        }
+        // The apex: values are the limits; Hessians are refused.
+        el.tabulate(&[[0.0, 0.0, 1.0]], 1, &mut t).unwrap();
+        let s: f64 = (0..n).map(|i| t.value(0, i)).sum();
+        assert!((s - 1.0).abs() < 1e-10);
+        assert_eq!(
+            el.tabulate(&[[0.0, 0.0, 1.0]], 2, &mut t)
+                .unwrap_err()
+                .code(),
+            codes::SPACE_ELEMENT_CELL
+        );
+    }
 }
 
 /// Every dof's coordinates from every cell that touches it agree: the

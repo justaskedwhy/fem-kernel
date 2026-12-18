@@ -197,6 +197,17 @@ fn layouts_have_the_right_node_counts() {
         assert_eq!(n(CellTypeId::TET), (q + 1) * (q + 2) * (q + 3) / 6);
         assert_eq!(n(CellTypeId::HEX), (q + 1).pow(3));
         assert_eq!(n(CellTypeId::WEDGE), (q + 1) * (q + 1) * (q + 2) / 2);
+        assert_eq!(n(CellTypeId::PYRAMID), (q + 1) * (q + 2) * (2 * q + 3) / 6);
+        // Pyramid: quad base (p-1)^2, triangles (p-1)(p-2)/2 inside.
+        let pyr = reg.get(CellTypeId::PYRAMID).layout(p).unwrap();
+        assert_eq!(pyr.vertex_nodes.len(), 5);
+        assert!(pyr.entity_nodes[1].iter().all(|e| e.len() == q - 1));
+        let mut faces: Vec<usize> = pyr.entity_nodes[2].iter().map(Vec::len).collect();
+        faces.sort_unstable();
+        let tri = (q - 1) * q.saturating_sub(2) / 2;
+        let mut want = vec![tri, tri, tri, tri, (q - 1).pow(2)];
+        want.sort_unstable();
+        assert_eq!(faces, want, "pyramid order {p}");
         // Entity interiors: edges p-1, quad faces (p-1)^2, hex interior (p-1)^3.
         let hex = reg.get(CellTypeId::HEX).layout(p).unwrap();
         assert!(hex.entity_nodes[1].iter().all(|e| e.len() == q - 1));
@@ -475,11 +486,7 @@ fn orderings_round_trip() {
         ("gmsh", OrderingTable::gmsh()),
     ] {
         for (t, pos) in &table.cells {
-            // Pyramids above order 1 wait for their pxf-1 layouts.
-            let Ok((id, order, _)) = reg.resolve(t) else {
-                assert!(t.starts_with("pyramid"), "{fmt} {t}");
-                continue;
-            };
+            let (id, order, _) = reg.resolve(t).unwrap();
             let layout = reg.get(id).layout(order).unwrap();
             let p = o.to_pxf1(fmt, t, &reg).unwrap();
             let mut s = p.clone();
@@ -499,7 +506,7 @@ fn orderings_round_trip() {
             "{fmt}: a type id per cell"
         );
     }
-    assert!(checked >= 90, "{checked} tables checked");
+    assert!(checked >= 107, "{checked} tables checked");
     // Orders above 2 (D-017): VTK's Lagrange quad of order 3 lists the
     // vertices, then each edge's nodes along its direction, then the
     // interior row by row; pxf-1 is the tensor order.

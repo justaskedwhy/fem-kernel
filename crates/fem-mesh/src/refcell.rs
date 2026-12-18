@@ -178,11 +178,7 @@ impl RefCell {
             vtk_map: None,
             gmsh_map: None,
         };
-        let max = if name == "pyramid" || name == "point" {
-            1
-        } else {
-            MAX_ORDER
-        };
+        let max = if name == "point" { 1 } else { MAX_ORDER };
         cell.orders = (1..=max).map(|p| cell.make_layout(p)).collect();
         cell
     }
@@ -356,7 +352,21 @@ impl RefCell {
                 }
                 out
             }
-            "pyramid" => self.vertices.clone(),
+            "pyramid" => {
+                // Layers in z from the base up, each a square grid that
+                // shrinks towards the apex, i fastest (the wedge's layered
+                // tensor order).
+                let pf = f64::from(p);
+                let mut out = Vec::new();
+                for k in 0..=p {
+                    for j in 0..=p - k {
+                        for i in 0..=p - k {
+                            out.push([f64::from(i) / pf, f64::from(j) / pf, f64::from(k) / pf]);
+                        }
+                    }
+                }
+                out
+            }
             _ => self.hierarchical_points(p),
         };
         self.classify_all(p, pts)

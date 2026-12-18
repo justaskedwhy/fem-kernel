@@ -52,6 +52,17 @@ pub(crate) fn exponents(cell: &str, k: usize) -> Option<Vec<[usize; 3]>> {
                 }
             }
         }
+        // Rational pyramid space (Bergot, Cohen and Durufle 2010): see
+        // `eval_pyramid`. Exponent [i, j, m] with m <= k - max(i, j).
+        "pyramid" => {
+            for j in 0..=k {
+                for i in 0..=k {
+                    for m in 0..=k - i.max(j) {
+                        out.push([i, j, m]);
+                    }
+                }
+            }
+        }
         _ => return None,
     }
     Some(out)
@@ -113,6 +124,88 @@ pub(crate) fn eval_space(exps: &[[usize; 3]], k: usize, x: &[f64; 3]) -> PolyEva
             }
         }
         h.push(hh);
+    }
+    PolyEval { v, d, h }
+}
+
+/// The rational pyramid space of order `k` on the pxf-1 pyramid (base
+/// `[0, 1]^2` at `z = 0`, apex `(0, 0, 1)`), with `w = 1 - z`, `xi = x / w`,
+/// `eta = y / w`:
+///
+/// `phi_ijm = L_i(xi) L_j(eta) w^max(i, j) L_m(z)`, `m <= k - max(i, j)`,
+///
+/// (Bergot, Cohen and Durufle, J. Sci. Comput. 42, 2010). It holds P_k,
+/// its trace is Q_k on the base and P_k on the triangles, so it conforms
+/// with hexahedra and tetrahedra of the same order, and it has
+/// `(k+1)(k+2)(2k+3)/6` functions, one per pxf-1 node. For `k = 1` it is
+/// the classic rational basis `{1, x, y, z, xy / (1 - z)}`.
+///
+/// At the apex the functions are continuous but their derivatives depend
+/// on the direction: values and first derivatives take the limit along
+/// the edge `x = y = 0`; second derivatives are unbounded there and come
+/// out infinite.
+pub(crate) fn eval_pyramid(exps: &[[usize; 3]], k: usize, x: &[f64; 3]) -> PolyEval {
+    let w = 1.0 - x[2];
+    let apex = w.abs() < 1e-14;
+    let (xi, eta) = if apex {
+        (0.0, 0.0)
+    } else {
+        (x[0] / w, x[1] / w)
+    };
+    let (lx, ly, lz) = (legendre(k, xi), legendre(k, eta), legendre(k, x[2]));
+    // w^e for integer e that may be negative (infinite at the apex).
+    let wp = |e: i32| -> f64 {
+        if e >= 0 {
+            w.powi(e)
+        } else if apex {
+            f64::INFINITY
+        } else {
+            w.powi(e)
+        }
+    };
+    let mut v = Vec::with_capacity(exps.len());
+    let mut d = Vec::with_capacity(exps.len());
+    let mut h = Vec::with_capacity(exps.len());
+    for e in exps {
+        let n = e[0].max(e[1]) as i32;
+        let (a, b, c) = (lx[e[0]], ly[e[1]], lz[e[2]]);
+        // P(xi, eta) = A B and its derivatives.
+        let p = a[0] * b[0];
+        let (px, py) = (a[1] * b[0], a[0] * b[1]);
+        let (pxx, pxy, pyy) = (a[2] * b[0], a[1] * b[1], a[0] * b[2]);
+        // Q(z) = w^n C, and Q / w = w^(n-1) C, Q / w^2 = w^(n-2) C.
+        let q = wp(n) * c[0];
+        let q1 = if n >= 1 { wp(n - 1) * c[0] } else { 0.0 };
+        let q2 = if n >= 1 { wp(n - 2) * c[0] } else { 0.0 };
+        let dq = -f64::from(n) * if n >= 1 { wp(n - 1) } else { 0.0 } * c[0] + wp(n) * c[1];
+        let ddq = f64::from(n * (n - 1)) * if n >= 2 { wp(n - 2) } else { 0.0 } * c[0]
+            - 2.0 * f64::from(n) * if n >= 1 { wp(n - 1) } else { 0.0 } * c[1]
+            + wp(n) * c[2];
+        // d/dz (Q / w) = d/dz (w^(n-1) C).
+        let r1 = if n >= 1 {
+            -f64::from(n - 1) * if n >= 2 { wp(n - 2) } else { 0.0 } * c[0] + wp(n - 1) * c[1]
+        } else {
+            0.0
+        };
+        // Terms with a zero coefficient are skipped, so no 0 * inf.
+        let mul = |coef: f64, f: f64| if coef == 0.0 { 0.0 } else { coef * f };
+        let s = xi * px + eta * py;
+        let sx = px + xi * pxx + eta * pxy;
+        let sy = xi * pxy + py + eta * pyy;
+        v.push(p * q);
+        let fx = mul(px, q1);
+        let fy = mul(py, q1);
+        let fz = mul(s, q1) + p * dq;
+        d.push([fx, fy, fz]);
+        let fxx = mul(pxx, q2);
+        let fxy = mul(pxy, q2);
+        let fyy = mul(pyy, q2);
+        let fxz = mul(xi * pxx + eta * pxy, q2) + mul(px, r1);
+        let fyz = mul(xi * pxy + eta * pyy, q2) + mul(py, r1);
+        let s_n = -f64::from(n) * if n >= 1 { wp(n - 2) } else { 0.0 } * c[0]
+            + if n >= 1 { wp(n - 1) } else { 0.0 } * c[1];
+        let fzz = mul(xi * sx + eta * sy, q2) + mul(s, r1) + mul(s, s_n) + p * ddq;
+        h.push([fxx, fxy, fxz, fxy, fyy, fyz, fxz, fyz, fzz]);
     }
     PolyEval { v, d, h }
 }
