@@ -47,6 +47,8 @@ pub mod codes {
     pub const FORM_UNKNOWN_OP: ErrorCode = ErrorCode("form.unknown_op");
     /// Undefined name (did-you-mean)
     pub const FORM_UNKNOWN_SYMBOL: ErrorCode = ErrorCode("form.unknown_symbol");
+    /// Construct the reference evaluator does not handle yet, named in the message (M2)
+    pub const FORM_UNSUPPORTED: ErrorCode = ErrorCode("form.unsupported");
     /// T2 ABI too old or new
     pub const HOST_ABI_VERSION: ErrorCode = ErrorCode("host.abi_version");
     /// Installed folder hash differs from modules.lock
@@ -412,6 +414,12 @@ pub const ERRORS: &[CatalogEntry] = &[
         category: Some(Category::InvalidParams),
         meaning: "Undefined name (did-you-mean)",
         from: "D-031",
+    },
+    CatalogEntry {
+        code: codes::FORM_UNSUPPORTED,
+        category: Some(Category::Unsupported),
+        meaning: "Construct the reference evaluator does not handle yet, named in the message (M2)",
+        from: "D-030",
     },
     CatalogEntry {
         code: codes::HOST_ABI_VERSION,

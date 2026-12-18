@@ -322,7 +322,12 @@ dependencies = [
  "fem-pxf",
  "fem-runtime",
  "fem-schema",
+ "fem-shm",
  "fem-units",
+ "serde_json",
+ "smallvec",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]

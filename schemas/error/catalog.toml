@@ -117,6 +117,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "form.time_term"              = { category = "unsupported", from = "D-031", meaning = "Time term outside the v1 limit" }
 "form.no_derivative"          = { category = "unsupported", from = "D-086", meaning = "Opaque operator has no derivative and allow_fd is off" }
 "form.kernel_mismatch"        = { category = "invalid_output", from = "D-030", meaning = "Compiled kernel differs from the reference evaluator" }
+"form.unsupported"            = { category = "unsupported", from = "D-030", meaning = "Construct the reference evaluator does not handle yet, named in the message (M2)" }
 "assembly.kernel"             = { category = "invalid_output", from = "D-063", meaning = "Local kernel returned an error or wrong shape" }
 "assembly.nonfinite"          = { category = "numerical", from = "D-089", meaning = "NaN or infinity in a local result, with cell id" }
 "assembly.space_mismatch"     = { category = "internal", from = "D-089", meaning = "Operator and space disagree" }
