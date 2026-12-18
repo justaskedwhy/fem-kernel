@@ -373,7 +373,7 @@ impl SpaceBuilder for DefaultSpace {
                         };
                         for (e, &g) in conn.row(c).iter().enumerate() {
                             let code = match (d, &orient) {
-                                (1, Some(o)) => ((o.edge_flips(c) >> e) & 1) as u8,
+                                (1, Some(o)) => o.edge_flip(c, e) as u8,
                                 (2, Some(o)) if tdim == 3 => o.face_perm(c, e),
                                 _ => 0,
                             };

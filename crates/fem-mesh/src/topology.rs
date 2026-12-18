@@ -258,7 +258,7 @@ impl Base {
 
 /// Local sub-entities of one cell (`cell` counted inside its block), as
 /// local vertex lists.
-fn local_entities(
+pub(crate) fn local_entities(
     mesh: &Mesh,
     block: usize,
     cell: usize,
@@ -560,19 +560,32 @@ impl Topology {
             .max()
             .unwrap_or(0);
         let mut face_perms = vec![0u8; n * max_faces];
+        let has_poly = self
+            .mesh
+            .blocks()
+            .iter()
+            .any(|b| matches!(b, CellBlock::Poly { .. }));
+        let (mut poly_off, mut poly_flips) = (vec![0i64], Vec::<u8>::new());
         for (c, flips) in edge_flips.iter_mut().enumerate() {
             let v = base.cell_vertices.row(c);
             let (b, lc) = base.local(c);
+            let poly = has_poly && matches!(self.mesh.blocks()[b], CellBlock::Poly { .. });
             if self.tdim >= 2 {
                 for (i, e) in local_entities(&self.mesh, b, lc, v.len(), 1)
                     .iter()
                     .enumerate()
-                    .take(32)
                 {
-                    if v[e[0] as usize] > v[e[1] as usize] {
+                    let flip = v[e[0] as usize] > v[e[1] as usize];
+                    if flip && i < 32 {
                         *flips |= 1 << i;
                     }
+                    if poly {
+                        poly_flips.push(flip as u8);
+                    }
                 }
+            }
+            if has_poly {
+                poly_off.push(poly_flips.len() as i64);
             }
             if self.tdim == 3 {
                 for (i, f) in local_entities(&self.mesh, b, lc, v.len(), 2)
@@ -590,6 +603,7 @@ impl Topology {
             &edge_flips,
             &face_perms,
             max_faces,
+            has_poly.then_some((&poly_off[..], &poly_flips[..])),
         )?);
         Ok(self.orient.get_or_init(|| o).clone())
     }

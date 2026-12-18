@@ -850,3 +850,96 @@ fn topology_tables_live_in_shared_segments() {
     assert_eq!(c2f.row(0).len(), 6);
     assert!(hook.0.load(std::sync::atomic::Ordering::Relaxed) >= bytes);
 }
+
+/// One prism over a regular n-gon: 2n vertices, 3n edges, n + 2 faces.
+/// The vertices are numbered in a scrambled order so many edges flip.
+fn ngon_prism(n: usize) -> Arc<Mesh> {
+    let a = alloc();
+    let id = |k: usize| ((k * 5) % (2 * n)) as i32; // a permutation when gcd(5, 2n) = 1
+    let mut pts = vec![0.0; 2 * n * 3];
+    for k in 0..2 * n {
+        let (i, z) = (k % n, (k / n) as f64);
+        let t = std::f64::consts::TAU * i as f64 / n as f64;
+        let g = id(k) as usize;
+        pts[g * 3..g * 3 + 3].copy_from_slice(&[t.cos(), t.sin(), z]);
+    }
+    let bottom: Vec<i32> = (0..n).rev().map(id).collect();
+    let top: Vec<i32> = (n..2 * n).map(id).collect();
+    let mut faces = vec![bottom, top];
+    for i in 0..n {
+        let j = (i + 1) % n;
+        faces.push(vec![id(i), id(j), id(j + n), id(i + n)]);
+    }
+    let mut verts: Vec<i32> = (0..2 * n as i32).collect();
+    verts.sort_unstable();
+    let (mut fo, mut fv) = (vec![0i64], Vec::<i32>::new());
+    for f in &faces {
+        fv.extend(f);
+        fo.push(fv.len() as i64);
+    }
+    let meta = json!({"dim": 3, "gdim": 3, "node_ordering": "pxf-1",
+        "cell_blocks": [{"cell_type": "polyhedron"}],
+        "facet_blocks": [], "tag_names": {}});
+    let mut b = PxfBuilder::of::<types::Mesh>(&a, meta);
+    let p = b
+        .array(
+            "points",
+            DType::F64,
+            &[2 * n, 3],
+            Some("m".parse().unwrap()),
+        )
+        .unwrap();
+    let o = b.array("blocks/0/offsets", DType::I64, &[2], None).unwrap();
+    let v = b
+        .array("blocks/0/vertices", DType::I32, &[2 * n], None)
+        .unwrap();
+    let c = b
+        .array("blocks/0/cell_faces", DType::I64, &[2], None)
+        .unwrap();
+    let f = b
+        .array("blocks/0/face_offsets", DType::I64, &[fo.len()], None)
+        .unwrap();
+    let g = b
+        .array("blocks/0/faces", DType::I32, &[fv.len()], None)
+        .unwrap();
+    b.fill_from(p, &pts).unwrap();
+    b.fill_from(o, &[0i64, 2 * n as i64]).unwrap();
+    b.fill_from(v, &verts).unwrap();
+    b.fill_from(c, &[0i64, faces.len() as i64]).unwrap();
+    b.fill_from(f, &fo).unwrap();
+    b.fill_from(g, &fv).unwrap();
+    Arc::new(Mesh::from_pxf(b.finish().unwrap(), &RefCellRegistry::builtin()).unwrap())
+}
+
+#[test]
+fn polyhedra_with_more_than_32_edges_keep_every_edge_flip() {
+    let m = ngon_prism(21);
+    let ori = with_ctx(2, {
+        let m = m.clone();
+        move |ctx| Topology::new(m).orientations(ctx).unwrap()
+    });
+    let v: Vec<i32> = (0..42).collect();
+    let edges = crate::topology::local_entities(&m, 0, 0, v.len(), 1);
+    assert_eq!(edges.len(), 63);
+    let (off, flips) = ori.poly_edge_flips().expect("poly flips");
+    assert_eq!(off.len(), 2);
+    assert_eq!(flips.len(), 63);
+    let mut late = 0;
+    for (e, ev) in edges.iter().enumerate() {
+        let want = v[ev[0] as usize] > v[ev[1] as usize];
+        assert_eq!(ori.edge_flip(0, e), want, "edge {e}");
+        if e < 32 {
+            assert_eq!((ori.edge_flips(0) >> e) & 1 == 1, want);
+        } else if want {
+            late += 1;
+        }
+    }
+    assert!(late > 0, "some edge past the 32nd is flipped");
+    // Meshes without Poly blocks carry no extra table.
+    let hex = with_ctx(1, |ctx| {
+        Topology::new(mesh(&cube_grid(1, false)).unwrap())
+            .orientations(ctx)
+            .unwrap()
+    });
+    assert!(hex.poly_edge_flips().is_none());
+}

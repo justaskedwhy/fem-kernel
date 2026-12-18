@@ -13,6 +13,12 @@ use crate::refcell::face_sides;
 /// Both tables are sealed [`PxfArray`]s in fem-shm Segments (LLD:
 /// `edge_flips (C,) u32`, `face_perms (C, faces) u8`), read through a
 /// lease held for the value's lifetime, like [`crate::Csr`].
+///
+/// A polyhedron may have more than 32 edges (a Voronoi cell has about
+/// 40), so meshes with Poly blocks also carry one flip byte per cell edge
+/// in cell-edge order ([`Orientations::poly_edge_flips`]: offsets `(C+1)`
+/// i64, flips u8; empty rows for fixed cells). [`Orientations::edge_flip`]
+/// reads whichever applies.
 #[derive(Debug)]
 pub struct Orientations {
     edge_flips: PxfArray,
@@ -20,13 +26,39 @@ pub struct Orientations {
     re: ArrayRead,
     rf: ArrayRead,
     faces_per_cell: usize,
+    poly: Option<PolyFlips>,
+}
+
+#[derive(Debug)]
+struct PolyFlips {
+    offsets: PxfArray,
+    flips: PxfArray,
+    ro: ArrayRead,
+    rf: ArrayRead,
+}
+
+impl PolyFlips {
+    fn row(&self, cell: usize) -> &[u8] {
+        let o = self.ro.as_slice::<i64>().expect("i64 array");
+        let f = self.rf.as_slice::<u8>().expect("u8 array");
+        &f[o[cell] as usize..o[cell + 1] as usize]
+    }
 }
 
 impl PartialEq for Orientations {
     fn eq(&self, o: &Orientations) -> bool {
+        let poly = |x: &Orientations| {
+            x.poly.as_ref().map(|p| {
+                (
+                    p.ro.as_slice::<i64>().expect("i64").to_vec(),
+                    p.rf.as_slice::<u8>().expect("u8").to_vec(),
+                )
+            })
+        };
         self.all_edge_flips() == o.all_edge_flips()
             && self.all_face_perms() == o.all_face_perms()
             && self.faces_per_cell == o.faces_per_cell
+            && poly(self) == poly(o)
     }
 }
 
@@ -37,8 +69,22 @@ impl Orientations {
         edge_flips: &[u32],
         face_perms: &[u8],
         faces_per_cell: usize,
+        poly: Option<(&[i64], &[u8])>,
     ) -> Result<Self> {
         let n = edge_flips.len();
+        let poly = match poly {
+            Some((off, fl)) => {
+                let offsets = PxfArray::from_slice(alloc, shared, &[off.len()], None, off)?;
+                let flips = PxfArray::from_slice(alloc, shared, &[fl.len()], None, fl)?;
+                Some(PolyFlips {
+                    ro: offsets.read()?,
+                    rf: flips.read()?,
+                    offsets,
+                    flips,
+                })
+            }
+            None => None,
+        };
         let edge_flips = PxfArray::from_slice(alloc, shared, &[n], None, edge_flips)?;
         let face_perms =
             PxfArray::from_slice(alloc, shared, &[n, faces_per_cell], None, face_perms)?;
@@ -48,7 +94,26 @@ impl Orientations {
             edge_flips,
             face_perms,
             faces_per_cell,
+            poly,
         })
+    }
+
+    /// True when local edge `e` of the cell runs high-to-low in global
+    /// vertex numbers, for any cell and any number of edges.
+    pub fn edge_flip(&self, cell: usize, e: usize) -> bool {
+        if let Some(p) = &self.poly {
+            let row = p.row(cell);
+            if !row.is_empty() {
+                return row[e] != 0;
+            }
+        }
+        e < 32 && (self.edge_flips(cell) >> e) & 1 == 1
+    }
+
+    /// The per-edge flips of polyhedra (offsets, flips), if the mesh has
+    /// Poly blocks, to share with a module.
+    pub fn poly_edge_flips(&self) -> Option<(&PxfArray, &PxfArray)> {
+        self.poly.as_ref().map(|p| (&p.offsets, &p.flips))
     }
 
     /// The two arrays, to share with a module.
@@ -57,7 +122,8 @@ impl Orientations {
     }
 
     /// Bit `i` set: local edge `i` of the cell runs high-to-low in global
-    /// vertex numbers.
+    /// vertex numbers. Holds the first 32 edges only; use
+    /// [`Orientations::edge_flip`] for polyhedra.
     pub fn edge_flips(&self, cell: usize) -> u32 {
         self.all_edge_flips()[cell]
     }
@@ -86,7 +152,12 @@ impl Orientations {
 
     /// Bytes held.
     pub fn nbytes(&self) -> usize {
-        self.edge_flips.len() * 4 + self.face_perms.len()
+        self.edge_flips.len() * 4
+            + self.face_perms.len()
+            + self
+                .poly
+                .as_ref()
+                .map_or(0, |p| p.offsets.len() * 8 + p.flips.len())
     }
 }
 
