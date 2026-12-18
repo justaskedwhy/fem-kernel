@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/CsrMatrix/1.0",
+  "title": "CsrMatrixMeta",
+  "description": "Sparse matrix, compressed rows (D-046, D-076). The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "shape"
+  ],
+  "properties": {
+    "shape": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "symmetric": {
+      "type": "boolean",
+      "default": false
+    },
+    "spd_hint": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "x-pxf": {
+    "type": "CsrMatrix",
+    "version": "1.0",
+    "symbols": {
+      "n": "/shape/0",
+      "m": "/shape/1"
+    },
+    "arrays": [
+      {
+        "path": "indptr",
+        "dtype": "i64",
+        "shape": [
+          "n+1"
+        ],
+        "required": true,
+        "unit": "index",
+        "offsets_into": "indices"
+      },
+      {
+        "path": "indices",
+        "dtype": "i32",
+        "shape": [
+          "nnz"
+        ],
+        "required": true,
+        "unit": "index",
+        "index_of": "m"
+      },
+      {
+        "path": "data",
+        "dtype": "f64",
+        "shape": [
+          "nnz"
+        ],
+        "required": true,
+        "unit": "required"
+      }
+    ]
+  }
+}

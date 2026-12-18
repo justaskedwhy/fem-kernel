@@ -1,0 +1,613 @@
+//! Derived connectivity: computed on request, then cached and immutable.
+//!
+//! How edges and faces get their numbers (LLD): every edge is keyed by its
+//! two global vertex numbers, low first, every face by its sorted vertex
+//! list. The keys are sorted and duplicates merged; the position in the
+//! sorted list is the entity number. The sort runs in parallel through
+//! fem-runtime, but the result is a sorted set, so the numbering is the
+//! same for any thread count (D-054).
+//!
+//! Vertices are numbered by sorting the point indices that are cell
+//! vertices (high-order nodes are points but not vertices).
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use fem_ids::warnings;
+use fem_runtime::TaskCtx;
+use smallvec::SmallVec;
+
+use crate::mesh::{CellBlock, Mesh};
+use crate::orient::{Orientations, face_code};
+use crate::{MeshError, Result};
+
+/// Compressed rows: `targets[offsets[i]..offsets[i + 1]]` is row `i`
+/// (i64 offsets, i32 targets, D-076).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Csr {
+    /// `rows + 1` offsets.
+    pub offsets: Vec<i64>,
+    /// Flat targets.
+    pub targets: Vec<i32>,
+}
+
+impl Csr {
+    /// Row `i`.
+    pub fn row(&self, i: usize) -> &[i32] {
+        &self.targets[self.offsets[i] as usize..self.offsets[i + 1] as usize]
+    }
+
+    /// Number of rows.
+    pub fn len(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    /// True with no rows.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Bytes held, for memory reservations (D-077).
+    pub fn nbytes(&self) -> usize {
+        self.offsets.len() * 8 + self.targets.len() * 4
+    }
+
+    fn from_rows(rows: impl Iterator<Item = impl AsRef<[i32]>>) -> Csr {
+        let mut c = Csr {
+            offsets: vec![0],
+            targets: Vec::new(),
+        };
+        for r in rows {
+            c.targets.extend_from_slice(r.as_ref());
+            c.offsets.push(c.targets.len() as i64);
+        }
+        c
+    }
+
+    /// The transpose: row `j` lists every `i` whose row holds `j`, in
+    /// increasing order.
+    pub fn transpose(&self, ncols: usize) -> Csr {
+        let mut counts = vec![0i64; ncols + 1];
+        for &t in &self.targets {
+            counts[t as usize + 1] += 1;
+        }
+        for i in 0..ncols {
+            counts[i + 1] += counts[i];
+        }
+        let mut fill = counts.clone();
+        let mut targets = vec![0i32; self.targets.len()];
+        for i in 0..self.len() {
+            for &t in self.row(i) {
+                targets[fill[t as usize] as usize] = i as i32;
+                fill[t as usize] += 1;
+            }
+        }
+        Csr {
+            offsets: counts,
+            targets,
+        }
+    }
+}
+
+type Key = SmallVec<[i32; 4]>;
+
+/// Entities of one dimension: their keys and the cell-to-entity map.
+#[derive(Debug)]
+struct Entities {
+    keys: Vec<Key>,
+    cells: Csr,
+}
+
+/// Where each tagged facet sits: `(cell, local facet)` per facet, per
+/// facet block (D-020).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FacetMap {
+    /// One list per facet block.
+    pub blocks: Vec<Vec<(i32, u8)>>,
+}
+
+/// A coarse edge split in two by a hanging vertex (D-078). The function
+/// space turns these into constraints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HangingEdge {
+    /// The coarse edge.
+    pub parent: i32,
+    /// The two fine edges.
+    pub children: [i32; 2],
+    /// The hanging vertex.
+    pub vertex: i32,
+}
+
+/// Derived connectivity of one mesh (LLD `Topology`).
+#[derive(Debug)]
+pub struct Topology {
+    mesh: Arc<Mesh>,
+    tdim: u8,
+    base: OnceLock<Arc<Base>>,
+    entities: [OnceLock<Arc<Entities>>; 3],
+    conn: [[OnceLock<Arc<Csr>>; 4]; 4],
+    orient: OnceLock<Arc<Orientations>>,
+    facet_map: OnceLock<Arc<FacetMap>>,
+    hanging: OnceLock<Arc<Vec<HangingEdge>>>,
+    declared_done: AtomicBool,
+}
+
+#[derive(Debug)]
+struct Base {
+    vertex_points: Vec<i32>,
+    point_vertex: Vec<i32>,
+    cell_vertices: Csr,
+    cell_block: Vec<u16>,
+}
+
+/// Local sub-entities of one cell, as local vertex lists.
+fn local_entities(mesh: &Mesh, block: usize, nverts: usize, d: u8) -> Vec<SmallVec<[u8; 8]>> {
+    match &mesh.blocks()[block] {
+        CellBlock::Fixed { refcell, .. } => refcell.sub_entities(d).to_vec(),
+        CellBlock::Poly { .. } => match d {
+            1 => (0..nverts)
+                .map(|i| SmallVec::from_slice(&[i as u8, ((i + 1) % nverts) as u8]))
+                .collect(),
+            2 => vec![(0..nverts as u8).collect()],
+            _ => vec![],
+        },
+    }
+}
+
+impl Topology {
+    /// Topology of a mesh. Nothing is computed until asked for.
+    pub fn new(mesh: Arc<Mesh>) -> Topology {
+        Topology {
+            tdim: mesh.dim,
+            mesh,
+            base: OnceLock::new(),
+            entities: Default::default(),
+            conn: Default::default(),
+            orient: OnceLock::new(),
+            facet_map: OnceLock::new(),
+            hanging: OnceLock::new(),
+            declared_done: AtomicBool::new(false),
+        }
+    }
+
+    /// The mesh.
+    pub fn mesh(&self) -> &Arc<Mesh> {
+        &self.mesh
+    }
+
+    /// Topological dimension.
+    pub fn dim(&self) -> u8 {
+        self.tdim
+    }
+
+    /// Builds what the plan declared (D-077), then marks the topology so
+    /// that anything built later logs `mesh.topology_jit`.
+    pub fn build_declared(
+        &self,
+        ctx: &TaskCtx,
+        pairs: &[(u8, u8)],
+        orientations: bool,
+    ) -> Result<()> {
+        for &(f, t) in pairs {
+            self.connectivity(ctx, f, t)?;
+        }
+        if orientations {
+            self.orientations(ctx)?;
+        }
+        self.declared_done.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    fn jit(&self, what: &str) {
+        if self.declared_done.load(Ordering::Acquire) {
+            tracing::warn!(
+                target: "mesh.topology_jit",
+                code = %warnings::MESH_TOPOLOGY_JIT,
+                "topology {what} was not declared; built during the run"
+            );
+        }
+    }
+
+    fn base(&self) -> Result<&Arc<Base>> {
+        if let Some(b) = self.base.get() {
+            return Ok(b);
+        }
+        let mesh = &self.mesh;
+        let mut rows: Vec<i32> = Vec::new();
+        let mut offsets = vec![0i64];
+        let mut cell_block = Vec::with_capacity(mesh.num_cells());
+        mesh.for_each_cell(|b, _, v| {
+            rows.extend_from_slice(v);
+            offsets.push(rows.len() as i64);
+            cell_block.push(b as u16);
+        })?;
+        let mut used: Vec<i32> = rows.clone();
+        used.sort_unstable();
+        used.dedup();
+        let mut point_vertex = vec![-1i32; mesh.num_points()];
+        for (v, &p) in used.iter().enumerate() {
+            point_vertex[p as usize] = v as i32;
+        }
+        for t in &mut rows {
+            *t = point_vertex[*t as usize];
+        }
+        let base = Arc::new(Base {
+            vertex_points: used,
+            point_vertex,
+            cell_vertices: Csr {
+                offsets,
+                targets: rows,
+            },
+            cell_block,
+        });
+        Ok(self.base.get_or_init(|| base))
+    }
+
+    /// Number of entities of dimension `d` (vertices for 0, cells for the
+    /// mesh dimension). Builds that dimension's entities if needed.
+    pub fn count(&self, ctx: &TaskCtx, d: u8) -> Result<usize> {
+        Ok(match d {
+            0 => self.base()?.vertex_points.len(),
+            d if d == self.tdim => self.mesh.num_cells(),
+            d if d < self.tdim => self.entities(ctx, d)?.keys.len(),
+            _ => 0,
+        })
+    }
+
+    /// Point index of every vertex.
+    pub fn vertex_points(&self) -> Result<&[i32]> {
+        Ok(&self.base()?.vertex_points)
+    }
+
+    /// Vertex number of a point, or `None` for a high-order node.
+    pub fn point_vertex(&self, point: i32) -> Result<Option<i32>> {
+        Ok(self
+            .base()?
+            .point_vertex
+            .get(point as usize)
+            .copied()
+            .filter(|&v| v >= 0))
+    }
+
+    /// The block of every cell (global cell order).
+    pub fn cell_blocks(&self) -> Result<&[u16]> {
+        Ok(&self.base()?.cell_block)
+    }
+
+    fn entities(&self, ctx: &TaskCtx, d: u8) -> Result<&Arc<Entities>> {
+        let slot = &self.entities[d as usize - 1];
+        if let Some(e) = slot.get() {
+            return Ok(e);
+        }
+        self.jit(&format!("entities of dimension {d}"));
+        let base = self.base()?.clone();
+        let mesh = &self.mesh;
+        let ncells = mesh.num_cells();
+        let keys_of = |c: usize| -> Vec<Key> {
+            let v = base.cell_vertices.row(c);
+            local_entities(mesh, base.cell_block[c] as usize, v.len(), d)
+                .iter()
+                .map(|l| {
+                    let mut k: Key = l.iter().map(|&i| v[i as usize]).collect();
+                    k.sort_unstable();
+                    k
+                })
+                .collect()
+        };
+        let keys = ctx.par_reduce(
+            ncells,
+            |r| {
+                let mut ks: Vec<Key> = r.flat_map(keys_of).collect();
+                ks.sort_unstable();
+                ks.dedup();
+                ks
+            },
+            merge_sorted,
+        );
+        let ids: Vec<Vec<i32>> = ctx.par_reduce(
+            ncells,
+            |r| {
+                r.map(|c| {
+                    keys_of(c)
+                        .iter()
+                        .map(|k| keys.binary_search(k).expect("key was collected") as i32)
+                        .collect::<Vec<i32>>()
+                })
+                .collect::<Vec<_>>()
+            },
+            |mut a, b| {
+                a.extend(b);
+                a
+            },
+        );
+        let e = Arc::new(Entities {
+            keys,
+            cells: Csr::from_rows(ids.iter()),
+        });
+        Ok(slot.get_or_init(|| e))
+    }
+
+    /// Connectivity from entities of dimension `from` to those of dimension
+    /// `to` (D-077: built in parallel the first time, then cached).
+    ///
+    /// Rows from cells keep the cell's local order; rows from an entity to
+    /// vertices are sorted; transposed rows are in increasing order.
+    pub fn connectivity(&self, ctx: &TaskCtx, from: u8, to: u8) -> Result<Arc<Csr>> {
+        let t = self.tdim;
+        if from > t || to > t || from == to {
+            return Err(MeshError::Check(format!(
+                "connectivity ({from}, {to}) does not exist for a {t}D mesh"
+            )));
+        }
+        let slot = &self.conn[from as usize][to as usize];
+        if let Some(c) = slot.get() {
+            return Ok(c.clone());
+        }
+        let csr = if from == t && to == 0 {
+            self.base()?.cell_vertices.clone()
+        } else if from == t {
+            self.entities(ctx, to)?.cells.clone()
+        } else if to == 0 {
+            Csr::from_rows(self.entities(ctx, from)?.keys.iter())
+        } else if from < to {
+            let n = self.count(ctx, from)?;
+            self.connectivity(ctx, to, from)?.transpose(n)
+        } else {
+            self.jit(&format!("({from}, {to})"));
+            self.down(ctx, from, to)?
+        };
+        Ok(slot.get_or_init(|| Arc::new(csr)).clone())
+    }
+
+    /// (from, to) for t > from > to > 0: through the first cell of each
+    /// `from` entity.
+    fn down(&self, ctx: &TaskCtx, from: u8, to: u8) -> Result<Csr> {
+        let base = self.base()?.clone();
+        let up = self.connectivity(ctx, from, self.tdim)?;
+        let c_from = self.connectivity(ctx, self.tdim, from)?;
+        let c_to = self.connectivity(ctx, self.tdim, to)?;
+        let n = up.len();
+        let rows: Vec<Vec<i32>> = (0..n)
+            .map(|e| {
+                let c = up.row(e)[0] as usize;
+                let b = base.cell_block[c] as usize;
+                let nv = base.cell_vertices.row(c).len();
+                let local = c_from
+                    .row(c)
+                    .iter()
+                    .position(|&x| x as usize == e)
+                    .expect("entity in its cell");
+                let fl = &local_entities(&self.mesh, b, nv, from)[local];
+                local_entities(&self.mesh, b, nv, to)
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| l.iter().all(|v| fl.contains(v)))
+                    .map(|(i, _)| c_to.row(c)[i])
+                    .collect()
+            })
+            .collect();
+        Ok(Csr::from_rows(rows.iter()))
+    }
+
+    /// Per-cell edge flips and face permutation codes (D-024).
+    pub fn orientations(&self, _ctx: &TaskCtx) -> Result<Arc<Orientations>> {
+        if let Some(o) = self.orient.get() {
+            return Ok(o.clone());
+        }
+        self.jit("orientations");
+        let base = self.base()?;
+        let n = base.cell_vertices.len();
+        let mut edge_flips = vec![0u32; n];
+        let max_faces = self
+            .mesh
+            .blocks()
+            .iter()
+            .filter_map(|b| b.refcell())
+            .map(|r| if r.dim == 3 { r.count(2) } else { 0 })
+            .max()
+            .unwrap_or(0);
+        let mut face_perms = vec![0u8; n * max_faces];
+        for (c, flips) in edge_flips.iter_mut().enumerate() {
+            let v = base.cell_vertices.row(c);
+            let b = base.cell_block[c] as usize;
+            if self.tdim >= 2 {
+                for (i, e) in local_entities(&self.mesh, b, v.len(), 1)
+                    .iter()
+                    .enumerate()
+                    .take(32)
+                {
+                    if v[e[0] as usize] > v[e[1] as usize] {
+                        *flips |= 1 << i;
+                    }
+                }
+            }
+            if self.tdim == 3 {
+                for (i, f) in local_entities(&self.mesh, b, v.len(), 2).iter().enumerate() {
+                    let g: SmallVec<[i32; 8]> = f.iter().map(|&l| v[l as usize]).collect();
+                    face_perms[c * max_faces + i] = face_code(&g);
+                }
+            }
+        }
+        let o = Arc::new(Orientations::new(edge_flips, face_perms, max_faces));
+        Ok(self.orient.get_or_init(|| o).clone())
+    }
+
+    /// Where each facet of each facet block sits: its cell and the local
+    /// facet number. Errors with `mesh.facet_not_found` for a facet that is
+    /// not on any cell.
+    pub fn facet_map(&self, ctx: &TaskCtx) -> Result<Arc<FacetMap>> {
+        if let Some(f) = self.facet_map.get() {
+            return Ok(f.clone());
+        }
+        let t = self.tdim;
+        let fd = t.saturating_sub(1);
+        let base = self.base()?.clone();
+        let mut blocks = Vec::new();
+        for (fb, block) in self.mesh.facets().iter().enumerate() {
+            let layout = block.refcell.layout(block.order).expect("resolved");
+            let r = block.conn.read()?;
+            let k = block.conn.shape()[1].max(1);
+            let mut out = Vec::new();
+            for (fi, row) in r.as_slice::<i32>()?.chunks_exact(k).enumerate() {
+                let not_found = MeshError::FacetNotFound {
+                    block: fb,
+                    facet: fi,
+                    dim: fd,
+                };
+                let mut key: Key = SmallVec::new();
+                for &n in &layout.vertex_nodes {
+                    let p = row[n as usize];
+                    match base
+                        .point_vertex
+                        .get(p as usize)
+                        .copied()
+                        .filter(|&v| v >= 0)
+                    {
+                        Some(v) => key.push(v),
+                        None => return Err(not_found),
+                    }
+                }
+                key.sort_unstable();
+                let entity = if fd == 0 {
+                    key[0] as usize
+                } else {
+                    let e = self.entities(ctx, fd)?;
+                    match e.keys.binary_search(&key) {
+                        Ok(i) => i,
+                        Err(_) => return Err(not_found),
+                    }
+                };
+                let up = self.connectivity(ctx, fd, t)?;
+                let cell = up.row(entity)[0];
+                let local = if fd == 0 {
+                    base.cell_vertices
+                        .row(cell as usize)
+                        .iter()
+                        .position(|&v| v as usize == entity)
+                } else {
+                    self.connectivity(ctx, t, fd)?
+                        .row(cell as usize)
+                        .iter()
+                        .position(|&x| x as usize == entity)
+                }
+                .expect("entity in its cell");
+                out.push((cell, local as u8));
+            }
+            blocks.push(out);
+        }
+        let fm = Arc::new(FacetMap { blocks });
+        Ok(self.facet_map.get_or_init(|| fm).clone())
+    }
+
+    /// Hanging edges of a non-conforming mesh (D-078): a coarse edge on one
+    /// cell whose midpoint region holds a vertex shared by two fine edges,
+    /// each also on one cell. v1 detects 2:1 edge splits (2D meshes and
+    /// the edges of 3D meshes); hanging faces in 3D come later.
+    pub fn hanging_edges(&self, ctx: &TaskCtx) -> Result<Arc<Vec<HangingEdge>>> {
+        if let Some(h) = self.hanging.get() {
+            return Ok(h.clone());
+        }
+        let mut out = Vec::new();
+        if self.tdim >= 2 && self.mesh.has_hanging_faces() {
+            let e2c = self.connectivity(ctx, 1, self.tdim)?;
+            let ent = self.entities(ctx, 1)?;
+            let base = self.base()?;
+            let r = self.mesh.points().read()?;
+            let x = r.as_slice::<f64>()?;
+            let pos = |v: i32| -> [f64; 3] {
+                let p = base.vertex_points[v as usize] as usize * 3;
+                [x[p], x[p + 1], x[p + 2]]
+            };
+            let lonely: Vec<usize> = (0..ent.keys.len())
+                .filter(|&e| e2c.row(e).len() == 1)
+                .collect();
+            let find = |a: i32, b: i32| -> Option<usize> {
+                let k: Key = SmallVec::from_slice(&[a.min(b), a.max(b)]);
+                ent.keys
+                    .binary_search(&k)
+                    .ok()
+                    .filter(|&e| e2c.row(e).len() == 1)
+            };
+            // Edges on one cell, by vertex.
+            let mut by_vertex: Vec<Vec<usize>> = vec![Vec::new(); base.vertex_points.len()];
+            for &e in &lonely {
+                for &v in &ent.keys[e] {
+                    by_vertex[v as usize].push(e);
+                }
+            }
+            for &e in &lonely {
+                let (a, b) = (ent.keys[e][0], ent.keys[e][1]);
+                for &e1 in &by_vertex[a as usize] {
+                    if e1 == e {
+                        continue;
+                    }
+                    let m = if ent.keys[e1][0] == a {
+                        ent.keys[e1][1]
+                    } else {
+                        ent.keys[e1][0]
+                    };
+                    let Some(e2) = find(m, b) else { continue };
+                    let (pa, pb, pm) = (pos(a), pos(b), pos(m));
+                    let d = |p: [f64; 3], q: [f64; 3]| {
+                        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
+                            .sqrt()
+                    };
+                    let ab = d(pa, pb);
+                    if (d(pa, pm) + d(pm, pb) - ab).abs() <= 1e-10 * ab {
+                        out.push(HangingEdge {
+                            parent: e as i32,
+                            children: [e1 as i32, e2 as i32],
+                            vertex: m,
+                        });
+                    }
+                }
+            }
+            out.sort_by_key(|h| h.parent);
+        }
+        let h = Arc::new(out);
+        Ok(self.hanging.get_or_init(|| h).clone())
+    }
+
+    /// Bytes held by everything built so far.
+    pub fn nbytes(&self) -> usize {
+        let mut n = self
+            .base
+            .get()
+            .map_or(0, |b| b.cell_vertices.nbytes() + b.vertex_points.len() * 8);
+        for e in self.entities.iter().filter_map(OnceLock::get) {
+            n += e.cells.nbytes() + e.keys.len() * std::mem::size_of::<Key>();
+        }
+        for row in &self.conn {
+            for c in row.iter().filter_map(OnceLock::get) {
+                n += c.nbytes();
+            }
+        }
+        n + self.orient.get().map_or(0, |o| o.nbytes())
+    }
+}
+
+/// Merges two sorted, duplicate-free lists into one.
+fn merge_sorted(a: Vec<Key>, b: Vec<Key>) -> Vec<Key> {
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => {
+                out.push(a[i].clone());
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                out.push(b[j].clone());
+                j += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                out.push(a[i].clone());
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    out.extend_from_slice(&a[i..]);
+    out.extend_from_slice(&b[j..]);
+    out
+}

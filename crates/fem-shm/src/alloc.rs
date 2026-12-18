@@ -52,6 +52,11 @@ pub struct SegmentSpec {
 pub trait ReleaseHook: Send + Sync {
     /// The segment's memory was released.
     fn released(&self, id: SegmentId, bytes: usize, backing: BackingKind);
+
+    /// A segment was created (or a file mapped). Called once per segment,
+    /// before it is handed out, so the budget can count bytes in as well as
+    /// out (added in M2 for fem-store; the default does nothing).
+    fn allocated(&self, _id: SegmentId, _bytes: usize, _backing: BackingKind) {}
 }
 
 /// A hook that does nothing, for tests and tools.
@@ -133,6 +138,7 @@ impl Allocator {
             Backing::File { path, writable } => return self.map_file(path, *writable),
         };
         tracing::trace!(target: "shm.alloc", id = id.0, bytes = spec.bytes, ?kind);
+        self.hook.allocated(id, mem.len(), kind);
         Ok(Segment::new(
             id,
             mem,
@@ -149,6 +155,7 @@ impl Allocator {
         let id = self.ids.next();
         let mem = os::map_file(path, writable)?;
         tracing::trace!(target: "shm.alloc", id = id.0, path = %path.display(), writable);
+        self.hook.allocated(id, mem.len(), BackingKind::File);
         Ok(Segment::new(
             id,
             mem,
@@ -174,6 +181,7 @@ impl Allocator {
     ) -> Result<Segment, ShmError> {
         let id = self.ids.next();
         let mem = os::open_shared(handle, writable)?;
+        self.hook.allocated(id, mem.len(), BackingKind::Shared);
         Ok(Segment::new(
             id,
             mem,

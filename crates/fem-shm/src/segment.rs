@@ -37,6 +37,14 @@ pub(crate) enum Memory {
 }
 
 impl Memory {
+    /// Bytes held by this memory (zero for the empty kinds).
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Memory::Heap { len, .. } | Memory::Mapped { len, .. } => *len,
+            Memory::Empty | Memory::EmptyShared { .. } => 0,
+        }
+    }
+
     fn ptr(&self) -> *mut u8 {
         match self {
             Memory::Heap { ptr, .. } | Memory::Mapped { ptr, .. } => ptr.as_ptr(),
@@ -141,10 +149,7 @@ impl Segment {
         hook: Arc<dyn ReleaseHook>,
         registry: Arc<Registry>,
     ) -> Segment {
-        let len = match &mem {
-            Memory::Empty | Memory::EmptyShared { .. } => 0,
-            Memory::Heap { len, .. } | Memory::Mapped { len, .. } => *len,
-        };
+        let len = mem.len();
         debug_assert_eq!(
             mem.ptr() as usize % ALIGN,
             0,

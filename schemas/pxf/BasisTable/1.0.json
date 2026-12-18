@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/BasisTable/1.0",
+  "title": "BasisTableMeta",
+  "description": "Basis values and derivatives at reference points. The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "element_id"
+  ],
+  "properties": {
+    "points_ref": {
+      "type": "string"
+    },
+    "element_id": {
+      "type": "string"
+    }
+  },
+  "x-pxf": {
+    "type": "BasisTable",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": [
+      {
+        "path": "values",
+        "dtype": "f64",
+        "shape": [
+          "Q",
+          "L",
+          "..."
+        ],
+        "required": true,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "derivs",
+        "dtype": "f64",
+        "shape": [
+          "Q",
+          "L",
+          "dim",
+          "..."
+        ],
+        "required": false,
+        "unit": "dimensionless"
+      }
+    ]
+  }
+}

@@ -1,0 +1,951 @@
+//! Unit tests for fem-form.
+#![allow(clippy::needless_range_loop)]
+
+use fem_units::Unit;
+use serde_json::json;
+
+use crate::*;
+
+fn unit(s: &str) -> Unit {
+    Unit::parse(s).unwrap()
+}
+
+fn heat() -> Symbols {
+    let mut s = Symbols::new(2, 2);
+    s.trial("u", 1, unit("K"))
+        .test("v", "u")
+        .coefficient("k", 1, unit("W*m^-1*K^-1"))
+        .coefficient("f", 1, unit("W*m^-3"))
+        .coefficient("rho_c", 1, unit("J*m^-3*K^-1"));
+    s
+}
+
+const HEAT: &str = "rho_c*dt(u)*v*dx + k*inner(grad(u), grad(v))*dx - f*v*dx = 0";
+
+fn err(src: &str, sym: &Symbols) -> FormError {
+    parse_form(src, sym).unwrap_err()
+}
+
+// ---------------------------------------------------------------- parsing
+
+#[test]
+fn heat_equation_golden_json() {
+    let form = parse_form(HEAT, &heat()).unwrap();
+    assert_eq!(form.terms.len(), 3);
+    assert_eq!(form.unit, unit("W/m")); // 2D: integrals are per unit depth
+    let j = to_json(&form);
+    assert_eq!(
+        j,
+        json!({
+            "trial": ["u"], "test": ["v"], "test_fields": {"v": "u"},
+            "terms": [
+                {"measure": {"kind": "dx", "tags": []},
+                 "expr": {"op": "mul", "args": [{"coef": "rho_c"}, {"op": "dt", "args": [{"trial": "u"}]}, {"test": "v"}]}},
+                {"measure": {"kind": "dx", "tags": []},
+                 "expr": {"op": "mul", "args": [{"coef": "k"}, {"op": "inner", "args": [{"op": "grad", "args": [{"trial": "u"}]}, {"op": "grad", "args": [{"test": "v"}]}]}]}},
+                {"measure": {"kind": "dx", "tags": []},
+                 "expr": {"op": "neg", "args": [{"op": "mul", "args": [{"coef": "f"}, {"test": "v"}]}]}}
+            ]
+        })
+    );
+    assert_eq!(
+        form.text(),
+        "rho_c*dt(u)*v*dx + k*inner(grad(u), grad(v))*dx + -(f*v)*dx"
+    );
+}
+
+#[test]
+fn every_operator_parses_with_its_precedence() {
+    let ast = parse("-a^2*b + c/d.T - e('+')").unwrap();
+    // ((-(a^2))*b + c/(d.T)) - e('+')
+    let AstKind::Bin(BinOp::Sub, l, r) = ast.kind else {
+        panic!()
+    };
+    assert!(matches!(r.kind, AstKind::Call { .. }));
+    assert!(matches!(
+        parse("grad(u)('+')").unwrap().kind,
+        AstKind::Apply(..)
+    ));
+    let AstKind::Bin(BinOp::Add, ll, lr) = l.kind else {
+        panic!()
+    };
+    let AstKind::Bin(BinOp::Mul, m, _) = ll.kind else {
+        panic!()
+    };
+    assert!(
+        matches!(m.kind, AstKind::Neg(ref x) if matches!(x.kind, AstKind::Bin(BinOp::Pow, ..)))
+    );
+    let AstKind::Bin(BinOp::Div, _, t) = lr.kind else {
+        panic!()
+    };
+    assert!(matches!(t.kind, AstKind::Transpose(_)));
+    // right associative power, scientific numbers, namespaced operators
+    let ast = parse("a^b^c").unwrap();
+    let AstKind::Bin(BinOp::Pow, _, r) = ast.kind else {
+        panic!()
+    };
+    assert!(matches!(r.kind, AstKind::Bin(BinOp::Pow, ..)));
+    assert!(matches!(parse("1.5e-3").unwrap().kind, AstKind::Num(x) if x == 1.5e-3));
+    assert!(
+        matches!(parse("ext.my-mod.op(u)").unwrap().kind, AstKind::Call { ref name, .. } if name == "ext.my-mod.op")
+    );
+    for op in [
+        "inner(a, b)",
+        "dot(a, b)",
+        "outer(a, b)",
+        "cross(a, b)",
+        "tr(A)",
+        "det(A)",
+        "inv(A)",
+        "transpose(A)",
+        "sym(A)",
+        "skew(A)",
+        "dev(A)",
+        "cofac(A)",
+        "Identity(3)",
+        "grad(u)",
+        "div(u)",
+        "curl(u)",
+        "exp(a)",
+        "log(a)",
+        "sqrt(a)",
+        "sin(a)",
+        "cos(a)",
+        "abs(a)",
+        "gamma(a)",
+        "min(a, b)",
+        "max(a, b)",
+        "ifelse(c, a, b)",
+        "indicator(x, a, b)",
+        "jump(u)",
+        "avg(u)",
+        "pow(a, 2)",
+        "dt(u)",
+        "dt2(u)",
+        "dt_frac(u, 0.5)",
+        "dt_dist(u, w, 0, 1)",
+        "ds(\"left\", 'right')",
+    ] {
+        let a = parse(op).unwrap();
+        assert!(matches!(a.kind, AstKind::Call { .. }), "{op}");
+    }
+}
+
+#[test]
+fn parse_errors_word_for_word() {
+    let sym = heat();
+    assert_eq!(
+        err("k*inner(grad(u), grad(v)*dx", &sym).to_string(),
+        "1:28: expected ')' but found end of input\n  k*inner(grad(u), grad(v)*dx\n                             ^"
+    );
+    assert_eq!(
+        err("k*u # v", &sym).to_string(),
+        "1:5: unexpected character '#'\n  k*u # v\n      ^"
+    );
+    let e = err("kk*inner(grad(u), grad(v))*dx", &sym);
+    assert_eq!(e.code(), fem_ids::codes::FORM_UNKNOWN_SYMBOL);
+    assert_eq!(
+        e.to_string(),
+        "1:1: unknown name 'kk'; did you mean 'k'?\n  kk*inner(grad(u), grad(v))*dx\n  ^^"
+    );
+    let e = err("k*inerr(grad(u), grad(v))*dx", &sym);
+    assert_eq!(e.code(), fem_ids::codes::FORM_UNKNOWN_OP);
+    assert_eq!(
+        e.to_string(),
+        "1:3: unknown operator 'inerr'; did you mean 'inner'?\n  k*inerr(grad(u), grad(v))*dx\n    ^^^^^"
+    );
+    assert_eq!(
+        err("f*v", &sym).to_string(),
+        "1:1: this term has no measure; multiply it by dx, ds or dS\n  f*v\n  ^^^"
+    );
+    assert_eq!(err("", &sym).code(), fem_ids::codes::FORM_PARSE);
+    assert_eq!(err("f*v*dx*dx", &sym).code(), fem_ids::codes::FORM_PARSE);
+    assert_eq!(err("f*v*dx = = 0", &sym).code(), fem_ids::codes::FORM_PARSE);
+}
+
+#[test]
+fn term_checks_word_for_word() {
+    let sym = heat();
+    let e = err("k*inner(grad(u), grad(v))*dx - f*dx", &sym);
+    assert_eq!(e.code(), fem_ids::codes::FORM_NOT_LINEAR_IN_TEST);
+    assert_eq!(
+        e.to_string(),
+        "1:32: this term has no test function\n  k*inner(grad(u), grad(v))*dx - f*dx\n                                 ^^^^"
+    );
+    let e = err("f*v*v*dx", &sym);
+    assert_eq!(e.code(), fem_ids::codes::FORM_NOT_LINEAR_IN_TEST);
+    assert_eq!(
+        err("(v + 1)*f*dx", &sym).code(),
+        fem_ids::codes::FORM_NOT_LINEAR_IN_TEST
+    ); // affine
+    let e = err("k*inner(grad(u), grad(v))*dx - u*v*dx", &sym);
+    assert_eq!(e.code(), fem_ids::codes::FORM_UNITS);
+    assert_eq!(
+        e.to_string(),
+        "1:32: this term is in m^2*K but the first term is in kg*m*s^-3\n  k*inner(grad(u), grad(v))*dx - u*v*dx\n                                 ^^^^^^"
+    );
+    let e = err("u*grad(v)*dx", &sym);
+    assert_eq!(e.code(), fem_ids::codes::FORM_SHAPE);
+}
+
+#[test]
+fn affine_in_test_is_refused() {
+    let mut sym = heat();
+    sym.coefficient("one", 1, Unit::ONE);
+    // v + one is affine, not linear
+    assert_eq!(
+        err("f*(v + one)*dx", &sym).code(),
+        fem_ids::codes::FORM_NOT_LINEAR_IN_TEST
+    );
+}
+
+// ------------------------------------------------------- shapes and units
+
+#[test]
+fn shapes_and_units_of_builtins() {
+    let mut s = Symbols::new(3, 3);
+    s.trial("u", 3, unit("m"))
+        .test("v", "u")
+        .coefficient("mu", 1, unit("Pa"))
+        .coefficient("p", 1, unit("Pa"))
+        .coefficient("A", 1, Unit::ONE)
+        .coefficient_shape("S", Shape::Matrix(3, 3), unit("Pa"))
+        .coefficient("b", 3, unit("N*m^-3"));
+    // F = I + grad(u) has units 1/m * m = 1; P in Pa; energy density Pa
+    let mut s2 = s.clone();
+    s2.define("F = Identity(3) + grad(u)");
+    s2.define("J = det(F)");
+    s2.define("P = mu*(F - inv(F).T) + p*log(J)*cofac(F)/J");
+    let f = parse_form("inner(P, grad(v))*dx - dot(b, v)*dx", &s2).unwrap();
+    assert_eq!(f.unit, unit("N"));
+    let ok = |src: &str| parse_form(src, &s).unwrap();
+    ok("inner(dev(sym(S)) + skew(S) + tr(S)*Identity(3), grad(v))*dx");
+    ok("dot(S*grad(u)*b, v)*dx");
+    ok("dot(cross(b, u), v)*mu/p*dx");
+    ok("dot(curl(u), curl(v))*mu*dx + div(u)*div(v)*mu*dx");
+    ok("dot(outer(b, b)*v, u)*sqrt(mu*mu)/mu*dx");
+    ok(
+        "max(A, exp(A))*min(sin(A), cos(A))*abs(mu)*gamma(A)*div(v)*dx + ifelse(A, mu, p)*indicator(A, 0, 1)*div(v)*dx",
+    );
+    let bad = |src: &str| parse_form(src, &s).unwrap_err().code();
+    assert_eq!(bad("exp(mu)*div(v)*dx"), fem_ids::codes::FORM_UNITS);
+    assert_eq!(bad("(mu + b)*div(v)*dx"), fem_ids::codes::FORM_SHAPE);
+    assert_eq!(bad("(mu + A)*div(v)*dx"), fem_ids::codes::FORM_UNITS);
+    assert_eq!(bad("mu^0.5*div(v)*dx"), fem_ids::codes::FORM_UNITS);
+    assert_eq!(bad("u*v*dx"), fem_ids::codes::FORM_SHAPE);
+    assert_eq!(bad("det(b)*div(v)*dx"), fem_ids::codes::FORM_SHAPE);
+    assert_eq!(bad("tr(grad(u)*b)*div(v)*dx"), fem_ids::codes::FORM_SHAPE);
+    assert_eq!(bad("sqrt(b)*div(v)*dx"), fem_ids::codes::FORM_SHAPE);
+    assert_eq!(bad("sqrt(mu)*div(v)*dx"), fem_ids::codes::FORM_UNITS);
+    assert_eq!(
+        bad("dt_frac(u, 0.5)*mu*div(v)*dx"),
+        fem_ids::codes::FORM_UNITS
+    ); // time not dimensionless
+    // units message names both sides
+    let e = parse_form("(mu + A)*div(v)*dx", &s).unwrap_err();
+    assert!(
+        e.to_string()
+            .starts_with("1:1: cannot add kg*m^-1*s^-2 and 1: units differ"),
+        "{e}"
+    );
+}
+
+// ---------------------------------------------------- defines and macros
+
+#[test]
+fn defines_and_macros_expand() {
+    let mut s = heat();
+    s.define("q = k*grad(u)");
+    s.macro_def("lap(w) := div(grad(w))").unwrap();
+    s.macro_def("flux(w) := k*grad(w)").unwrap();
+    let a = parse_form("inner(q, grad(v))*dx - f*v*dx", &s).unwrap();
+    let b = parse_form("inner(flux(u), grad(v))*dx - f*v*dx", &s).unwrap();
+    assert_eq!(to_json(&a), to_json(&b));
+    assert_eq!(a.graph, b.graph);
+    let mut s2 = heat();
+    s2.macro_def("loop(w) := loop(w)").unwrap();
+    let e = parse_form("loop(u)*v*dx", &s2).unwrap_err();
+    assert_eq!(e.code(), fem_ids::codes::FORM_PARSE);
+    assert!(e.to_string().contains("expands too deeply"));
+    let mut s3 = heat();
+    s3.define("k = 2");
+    assert_eq!(
+        parse_form("k*v*dx", &s3).unwrap_err().code(),
+        fem_ids::codes::FORM_PARSE
+    );
+}
+
+#[test]
+fn identical_subexpressions_are_stored_once() {
+    let mut s = Symbols::new(2, 2);
+    s.length_unit = Unit::ONE;
+    s.trial("u", 2, Unit::ONE)
+        .test("v", "u")
+        .coefficient("mu", 1, Unit::ONE);
+    let f = parse_form(
+        "inner(inv(Identity(2) + grad(u)), grad(v))*dx + det(Identity(2) + grad(u))*div(v)*dx",
+        &s,
+    )
+    .unwrap();
+    let adds = f
+        .graph
+        .nodes()
+        .iter()
+        .filter(|n| matches!(n.kind, NodeKind::Op(Op::Add, _)))
+        .count();
+    assert_eq!(adds, 1); // I + grad(u), stored once
+    let n_identity = f
+        .graph
+        .nodes()
+        .iter()
+        .filter(|n| matches!(n.kind, NodeKind::Op(Op::Identity(_), _)))
+        .count();
+    assert_eq!(n_identity, 1);
+}
+
+// ------------------------------------------------------------ time split
+
+#[test]
+fn heat_splits_into_mass_stiffness_and_source() {
+    let form = parse_form(HEAT, &heat()).unwrap();
+    let ts = split_time(&form).unwrap();
+    assert_eq!(
+        ts.atoms.iter().map(|a| a.order).collect::<Vec<_>>(),
+        vec![1.0, 0.0]
+    );
+    assert_eq!(ts.atoms[0].form.text(), "rho_c*u*v*dx");
+    assert_eq!(ts.atoms[0].form.unit, unit("J/m"));
+    assert_eq!(ts.atoms[1].form.text(), "k*inner(grad(u), grad(v))*dx");
+    assert_eq!(ts.rhs.as_ref().unwrap().text(), "-(f*v)*dx");
+    assert_eq!(
+        ts.classical,
+        Some(ClassicalView {
+            m: Some(0),
+            c: None,
+            k: Some(1)
+        })
+    );
+}
+
+#[test]
+fn second_order_and_fractional_systems() {
+    let mut s = heat();
+    s.coefficient("c", 1, unit("J*m^-3*K^-1"));
+    s.coefficient("m2", 1, unit("J*m^-3*K^-1*s"));
+    let f = parse_form(
+        "m2*dt2(u)*v*dx + c*dt(u)*v*dx + k*inner(grad(u), grad(v))*dx",
+        &s,
+    )
+    .unwrap();
+    let ts = split_time(&f).unwrap();
+    assert_eq!(
+        ts.atoms.iter().map(|a| a.order).collect::<Vec<_>>(),
+        vec![2.0, 1.0, 0.0]
+    );
+    assert_eq!(
+        ts.classical,
+        Some(ClassicalView {
+            m: Some(0),
+            c: Some(1),
+            k: Some(2)
+        })
+    );
+    assert!(ts.rhs.is_none());
+
+    // Fractional: dimensionless time (D-037), separable and term densities.
+    let mut s = Symbols::new(2, 2);
+    s.dimensionless_time();
+    s.trial("u", 1, Unit::ONE)
+        .test("v", "u")
+        .coefficient("k", 1, unit("m^-2"))
+        .coefficient("a", 1, Unit::ONE);
+    s.define("w = exp(-alpha)");
+    s.define("wx = exp(-alpha*x[0])"); // not valid syntax: indexing is not in the grammar
+    assert_eq!(
+        parse_form("a*v*dx", &s).unwrap_err().code(),
+        fem_ids::codes::FORM_PARSE
+    );
+    s.defines.pop();
+    s.define("wx = exp(-alpha*inner(x, x)*k)");
+    let f = parse_form(
+        "dt_frac(u, 0.5)*v*k*dx + dt_dist(u, w, 0, 1)*v*k*dx + dt_dist(u, wx, 0, 2)*v*k*dx + inner(grad(u), grad(v))*dx",
+        &s,
+    )
+    .unwrap();
+    let ts = split_time(&f).unwrap();
+    assert_eq!(
+        ts.atoms.iter().map(|a| a.order).collect::<Vec<_>>(),
+        vec![0.5, 0.0]
+    );
+    assert_eq!(ts.densities.len(), 2);
+    assert_eq!(ts.densities[0].kind, DensityForm::Separable);
+    assert_eq!(ts.densities[0].range, (0.0, 1.0));
+    assert_eq!(ts.densities[1].kind, DensityForm::Term);
+    let w = &ts.densities[0];
+    assert!(
+        (eval_scalar(&w.weight, w.weight_expr, 0.3, 0.0).unwrap() - (-0.3f64).exp()).abs() < 1e-15
+    );
+    assert!(ts.classical.is_none());
+}
+
+#[test]
+fn time_terms_outside_the_v1_limit_are_refused() {
+    let mut s = heat();
+    s.coefficient("r", 1, unit("J*m^-3*K^-2"));
+    let f = parse_form("r*u*dt(u)*v*dx + k*inner(grad(u), grad(v))*dx", &s).unwrap();
+    let e = split_time(&f).unwrap_err();
+    assert_eq!(e.code(), fem_ids::codes::FORM_TIME_TERM);
+    assert_eq!(
+        e.to_string(),
+        "the coefficient of a time derivative depends on t or on the unknowns: r*u*dt(u)*v*dx (v1 limit, D-031: time terms must be linear in the unknowns, with coefficients independent of t and u)"
+    );
+    let mut s = heat();
+    s.coefficient("c", 1, unit("J*m^-3*K^-1"));
+    s.coefficient("m2", 1, unit("J*m^-3*K^-1*s"));
+    let f = parse_form("(m2*dt2(u) + c*dt(u))*v*dx", &s).unwrap();
+    assert_eq!(
+        split_time(&f).unwrap_err().code(),
+        fem_ids::codes::FORM_TIME_TERM
+    );
+}
+
+// ------------------------------------------------- reference evaluator
+
+/// One P1 triangle with a 3-point (degree 2) rule.
+struct Tri {
+    x: Vec<f64>,
+    detj: Vec<f64>,
+    jinv: Vec<f64>,
+    values: Vec<f64>,
+    derivs: Vec<f64>,
+}
+
+const QW: [f64; 3] = [1.0 / 6.0; 3];
+const QP: [[f64; 2]; 3] = [
+    [1.0 / 6.0, 1.0 / 6.0],
+    [2.0 / 3.0, 1.0 / 6.0],
+    [1.0 / 6.0, 2.0 / 3.0],
+];
+
+impl Tri {
+    fn new(v: [[f64; 2]; 3]) -> Tri {
+        let j = [
+            v[1][0] - v[0][0],
+            v[2][0] - v[0][0],
+            v[1][1] - v[0][1],
+            v[2][1] - v[0][1],
+        ];
+        let d = j[0] * j[3] - j[1] * j[2];
+        let inv = [j[3] / d, -j[1] / d, -j[2] / d, j[0] / d];
+        let mut t = Tri {
+            x: vec![],
+            detj: vec![],
+            jinv: vec![],
+            values: vec![],
+            derivs: vec![],
+        };
+        for p in QP {
+            let phi = [1.0 - p[0] - p[1], p[0], p[1]];
+            t.values.extend(phi);
+            t.derivs.extend([-1.0, -1.0, 1.0, 0.0, 0.0, 1.0]);
+            for i in 0..2 {
+                t.x.push((0..3).map(|a| phi[a] * v[a][i]).sum());
+            }
+            t.detj.push(d);
+            t.jinv.extend(inv);
+        }
+        t
+    }
+
+    fn basis(&self, block: usize) -> BasisView<'_> {
+        BasisView {
+            ndofs: 3,
+            block,
+            dim: 2,
+            values: &self.values,
+            derivs: &self.derivs,
+        }
+    }
+
+    fn geom(&self) -> GeomView<'_> {
+        GeomView {
+            gdim: 2,
+            dim: 2,
+            x: &self.x,
+            detj: &self.detj,
+            jinv: &self.jinv,
+            normal: &[],
+            h: &[],
+        }
+    }
+
+    /// Values and gradients at the points of a P1 field with nodal values
+    /// `u[a * bs + k]`.
+    fn field(&self, u: &[f64], bs: usize) -> (Vec<f64>, Vec<f64>) {
+        let (mut val, mut grad) = (vec![], vec![]);
+        for q in 0..3 {
+            for k in 0..bs {
+                val.push((0..3).map(|a| self.values[q * 3 + a] * u[a * bs + k]).sum());
+                for i in 0..2 {
+                    let mut g = 0.0;
+                    for a in 0..3 {
+                        for r in 0..2 {
+                            g += u[a * bs + k]
+                                * self.derivs[(q * 3 + a) * 2 + r]
+                                * self.jinv[(q * 2 + r) * 2 + i];
+                        }
+                    }
+                    grad.push(g);
+                }
+            }
+        }
+        (val, grad)
+    }
+}
+
+fn run(k: &dyn LocalKernel, tri: &Tri, coefs: &[(Vec<f64>, Vec<f64>)], block: usize) -> Vec<f64> {
+    let views: Vec<CoefView> = coefs
+        .iter()
+        .map(|(v, g)| CoefView {
+            values: v,
+            grads: g,
+        })
+        .collect();
+    let basis: Vec<BasisView> = k.needs().fields.iter().map(|_| tri.basis(block)).collect();
+    let batch = CellBatch {
+        n_cells: 1,
+        n_qp: 3,
+        qweights: &QW,
+        basis: &basis,
+        geom: tri.geom(),
+        coeffs: &views,
+        time: 0.0,
+    };
+    let mut out = vec![0.0; k.needs().out_len(&batch).unwrap()];
+    let o = match k.needs().out {
+        OutKind::Matrix => LocalOut::Matrix(&mut out),
+        OutKind::Vector => LocalOut::Vector(&mut out),
+        OutKind::Scalar => LocalOut::Scalar(&mut out),
+    };
+    k.eval(&batch, o).unwrap();
+    out
+}
+
+fn constant(c: f64) -> (Vec<f64>, Vec<f64>) {
+    (vec![c; 3], vec![0.0; 6])
+}
+
+fn all_terms(f: &WeakForm) -> Vec<usize> {
+    (0..f.terms.len()).collect()
+}
+
+#[test]
+fn p1_poisson_stiffness_and_mass_on_the_reference_triangle() {
+    let mut s = Symbols::new(2, 2);
+    s.trial("u", 1, Unit::ONE)
+        .test("v", "u")
+        .coefficient("k", 1, unit("m^2"));
+    let tri = Tri::new([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+    let f = parse_form("k*inner(grad(u), grad(v))*dx", &s).unwrap();
+    let kern = RefKernel::new(&f, &[0], OutKind::Matrix).unwrap();
+    assert_eq!(kern.needs().coefficients[0].name, "k");
+    assert!(kern.needs().basis_derivs);
+    let a = run(&kern, &tri, &[constant(1.0)], 1);
+    let want = [1.0, -0.5, -0.5, -0.5, 0.5, 0.0, -0.5, 0.0, 0.5];
+    for (x, y) in a.iter().zip(want) {
+        assert!((x - y).abs() < 1e-14, "{a:?}");
+    }
+    s.coefficient("one", 1, Unit::ONE);
+    let f = parse_form("one*u*v*dx", &s).unwrap();
+    let m = run(
+        &RefKernel::new(&f, &[0], OutKind::Matrix).unwrap(),
+        &tri,
+        &[constant(1.0)],
+        1,
+    );
+    for i in 0..3 {
+        for j in 0..3 {
+            let want = if i == j { 2.0 / 24.0 } else { 1.0 / 24.0 };
+            assert!((m[i * 3 + j] - want).abs() < 1e-15);
+        }
+    }
+    // the source term is skipped by the matrix kernel and evaluated by the vector one
+    let f = parse_form("k*inner(grad(u), grad(v))*dx - one*v*dx", &s).unwrap();
+    let kv = RefKernel::new(&f, &[1], OutKind::Vector).unwrap();
+    let b = run(&kv, &tri, &[constant(1.0)], 1);
+    for x in b {
+        assert!((x + 1.0 / 6.0).abs() < 1e-15);
+    }
+}
+
+#[test]
+fn elasticity_annihilates_rigid_body_modes() {
+    let mut s = Symbols::new(2, 2);
+    s.trial("u", 2, unit("m"))
+        .test("v", "u")
+        .coefficient("mu", 1, unit("Pa"))
+        .coefficient("lmbda", 1, unit("Pa"));
+    s.define("eps = sym(grad(u))");
+    let f = parse_form(
+        "2*mu*inner(eps, sym(grad(v)))*dx + lmbda*div(u)*div(v)*dx",
+        &s,
+    )
+    .unwrap();
+    let tri = Tri::new([[0.1, 0.2], [1.3, 0.1], [0.4, 0.9]]);
+    let kern = RefKernel::new(&f, &all_terms(&f), OutKind::Matrix).unwrap();
+    let k = run(&kern, &tri, &[constant(1.0), constant(2.0)], 2);
+    assert_eq!(k.len(), 36);
+    let verts = [[0.1, 0.2], [1.3, 0.1], [0.4, 0.9]];
+    let modes: [Vec<f64>; 3] = [
+        vec![1.0, 0.0, 1.0, 0.0, 1.0, 0.0],
+        vec![0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
+        verts.iter().flat_map(|p| [-p[1], p[0]]).collect(),
+    ];
+    for m in &modes {
+        for i in 0..6 {
+            let r: f64 = (0..6).map(|j| k[i * 6 + j] * m[j]).sum();
+            assert!(r.abs() < 1e-13, "{r}");
+        }
+    }
+    // symmetric and positive on a stretch
+    for i in 0..6 {
+        for j in 0..6 {
+            assert!((k[i * 6 + j] - k[j * 6 + i]).abs() < 1e-13);
+        }
+    }
+}
+
+/// Residual R(u) and the matrix of derivative(): J du must match the
+/// central difference of R.
+fn check_derivative(src: &str, s: &Symbols, bs: usize, coefs: Vec<(Vec<f64>, Vec<f64>)>) {
+    let tri = Tri::new([[0.0, 0.0], [1.1, 0.2], [0.3, 0.8]]);
+    let f = parse_form(src, s).unwrap();
+    let res = RefKernel::new(&f, &all_terms(&f), OutKind::Vector).unwrap();
+    let jf = derivative(&f, "u").unwrap();
+    let jac = RefKernel::new(&jf, &all_terms(&jf), OutKind::Matrix).unwrap();
+    let n = 3 * bs;
+    let mut seed = 7u64;
+    let mut rnd = || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((seed >> 11) as f64 / (1u64 << 53) as f64) * 0.4 - 0.2
+    };
+    let u: Vec<f64> = (0..n).map(|_| rnd()).collect();
+    let du: Vec<f64> = (0..n).map(|_| rnd()).collect();
+    // coefficient lists in each kernel's order
+    let coefs_for = |k: &RefKernel, state: &[f64]| -> Vec<(Vec<f64>, Vec<f64>)> {
+        k.needs()
+            .coefficients
+            .iter()
+            .map(|c| match c.source {
+                CoefSource::State | CoefSource::Known if c.name == "u" => tri.field(state, bs),
+                _ => {
+                    let i = s.coefficients.keys().position(|k| *k == c.name).unwrap();
+                    coefs[i].clone()
+                }
+            })
+            .collect()
+    };
+    let jm = run(&jac, &tri, &coefs_for(&jac, &u), bs);
+    let h = 1e-6;
+    let up: Vec<f64> = u.iter().zip(&du).map(|(a, b)| a + h * b).collect();
+    let um: Vec<f64> = u.iter().zip(&du).map(|(a, b)| a - h * b).collect();
+    let rp = run(&res, &tri, &coefs_for(&res, &up), bs);
+    let rm = run(&res, &tri, &coefs_for(&res, &um), bs);
+    for i in 0..n {
+        let jd: f64 = (0..n).map(|j| jm[i * n + j] * du[j]).sum();
+        let fd = (rp[i] - rm[i]) / (2.0 * h);
+        assert!(
+            (jd - fd).abs() < 1e-7 * (1.0 + fd.abs()),
+            "{src}: row {i}: {jd} vs {fd}"
+        );
+    }
+}
+
+#[test]
+fn derivatives_match_finite_differences() {
+    let mut s = Symbols::new(2, 2);
+    s.trial("u", 1, Unit::ONE)
+        .test("v", "u")
+        .coefficient("c", 1, unit("m^-2"));
+    let c = vec![constant(1.3)];
+    check_derivative(
+        "(1 + u^2)*inner(grad(u), grad(v))*dx + c*exp(u)*v*dx + c*sin(u)*cos(u)*v*dx",
+        &s,
+        1,
+        c.clone(),
+    );
+    check_derivative(
+        "c*sqrt(2 + u)*v*dx + c*log(2 + u)/(3 + u)*v*dx + c*abs(u - 0.05)*v*dx",
+        &s,
+        1,
+        c.clone(),
+    );
+    check_derivative(
+        "c*max(u, 0.01)*v*dx + c*min(u*u, 0.02)*v*dx + c*ifelse(u, u, 2*u)*v*dx",
+        &s,
+        1,
+        c,
+    );
+
+    // Neo-Hookean (D-030 example): det, inv, log, transpose
+    let mut s = Symbols::new(2, 2);
+    s.length_unit = Unit::ONE;
+    s.trial("u", 2, Unit::ONE)
+        .test("v", "u")
+        .coefficient("mu", 1, Unit::ONE)
+        .coefficient("lmbda", 1, Unit::ONE);
+    s.define("F = Identity(2) + grad(u)");
+    s.define("P = mu*(F - inv(F).T) + lmbda*log(det(F))*inv(F).T");
+    check_derivative(
+        "inner(P, grad(v))*dx",
+        &s,
+        2,
+        vec![constant(1.0), constant(0.7)],
+    );
+    s.define("Q = cofac(F)/det(F)");
+    check_derivative(
+        "mu*inner(Q*F, grad(v))*dx + mu*dot(F*u, v)*dx",
+        &s,
+        2,
+        vec![constant(1.0), constant(0.7)],
+    );
+}
+
+#[test]
+fn derivative_is_a_checked_form() {
+    let form = parse_form(HEAT, &heat()).unwrap();
+    let j = derivative(&form, "u").unwrap();
+    assert_eq!(j.text(), "rho_c*dt(u)*v*dx + k*inner(grad(u), grad(v))*dx");
+    assert_eq!(j.unit, form.unit);
+    assert_eq!(
+        derivative(&form, "w").unwrap_err().code(),
+        fem_ids::codes::FORM_UNKNOWN_SYMBOL
+    );
+    let mut s = Symbols::new(2, 2);
+    s.trial("u", 1, Unit::ONE)
+        .test("v", "u")
+        .coefficient("c", 1, unit("m^-2"));
+    let f = parse_form("c*u*u*v*dx", &s).unwrap();
+    // d(u*u) = du*u + u*du, the iterate is a known
+    assert_eq!(derivative(&f, "u").unwrap().text(), "(c*u*u + c*u*u)*v*dx");
+    let f = parse_form("c*gamma(u)*v*dx", &s).unwrap();
+    assert_eq!(
+        derivative(&f, "u").unwrap_err().code(),
+        fem_ids::codes::FORM_NO_DERIVATIVE
+    );
+}
+
+#[test]
+fn module_operators_need_a_signature_and_a_derivative() {
+    let mut s = Symbols::new(2, 2);
+    s.trial("u", 1, Unit::ONE)
+        .test("v", "u")
+        .coefficient("c", 1, unit("m^-2"));
+    let one = FieldInfo {
+        shape: Shape::Scalar,
+        unit: Unit::ONE,
+    };
+    s.op(OpSig {
+        name: "ext.mod.f".into(),
+        args: vec![one.clone()],
+        result: one.clone(),
+        linear: false,
+        derivative: None,
+    });
+    s.op(OpSig {
+        name: "ext.mod.g".into(),
+        args: vec![one.clone()],
+        result: one.clone(),
+        linear: false,
+        derivative: Some("ext.mod.dg".into()),
+    });
+    s.op(OpSig {
+        name: "ext.mod.dg".into(),
+        args: vec![one.clone(), one.clone()],
+        result: one,
+        linear: false,
+        derivative: None,
+    });
+    let f = parse_form("c*ext.mod.f(u)*v*dx", &s).unwrap();
+    assert_eq!(
+        derivative(&f, "u").unwrap_err().code(),
+        fem_ids::codes::FORM_NO_DERIVATIVE
+    );
+    let f = parse_form("c*ext.mod.g(u)*v*dx", &s).unwrap();
+    assert_eq!(
+        derivative(&f, "u").unwrap().text(),
+        "c*ext.mod.dg(u, u)*v*dx"
+    );
+    let e = parse_form("c*ext.mod.h(u)*v*dx", &s).unwrap_err();
+    assert_eq!(e.code(), fem_ids::codes::FORM_UNKNOWN_OP);
+    assert!(e.to_string().contains("did you mean 'ext.mod.f'?"), "{e}");
+    // the reference evaluator has no evaluation service yet
+    assert_eq!(
+        RefKernel::new(&f, &[0], OutKind::Vector)
+            .unwrap_err()
+            .code(),
+        fem_ids::codes::FORM_UNSUPPORTED
+    );
+}
+
+// ------------------------------------------------------------- JSON
+
+#[test]
+fn json_round_trip_gives_the_identical_graph() {
+    let mut s = Symbols::new(2, 2);
+    s.length_unit = Unit::ONE;
+    s.trial("u", 2, Unit::ONE)
+        .test("v", "u")
+        .coefficient("mu", 1, Unit::ONE)
+        .coefficient("g", 2, Unit::ONE);
+    s.dimensionless_time();
+    s.define("F = Identity(2) + grad(u)");
+    s.define("w = exp(-alpha)");
+    let src = "mu*inner(F*F.T - inv(F), grad(v))*dx + dot(g, v)*ds(\"left\", \"top\") - mu*dot(dt_frac(u, 0.3) + dt_dist(u, w, 0, 1), v)*dx + mu*dot(jump(u), avg(v))*dS + mu*dot(u('+'), v('-'))*dS";
+    let a = parse_form(src, &s).unwrap();
+    let j1 = to_json(&a);
+    let b = from_json(&j1, &s).unwrap();
+    assert_eq!(a, b);
+    let j2 = to_json(&b);
+    assert_eq!(
+        serde_json::to_string(&j1).unwrap(),
+        serde_json::to_string(&j2).unwrap()
+    );
+    // same text twice: same bytes
+    let c = parse_form(src, &s).unwrap();
+    assert_eq!(
+        serde_json::to_string(&to_json(&c)).unwrap(),
+        serde_json::to_string(&j1).unwrap()
+    );
+    // the derivative too
+    let d = derivative(&a, "u").unwrap();
+    let mut s2 = s.clone();
+    s2.known("u_unused", Shape::Scalar, Unit::ONE);
+    assert_eq!(from_json(&to_json(&d), &s2).unwrap().graph, d.graph);
+    // a rewritten tree is checked again
+    let mut bad = j1.clone();
+    bad["terms"][0]["expr"] = json!({"coef": "mu"});
+    assert_eq!(
+        from_json(&bad, &s).unwrap_err().code(),
+        fem_ids::codes::FORM_NOT_LINEAR_IN_TEST
+    );
+    bad["terms"][0]["expr"] = json!({"op": "frob", "args": []});
+    assert_eq!(
+        from_json(&bad, &s).unwrap_err().code(),
+        fem_ids::codes::FORM_UNKNOWN_OP
+    );
+}
+
+#[test]
+fn weak_form_is_a_pxf_object() {
+    let alloc = fem_shm::Allocator::new(std::sync::Arc::new(fem_shm::NoopHook));
+    let form = parse_form(HEAT, &heat()).unwrap();
+    let obj = to_pxf(&form, &alloc).unwrap();
+    assert_eq!(obj.header().schema, SCHEMA);
+    assert_eq!(obj.header().meta, to_json(&form));
+}
+
+// ------------------------------------------------------------- crosscheck
+
+#[derive(Debug)]
+struct Scaled<'a>(&'a RefKernel, f64);
+
+impl LocalKernel for Scaled<'_> {
+    fn needs(&self) -> &KernelNeeds {
+        self.0.needs()
+    }
+
+    fn eval(&self, batch: &CellBatch, out: LocalOut) -> crate::Result<()> {
+        let LocalOut::Matrix(d) = out else {
+            unreachable!()
+        };
+        self.0.eval(batch, LocalOut::Matrix(d))?;
+        d[0] *= self.1;
+        Ok(())
+    }
+}
+
+#[test]
+fn crosscheck_rejects_a_kernel_that_differs() {
+    let mut s = Symbols::new(2, 2);
+    s.trial("u", 1, Unit::ONE)
+        .test("v", "u")
+        .coefficient("k", 1, unit("m^2"));
+    let f = parse_form("k*inner(grad(u), grad(v))*dx", &s).unwrap();
+    let r = RefKernel::new(&f, &[0], OutKind::Matrix).unwrap();
+    let tri = Tri::new([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+    let coefs = [CoefView {
+        values: &[1.0; 3],
+        grads: &[],
+    }];
+    let basis = [tri.basis(1)];
+    let batch = CellBatch {
+        n_cells: 1,
+        n_qp: 3,
+        qweights: &QW,
+        basis: &basis,
+        geom: tri.geom(),
+        coeffs: &coefs,
+        time: 0.0,
+    };
+    crosscheck(&r, &Scaled(&r, 1.0 + 1e-15), &batch, 1e-12).unwrap();
+    let e = crosscheck(&r, &Scaled(&r, 1.001), &batch, 1e-12).unwrap_err();
+    assert_eq!(e.code(), fem_ids::codes::FORM_KERNEL_MISMATCH);
+    assert!(
+        e.to_string().starts_with(
+            "compiled kernel differs from the reference evaluator: max |difference| 9.99"
+        ),
+        "{e}"
+    );
+    assert!(
+        e.to_string()
+            .contains("at entry 0 (reference 1e0, compiled 1.001e0)"),
+        "{e}"
+    );
+}
+
+#[test]
+fn evaluator_refuses_what_it_does_not_handle() {
+    let form = parse_form(HEAT, &heat()).unwrap();
+    assert_eq!(
+        RefKernel::new(&form, &[0], OutKind::Matrix)
+            .unwrap_err()
+            .code(),
+        fem_ids::codes::FORM_UNSUPPORTED
+    );
+    let mut s = Symbols::new(2, 2);
+    s.trial("u", 1, Unit::ONE)
+        .test("v", "u")
+        .coefficient("c", 1, unit("m^-2"))
+        .coefficient("d", 1, unit("m^-1"));
+    let f = parse_form("c*u*u*v*dx + inner(grad(u*u), grad(v))*dx", &s).unwrap();
+    let g = parse_form("d*u*v*dS", &s).unwrap();
+    assert!(
+        RefKernel::new(&f, &[0], OutKind::Matrix)
+            .unwrap_err()
+            .to_string()
+            .contains("take derivative() first")
+    );
+    assert!(
+        RefKernel::new(&f, &[1], OutKind::Vector)
+            .unwrap_err()
+            .to_string()
+            .contains("compound expressions")
+    );
+    assert!(
+        RefKernel::new(&g, &[0], OutKind::Vector)
+            .unwrap_err()
+            .to_string()
+            .contains("dS")
+    );
+}
+
+#[test]
+fn gamma_and_weights() {
+    assert!((gamma(5.0) - 24.0).abs() < 1e-12);
+    assert!((gamma(0.5) - std::f64::consts::PI.sqrt()).abs() < 1e-14);
+    assert!((gamma(1.5) - 0.886_226_925_452_758).abs() < 1e-14);
+    assert!((gamma(-0.5) + 2.0 * std::f64::consts::PI.sqrt()).abs() < 1e-13);
+}

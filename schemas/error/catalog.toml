@@ -66,6 +66,8 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "pxf.index_overflow"          = { category = "invalid_input", from = "D-076", meaning = "Object over 2^31-1 entries" }
 "pxf.bad_ref"                 = { category = "invalid_input", from = "D-075", meaning = "Reference to unknown object" }
 "pxf.bin_corrupt"             = { category = "invalid_input", from = "D-057", meaning = "Corrupt kernel binary file" }
+"pxf.hdf5"                    = { category = "invalid_input", from = "D-075", meaning = "HDF5 file unreadable or not a PXF layout (M2)" }
+"pxf.io"                      = { category = "internal", from = "D-057", meaning = "Reading or writing a PXF file failed at the OS level (M2)" }
 "store.over_budget"           = { category = "invalid_input", from = "D-056", meaning = "Memory budget exhausted (exit 4)" }
 "store.reserve_impossible"    = { category = "invalid_input", from = "D-056", meaning = "Reservation can never fit (exit 4)" }
 "store.alloc"                 = { category = "internal", from = "D-056", meaning = "Allocation failed" }
@@ -73,6 +75,8 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "store.not_found"             = { category = "internal", from = "D-045", meaning = "Object id unknown" }
 "store.history_full"          = { category = "invalid_input", from = "D-035", meaning = "History reserve exhausted" }
 "store.history_unknown"       = { category = "invalid_input", from = "D-035", meaning = "Unknown history name" }
+"store.history_range"         = { category = "invalid_input", from = "D-035", meaning = "History read, combine or drop asks for entries that are not stored (M2)" }
+"store.history_shape"         = { category = "invalid_input", from = "D-035", meaning = "History entry has the wrong length or dtype (M2)" }
 "store.cache_corrupt"         = { category = "invalid_input", from = "D-039", meaning = "Cache entry hash mismatch; entry is dropped and recomputed" }
 "store.checkpoint"            = { category = "internal", from = "D-035", meaning = "Checkpoint write failed" }
 "store.checkpoint_incomplete" = { category = "internal", from = "D-035", meaning = "Incomplete checkpoint found" }
@@ -113,6 +117,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "form.time_term"              = { category = "unsupported", from = "D-031", meaning = "Time term outside the v1 limit" }
 "form.no_derivative"          = { category = "unsupported", from = "D-086", meaning = "Opaque operator has no derivative and allow_fd is off" }
 "form.kernel_mismatch"        = { category = "invalid_output", from = "D-030", meaning = "Compiled kernel differs from the reference evaluator" }
+"form.unsupported"            = { category = "unsupported", from = "D-030", meaning = "Construct the reference evaluator does not handle yet, named in the message (M2)" }
 "assembly.kernel"             = { category = "invalid_output", from = "D-063", meaning = "Local kernel returned an error or wrong shape" }
 "assembly.nonfinite"          = { category = "numerical", from = "D-089", meaning = "NaN or infinity in a local result, with cell id" }
 "assembly.space_mismatch"     = { category = "internal", from = "D-089", meaning = "Operator and space disagree" }

@@ -1,7 +1,7 @@
 # Fuzz targets (cargo-fuzz). Not part of the workspace build; run with
 #   cargo install cargo-fuzz
 #   cargo +nightly fuzz run units_parse
-# Each target must never panic (LLD: fem-units and fem-schema Tests).
+# Each target must never panic (LLD: fem-units, fem-schema and fem-pxf Tests).
 [package]
 name = "fem-fuzz"
 version = "0.0.0"
@@ -15,6 +15,10 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 fem-units = { path = "../crates/fem-units" }
 fem-schema = { path = "../crates/fem-schema" }
+fem-pxf = { path = "../crates/fem-pxf", default-features = false }
+fem-shm = { path = "../crates/fem-shm" }
+fem-transport = { path = "../crates/fem-transport" }
+serde_json = "1"
 
 # Keep this crate out of the main workspace.
 [workspace]
@@ -36,6 +40,27 @@ bench = false
 [[bin]]
 name = "schema_from_toml"
 path = "fuzz_targets/schema_from_toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pxf_bin"
+path = "fuzz_targets/pxf_bin.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pxf_header"
+path = "fuzz_targets/pxf_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "transport_message"
+path = "fuzz_targets/transport_message.rs"
 test = false
 doc = false
 bench = false

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/QuadratureRule/1.0",
+  "title": "QuadratureRuleMeta",
+  "description": "Quadrature points and weights on a reference cell. The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "cell_type",
+    "degree"
+  ],
+  "properties": {
+    "cell_type": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "degree": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "x-pxf": {
+    "type": "QuadratureRule",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": [
+      {
+        "path": "points",
+        "dtype": "f64",
+        "shape": [
+          "Q",
+          "dim"
+        ],
+        "required": true,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "weights",
+        "dtype": "f64",
+        "shape": [
+          "Q"
+        ],
+        "required": true,
+        "unit": "dimensionless"
+      }
+    ]
+  }
+}

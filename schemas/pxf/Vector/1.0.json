@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/Vector/1.0",
+  "title": "VectorMeta",
+  "description": "A vector of dof values. The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "properties": {
+    "space_id": {
+      "type": "string"
+    },
+    "time": {
+      "type": "number"
+    },
+    "step": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "x-pxf": {
+    "type": "Vector",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": [
+      {
+        "path": "values",
+        "dtype": "f64",
+        "shape": [
+          "D",
+          "..."
+        ],
+        "required": true,
+        "unit": "required"
+      }
+    ]
+  }
+}

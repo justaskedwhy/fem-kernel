@@ -47,6 +47,8 @@ pub mod codes {
     pub const FORM_UNKNOWN_OP: ErrorCode = ErrorCode("form.unknown_op");
     /// Undefined name (did-you-mean)
     pub const FORM_UNKNOWN_SYMBOL: ErrorCode = ErrorCode("form.unknown_symbol");
+    /// Construct the reference evaluator does not handle yet, named in the message (M2)
+    pub const FORM_UNSUPPORTED: ErrorCode = ErrorCode("form.unsupported");
     /// T2 ABI too old or new
     pub const HOST_ABI_VERSION: ErrorCode = ErrorCode("host.abi_version");
     /// Installed folder hash differs from modules.lock
@@ -151,10 +153,14 @@ pub mod codes {
     pub const PXF_BIN_CORRUPT: ErrorCode = ErrorCode("pxf.bin_corrupt");
     /// Array has the wrong dtype
     pub const PXF_DTYPE: ErrorCode = ErrorCode("pxf.dtype");
+    /// HDF5 file unreadable or not a PXF layout (M2)
+    pub const PXF_HDF5: ErrorCode = ErrorCode("pxf.hdf5");
     /// Object over 2^31-1 entries
     pub const PXF_INDEX_OVERFLOW: ErrorCode = ErrorCode("pxf.index_overflow");
     /// Index out of range
     pub const PXF_INDEX_RANGE: ErrorCode = ErrorCode("pxf.index_range");
+    /// Reading or writing a PXF file failed at the OS level (M2)
+    pub const PXF_IO: ErrorCode = ErrorCode("pxf.io");
     /// Required array missing
     pub const PXF_MISSING_ARRAY: ErrorCode = ErrorCode("pxf.missing_array");
     /// Object header invalid
@@ -237,6 +243,10 @@ pub mod codes {
     pub const STORE_CHECKPOINT_INCOMPLETE: ErrorCode = ErrorCode("store.checkpoint_incomplete");
     /// History reserve exhausted
     pub const STORE_HISTORY_FULL: ErrorCode = ErrorCode("store.history_full");
+    /// History read, combine or drop asks for entries that are not stored (M2)
+    pub const STORE_HISTORY_RANGE: ErrorCode = ErrorCode("store.history_range");
+    /// History entry has the wrong length or dtype (M2)
+    pub const STORE_HISTORY_SHAPE: ErrorCode = ErrorCode("store.history_shape");
     /// Unknown history name
     pub const STORE_HISTORY_UNKNOWN: ErrorCode = ErrorCode("store.history_unknown");
     /// Object id unknown
@@ -404,6 +414,12 @@ pub const ERRORS: &[CatalogEntry] = &[
         category: Some(Category::InvalidParams),
         meaning: "Undefined name (did-you-mean)",
         from: "D-031",
+    },
+    CatalogEntry {
+        code: codes::FORM_UNSUPPORTED,
+        category: Some(Category::Unsupported),
+        meaning: "Construct the reference evaluator does not handle yet, named in the message (M2)",
+        from: "D-030",
     },
     CatalogEntry {
         code: codes::HOST_ABI_VERSION,
@@ -718,6 +734,12 @@ pub const ERRORS: &[CatalogEntry] = &[
         from: "D-075",
     },
     CatalogEntry {
+        code: codes::PXF_HDF5,
+        category: Some(Category::InvalidInput),
+        meaning: "HDF5 file unreadable or not a PXF layout (M2)",
+        from: "D-075",
+    },
+    CatalogEntry {
         code: codes::PXF_INDEX_OVERFLOW,
         category: Some(Category::InvalidInput),
         meaning: "Object over 2^31-1 entries",
@@ -728,6 +750,12 @@ pub const ERRORS: &[CatalogEntry] = &[
         category: Some(Category::InvalidInput),
         meaning: "Index out of range",
         from: "D-076",
+    },
+    CatalogEntry {
+        code: codes::PXF_IO,
+        category: Some(Category::Internal),
+        meaning: "Reading or writing a PXF file failed at the OS level (M2)",
+        from: "D-057",
     },
     CatalogEntry {
         code: codes::PXF_MISSING_ARRAY,
@@ -973,6 +1001,18 @@ pub const ERRORS: &[CatalogEntry] = &[
         code: codes::STORE_HISTORY_FULL,
         category: Some(Category::InvalidInput),
         meaning: "History reserve exhausted",
+        from: "D-035",
+    },
+    CatalogEntry {
+        code: codes::STORE_HISTORY_RANGE,
+        category: Some(Category::InvalidInput),
+        meaning: "History read, combine or drop asks for entries that are not stored (M2)",
+        from: "D-035",
+    },
+    CatalogEntry {
+        code: codes::STORE_HISTORY_SHAPE,
+        category: Some(Category::InvalidInput),
+        meaning: "History entry has the wrong length or dtype (M2)",
         from: "D-035",
     },
     CatalogEntry {

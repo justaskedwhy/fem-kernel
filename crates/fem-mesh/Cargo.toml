@@ -13,7 +13,16 @@ fem-ids.workspace = true
 fem-units.workspace = true
 fem-schema.workspace = true
 fem-runtime.workspace = true
+fem-shm.workspace = true
 fem-pxf.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

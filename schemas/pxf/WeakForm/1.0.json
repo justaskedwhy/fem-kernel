@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/WeakForm/1.0",
+  "title": "WeakFormMeta",
+  "description": "A weak form as a JSON tree (D-028). Meta only; fem-form checks the tree. The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "trial",
+    "test",
+    "terms"
+  ],
+  "properties": {
+    "trial": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "test": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "terms": {
+      "type": "array"
+    },
+    "nodes": {
+      "type": "array"
+    }
+  },
+  "x-pxf": {
+    "type": "WeakForm",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": []
+  }
+}

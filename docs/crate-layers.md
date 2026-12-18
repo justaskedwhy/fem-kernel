@@ -9,11 +9,11 @@ cycles. Every crate also depends on `fem-ids`.
 | B Base | fem-ids | nothing |
 | L0 Foundations | fem-units, fem-schema, fem-runtime, fem-shm | nothing |
 | L1 Data model | fem-pxf | units, schema, shm |
-| | fem-mesh | units, schema, runtime, pxf |
-| L2 Core data and I/O | fem-store | schema, runtime, shm, pxf |
+| | fem-mesh | units, schema, runtime, shm, pxf |
+| L2 Core data and I/O | fem-store | schema, runtime, shm, pxf, mesh |
 | | fem-transport | schema, runtime, shm, pxf |
-| | fem-space | schema, runtime, pxf, mesh |
-| | fem-form | units, schema, runtime, pxf |
+| | fem-space | units, schema, runtime, shm, pxf, mesh |
+| | fem-form | units, schema, runtime, shm, pxf |
 | L3 Kernel services | fem-host | units, schema, runtime, shm, pxf, store, transport, form |
 | | fem-assembly | runtime, pxf, mesh, store, space, form |
 | L4 Orchestration | fem-plan | units, schema, runtime, shm, pxf, mesh, store, space, form, host, assembly |

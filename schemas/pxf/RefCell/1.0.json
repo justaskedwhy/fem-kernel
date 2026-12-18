@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/RefCell/1.0",
+  "title": "RefCellMeta",
+  "description": "A reference cell descriptor registered by a module (D-042, D-024). Meta only. The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "dim",
+    "vertices",
+    "entities"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "dim": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3
+    },
+    "vertices": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 1,
+        "maxItems": 3
+      }
+    },
+    "entities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "faces": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minItems": 3
+          }
+        }
+      }
+    },
+    "orient": {
+      "type": "string",
+      "enum": [
+        "lowest_vertex"
+      ],
+      "default": "lowest_vertex"
+    },
+    "vtk_map": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "gmsh_map": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "quadrature": {
+      "type": "string",
+      "description": "Id of a module that provides a rule for this cell"
+    }
+  },
+  "x-pxf": {
+    "type": "RefCell",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": []
+  }
+}

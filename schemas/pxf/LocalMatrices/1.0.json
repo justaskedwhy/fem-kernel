@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/LocalMatrices/1.0",
+  "title": "LocalMatricesMeta",
+  "description": "One dense matrix per cell. The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "cell_block"
+  ],
+  "properties": {
+    "cell_block": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "symmetric": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "x-pxf": {
+    "type": "LocalMatrices",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": [
+      {
+        "path": "values",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "L",
+          "L"
+        ],
+        "required": true,
+        "unit": "required"
+      }
+    ]
+  }
+}

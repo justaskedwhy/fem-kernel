@@ -11,6 +11,7 @@ are generated from these files.
 | `lock/1.0.json` | `modules.lock`, pinned module versions and hashes | `Lock` |
 | `error/1.0.json` | the error object every boundary emits (D-096, D-106) | `ErrorObject` |
 | `msg/envelope/1.0.json` | one JSON-RPC message between kernel and module | `Message` (+ typed params) |
+| `pxf/<Type>/1.0.json` | the PXF object types (Mesh, CsrMatrix, ...): the JSON Schema checks the header's `meta`, the `x-pxf` block lists the arrays with dtype, shape symbols, unit rule and index rules | read at run time by fem-pxf (`spec_for`) |
 | `error/catalog.toml` | every error and warning code with its category | constants in `fem_ids::codes` |
 | `examples/valid/`, `examples/invalid/` | samples every reader must accept or reject | used by the golden tests |
 
@@ -33,5 +34,24 @@ is an error with a did-you-mean hint); messages are lenient (fields from a
 newer minor version are ignored).
 
 Not here yet: the per-service message schemas (`msg/services/`), the
-interface descriptors (`iface/`), the PXF object headers (`pxf/`) and
-`run.json`. They arrive with the crates that read them (M2 and M3).
+interface descriptors (`iface/`) and `run.json`. They arrive with the crates
+that read them (M3).
+
+## The `x-pxf` block
+
+```json
+"x-pxf": {"type": "Mesh", "version": "1.0", "symbols": {},
+  "arrays": [{"path": "blocks/*/connectivity", "dtype": "i32", "shape": ["C*", "k*"],
+              "required": false, "unit": "index", "index_of": "N"}]}
+```
+
+- `path`: `*` stands for a block number (`blocks/0/...`, `blocks/1/...`).
+- `shape`: a fixed size, a symbol (`N`), a per-block symbol (`C*`), a symbol
+  plus a constant (`n+1`, for CSR offsets) or `...` for any trailing axes.
+  Every array that uses the same symbol must agree on its value.
+- `symbols`: symbols taken from `meta` by JSON pointer (`"D": "/num_dofs"`).
+- `unit`: `required` (any unit), `dimensionless` (must be `"1"`) or `index`
+  (none, or `"1"`).
+- `index_of`: every value is `>= 0` and `<` that symbol.
+- `offsets_into`: CSR offsets into another array: start at 0, never
+  decrease, end at the other array's length.
