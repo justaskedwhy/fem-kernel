@@ -33,6 +33,15 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      # fem-pxf's HDF5 encoding (D-075) links the HDF5 C library.
+      - name: install HDF5 (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libhdf5-dev
+      - name: install HDF5 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install hdf5
+          echo "HDF5_DIR=$(brew --prefix hdf5)" >> "$GITHUB_ENV"
       - run: cargo build --workspace --all-targets --locked
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings

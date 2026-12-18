@@ -8,11 +8,31 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# HDF5 encoding (D-075: on by default). Needs the HDF5 C library
+# (libhdf5-dev on Debian/Ubuntu, `brew install hdf5` on macOS).
+default = ["hdf5"]
+hdf5 = ["dep:hdf5"]
+
 [dependencies]
+blake3.workspace = true
+bytemuck.workspace = true
 fem-ids.workspace = true
 fem-units.workspace = true
 fem-schema.workspace = true
 fem-shm.workspace = true
+hdf5 = { workspace = true, optional = true }
+jsonschema.workspace = true
+ndarray.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

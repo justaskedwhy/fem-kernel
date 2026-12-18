@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/CellMap/1.0",
+  "title": "CellMapMeta",
+  "description": "Parent cell of every new cell after refining or coarsening (D-097). The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "kind"
+  ],
+  "properties": {
+    "kind": {
+      "enum": [
+        "refine",
+        "coarsen"
+      ]
+    },
+    "parent_mesh": {
+      "type": "string"
+    }
+  },
+  "x-pxf": {
+    "type": "CellMap",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": [
+      {
+        "path": "parent",
+        "dtype": "i32",
+        "shape": [
+          "C"
+        ],
+        "required": true,
+        "unit": "index"
+      }
+    ]
+  }
+}

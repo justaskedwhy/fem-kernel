@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/DofMap/1.0",
+  "title": "DofMapMeta",
+  "description": "Global dof numbers per cell (D-043, D-076, D-083). The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "num_dofs",
+    "block_size"
+  ],
+  "properties": {
+    "num_dofs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "block_size": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 255
+    }
+  },
+  "x-pxf": {
+    "type": "DofMap",
+    "version": "1.0",
+    "symbols": {
+      "D": "/num_dofs"
+    },
+    "arrays": [
+      {
+        "path": "cell_dofs",
+        "dtype": "i32",
+        "shape": [
+          "C",
+          "L"
+        ],
+        "required": false,
+        "unit": "index",
+        "index_of": "D"
+      },
+      {
+        "path": "offsets",
+        "dtype": "i64",
+        "shape": [
+          "C+1"
+        ],
+        "required": false,
+        "unit": "index",
+        "offsets_into": "dofs"
+      },
+      {
+        "path": "dofs",
+        "dtype": "i32",
+        "shape": [
+          "M"
+        ],
+        "required": false,
+        "unit": "index",
+        "index_of": "D"
+      },
+      {
+        "path": "dof_coords",
+        "dtype": "f64",
+        "shape": [
+          "D",
+          3
+        ],
+        "required": false,
+        "unit": "required"
+      }
+    ]
+  }
+}

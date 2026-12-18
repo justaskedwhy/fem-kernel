@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/Field/1.0",
+  "title": "FieldMeta",
+  "description": "Values at nodes, cells, dofs or quadrature points. The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "location",
+    "name"
+  ],
+  "properties": {
+    "location": {
+      "enum": [
+        "node",
+        "cell",
+        "dof",
+        "qp"
+      ]
+    },
+    "name": {
+      "type": "string"
+    },
+    "units": {
+      "type": "string"
+    }
+  },
+  "x-pxf": {
+    "type": "Field",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": [
+      {
+        "path": "values",
+        "dtype": "f64",
+        "shape": [
+          "n",
+          "..."
+        ],
+        "required": true,
+        "unit": "required"
+      }
+    ]
+  }
+}

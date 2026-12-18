@@ -151,10 +151,14 @@ pub mod codes {
     pub const PXF_BIN_CORRUPT: ErrorCode = ErrorCode("pxf.bin_corrupt");
     /// Array has the wrong dtype
     pub const PXF_DTYPE: ErrorCode = ErrorCode("pxf.dtype");
+    /// HDF5 file unreadable or not a PXF layout (M2)
+    pub const PXF_HDF5: ErrorCode = ErrorCode("pxf.hdf5");
     /// Object over 2^31-1 entries
     pub const PXF_INDEX_OVERFLOW: ErrorCode = ErrorCode("pxf.index_overflow");
     /// Index out of range
     pub const PXF_INDEX_RANGE: ErrorCode = ErrorCode("pxf.index_range");
+    /// Reading or writing a PXF file failed at the OS level (M2)
+    pub const PXF_IO: ErrorCode = ErrorCode("pxf.io");
     /// Required array missing
     pub const PXF_MISSING_ARRAY: ErrorCode = ErrorCode("pxf.missing_array");
     /// Object header invalid
@@ -718,6 +722,12 @@ pub const ERRORS: &[CatalogEntry] = &[
         from: "D-075",
     },
     CatalogEntry {
+        code: codes::PXF_HDF5,
+        category: Some(Category::InvalidInput),
+        meaning: "HDF5 file unreadable or not a PXF layout (M2)",
+        from: "D-075",
+    },
+    CatalogEntry {
         code: codes::PXF_INDEX_OVERFLOW,
         category: Some(Category::InvalidInput),
         meaning: "Object over 2^31-1 entries",
@@ -728,6 +738,12 @@ pub const ERRORS: &[CatalogEntry] = &[
         category: Some(Category::InvalidInput),
         meaning: "Index out of range",
         from: "D-076",
+    },
+    CatalogEntry {
+        code: codes::PXF_IO,
+        category: Some(Category::Internal),
+        meaning: "Reading or writing a PXF file failed at the OS level (M2)",
+        from: "D-057",
     },
     CatalogEntry {
         code: codes::PXF_MISSING_ARRAY,

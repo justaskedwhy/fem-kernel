@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/SolverReport/1.0",
+  "title": "SolverReportMeta",
+  "description": "What a linear solve did. The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "converged"
+  ],
+  "properties": {
+    "converged": {
+      "type": "boolean"
+    },
+    "iterations": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "wall_time_s": {
+      "type": "number"
+    },
+    "method": {
+      "type": "string"
+    }
+  },
+  "x-pxf": {
+    "type": "SolverReport",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": [
+      {
+        "path": "residual_history",
+        "dtype": "f64",
+        "shape": [
+          "k"
+        ],
+        "required": false,
+        "unit": "dimensionless"
+      }
+    ]
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/EigenResult/1.0",
+  "title": "EigenResultMeta",
+  "description": "Eigenpairs from linalg/1 eigen (D-117, D-118). Complex only here. The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "nev"
+  ],
+  "properties": {
+    "nev": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "symmetric": {
+      "type": "boolean",
+      "default": false
+    },
+    "converged": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "x-pxf": {
+    "type": "EigenResult",
+    "version": "1.0",
+    "symbols": {
+      "k": "/nev"
+    },
+    "arrays": [
+      {
+        "path": "values",
+        "dtype": "c128",
+        "shape": [
+          "k"
+        ],
+        "required": true,
+        "unit": "required"
+      },
+      {
+        "path": "vectors",
+        "dtype": "c128",
+        "shape": [
+          "D",
+          "k"
+        ],
+        "required": false,
+        "unit": "required"
+      }
+    ]
+  }
+}

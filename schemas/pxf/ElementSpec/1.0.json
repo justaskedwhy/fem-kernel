@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/ElementSpec/1.0",
+  "title": "ElementSpecMeta",
+  "description": "A local element (element/1, D-043, D-060). The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "family",
+    "order",
+    "cell_type",
+    "value_shape",
+    "dofs_per_entity",
+    "continuity"
+  ],
+  "properties": {
+    "family": {
+      "type": "string"
+    },
+    "order": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "cell_type": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "value_shape": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "dofs_per_entity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vertex",
+        "edge",
+        "face",
+        "cell"
+      ],
+      "properties": {
+        "vertex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "edge": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "face": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cell": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "continuity": {
+      "enum": [
+        "H1",
+        "Hcurl",
+        "Hdiv",
+        "L2"
+      ]
+    },
+    "mapping": {
+      "enum": [
+        "identity",
+        "covariant_piola",
+        "contravariant_piola",
+        "double_piola"
+      ],
+      "default": "identity"
+    }
+  },
+  "x-pxf": {
+    "type": "ElementSpec",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": [
+      {
+        "path": "ref_dof_points",
+        "dtype": "f64",
+        "shape": [
+          "L",
+          "dim"
+        ],
+        "required": false,
+        "unit": "dimensionless"
+      }
+    ]
+  }
+}
