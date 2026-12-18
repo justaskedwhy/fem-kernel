@@ -287,6 +287,18 @@ impl SpaceBuilder for DefaultSpace {
         let h1 = elems.iter().all(|e| e.spec().continuity == "H1");
         if h1 && tdim >= 2 {
             hanging(ctx, topo, &dm, &base, &counts, &mut cons)?;
+            if tdim == 3 {
+                hanging_faces(
+                    ctx,
+                    topo,
+                    &dm,
+                    elems,
+                    &cell_block,
+                    &base,
+                    &counts,
+                    &mut cons,
+                )?;
+            }
         }
         if self.renumber {
             let new_of_old = rcm(&dm);
@@ -395,6 +407,155 @@ fn hanging(
     rows.sort_by_key(|r| r.0);
     rows.dedup_by_key(|r| r.0);
     for (s, m) in rows {
+        for k in 0..bs {
+            let mk: Vec<(i32, f64)> = m.iter().map(|&(n, w)| (n * bs + k, w)).collect();
+            cons.push(s * bs + k, &mk, None);
+        }
+    }
+    Ok(())
+}
+
+/// Hanging-face constraints (D-078): every node on the four fine faces of
+/// a 2:1 split (hanging vertices, fine edges, fine face interiors) is
+/// written through the coarse face's trace space, Q_k on a quad and P_k on
+/// a triangle, interpolating at the coarse face's own nodes. Nodes on the
+/// halves of the coarse edges get the same values as from their hanging
+/// edge (the trace of the face space on an edge is the edge's 1D space).
+#[allow(clippy::too_many_arguments)]
+fn hanging_faces(
+    ctx: &TaskCtx,
+    topo: &Topology,
+    dm: &DofMap,
+    elems: &BlockElements,
+    cell_block: &[u16],
+    base: &[Vec<i64>],
+    counts: &[Vec<u32>],
+    cons: &mut Constraints,
+) -> Result<()> {
+    let hang = topo.hanging_faces(ctx)?;
+    if hang.is_empty() {
+        return Ok(());
+    }
+    let coords = dm.dof_coords.as_ref().ok_or_else(|| {
+        SpaceError::NoFunctionals("hanging-face constraints need nodal dof coordinates".into())
+    })?;
+    let f2v = topo.connectivity(ctx, 2, 0)?;
+    let f2e = topo.connectivity(ctx, 2, 1)?;
+    let f2c = topo.connectivity(ctx, 2, 3)?;
+    let e2v = topo.connectivity(ctx, 1, 0)?;
+    let nodes_of = |d: usize, g: usize| -> Vec<i32> {
+        if counts.get(d).is_none_or(|c| c.is_empty()) {
+            return Vec::new();
+        }
+        let k = i64::from(counts[d][g]);
+        (base[d][g]..base[d][g] + k).map(|n| n as i32).collect()
+    };
+    // Every node of a face: vertices, edge interiors, face interior.
+    let face_nodes = |f: usize| -> Vec<i32> {
+        let mut out: Vec<i32> = f2v
+            .row(f)
+            .iter()
+            .flat_map(|&v| nodes_of(0, v as usize))
+            .collect();
+        for &e in f2e.row(f) {
+            out.extend(nodes_of(1, e as usize));
+        }
+        out.extend(nodes_of(2, f));
+        out
+    };
+    let bs = dm.block_size as i32;
+    let mut rows: Vec<(i32, Vec<(i32, f64)>)> = Vec::new();
+    for h in hang.iter() {
+        let p = h.parent as usize;
+        let masters = face_nodes(p);
+        let mut slaves: Vec<i32> = h
+            .children
+            .iter()
+            .flat_map(|&c| face_nodes(c as usize))
+            .collect();
+        slaves.sort_unstable();
+        slaves.dedup();
+        slaves.retain(|s| !masters.contains(s));
+        // The coarse cell's element gives the order of the trace space.
+        let cell = f2c.row(p)[0] as usize;
+        let order = elems[cell_block[cell] as usize].spec().order as usize;
+        let corners = f2v.row(p);
+        let quad = corners.len() == 4;
+        let exps = poly::exponents(if quad { "quad" } else { "tri" }, order)
+            .expect("built-in face spaces");
+        if exps.len() != masters.len() {
+            return Err(SpaceError::ShareMismatch {
+                source_name: "default function space".into(),
+                msg: format!(
+                    "hanging face {p}: {} nodes on the coarse face, the order-{order} trace space has {}",
+                    masters.len(),
+                    exps.len()
+                ),
+            });
+        }
+        // Face frame: corner a, and its neighbours along the face's edges
+        // (quads) or the other two corners (triangles).
+        let a = corners[0];
+        let (b, d) = if quad {
+            let nb: Vec<i32> = f2e
+                .row(p)
+                .iter()
+                .map(|&e| e2v.row(e as usize))
+                .filter(|v| v.contains(&a))
+                .map(|v| if v[0] == a { v[1] } else { v[0] })
+                .collect();
+            (nb[0], nb[1])
+        } else {
+            (corners[1], corners[2])
+        };
+        let x_of = |v: i32| coords[nodes_of(0, v as usize)[0] as usize];
+        let (xa, xb, xd) = (x_of(a), x_of(b), x_of(d));
+        let sub = |p: [f64; 3], q: [f64; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+        let dot = |p: [f64; 3], q: [f64; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+        let (u, v) = (sub(xb, xa), sub(xd, xa));
+        let (g11, g12, g22) = (dot(u, u), dot(u, v), dot(v, v));
+        let det = g11 * g22 - g12 * g12;
+        let local = |n: i32| -> [f64; 3] {
+            let r = sub(coords[n as usize], xa);
+            let (r1, r2) = (dot(r, u), dot(r, v));
+            [
+                (r1 * g22 - r2 * g12) / det,
+                (g11 * r2 - g12 * r1) / det,
+                0.0,
+            ]
+        };
+        let m = masters.len();
+        let mut vand = vec![0.0; m * m];
+        for (i, &n) in masters.iter().enumerate() {
+            let e = poly::eval_space(&exps, order, &local(n));
+            vand[i * m..(i + 1) * m].copy_from_slice(&e.v);
+        }
+        let inv = poly::invert(&vand, m).ok_or_else(|| SpaceError::ShareMismatch {
+            source_name: "default function space".into(),
+            msg: format!("hanging face {p}: the coarse face's nodes are not unisolvent"),
+        })?;
+        for &s in &slaves {
+            let e = poly::eval_space(&exps, order, &local(s));
+            let w: Vec<(i32, f64)> = (0..m)
+                .map(|i| {
+                    (
+                        masters[i],
+                        (0..m).map(|k| e.v[k] * inv[k * m + i]).sum::<f64>(),
+                    )
+                })
+                .filter(|(_, w)| w.abs() > 1e-14)
+                .collect();
+            rows.push((s, w));
+        }
+    }
+    rows.sort_by_key(|r| r.0);
+    rows.dedup_by_key(|r| r.0);
+    // Nodes on the coarse edges' halves already have their hanging-edge row.
+    let done: std::collections::HashSet<i32> = cons.rows.iter().copied().collect();
+    for (s, m) in rows {
+        if done.contains(&(s * bs)) {
+            continue;
+        }
         for k in 0..bs {
             let mk: Vec<(i32, f64)> = m.iter().map(|&(n, w)| (n * bs + k, w)).collect();
             cons.push(s * bs + k, &mk, None);

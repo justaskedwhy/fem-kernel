@@ -759,3 +759,209 @@ fn tensor_extraction_is_a_kronecker_product() {
     }
     x.check(1, 4, 4, "t").unwrap();
 }
+
+/// Applies the constraints to a random vector (rows never chain here).
+fn constrained_random(sp: &FunctionSpace, seed: u64) -> Vec<f64> {
+    let cons = sp.constraints();
+    let mut rng = Rng(seed);
+    let mut u: Vec<f64> = (0..sp.num_dofs()).map(|_| rng.next()).collect();
+    for k in 0..cons.len() {
+        let (d, cols, vals) = cons.row(k);
+        u[d as usize] = cols
+            .iter()
+            .zip(vals)
+            .map(|(&c, &w)| w * u[c as usize])
+            .sum();
+    }
+    u
+}
+
+/// The field in cell `c` at physical point `x`, by inverting the affine
+/// map through the cell's first vertices (the test cells are affine).
+fn field_at(sp: &FunctionSpace, u: &[f64], c: usize, x: [f64; 3]) -> f64 {
+    let el = &sp.elements()[0];
+    let rc = el.refcell().clone();
+    let mesh = sp.mesh();
+    let r = mesh.points().read().unwrap();
+    let pts = r.as_slice::<f64>().unwrap();
+    let mut verts = Vec::new();
+    mesh.for_each_cell(|_, i, v| {
+        if i == c {
+            verts = v.to_vec();
+        }
+    })
+    .unwrap();
+    let p = |i: usize| {
+        let q = verts[i] as usize * 3;
+        [pts[q], pts[q + 1], pts[q + 2]]
+    };
+    // Reference axes: vertex 0 to the vertices at unit reference steps.
+    let mut axes = [[0.0; 3]; 3];
+    let rv = &rc.vertices;
+    for (a, axis) in axes.iter_mut().enumerate() {
+        let i = (0..rv.len())
+            .find(|&i| (0..3).all(|k| (rv[i][k] - if k == a { 1.0 } else { 0.0 }).abs() < 1e-12))
+            .unwrap();
+        *axis = [p(i)[0] - p(0)[0], p(i)[1] - p(0)[1], p(i)[2] - p(0)[2]];
+    }
+    // Solve x - p0 = J xi.
+    let b = [x[0] - p(0)[0], x[1] - p(0)[1], x[2] - p(0)[2]];
+    let m = |r: usize, col: usize| axes[col][r];
+    let det = m(0, 0) * (m(1, 1) * m(2, 2) - m(1, 2) * m(2, 1))
+        - m(0, 1) * (m(1, 0) * m(2, 2) - m(1, 2) * m(2, 0))
+        + m(0, 2) * (m(1, 0) * m(2, 1) - m(1, 1) * m(2, 0));
+    let mut xi = [0.0; 3];
+    for (col, x) in xi.iter_mut().enumerate() {
+        let mut mm = [[0.0; 3]; 3];
+        for (r, row) in mm.iter_mut().enumerate() {
+            for (k, v) in row.iter_mut().enumerate() {
+                *v = if k == col { b[r] } else { m(r, k) };
+            }
+        }
+        *x = (mm[0][0] * (mm[1][1] * mm[2][2] - mm[1][2] * mm[2][1])
+            - mm[0][1] * (mm[1][0] * mm[2][2] - mm[1][2] * mm[2][0])
+            + mm[0][2] * (mm[1][0] * mm[2][1] - mm[1][1] * mm[2][0]))
+            / det;
+    }
+    let mut t = BasisTable::default();
+    el.tabulate(&[xi], 0, &mut t).unwrap();
+    sp.cell_dofs(c)
+        .iter()
+        .enumerate()
+        .map(|(i, &n)| t.value(0, i) * u[n as usize])
+        .sum()
+}
+
+/// D-078 in 3D: one coarse hex next to four fine ones (2:1 across the face
+/// x = 2), and one coarse tet under four fine ones (2:1 across z = 0). The
+/// constrained field is continuous across the hanging face for orders 1
+/// to 3 and any point numbering (every orientation code).
+#[test]
+fn hanging_faces_give_a_continuous_field_in_3d() {
+    // Hexes.
+    let mut pts: Vec<[f64; 3]> = vec![];
+    for k in [0.0, 2.0] {
+        for j in [0.0, 2.0] {
+            pts.push([0.0, j, k]);
+        }
+    }
+    for x in [2.0, 3.0] {
+        for k in 0..3 {
+            for j in 0..3 {
+                pts.push([x, j as f64, k as f64]);
+            }
+        }
+    }
+    let at = |x: f64, y: f64, z: f64| -> i32 {
+        pts.iter()
+            .position(|p| p[0] == x && p[1] == y && p[2] == z)
+            .unwrap() as i32
+    };
+    let mut conn = vec![];
+    for v in 0..8 {
+        let (i, j, k) = (v & 1, (v >> 1) & 1, v >> 2);
+        conn.push(at(2.0 * i as f64, 2.0 * j as f64, 2.0 * k as f64));
+    }
+    for (j0, k0) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        for v in 0..8 {
+            let (i, j, k) = (v & 1, (v >> 1) & 1, v >> 2);
+            conn.push(at(2.0 + i as f64, (j0 + j) as f64, (k0 + k) as f64));
+        }
+    }
+    // Tets: the coarse one below z = 0, four fine ones above sharing an apex.
+    let tpts: Vec<[f64; 3]> = vec![
+        [0., 0., 0.],
+        [2., 0., 0.],
+        [0., 2., 0.],
+        [1., 0., 0.],
+        [1., 1., 0.],
+        [0., 1., 0.],
+        [0.4, 0.4, -2.],
+        [0.4, 0.4, 1.],
+    ];
+    let pos_tet = |t: [i32; 4]| -> [i32; 4] {
+        let p = |i: i32| tpts[i as usize];
+        let s = |a: [f64; 3], b: [f64; 3]| [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let (u, v, w) = (
+            s(p(t[0]), p(t[1])),
+            s(p(t[0]), p(t[2])),
+            s(p(t[0]), p(t[3])),
+        );
+        let det = u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0])
+            + u[2] * (v[0] * w[1] - v[1] * w[0]);
+        if det > 0.0 {
+            t
+        } else {
+            [t[1], t[0], t[2], t[3]]
+        }
+    };
+    let mut tconn = vec![];
+    for t in [
+        [0, 1, 2, 6],
+        [0, 3, 5, 7],
+        [3, 1, 4, 7],
+        [5, 4, 2, 7],
+        [3, 4, 5, 7],
+    ] {
+        tconn.extend(pos_tet(t));
+    }
+
+    with_ctx(2, move |ctx| {
+        for seed in [0u64, 3, 11] {
+            // Hexes: compare the coarse cell 0 with the fine cell holding (y, z).
+            let m = mesh(3, &pts, "hex8", &conn, true, seed);
+            let topo = Topology::new(m.clone());
+            let hf = topo.hanging_faces(ctx).unwrap();
+            assert_eq!(hf.len(), 1, "one hanging quad face");
+            assert_eq!(hf[0].children.len(), 4);
+            assert_eq!(hf[0].vertices.len(), 5, "four midpoints and the centre");
+            for order in 1..=3u8 {
+                let sp = space(ctx, m.clone(), order, true);
+                let u = constrained_random(&sp, seed + order as u64);
+                for s in 0..=8 {
+                    for t in 0..=8 {
+                        let (y, z) = (2.0 * s as f64 / 8.0, 2.0 * t as f64 / 8.0);
+                        let fine = 1 + usize::from(y > 1.0) + 2 * usize::from(z > 1.0);
+                        let a = field_at(&sp, &u, 0, [2.0, y, z]);
+                        let b = field_at(&sp, &u, fine, [2.0, y, z]);
+                        assert!(
+                            (a - b).abs() < 1e-10,
+                            "hex P{order} seed {seed} ({y}, {z}): {a} vs {b}"
+                        );
+                    }
+                }
+            }
+            // Tets.
+            let m = mesh(3, &tpts, "tet4", &tconn, true, seed);
+            let topo = Topology::new(m.clone());
+            let hf = topo.hanging_faces(ctx).unwrap();
+            assert_eq!(hf.len(), 1, "one hanging triangle face");
+            assert_eq!(hf[0].vertices.len(), 3);
+            for order in 1..=3u8 {
+                let sp = space(ctx, m.clone(), order, true);
+                let u = constrained_random(&sp, seed + 7 * order as u64);
+                for s in 0..=6 {
+                    for t in 0..=6 - s {
+                        let (x, y) = (2.0 * s as f64 / 6.0, 2.0 * t as f64 / 6.0);
+                        // The fine tet whose base triangle holds (x, y).
+                        let fine = if x >= 1.0 {
+                            2
+                        } else if y >= 1.0 {
+                            3
+                        } else if x + y <= 1.0 {
+                            1
+                        } else {
+                            4
+                        };
+                        let a = field_at(&sp, &u, 0, [x, y, 0.0]);
+                        let b = field_at(&sp, &u, fine, [x, y, 0.0]);
+                        assert!(
+                            (a - b).abs() < 1e-10,
+                            "tet P{order} seed {seed} ({x}, {y}): {a} vs {b}"
+                        );
+                    }
+                }
+            }
+        }
+    });
+}

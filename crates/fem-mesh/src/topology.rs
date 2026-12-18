@@ -208,6 +208,19 @@ pub struct HangingEdge {
     pub vertex: i32,
 }
 
+/// A coarse face split 2:1 into four fine faces (D-078): a quad by its
+/// edge midpoints and its centre, a triangle by its edge midpoints. The
+/// function space turns these into constraints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HangingFace {
+    /// The coarse face.
+    pub parent: i32,
+    /// The four fine faces.
+    pub children: Vec<i32>,
+    /// The hanging vertices: the edge midpoints, then (quads) the centre.
+    pub vertices: Vec<i32>,
+}
+
 /// Derived connectivity of one mesh (LLD `Topology`).
 #[derive(Debug)]
 pub struct Topology {
@@ -221,6 +234,7 @@ pub struct Topology {
     orient: OnceLock<Arc<Orientations>>,
     facet_map: OnceLock<Arc<FacetMap>>,
     hanging: OnceLock<Arc<Vec<HangingEdge>>>,
+    hanging_faces: OnceLock<Arc<Vec<HangingFace>>>,
     declared_done: AtomicBool,
 }
 
@@ -288,6 +302,7 @@ impl Topology {
             orient: OnceLock::new(),
             facet_map: OnceLock::new(),
             hanging: OnceLock::new(),
+            hanging_faces: OnceLock::new(),
             declared_done: AtomicBool::new(false),
         }
     }
@@ -646,17 +661,18 @@ impl Topology {
         Ok(self.facet_map.get_or_init(|| fm).clone())
     }
 
-    /// Hanging edges of a non-conforming mesh (D-078): a coarse edge on one
-    /// cell whose midpoint region holds a vertex shared by two fine edges,
-    /// each also on one cell. v1 detects 2:1 edge splits (2D meshes and
-    /// the edges of 3D meshes); hanging faces in 3D come later.
+    /// Hanging edges of a non-conforming mesh (D-078): a coarse edge
+    /// `(a, b)` and the two fine edges `(a, m)`, `(m, b)` through a vertex
+    /// `m` at its midpoint region (on the segment). A conforming mesh never
+    /// has a vertex inside an edge, so any such triple is a hanging edge;
+    /// this covers 2:1 refined edges in 2D and in 3D (around hanging faces
+    /// and alone).
     pub fn hanging_edges(&self, ctx: &TaskCtx) -> Result<Arc<Vec<HangingEdge>>> {
         if let Some(h) = self.hanging.get() {
             return Ok(h.clone());
         }
         let mut out = Vec::new();
         if self.tdim >= 2 && self.mesh.has_hanging_faces() {
-            let e2c = self.connectivity(ctx, 1, self.tdim)?;
             let ent = self.entities(ctx, 1)?;
             let base = self.base()?;
             let r = self.mesh.points().read()?;
@@ -665,25 +681,19 @@ impl Topology {
                 let p = base.vertex_points[v as usize] as usize * 3;
                 [x[p], x[p + 1], x[p + 2]]
             };
-            let lonely: Vec<usize> = (0..ent.keys.len())
-                .filter(|&e| e2c.row(e).len() == 1)
-                .collect();
             let find = |a: i32, b: i32| -> Option<usize> {
                 let k: Key = SmallVec::from_slice(&[a.min(b), a.max(b)]);
-                ent.keys
-                    .binary_search(&k)
-                    .ok()
-                    .filter(|&e| e2c.row(e).len() == 1)
+                ent.keys.binary_search(&k).ok()
             };
-            // Edges on one cell, by vertex.
+            // Edges by vertex.
             let mut by_vertex: Vec<Vec<usize>> = vec![Vec::new(); base.vertex_points.len()];
-            for &e in &lonely {
-                for &v in &ent.keys[e] {
+            for (e, k) in ent.keys.iter().enumerate() {
+                for &v in k {
                     by_vertex[v as usize].push(e);
                 }
             }
-            for &e in &lonely {
-                let (a, b) = (ent.keys[e][0], ent.keys[e][1]);
+            for (e, k) in ent.keys.iter().enumerate() {
+                let (a, b) = (k[0], k[1]);
                 for &e1 in &by_vertex[a as usize] {
                     if e1 == e {
                         continue;
@@ -713,6 +723,124 @@ impl Topology {
         }
         let h = Arc::new(out);
         Ok(self.hanging.get_or_init(|| h).clone())
+    }
+
+    /// Hanging faces of a non-conforming 3D mesh (D-078): a coarse face
+    /// whose edges are all hanging (see [`Topology::hanging_edges`]) and
+    /// whose area is covered by the four faces of a 2:1 split, each a face
+    /// of the mesh: for a quad, one per corner through the two edge
+    /// midpoints and a shared centre vertex; for a triangle, one per
+    /// corner and the middle one. Anisotropic splits are not detected.
+    pub fn hanging_faces(&self, ctx: &TaskCtx) -> Result<Arc<Vec<HangingFace>>> {
+        if let Some(h) = self.hanging_faces.get() {
+            return Ok(h.clone());
+        }
+        let mut out = Vec::new();
+        if self.tdim == 3 && self.mesh.has_hanging_faces() {
+            let edges = self.hanging_edges(ctx)?;
+            let mid: std::collections::HashMap<i32, i32> =
+                edges.iter().map(|h| (h.parent, h.vertex)).collect();
+            let faces = self.entities(ctx, 2)?.clone();
+            let f2e = self.connectivity(ctx, 2, 1)?;
+            let v2f = self.connectivity(ctx, 0, 2)?;
+            let e2v = self.connectivity(ctx, 1, 0)?;
+            let find = |mut k: Key| -> Option<i32> {
+                k.sort_unstable();
+                faces.keys.binary_search(&k).ok().map(|f| f as i32)
+            };
+            for (f, key) in faces.keys.iter().enumerate() {
+                let fe = f2e.row(f);
+                let Some(ms) = fe
+                    .iter()
+                    .map(|e| mid.get(e).copied())
+                    .collect::<Option<Vec<i32>>>()
+                else {
+                    continue;
+                };
+                // Midpoint of the edge between two corners of the face.
+                let m_of = |a: i32, b: i32| -> Option<i32> {
+                    fe.iter()
+                        .zip(&ms)
+                        .find(|(e, _)| {
+                            let v = e2v.row(**e as usize);
+                            (v[0] == a && v[1] == b) || (v[0] == b && v[1] == a)
+                        })
+                        .map(|(_, &m)| m)
+                };
+                let found = if key.len() == 3 {
+                    let (v0, v1, v2) = (key[0], key[1], key[2]);
+                    let (Some(m01), Some(m12), Some(m02)) =
+                        (m_of(v0, v1), m_of(v1, v2), m_of(v0, v2))
+                    else {
+                        continue;
+                    };
+                    [
+                        [v0, m01, m02],
+                        [v1, m01, m12],
+                        [v2, m02, m12],
+                        [m01, m12, m02],
+                    ]
+                    .iter()
+                    .map(|c| find(SmallVec::from_slice(c)))
+                    .collect::<Option<Vec<i32>>>()
+                    .map(|ch| (ch, vec![m01, m12, m02]))
+                } else {
+                    // Each corner and its two neighbours along the face's edges.
+                    let mut children = Vec::new();
+                    let mut centre = None;
+                    let mut ok = true;
+                    for &v in key {
+                        let nb: Vec<i32> = fe
+                            .iter()
+                            .map(|e| e2v.row(*e as usize))
+                            .filter(|ev| ev.contains(&v))
+                            .map(|ev| if ev[0] == v { ev[1] } else { ev[0] })
+                            .collect();
+                        let (Some(m1), Some(m2)) = (
+                            nb.first().and_then(|&b| m_of(v, b)),
+                            nb.get(1).and_then(|&b| m_of(v, b)),
+                        ) else {
+                            ok = false;
+                            break;
+                        };
+                        // A four-vertex face through v, m1 and m2.
+                        let child = v2f.row(v as usize).iter().copied().find(|&g| {
+                            let k = &faces.keys[g as usize];
+                            k.len() == 4 && k.contains(&m1) && k.contains(&m2)
+                        });
+                        let Some(g) = child else {
+                            ok = false;
+                            break;
+                        };
+                        let c = faces.keys[g as usize]
+                            .iter()
+                            .copied()
+                            .find(|&u| u != v && u != m1 && u != m2)
+                            .expect("four vertices");
+                        if centre.is_some_and(|x| x != c) {
+                            ok = false;
+                            break;
+                        }
+                        centre = Some(c);
+                        children.push(g);
+                    }
+                    (ok && children.len() == 4).then(|| {
+                        let mut vs = ms.clone();
+                        vs.push(centre.expect("set"));
+                        (children, vs)
+                    })
+                };
+                if let Some((children, vertices)) = found {
+                    out.push(HangingFace {
+                        parent: f as i32,
+                        children,
+                        vertices,
+                    });
+                }
+            }
+        }
+        let h = Arc::new(out);
+        Ok(self.hanging_faces.get_or_init(|| h).clone())
     }
 
     /// Bytes held by everything built so far.

@@ -33,7 +33,7 @@ pub use mesh::{CellBlock, FacetBlock, LocalList, Mesh, PolyFaces, is_mesh};
 pub use ordering::{OrderingTable, Orderings};
 pub use orient::{Orientations, face_code};
 pub use refcell::{CellTypeId, MAX_ORDER, NodeLayout, OrientRule, RefCell, RefCellRegistry};
-pub use topology::{Csr, FacetMap, HangingEdge, Topology};
+pub use topology::{Csr, FacetMap, HangingEdge, HangingFace, Topology};
 
 #[cfg(test)]
 mod tests;
