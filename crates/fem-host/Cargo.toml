@@ -1,0 +1,23 @@
+[package]
+name = "fem-host"
+description = "Module manifests, lock file, validation, lifecycle, service broker and lease arbiter."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+fem-ids.workspace = true
+fem-units.workspace = true
+fem-schema.workspace = true
+fem-runtime.workspace = true
+fem-shm.workspace = true
+fem-pxf.workspace = true
+fem-store.workspace = true
+fem-transport.workspace = true
+fem-form.workspace = true
+
+[lints]
+workspace = true

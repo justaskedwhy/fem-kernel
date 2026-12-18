@@ -1,0 +1,29 @@
+# catalog.toml: the kernel's central catalog.
+#
+# One place that lists the names the kernel and every SDK must agree on.
+# Code generation reads this file together with schemas/. M0 only sets up the
+# sections; the entries are added from milestone M1 on.
+
+[catalog]
+version = "0.0.0"
+spec = "0.27"
+
+# Kernel services, named core.<object>.<verb> (D-115).
+# Example entry:
+# [services."core.mesh.get"]
+# summary = "..."
+[services]
+
+# Error codes from the error catalog.
+# Example entry:
+# [errors.E0001]
+# name = "..."
+[errors]
+
+# The 14 module types (architecture overview).
+[module_types]
+names = [
+    "mesher", "mesh_transform", "element", "quadrature", "function_space",
+    "formulation", "form_transform", "form_compiler", "bc", "linalg",
+    "time_integrator", "postprocessor", "writer", "monolithic",
+]

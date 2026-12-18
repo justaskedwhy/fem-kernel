@@ -1,0 +1,15 @@
+[package]
+name = "fem-shm"
+description = "Shared memory segments, mmap, pointer views and the release hook."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+fem-ids.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,26 @@
+[package]
+name = "fem-plan"
+description = "Planner, resource graph, scheduler, loops, time system and run folder."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+fem-ids.workspace = true
+fem-units.workspace = true
+fem-schema.workspace = true
+fem-runtime.workspace = true
+fem-shm.workspace = true
+fem-pxf.workspace = true
+fem-mesh.workspace = true
+fem-store.workspace = true
+fem-space.workspace = true
+fem-form.workspace = true
+fem-host.workspace = true
+fem-assembly.workspace = true
+
+[lints]
+workspace = true
