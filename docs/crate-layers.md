@@ -16,7 +16,7 @@ cycles. Every crate also depends on `fem-ids`.
 | | fem-form | units, schema, runtime, shm, pxf |
 | L3 Kernel services | fem-host | units, schema, runtime, shm, pxf, mesh, transport, space, form |
 | | fem-assembly | units, runtime, shm, pxf, mesh, space, form |
-| L4 Orchestration | fem-plan | units, schema, runtime, shm, pxf, mesh, store, space, form, host, assembly |
+| L4 Orchestration | fem-plan | units, schema, runtime, shm, pxf, mesh, store, space, form, host, assembly (transport: test-module binary only) |
 | L5 Entry | fem-cli (the `fem` binary) | schema, store, host, plan |
 
 Some edges exist because a crate implements a trait defined lower down:

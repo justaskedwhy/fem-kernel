@@ -513,6 +513,7 @@ dependencies = [
 name = "fem-plan"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "fem-assembly",
  "fem-form",
  "fem-host",
@@ -524,7 +525,12 @@ dependencies = [
  "fem-shm",
  "fem-space",
  "fem-store",
+ "fem-transport",
  "fem-units",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "tracing",
 ]
 
 [[package]]

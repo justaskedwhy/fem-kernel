@@ -306,6 +306,48 @@ fn run(
                 ],
             )
         }
+        // A backward Euler time integrator built only from core services
+        // (one batch per step), for fem-plan's time-loop tests.
+        ("init", _) => (json!({}), vec![]),
+        ("step", _) => {
+            let t = params["t"].as_f64().unwrap_or(0.0);
+            let t_end = params["t_end"].as_f64().unwrap_or(f64::INFINITY);
+            let want = params["dt"].as_f64().unwrap_or(0.0);
+            let dt = want.min(t_end - t);
+            let t1 = t + dt;
+            let r = |id: &str| json!({"$ref": id});
+            let mut batch = json!({"requests": [
+                {"id": "x0", "method": "core.constraints.apply", "params": {"x": "$input:state", "t": t1}},
+                {"id": "r1", "method": "core.assemble.combination",
+                 "params": {"terms": [[1.0, "M"], [dt, "K"]], "mode": "action", "x": r("x0")}},
+                {"id": "r2", "method": "core.assemble.action", "params": {"op": "M", "x": "$input:state"}},
+                {"id": "f", "method": "core.assemble.rhs", "params": {"t": t1, "u": r("x0")}},
+                {"id": "res", "method": "core.vector.combine",
+                 "params": {"terms": [[-1.0, r("r1")], [1.0, r("r2")], [-dt, r("f")]]}},
+                {"id": "a", "method": "core.assemble.combination", "params": {"terms": [[1.0, "M"], [dt, "K"]]}},
+                {"id": "d", "method": "core.linalg.solve", "params": {"a": r("a"), "b": r("res")}},
+                {"id": "x", "method": "core.vector.combine", "params": {"terms": [[1.0, r("x0")], [1.0, r("d")]]}},
+                {"id": "u1", "method": "core.constraints.apply", "params": {"x": r("x"), "t": t1}, "keep": true}
+            ]});
+            substitute(&mut batch, params);
+            let ans = env.service("batch", batch)?;
+            let last = ans["results"]
+                .as_array()
+                .and_then(|l| l.last())
+                .cloned()
+                .unwrap_or(Value::Null);
+            if last["status"] != "ok" {
+                return Err(fail(format!("step batch failed: {ans}")));
+            }
+            let mut res = json!({
+                "outputs": {"state_new": {"ref": last["result"]["ref"]}},
+                "result": {"status": "accepted", "dt_next": want},
+            });
+            if dt < want {
+                res["result"]["dt_taken"] = json!(dt);
+            }
+            (res, vec![])
+        }
         ("scale", _) => {
             let y: Vec<f64> = values(input("x")?, "values")
                 .iter()
@@ -701,7 +743,7 @@ fn t0(dir: &Path) -> i32 {
     }
 }
 
-fn main() {
+pub fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("t0") => std::process::exit(t0(Path::new(&args[2]))),

@@ -1,0 +1,366 @@
+//! fem-plan end to end: problem files through every phase, with the test
+//! module as mesher, linalg (T1 and T0) and backward-Euler integrator.
+
+use std::path::{Path, PathBuf};
+
+use fem_plan::{PlanOptions, Status};
+
+const BIN: &str = env!("CARGO_BIN_EXE_fem-plan-test-module");
+
+const BE_SERVICES: &[&str] = &[
+    "core.constraints.apply",
+    "core.assemble.combination",
+    "core.assemble.action",
+    "core.assemble.rhs",
+    "core.vector.combine",
+    "core.linalg.solve",
+];
+
+fn module(root: &Path, id: &str, ty: &str, tier: &str, requires: &[&str], extra: &str) {
+    let dir = root.join("modules").join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut t = format!(
+        "manifest_version = 1\n[module]\nid = \"{id}\"\nversion = \"0.1.0\"\ntype = \"{ty}\"\nlicense = \"Apache-2.0\"\n\n[interface]\nimplements = [\"{ty}/1\"]\n\n"
+    );
+    if tier == "T0" {
+        t += &format!(
+            "[[entry.driver]]\ntier = \"T0\"\ncommand = [\"{BIN}\", \"t0\", \"{{dir}}\"]\n\n"
+        );
+    } else {
+        t += &format!("[[entry.driver]]\ntier = \"T1\"\ncommand = [\"{BIN}\", \"t1\"]\n\n");
+    }
+    if !requires.is_empty() {
+        t += "[requires.services]\n";
+        for r in requires {
+            t += &format!("\"{r}\" = \">=1.0\"\n");
+        }
+        t += "\n";
+    }
+    t += extra;
+    std::fs::write(dir.join(fem_host::MANIFEST_FILE), t).unwrap();
+}
+
+struct Project {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+}
+
+impl Project {
+    fn new() -> Project {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        module(
+            &root,
+            "test.mesher",
+            "mesher",
+            "T1",
+            &[],
+            "[capabilities]\ndims = [2]\n",
+        );
+        module(&root, "test.direct", "linalg", "T1", &[], "");
+        module(&root, "test.direct0", "linalg", "T0", &[], "");
+        module(&root, "test.be", "time_integrator", "T1", BE_SERVICES, "");
+        Project { _tmp: tmp, root }
+    }
+
+    fn problem(&self, name: &str, text: &str) -> PathBuf {
+        let p = self.root.join(name);
+        std::fs::write(&p, text).unwrap();
+        p
+    }
+
+    fn opts(&self, p: &Path) -> PlanOptions {
+        let mut o = PlanOptions::new(p);
+        o.dev = true;
+        o.isolated = true;
+        o
+    }
+}
+
+const POISSON: &str = r#"
+schema = "fem.problem/1.0"
+
+[geometry]
+nx = 4
+ny = 2
+
+[mesher]
+use = "test.mesher@^0.1"
+
+[fields.u]
+space = { degree = 1 }
+units = "1"
+
+[coefficients]
+f = "1 m^-2"
+
+[equations]
+weak_form = "inner(grad(u), grad(v))*dx = f*v*dx"
+
+[[bc]]
+field = "u"
+on = ["left", "right"]
+value = 0
+
+[linalg.default]
+use = "test.direct@^0.1"
+"#;
+
+fn results(dir: &Path) -> Vec<(String, Vec<f64>)> {
+    let path = dir.join("results.h5");
+    let names = fem_pxf::hdf5::names(&path).unwrap();
+    let a = fem_shm::Allocator::new(std::sync::Arc::new(fem_shm::NoopHook));
+    names
+        .iter()
+        .map(|n| {
+            let o = fem_pxf::hdf5::read_named(&path, Some(n), &a).unwrap();
+            (
+                n.clone(),
+                o.array("values").unwrap().to_vec::<f64>().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn poisson_runs_and_is_exact() {
+    let p = Project::new();
+    let f = p.problem("poisson.toml", POISSON);
+    let out = fem_plan::run(p.opts(&f));
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    let dir = out.run_dir.clone().unwrap();
+    for f in [
+        "problem.toml",
+        "plan.json",
+        "run.json",
+        "report.json",
+        "results.h5",
+    ] {
+        assert!(dir.join(f).exists(), "{f}");
+    }
+    let r = results(&dir);
+    assert_eq!(r.len(), 1);
+    // Q1 on a 4 x 2 grid is nodally exact: u = x (1 - x) / 2.
+    let u = &r[0].1;
+    assert_eq!(u.len(), 15);
+    for j in 0..3 {
+        for i in 0..5 {
+            let x = i as f64 / 4.0;
+            let want = x * (1.0 - x) / 2.0;
+            assert!(
+                (u[j * 5 + i] - want).abs() < 1e-12,
+                "{} vs {want}",
+                u[j * 5 + i]
+            );
+        }
+    }
+    let rec: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("run.json")).unwrap()).unwrap();
+    assert_eq!(rec["status"], "ok");
+    assert_eq!(rec["exit_code"], 0);
+    assert!(rec["calls"].as_array().unwrap().len() >= 3);
+}
+
+#[test]
+fn poisson_with_a_t0_solver() {
+    let p = Project::new();
+    let f = p.problem(
+        "poisson.toml",
+        &POISSON.replace("test.direct@", "test.direct0@"),
+    );
+    let out = fem_plan::run(p.opts(&f));
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    let r = results(out.run_dir.as_ref().unwrap());
+    assert!((r[0].1[2] - 0.125).abs() < 1e-12);
+}
+
+#[test]
+fn check_is_a_dry_run() {
+    let p = Project::new();
+    let f = p.problem("poisson.toml", POISSON);
+    let out = fem_plan::check(p.opts(&f));
+    assert_eq!(out.status, Status::Planned, "{}", out.render());
+    let dir = out.run_dir.unwrap();
+    assert!(dir.join("plan.json").exists());
+    assert!(!dir.join("results.h5").exists());
+    let rec: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("run.json")).unwrap()).unwrap();
+    assert_eq!(rec["dry_run"], true);
+    assert_eq!(rec["status"], "planned");
+    assert!(rec["calls"].as_array().unwrap().is_empty(), "no module ran");
+    let plan = out.plan.unwrap();
+    assert_eq!(plan["stages"].as_array().unwrap().len(), 10);
+}
+
+const HEAT: &str = r#"
+schema = "fem.problem/1.0"
+
+[geometry]
+nx = 3
+ny = 2
+
+[mesher]
+use = "test.mesher@^0.1"
+
+[fields.u]
+space = { degree = 1 }
+units = "1"
+
+[coefficients]
+f = "1 s^-1"
+kappa = "1 m^2*s^-1"
+
+[equations]
+weak_form = "dt(u)*v*dx + kappa*inner(grad(u), grad(v))*dx = f*v*dx"
+
+[[bc]]
+field = "u"
+on = ["left", "right"]
+value = { expr = "t", units = "1" }
+
+[initial.u]
+value = 0
+
+[time]
+end = "1 s"
+dt0 = "0.25 s"
+
+[output]
+times = { every = "0.5 s" }
+
+[time_integrator]
+use = "test.be@^0.1"
+
+[linalg.default]
+use = "test.direct@^0.1"
+"#;
+
+#[test]
+fn heat_time_loop() {
+    let p = Project::new();
+    let f = p.problem("heat.toml", HEAT);
+    let out = fem_plan::run(p.opts(&f));
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    assert_eq!(out.steps, 4);
+    let r = results(out.run_dir.as_ref().unwrap());
+    assert_eq!(r.len(), 3, "t = 0, 0.5, 1");
+    // u_t - lap u = 1 with u = t on the sides and u(0) = 0: u = t exactly,
+    // and backward Euler with Q1 reproduces it.
+    for ((_, u), t) in r.iter().zip([0.0, 0.5, 1.0]) {
+        for v in u {
+            assert!((v - t).abs() < 1e-10, "{v} vs {t}");
+        }
+    }
+}
+
+/// A heat problem with a non-trivial solution, many outputs kept in the
+/// store until the report, so a small budget has something to spill.
+fn heat_many() -> String {
+    HEAT.replace("nx = 3\nny = 2", "nx = 12\nny = 6")
+        .replace("value = { expr = \"t\", units = \"1\" }", "value = 0")
+        .replace("dt0 = \"0.25 s\"", "dt0 = \"0.01 s\"")
+        .replace("every = \"0.5 s\"", "every = \"0.01 s\"")
+}
+
+fn record(dir: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(dir.join("run.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn tiny_budget_spills_and_gives_identical_results() {
+    let p = Project::new();
+    let f = p.problem("heat.toml", &heat_many());
+    let full = fem_plan::run(p.opts(&f));
+    assert_eq!(full.status, Status::Ok, "{}", full.render());
+    let want = results(full.run_dir.as_ref().unwrap());
+    assert_eq!(want.len(), 101);
+    let peak = record(full.run_dir.as_ref().unwrap())["memory"]["peak"]
+        .as_u64()
+        .unwrap();
+    // Shrink the budget below the first run's peak until the run spills.
+    let mut spilled_run = None;
+    for pct in [90u64, 80, 70, 60, 50, 40, 30] {
+        let mut o = p.opts(&f);
+        o.mem = Some(peak * pct / 100);
+        let out = fem_plan::run(o);
+        if out.status != Status::Ok {
+            break;
+        }
+        let rec = record(out.run_dir.as_ref().unwrap());
+        if rec["memory"]["spilled"].as_u64().unwrap_or(0) > 0 {
+            spilled_run = Some(out);
+            break;
+        }
+    }
+    let out = spilled_run.expect("some budget below the peak spills and still runs");
+    let got = results(out.run_dir.as_ref().unwrap());
+    assert_eq!(got.len(), want.len());
+    for ((n1, a), (n2, b)) in want.iter().zip(&got) {
+        assert_eq!(n1, n2);
+        assert!(
+            a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()),
+            "{n1} differs"
+        );
+    }
+    // The interior heats up: the solution is not trivial.
+    assert!(want.last().unwrap().1.iter().any(|v| *v > 0.01));
+}
+
+#[test]
+fn one_and_four_threads_agree_bit_for_bit() {
+    let p = Project::new();
+    let f = p.problem("heat.toml", &heat_many());
+    let mut runs = Vec::new();
+    for t in [1usize, 4] {
+        let mut o = p.opts(&f);
+        o.threads = Some(t);
+        o.deterministic = true;
+        let out = fem_plan::run(o);
+        assert_eq!(out.status, Status::Ok, "{}", out.render());
+        runs.push(results(out.run_dir.as_ref().unwrap()));
+    }
+    for ((n, a), (_, b)) in runs[0].iter().zip(&runs[1]) {
+        assert!(
+            a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()),
+            "{n} differs"
+        );
+    }
+}
+
+fn fails_with(text: &str, code: &str, words: &str) {
+    let p = Project::new();
+    let f = p.problem("bad.toml", text);
+    let out = fem_plan::check(p.opts(&f));
+    assert_eq!(out.status, Status::PlanFailed, "{}", out.render());
+    let r = out.render();
+    assert!(r.contains(code), "{code} missing in:\n{r}");
+    assert!(r.contains(words), "{words:?} missing in:\n{r}");
+}
+
+#[test]
+fn plan_errors_say_what_is_wrong() {
+    // No solver.
+    fails_with(
+        &POISSON.replace("[linalg.default]\nuse = \"test.direct@^0.1\"\n", ""),
+        "plan.module_missing",
+        "[linalg.default]",
+    );
+    // A module that is not installed.
+    fails_with(
+        &POISSON.replace("test.direct@", "test.nothere@"),
+        "plan.module_missing",
+        "test.nothere",
+    );
+    // A transient problem without initial values.
+    fails_with(
+        &HEAT.replace("[initial.u]\nvalue = 0\n", ""),
+        "plan.",
+        "initial",
+    );
+    // A unit mismatch between the terms of the weak form.
+    fails_with(
+        &POISSON.replace("f = \"1 m^-2\"", "f = \"1 s\""),
+        "units",
+        "",
+    );
+}

@@ -8,6 +8,13 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+# The fem-host test module, for this crate's tests only (not installed).
+[[bin]]
+name = "fem-plan-test-module"
+path = "src/bin/test_module.rs"
+test = false
+doc = false
+
 [dependencies]
 fem-ids.workspace = true
 fem-units.workspace = true
@@ -21,6 +28,14 @@ fem-space.workspace = true
 fem-form.workspace = true
 fem-host.workspace = true
 fem-assembly.workspace = true
+blake3.workspace = true
+fem-transport.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

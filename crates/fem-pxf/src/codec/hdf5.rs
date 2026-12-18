@@ -78,14 +78,44 @@ pub fn write(obj: &PxfObject, path: &Path, opts: &H5Options) -> Result<()> {
     if let Some(p) = &obj.header().producer {
         put_attr(&file, "producer", p)?;
     }
+    let objects = file.create_group("objects").map_err(h5err)?;
+    write_group(&objects, obj, opts)?;
+    file.close().map_err(h5err)?;
+    Ok(())
+}
+
+/// Adds one object to a file, creating the file when it does not exist
+/// (fem-plan's `results.h5`: one group per output). A group of the same
+/// name must not exist yet.
+pub fn append(obj: &PxfObject, path: &Path, opts: &H5Options) -> Result<()> {
+    if !path.exists() {
+        return write(obj, path, opts);
+    }
+    let file = h5::File::append(path).map_err(h5err)?;
+    let objects = if file.link_exists("objects") {
+        file.group("objects")
+    } else {
+        file.create_group("objects")
+    }
+    .map_err(h5err)?;
+    write_group(&objects, obj, opts)?;
+    file.close().map_err(h5err)?;
+    Ok(())
+}
+
+/// Names of the objects in a file, in the file's order.
+pub fn names(path: &Path) -> Result<Vec<String>> {
+    let file = h5::File::open(path).map_err(h5err)?;
+    let g = file.group("objects").map_err(h5err)?;
+    g.member_names().map_err(h5err)
+}
+
+fn write_group(objects: &h5::Group, obj: &PxfObject, opts: &H5Options) -> Result<()> {
     let name = opts
         .name
         .clone()
         .unwrap_or_else(|| obj.object_type().to_lowercase());
-    let group = file
-        .create_group("objects")
-        .and_then(|g| g.create_group(&name))
-        .map_err(h5err)?;
+    let group = objects.create_group(&name).map_err(h5err)?;
     put_attr(&group, "type", &obj.header().object_type)?;
     put_attr(&group, "schema", &obj.header().schema)?;
     put_attr(&group, "meta", &obj.header().meta.to_string())?;
@@ -144,7 +174,6 @@ pub fn write(obj: &PxfObject, path: &Path, opts: &H5Options) -> Result<()> {
             put_attr(&ds, "unit", &u.canonical())?;
         }
     }
-    file.close().map_err(h5err)?;
     Ok(())
 }
 

@@ -274,6 +274,22 @@ pub(crate) fn scatter_action(
     }
 }
 
+/// `T^T v` for a vector assembled without constraints (a residual or an
+/// action): each constrained entry goes to its masters and becomes 0, so
+/// the result is the right-hand side of a homogeneous (increment) solve.
+pub fn fold_vector(constraints: &Constraints, v: &[f64]) -> Result<Vec<f64>> {
+    let cmap = ConstraintMap::new(Some(constraints), v.len())?;
+    let mut out = v.to_vec();
+    for (i, &d) in cmap.dofs.iter().enumerate() {
+        let x = out[d as usize];
+        out[d as usize] = 0.0;
+        for &(m, a) in &cmap.masters[cmap.offsets[i]..cmap.offsets[i + 1]] {
+            out[m as usize] += a * x;
+        }
+    }
+    Ok(out)
+}
+
 /// Constrained values from their masters after a solve:
 /// `u_c = sum_m a_cm u_m + g_c` (masters resolved to free dofs).
 pub fn distribute(constraints: &Constraints, u: &mut [f64]) -> Result<()> {

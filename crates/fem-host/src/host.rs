@@ -711,6 +711,13 @@ impl Host {
             self.check_ports(&inst, &spec)?;
         }
         let mut spec = spec;
+        if inst.tier() == Tier::T0 && spec.method == "run" && spec.outputs.is_empty() {
+            // A T0 module answers in files: the host reads back the output
+            // ports its interface (or [[provides.service]]) declares.
+            if let Some((_, outs)) = self.port_decl(&inst, &spec) {
+                spec.outputs = outs.into_iter().collect();
+            }
+        }
         if inst.tier() == Tier::T1 {
             // A process can only map shared memory. fem-plan places T1
             // inputs there (D-055); anything else is copied once here.
@@ -775,7 +782,35 @@ impl Host {
                 r = Err(e);
             }
         }
-        let out = r.and_then(|(mut result, outs)| {
+        let out = r.and_then(|(mut result, mut outs)| {
+            // An output may name a kernel object the module got from a
+            // service during this call (`{"ref": "obj:<n>"}`), so a result
+            // the kernel built (a solve, a batch) goes back without a copy.
+            if let Some(Value::Object(o)) = result.get("outputs") {
+                for (port, v) in o {
+                    if v.get("header").is_some() {
+                        continue;
+                    }
+                    if let Some(id) = v.get("ref").and_then(Value::as_str) {
+                        let obj = cb_objects(&tree.objects, id).ok_or_else(|| {
+                            ErrorObject::new(
+                                codes::HOST_PORT_TYPE,
+                                format!(
+                                    "output {port} names {id}, which is not an object of this call"
+                                ),
+                            )
+                            .with_detail("port", port.clone())
+                        })?;
+                        outs.push((
+                            port.clone(),
+                            PxfObject::assemble(obj.header().clone(), obj.arrays().clone())
+                                .map_err(|e| {
+                                    ErrorObject::new(codes::HOST_PORT_TYPE, e.to_string())
+                                })?,
+                        ));
+                    }
+                }
+            }
             if let Value::Object(m) = &mut result {
                 m.remove("outputs");
             }
@@ -1111,6 +1146,10 @@ fn resolve_command(root: &Path, cmd: &[String]) -> Vec<String> {
         }
     }
     v
+}
+
+fn cb_objects(objects: &Arc<Mutex<ObjTable>>, id: &str) -> Option<Arc<PxfObject>> {
+    objects.lock().unwrap_or_else(|e| e.into_inner()).get(id)
 }
 
 /// Calls `f` with every `"ref": "obj:<n>"` id in `v`.

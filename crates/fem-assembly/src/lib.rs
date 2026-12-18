@@ -11,7 +11,8 @@
 //!   with the lifting of inhomogeneous constraints), [`assemble_scalar`],
 //!   [`apply_action`] (y = A x without storing A, D-089);
 //! - [`reduced_system`]: the split form K_ff, K_fc (D-090, D-117);
-//! - [`distribute`]: constrained values from their masters after a solve.
+//! - [`distribute`]: constrained values from their masters after a solve;
+//! - [`fold_vector`]: `T^T v` of a vector assembled without constraints.
 //!
 //! Determinism (D-054): blocks are coloured so that no two blocks of one
 //! colour touch the same row; colours run in order, the blocks of a colour
@@ -38,7 +39,7 @@ use fem_space::{Constraints, FunctionSpace};
 
 pub use crate::batch::{CoeffSource, PointFn};
 pub use crate::csr::{CsrMatrix, Pattern, vector_from_pxf, vector_to_pxf};
-pub use crate::fold::{ConstraintMap, distribute};
+pub use crate::fold::{ConstraintMap, distribute, fold_vector};
 pub use crate::plan::{AssemblyPlan, Work};
 
 /// Errors of this crate.
