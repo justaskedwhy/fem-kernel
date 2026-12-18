@@ -1,4 +1,4 @@
 # Settings for `cargo clippy`. Which lints are on is set in Cargo.toml
-# ([workspace.lints]); this file only tunes thresholds.
-msrv = "1.85"
+# ([workspace.lints]); this file only tunes thresholds. The minimum Rust
+# version comes from each crate's `rust-version` in Cargo.toml.
 too-many-arguments-threshold = 8

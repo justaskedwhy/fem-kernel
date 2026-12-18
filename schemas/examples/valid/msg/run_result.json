@@ -1,0 +1,4 @@
+{"jsonrpc": "2.0", "id": 7, "result": {
+  "outputs": {"matrices": {"type": "LocalMatrices", "schema": "1.0", "header": {"meta": {}}}},
+  "metrics": {"wall_time_s": 0.84, "peak_rss_mb": 212},
+  "warnings": []}}

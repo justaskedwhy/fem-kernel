@@ -1,0 +1,24 @@
+schema = "fem.problem/1.0"
+include = ["materials/water.toml"]
+
+[units]
+system = "nondimensional"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = [32, 32] }
+
+[fields.up]
+space = { mixed = [{ element = "fem.ref.lagrange@^1", degree = 2, components = "vector" }, { element = "fem.ref.lagrange@^1", degree = 1 }] }
+units = "1"
+
+[equations]
+weak_form = { u = "inner(grad(u), grad(v))*dx - p*div(v)*dx", p = "div(u)*q*dx" }
+define = ["eps = sym(grad(u))"]
+
+[[constraint]]
+kind = "periodic"
+pairs = [["left", "right"]]
+
+[linalg.default]
+use = "fem.ref.direct@^1"

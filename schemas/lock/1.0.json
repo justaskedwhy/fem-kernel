@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://lock/1.0",
+  "title": "Lock",
+  "description": "modules.lock: the exact module versions and content hashes a problem runs with (D-016, D-105).",
+  "type": "object",
+  "required": [
+    "lock_version"
+  ],
+  "properties": {
+    "lock_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "module": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LockedModule"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "LockedModule": {
+      "type": "object",
+      "required": [
+        "id",
+        "version",
+        "hash"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)+$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+        },
+        "path": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string",
+          "description": "Tree hash of the installed folder, BLAKE3 hex (D-105)",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "manifest_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "license": {
+          "type": "string"
+        },
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Negotiated interface versions, e.g. mesher/1.1"
+        },
+        "source": {
+          "type": "object",
+          "required": [
+            "git",
+            "commit"
+          ],
+          "properties": {
+            "git": {
+              "type": "string"
+            },
+            "commit": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "conformance": {
+          "type": "object",
+          "properties": {
+            "suite": {
+              "type": "string"
+            },
+            "level": {
+              "type": "string",
+              "enum": [
+                "basic",
+                "strict",
+                "perf"
+              ]
+            },
+            "passed": {
+              "type": "boolean"
+            },
+            "kernel_api": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

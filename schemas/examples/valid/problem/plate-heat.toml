@@ -1,0 +1,92 @@
+# Transient heat conduction in a 2D plate (problem-file schema doc).
+schema = "fem.problem/1.0"
+
+[meta]
+name = "plate-heat"
+description = "Transient heat in a 1 m x 0.5 m plate"
+
+[units]
+check = "error"
+aliases = { degC_rel = "K" }
+
+[geometry]
+shape = "rectangle"
+size = ["1 m", "0.5 m"]
+tags = { left = "x = 0", right = "x = 1 m" }
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = [64, 32], cell = "quad" }
+
+[[mesh_transform]]
+use = "fem.ref.reorder@^1"
+
+[fields.T]
+space = { element = "fem.ref.lagrange@^1", degree = 2 }
+units = "K"
+
+[coefficients]
+rho = "7800 kg*m^-3"
+cp = "460 J*kg^-1*K^-1"
+k = { value = 45, units = "W*m^-1*K^-1" }
+q = { expr = "1e5 * exp(-((x[0]-0.5)^2 + (x[1]-0.25)^2) / 0.01)", units = "W*m^-3" }
+flux = "2000 W*m^-2"
+
+[equations]
+weak_form = """
+rho*cp*dt(T)*v*dx + k*inner(grad(T), grad(v))*dx
+  = q*v*dx + flux*v*ds("right")
+"""
+
+[[bc]]
+field = "T"
+on = "left"
+value = "300 K"
+
+[initial.T]
+value = "300 K"
+
+[time]
+start = "0 s"
+end = "600 s"
+dt0 = "1 s"
+max_rejects = 10
+
+[time_integrator]
+use = "fem.ref.bdf@^1"
+params = { order = 1, adaptive = true, rtol = 1e-4, atol = "1e-3 K" }
+
+[linalg.default]
+use = "fem.ref.cg_amg@^1"
+params = { rtol = 1e-10 }
+
+[linalg.fallback]
+use = "fem.ref.direct@^1"
+
+[[postprocessor]]
+use = "fem.ref.probe@^1"
+params = { points = [["0.5 m", "0.25 m"]] }
+
+[[writer]]
+use = "fem.ref.vtkhdf@^1"
+
+[output]
+times = { every = "10 s" }
+off_grid = "interpolate"
+node_ordering = "vtk"
+
+[checkpoint]
+every = "100 s"
+
+[runtime]
+threads = "auto"
+io_threads = 2
+
+[memory]
+budget = "60%"
+
+[expect.probe_end]
+quantity = "probe.T[0]"
+at = "600 s"
+value = "412.3 K"
+rtol = 1e-3

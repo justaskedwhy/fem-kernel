@@ -36,3 +36,42 @@ jobs:
       - run: cargo build --workspace --all-targets --locked
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  # Generated code (fem-ids error catalog, fem-schema types) must match
+  # schemas/ exactly (D-070). If this fails: run `cargo xtask gen` and commit.
+  codegen:
+    name: generated code is up to date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo xtask check
+
+  # Model-checks every interleaving of readers, writers and seal on the
+  # fem-shm lease state word (LLD fem-shm, Tests).
+  loom:
+    name: loom (fem-shm lease word)
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: --cfg loom -D warnings
+      LOOM_MAX_PREEMPTIONS: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p fem-shm --release --lib --locked loom
+
+  # Miri detects undefined behaviour in unsafe code. OS calls are skipped
+  # under Miri; everything else in fem-shm runs.
+  miri:
+    name: miri (fem-shm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri, rust-src
+      - run: cargo miri test -p fem-shm --lib --locked

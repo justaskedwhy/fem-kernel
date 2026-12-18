@@ -9,7 +9,17 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+core_affinity.workspace = true
+crossbeam-channel.workspace = true
 fem-ids.workspace = true
+num_cpus.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

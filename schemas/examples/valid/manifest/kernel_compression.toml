@@ -1,0 +1,45 @@
+manifest_version = 1
+
+[module]
+id = "org.gokul.expsum"
+version = "1.0.0"
+type = "time_integrator"
+license = "MIT"
+
+[interface]
+implements = ["time_integrator/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "lib/libexpsum.so"
+symbol = "fem_module_open_v1"
+
+[capabilities]
+output = "grid"
+
+[[provides.service]]
+name = "ext.org.gokul.expsum.fit"
+version = "1.0"
+inputs = { weight = "Expression", interval = "Range", tolerance = "f64" }
+outputs = { poles = "Array<f64>", weights = "Array<f64>" }
+pure = true
+cost = "expensive"
+
+[requires.services]
+"core.assemble.jacobian" = ">=1.0"
+"core.history.append" = "^1.0"
+
+[[storage]]
+name = "memory_vars"
+kind = "aux_field"
+shape = ["ndof", 8]
+units = "1"
+dtype = "f64"
+
+[units.aliases]
+psi = "lbf/in^2"
+
+[[error]]
+code = "org.gokul.expsum.fit_failed"
+category = "numerical"
+meaning = "The exponential-sum fit did not reach the tolerance"

@@ -1,0 +1,13 @@
+schema = "fem.problem/1.0"
+
+[units]
+check = "loud"
+
+[mesher]
+use = "box_mesher"
+
+[output]
+off_grid = "nearest"
+
+[runtime]
+threadz = 4

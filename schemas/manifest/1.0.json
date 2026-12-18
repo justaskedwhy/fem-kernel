@@ -1,0 +1,421 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://manifest/1.0",
+  "title": "Manifest",
+  "description": "fem-module.toml: what a module is, how to start it and what it can do.",
+  "type": "object",
+  "required": [
+    "manifest_version",
+    "module",
+    "interface",
+    "entry"
+  ],
+  "properties": {
+    "manifest_version": {
+      "type": "integer",
+      "description": "1 for this spec",
+      "minimum": 1
+    },
+    "module": {
+      "type": "object",
+      "required": [
+        "id",
+        "version",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "<publisher>.<name>; fem.* reserved, ext.* forbidden (D-105)",
+          "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)+$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string",
+          "description": "SemVer 2.0",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "mesher",
+            "mesh_transform",
+            "element",
+            "quadrature",
+            "function_space",
+            "formulation",
+            "form_transform",
+            "form_compiler",
+            "bc",
+            "linalg",
+            "time_integrator",
+            "postprocessor",
+            "writer",
+            "monolithic"
+          ],
+          "description": "One of the fourteen module types (D-095, D-118)"
+        },
+        "authors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "license": {
+          "type": "string",
+          "description": "SPDX id (D-018)"
+        },
+        "description": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string",
+          "description": "Informational only"
+        }
+      },
+      "additionalProperties": false
+    },
+    "interface": {
+      "type": "object",
+      "required": [
+        "implements"
+      ],
+      "properties": {
+        "implements": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z_]+/[0-9]+$"
+          },
+          "description": "type/major, at least one",
+          "minItems": 1
+        },
+        "kernel_api": {
+          "type": "string",
+          "description": "Version range"
+        },
+        "pxf": {
+          "type": "string",
+          "description": "Version range"
+        }
+      },
+      "additionalProperties": false
+    },
+    "entry": {
+      "type": "object",
+      "required": [
+        "driver"
+      ],
+      "properties": {
+        "driver": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Driver"
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "capabilities": {
+      "type": "object",
+      "description": "Keys defined per interface; unknown keys are kept and ignored"
+    },
+    "parameters": {
+      "type": "object",
+      "description": "JSON Schema (as TOML) for the module's params table"
+    },
+    "tests": {
+      "type": "object",
+      "properties": {
+        "conformance": {
+          "type": "string"
+        },
+        "extra": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ports": {
+      "type": "object",
+      "properties": {
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Port"
+          }
+        },
+        "outputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Port"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "span": {
+      "type": "object",
+      "required": [
+        "replaces"
+      ],
+      "properties": {
+        "replaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "provides": {
+      "type": "object",
+      "properties": {
+        "service": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Service"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "requires": {
+      "type": "object",
+      "properties": {
+        "services": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "service name = version range"
+        }
+      },
+      "additionalProperties": false
+    },
+    "storage": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Storage"
+      }
+    },
+    "units": {
+      "type": "object",
+      "properties": {
+        "aliases": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "macros": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "error": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AuthorError"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Driver": {
+      "type": "object",
+      "description": "One way to start the module",
+      "required": [
+        "tier"
+      ],
+      "properties": {
+        "tier": {
+          "type": "string",
+          "enum": [
+            "T0",
+            "T1",
+            "T2"
+          ]
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Command for T0 and T1; T0 may use {input} and {output}"
+        },
+        "library": {
+          "type": "string",
+          "description": "Shared library for T2"
+        },
+        "symbol": {
+          "type": "string",
+          "description": "Entry symbol for T2, default fem_module_open_v1"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Port": {
+      "type": "object",
+      "description": "A typed port (D-014)",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "PXF type, e.g. Mesh"
+        },
+        "schema": {
+          "type": "string",
+          "description": "Schema version or range"
+        },
+        "units": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Unit per array"
+        },
+        "optional": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Service": {
+      "type": "object",
+      "description": "A provided extension service (D-029)",
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "ext.<module id>.<object>.<verb> (D-115)",
+          "pattern": "^ext\\."
+        },
+        "version": {
+          "type": "string"
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "outputs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "pure": {
+          "type": "boolean",
+          "description": "Same inputs give same outputs: results may be cached"
+        },
+        "cost": {
+          "type": "string",
+          "enum": [
+            "cheap",
+            "moderate",
+            "expensive"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Storage": {
+      "type": "object",
+      "description": "Module-declared storage (D-041)",
+      "required": [
+        "name",
+        "kind",
+        "units"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "aux_field",
+            "qp_state"
+          ]
+        },
+        "shape": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "units": {
+          "type": "string"
+        },
+        "dtype": {
+          "type": "string",
+          "enum": [
+            "f64",
+            "f32",
+            "i64",
+            "i32",
+            "u8"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AuthorError": {
+      "type": "object",
+      "description": "A module-defined error code (D-107)",
+      "required": [
+        "code",
+        "category"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "<module id>.<name> (E-05)"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "invalid_params",
+            "unsupported",
+            "invalid_input",
+            "invalid_output",
+            "numerical",
+            "timeout_cancelled",
+            "crash",
+            "internal"
+          ]
+        },
+        "meaning": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

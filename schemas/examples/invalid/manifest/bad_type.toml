@@ -1,0 +1,13 @@
+manifest_version = 1
+
+[module]
+id = "org.example.thing"
+version = "1.0"
+type = "solver"
+
+[interface]
+implements = ["solver/1"]
+
+[[entry.driver]]
+tier = "T1"
+command = ["thing"]

@@ -1,0 +1,5 @@
+schema = "fem.problem/1.0"
+
+[time]
+start = "0 s"
+ned = "600 s"

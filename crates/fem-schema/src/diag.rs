@@ -1,0 +1,312 @@
+//! Compiler-style diagnostics for files people write (D-070).
+//!
+//! Every problem is reported at once, each with its place in the file, a
+//! short explanation and, where possible, a fix:
+//!
+//! ```text
+//! error[schema.unknown_key]: unknown key `unit_check` in [linalg.default]
+//!   ┌─ problem.toml:14:1
+//!   │
+//! 14 │ unit_check = "warn"
+//!   │ ^^^^^^^^^^ did you mean `units_check`?
+//! ```
+//!
+//! fem-schema provides the types and the rendering; fem-plan and fem-host
+//! add their own checks (ports, units, services) into the same list, so the
+//! user sees one report.
+
+use std::ops::Range;
+
+use codespan_reporting::diagnostic::{Diagnostic as CsDiagnostic, Label};
+use codespan_reporting::files::SimpleFile;
+use codespan_reporting::term;
+use fem_ids::{ErrorCode, codes};
+
+use crate::load::{line_col, toml_to_json};
+use crate::validate::Problem;
+use crate::{Schema, SchemaError, from_value};
+
+/// How serious a diagnostic is.
+#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug)]
+pub enum Severity {
+    /// Stops the run.
+    Error,
+    /// Reported, never stops a run (unless `--deny-warnings`).
+    Warning,
+    /// Extra information.
+    Note,
+}
+
+/// A place in a file: name, 1-based line and column, length, and the byte
+/// range used for rendering.
+#[derive(Clone, Eq, PartialEq, Hash, Debug)]
+pub struct Span {
+    /// File name as the user gave it.
+    pub file: String,
+    /// 1-based line.
+    pub line: usize,
+    /// 1-based column, in characters.
+    pub column: usize,
+    /// Length in bytes.
+    pub length: usize,
+    /// Byte range in the file.
+    pub bytes: Range<usize>,
+}
+
+/// One diagnostic: severity, code, where, what, and how to fix it.
+#[derive(Clone, Eq, PartialEq, Debug)]
+pub struct Diagnostic {
+    /// Error, warning or note.
+    pub severity: Severity,
+    /// Catalog code, e.g. `schema.unknown_key`.
+    pub code: ErrorCode,
+    /// Dotted path in the document, e.g. `linalg.default.unit_check`.
+    pub path: String,
+    /// Where in the file, when known.
+    pub span: Option<Span>,
+    /// What is wrong.
+    pub message: String,
+    /// A concrete fix: "did you mean `units_check`?".
+    pub suggestion: Option<String>,
+    /// More help.
+    pub help: Option<String>,
+}
+
+/// A list of diagnostics, errors and warnings together, returned whole.
+#[derive(Clone, Eq, PartialEq, Debug, Default)]
+pub struct Diagnostics(pub Vec<Diagnostic>);
+
+impl Diagnostics {
+    /// True if any diagnostic is an error.
+    pub fn has_errors(&self) -> bool {
+        self.0.iter().any(|d| d.severity == Severity::Error)
+    }
+
+    /// Number of errors and of warnings.
+    pub fn counts(&self) -> (usize, usize) {
+        let errors = self
+            .0
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .count();
+        let warnings = self
+            .0
+            .iter()
+            .filter(|d| d.severity == Severity::Warning)
+            .count();
+        (errors, warnings)
+    }
+
+    /// Adds a diagnostic (fem-plan and fem-host add their own checks here).
+    pub fn push(&mut self, d: Diagnostic) {
+        self.0.push(d);
+    }
+
+    /// Turns a [`SchemaError`] into diagnostics, locating each problem in
+    /// the TOML `text` of `file`.
+    pub fn from_toml_error(err: &SchemaError, file: &str, text: &str) -> Diagnostics {
+        let located = |path: &str, key: Option<&str>| {
+            locate_toml(text, path, key.is_some()).map(|r| span(file, text, r))
+        };
+        let diags = match err {
+            SchemaError::Syntax { line, col, message } => vec![Diagnostic {
+                severity: Severity::Error,
+                code: codes::SCHEMA_SYNTAX,
+                path: String::new(),
+                span: offset_of(text, *line, *col).map(|o| span(file, text, o..o + 1)),
+                message: message.clone(),
+                suggestion: None,
+                help: None,
+            }],
+            SchemaError::UnsupportedVersion { .. } => vec![Diagnostic {
+                severity: Severity::Error,
+                code: err.code(),
+                path: String::new(),
+                span: None,
+                message: err.to_string(),
+                suggestion: None,
+                help: Some("upgrade the kernel, or write the file for a supported version".into()),
+            }],
+            SchemaError::Invalid { problems, .. } => problems
+                .iter()
+                .map(|p: &Problem| Diagnostic {
+                    severity: Severity::Error,
+                    code: p.code,
+                    path: p.path.clone(),
+                    span: located(&p.path, p.key.as_deref()),
+                    message: p.message.clone(),
+                    suggestion: p.suggestion.clone(),
+                    help: p.help.clone(),
+                })
+                .collect(),
+        };
+        let mut diags = diags;
+        // Report in file order; problems without a place go last.
+        diags.sort_by_key(|d| d.span.as_ref().map_or(usize::MAX, |s| s.bytes.start));
+        Diagnostics(diags)
+    }
+
+    /// Renders every diagnostic compiler style, plus a summary line. Plain
+    /// text (no colour); the CLI may render with colour itself.
+    pub fn render(&self, file: &str, text: &str) -> String {
+        let files = SimpleFile::new(file, text);
+        let config = term::Config::default();
+        let mut out = String::new();
+        for d in &self.0 {
+            let mut cs = match d.severity {
+                Severity::Error => CsDiagnostic::error(),
+                Severity::Warning => CsDiagnostic::warning(),
+                Severity::Note => CsDiagnostic::note(),
+            }
+            .with_code(d.code.as_str())
+            .with_message(&d.message);
+            if let Some(s) = &d.span {
+                let label = Label::primary((), s.bytes.clone());
+                cs = cs.with_labels(vec![match &d.suggestion {
+                    Some(sug) => label.with_message(sug),
+                    None => label,
+                }]);
+            } else if let Some(sug) = &d.suggestion {
+                cs = cs.with_notes(vec![sug.clone()]);
+            }
+            if let Some(h) = &d.help {
+                cs.notes.push(format!("help: {h}"));
+            }
+            match term::emit_into_string(&config, &files, &cs) {
+                Ok(s) => out.push_str(&s),
+                Err(_) => {
+                    out.push_str(&format!("{}[{}]: {}\n", sev(d.severity), d.code, d.message))
+                }
+            }
+        }
+        let (e, w) = self.counts();
+        out.push_str(&format!(
+            "{e} error{}, {w} warning{}.\n",
+            if e == 1 { "" } else { "s" },
+            if w == 1 { "" } else { "s" }
+        ));
+        out
+    }
+}
+
+fn sev(s: Severity) -> &'static str {
+    match s {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::Note => "note",
+    }
+}
+
+/// Reads a TOML file people write and returns either the typed value or
+/// every problem as diagnostics with places in the file.
+pub fn check_toml<T: Schema>(file: &str, text: &str) -> Result<T, Diagnostics> {
+    toml_to_json(text)
+        .and_then(from_value::<T>)
+        .map_err(|e| Diagnostics::from_toml_error(&e, file, text))
+}
+
+fn span(file: &str, text: &str, bytes: Range<usize>) -> Span {
+    let (line, column) = line_col(text, bytes.start);
+    Span {
+        file: file.to_string(),
+        line,
+        column,
+        length: bytes.len(),
+        bytes,
+    }
+}
+
+fn offset_of(text: &str, line: usize, col: usize) -> Option<usize> {
+    if line == 0 {
+        return None;
+    }
+    let start: usize = text
+        .split_inclusive('\n')
+        .take(line - 1)
+        .map(str::len)
+        .sum();
+    let line_text = text.get(start..)?.split('\n').next()?;
+    let col_off: usize = line_text
+        .chars()
+        .take(col.saturating_sub(1))
+        .map(char::len_utf8)
+        .sum();
+    Some((start + col_off).min(text.len().saturating_sub(1)))
+}
+
+/// Finds the byte range of a dotted path (`a.b[2].c`) in TOML text: the key
+/// itself when `want_key`, else the value. Falls back to the closest parent
+/// that exists.
+fn locate_toml(text: &str, path: &str, want_key: bool) -> Option<Range<usize>> {
+    use toml::de::{DeTable, DeValue};
+    let root = DeTable::parse(text).ok()?;
+    let segs = split_path(path);
+    let mut best: Option<Range<usize>> = None;
+    let mut cur_table: Option<&DeTable<'_>> = Some(root.get_ref());
+    let mut cur_value: Option<&DeValue<'_>> = None;
+    for (i, seg) in segs.iter().enumerate() {
+        let last = i + 1 == segs.len();
+        match seg {
+            Seg::Key(k) => {
+                let table = match (cur_table, cur_value) {
+                    (Some(t), _) => t,
+                    (None, Some(DeValue::Table(t))) => t,
+                    _ => break,
+                };
+                let Some((key, val)) = table
+                    .iter()
+                    .find(|(key, _)| key.get_ref().as_ref() == k.as_str())
+                else {
+                    break;
+                };
+                best = Some(if last && want_key {
+                    key.span()
+                } else {
+                    val.span()
+                });
+                cur_table = None;
+                cur_value = Some(val.get_ref());
+            }
+            Seg::Index(n) => {
+                let Some(DeValue::Array(items)) = cur_value else {
+                    break;
+                };
+                let Some(item) = items.get(*n) else { break };
+                best = Some(item.span());
+                cur_table = None;
+                cur_value = Some(item.get_ref());
+            }
+        }
+    }
+    best.filter(|r| r.end <= text.len())
+}
+
+enum Seg {
+    Key(String),
+    Index(usize),
+}
+
+fn split_path(path: &str) -> Vec<Seg> {
+    let mut out = Vec::new();
+    for part in path.split('.').filter(|p| !p.is_empty()) {
+        let mut rest = part;
+        if let Some(i) = rest.find('[') {
+            if i > 0 {
+                out.push(Seg::Key(rest[..i].to_string()));
+            }
+            rest = &rest[i..];
+            while let Some(stripped) = rest.strip_prefix('[') {
+                let Some(close) = stripped.find(']') else {
+                    break;
+                };
+                if let Ok(n) = stripped[..close].parse() {
+                    out.push(Seg::Index(n));
+                }
+                rest = &stripped[close + 1..];
+            }
+        } else {
+            out.push(Seg::Key(rest.to_string()));
+        }
+    }
+    out
+}

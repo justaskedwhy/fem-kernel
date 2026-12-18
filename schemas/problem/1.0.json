@@ -1,0 +1,916 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://problem/1.0",
+  "title": "ProblemFile",
+  "description": "problem.toml: what to solve, which module fills each slot, and how the run behaves.",
+  "type": "object",
+  "required": [
+    "schema"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "description": "Which problem schema the file follows, e.g. \"fem.problem/1.0\"",
+      "pattern": "^fem\\.problem/[0-9]+\\.[0-9]+$"
+    },
+    "include": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Files merged into this one; the same key in two files is an error (D-104)"
+    },
+    "meta": {
+      "$ref": "#/$defs/Meta"
+    },
+    "units": {
+      "$ref": "#/$defs/Units"
+    },
+    "macros": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "name = expression (D-032)"
+    },
+    "geometry": {
+      "type": "object",
+      "description": "Free-form, passed to the mesher as JSON params (D-097)"
+    },
+    "mesher": {
+      "$ref": "#/$defs/Slot"
+    },
+    "mesh_transform": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Slot"
+      },
+      "description": "Run in order (D-097)"
+    },
+    "cell_type": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Slot"
+      },
+      "description": "Modules registering extra reference cells (D-042)"
+    },
+    "mesh": {
+      "$ref": "#/$defs/Mesh"
+    },
+    "fields": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Field"
+      },
+      "description": "Fields by name"
+    },
+    "coefficients": {
+      "type": "object",
+      "description": "name = value (D-031, D-033)",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/Value"
+          },
+          {
+            "type": "object",
+            "description": "Order weight function (D-033)",
+            "required": [
+              "of",
+              "expr"
+            ],
+            "properties": {
+              "of": {
+                "type": "string",
+                "description": "Order variable, e.g. alpha"
+              },
+              "expr": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "equations": {
+      "$ref": "#/$defs/Equations"
+    },
+    "form_transform": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Slot"
+      },
+      "description": "Weak-form rewrites, run in order (D-028)"
+    },
+    "form_compiler": {
+      "$ref": "#/$defs/Slot"
+    },
+    "bc": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Bc"
+      }
+    },
+    "constraint": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Constraint"
+      }
+    },
+    "initial": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Initial"
+      },
+      "description": "Initial data per field (D-036)"
+    },
+    "time": {
+      "$ref": "#/$defs/Time"
+    },
+    "time_integrator": {
+      "$ref": "#/$defs/Slot"
+    },
+    "linalg": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Slot"
+      },
+      "description": "Named linalg slots; default is required when any solve happens (D-103, D-118)"
+    },
+    "service_provider": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Slot"
+      },
+      "description": "Modules providing ext.* services (D-029)"
+    },
+    "monolithic": {
+      "$ref": "#/$defs/Span"
+    },
+    "span": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Span"
+      }
+    },
+    "postprocessor": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Slot"
+      }
+    },
+    "writer": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Slot"
+      },
+      "description": "Default writer: vtkhdf (D-084)"
+    },
+    "output": {
+      "$ref": "#/$defs/Output"
+    },
+    "checkpoint": {
+      "$ref": "#/$defs/Checkpoint"
+    },
+    "failure": {
+      "$ref": "#/$defs/Failure"
+    },
+    "runtime": {
+      "$ref": "#/$defs/Runtime"
+    },
+    "memory": {
+      "$ref": "#/$defs/Memory"
+    },
+    "modules": {
+      "$ref": "#/$defs/Modules"
+    },
+    "dev": {
+      "$ref": "#/$defs/Dev"
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Expect"
+      },
+      "description": "Checked after the run; for examples and tests (D-050)"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "ModuleRef": {
+      "type": "string",
+      "description": "Module id at a version range, e.g. \"fem.ref.bdf@^1\" (D-104, D-105)",
+      "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)+@.+$"
+    },
+    "Quantity": {
+      "description": "A quantity: \"600 s\" or { value = 600, units = \"s\" }; a bare number only where dimensionless",
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string",
+          "description": "Number then unit, one space: \"7800 kg*m^-3\" (D-104)"
+        },
+        {
+          "type": "object",
+          "description": "Long form of a quantity",
+          "required": [
+            "value",
+            "units"
+          ],
+          "properties": {
+            "value": {
+              "type": "number"
+            },
+            "units": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Value": {
+      "description": "A value: bare number (dimensionless or nondimensional system), quantity, expression or file (D-104)",
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string",
+          "description": "Number then unit, one space: \"7800 kg*m^-3\" (D-104)"
+        },
+        {
+          "type": "object",
+          "description": "Long form of a quantity",
+          "required": [
+            "value",
+            "units"
+          ],
+          "properties": {
+            "value": {
+              "type": "number"
+            },
+            "units": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A value that varies in space or time",
+          "required": [
+            "expr"
+          ],
+          "properties": {
+            "expr": {
+              "type": "string",
+              "description": "Expression in the weak-form grammar, in x and t"
+            },
+            "units": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Measured or precomputed data",
+          "required": [
+            "file"
+          ],
+          "properties": {
+            "file": {
+              "type": "string",
+              "description": "HDF5 or PXF file, relative to the problem file"
+            },
+            "dataset": {
+              "type": "string"
+            },
+            "units": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Slot": {
+      "type": "object",
+      "description": "A pipeline slot filled by one module",
+      "required": [
+        "use"
+      ],
+      "properties": {
+        "use": {
+          "$ref": "#/$defs/ModuleRef"
+        },
+        "params": {
+          "type": "object",
+          "description": "Module parameters; checked against the module's own schema at plan time"
+        },
+        "fallback": {
+          "$ref": "#/$defs/ModuleRef"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SlotOptional": {
+      "type": "object",
+      "description": "A slot whose module may be left to the kernel default",
+      "properties": {
+        "use": {
+          "$ref": "#/$defs/ModuleRef"
+        },
+        "params": {
+          "type": "object",
+          "description": "Module parameters"
+        },
+        "fallback": {
+          "$ref": "#/$defs/ModuleRef"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Space": {
+      "type": "object",
+      "description": "Function space of a field (D-043, D-060)",
+      "properties": {
+        "element": {
+          "$ref": "#/$defs/ModuleRef"
+        },
+        "degree": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "quadrature": {
+          "$ref": "#/$defs/ModuleRef"
+        },
+        "function_space": {
+          "$ref": "#/$defs/ModuleRef"
+        },
+        "components": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "string",
+              "enum": [
+                "vector",
+                "scalar"
+              ]
+            }
+          ]
+        },
+        "mixed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Space"
+          },
+          "description": "Sub-spaces of a mixed space, e.g. Taylor-Hood"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Field": {
+      "type": "object",
+      "description": "A field: unknown, auxiliary or per-quadrature-point state",
+      "required": [
+        "space"
+      ],
+      "properties": {
+        "space": {
+          "$ref": "#/$defs/Space"
+        },
+        "units": {
+          "type": "string",
+          "description": "Unit of the field (D-015)"
+        },
+        "components": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "string",
+              "enum": [
+                "vector",
+                "scalar"
+              ]
+            }
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "unknown",
+            "aux",
+            "qp_state"
+          ],
+          "description": "D-041; default unknown"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Bc": {
+      "type": "object",
+      "description": "Boundary data; no use = the kernel's default bc module (D-097, D-104)",
+      "required": [
+        "field",
+        "on"
+      ],
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "on": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/Value"
+        },
+        "use": {
+          "$ref": "#/$defs/ModuleRef"
+        },
+        "params": {
+          "type": "object",
+          "description": "Parameters of the bc module"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Constraint": {
+      "type": "object",
+      "description": "Periodic, multipoint or general linear constraint (D-022); other keys depend on kind",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "periodic",
+            "multipoint",
+            "linear"
+          ]
+        }
+      }
+    },
+    "Initial": {
+      "type": "object",
+      "description": "Initial data for one field: value, rate, d2, ... and method (D-036)",
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": [
+            "project",
+            "interpolate"
+          ],
+          "description": "default project"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/Value"
+      }
+    },
+    "Time": {
+      "type": "object",
+      "description": "Time range (D-033)",
+      "properties": {
+        "start": {
+          "$ref": "#/$defs/Quantity"
+        },
+        "end": {
+          "$ref": "#/$defs/Quantity"
+        },
+        "dt0": {
+          "$ref": "#/$defs/Quantity"
+        },
+        "max_rejects": {
+          "type": "integer",
+          "description": "Rejected steps in a row before the run fails; default 10 (D-099)",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "Output": {
+      "type": "object",
+      "description": "Output settings",
+      "properties": {
+        "times": {
+          "description": "Output times; default start and end only (D-103)",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "every"
+              ],
+              "properties": {
+                "every": {
+                  "$ref": "#/$defs/Quantity"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": [
+                "at"
+              ],
+              "properties": {
+                "at": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Quantity"
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": [
+                "every_steps"
+              ],
+              "properties": {
+                "every_steps": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "off_grid": {
+          "type": "string",
+          "enum": [
+            "snap",
+            "interpolate"
+          ],
+          "description": "D-103; default snap"
+        },
+        "node_ordering": {
+          "type": "string",
+          "enum": [
+            "vtk",
+            "gmsh"
+          ],
+          "description": "D-017; default vtk"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Fields to write; default all"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Checkpoint": {
+      "type": "object",
+      "description": "Checkpoints (D-035)",
+      "properties": {
+        "every": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Quantity"
+            },
+            {
+              "type": "object",
+              "required": [
+                "every_steps"
+              ],
+              "properties": {
+                "every_steps": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "keep": {
+          "type": "integer",
+          "description": "How many to retain; default 2",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "Runtime": {
+      "type": "object",
+      "description": "Machine settings: cores (D-071, D-072, D-094)",
+      "properties": {
+        "threads": {
+          "description": "\"auto\" = physical cores minus one (D-072), or a number",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "const": "auto"
+            }
+          ]
+        },
+        "io_threads": {
+          "type": "integer",
+          "description": "default 2 (D-071)",
+          "minimum": 1
+        },
+        "chunk": {
+          "type": "integer",
+          "description": "chunk used with --deterministic (D-071)",
+          "minimum": 1
+        },
+        "deterministic_chunk": {
+          "type": "integer",
+          "description": "alias kept from the LLD: chunk used with --deterministic",
+          "minimum": 1
+        },
+        "deterministic": {
+          "type": "boolean",
+          "description": "same result for any thread count (D-054)"
+        },
+        "affinity": {
+          "type": "string",
+          "description": "off | compact | spread | a core list such as \"0-7\" (D-094)"
+        },
+        "module_reserve": {
+          "type": "integer",
+          "description": "cores kept back for modules (D-094); default 0",
+          "minimum": 0
+        },
+        "batch_max_entries": {
+          "type": "integer",
+          "description": "default 256 (D-100)",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "Memory": {
+      "type": "object",
+      "description": "Machine settings: memory",
+      "properties": {
+        "budget": {
+          "description": "\"60%\" or bytes (D-065)",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "string",
+              "pattern": "^[0-9.]+ ?(%|B|KiB|MiB|GiB|TiB)$"
+            }
+          ]
+        },
+        "huge_pages": {
+          "type": "string",
+          "enum": [
+            "off",
+            "transparent",
+            "reserved"
+          ],
+          "description": "D-074; default off"
+        },
+        "huge_pages_min": {
+          "type": "string",
+          "description": "default \"32 MiB\" (D-074)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Modules": {
+      "type": "object",
+      "description": "Module search and update policy",
+      "properties": {
+        "search_path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Extra folders before the default search path (D-087)"
+        },
+        "update": {
+          "type": "string",
+          "enum": [
+            "locked",
+            "patch",
+            "minor",
+            "major"
+          ],
+          "description": "Update policy (D-105)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Dev": {
+      "type": "object",
+      "description": "Dev mode (D-023)",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "modules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Local module folders run unpinned"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Expect": {
+      "type": "object",
+      "description": "One expected result (D-104, P-10)",
+      "required": [
+        "value"
+      ],
+      "properties": {
+        "quantity": {
+          "type": "string",
+          "description": "What to check, e.g. probe.T[0]"
+        },
+        "at": {
+          "$ref": "#/$defs/Quantity"
+        },
+        "value": {
+          "$ref": "#/$defs/Quantity"
+        },
+        "rtol": {
+          "type": "number",
+          "minimum": 0
+        },
+        "atol": {
+          "$ref": "#/$defs/Quantity"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Units": {
+      "type": "object",
+      "description": "Units settings",
+      "properties": {
+        "system": {
+          "type": "string",
+          "enum": [
+            "si",
+            "nondimensional"
+          ],
+          "description": "D-027; default si"
+        },
+        "check": {
+          "type": "string",
+          "enum": [
+            "error",
+            "warn",
+            "off"
+          ],
+          "description": "units_check (D-015); default error"
+        },
+        "aliases": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "name = unit expression (D-067)"
+        },
+        "time_scale": {
+          "$ref": "#/$defs/Quantity"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Equations": {
+      "type": "object",
+      "description": "What is solved",
+      "required": [
+        "weak_form"
+      ],
+      "properties": {
+        "weak_form": {
+          "description": "Weak form; one per field for mixed problems (D-028)",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "define": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "\"name = expression\", evaluated in order (D-031)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Span": {
+      "type": "object",
+      "description": "A module replacing a contiguous range of stages",
+      "required": [
+        "use"
+      ],
+      "properties": {
+        "use": {
+          "$ref": "#/$defs/ModuleRef"
+        },
+        "params": {
+          "type": "object",
+          "description": "Module parameters"
+        },
+        "replaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Contiguous stage ids (D-014)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Meta": {
+      "type": "object",
+      "description": "About the problem",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "authors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Mesh": {
+      "type": "object",
+      "description": "Mesh settings",
+      "properties": {
+        "topology": {
+          "type": "string",
+          "enum": [
+            "declared"
+          ],
+          "description": "D-077"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Failure": {
+      "type": "object",
+      "description": "Failure policy",
+      "properties": {
+        "on_numerical": {
+          "type": "string",
+          "enum": [
+            "stop"
+          ],
+          "description": "default stop"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

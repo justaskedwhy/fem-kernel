@@ -19,7 +19,10 @@ members = [
     "crates/fem-assembly",
     "crates/fem-plan",
     "crates/fem-cli",
+    "xtask",
 ]
+# Fuzz targets build separately with cargo-fuzz (nightly).
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.0.0"
@@ -44,8 +47,32 @@ fem-host = { path = "crates/fem-host" }
 fem-assembly = { path = "crates/fem-assembly" }
 fem-plan = { path = "crates/fem-plan" }
 
+# Third-party crates. Each new one needs a line in the review (LLD conventions).
+bytemuck = { version = "1", features = ["derive"] }
+codespan-reporting = "0.13"
+core_affinity = "0.8"
+crossbeam-channel = "0.5"
+json-serde = "1"
+jsonschema = { version = "0.64", default-features = false }
+libc = "0.2"
+loom = "0.7"
+num_cpus = "1"
+phf = { version = "0.14", features = ["macros"] }
+proptest = "1"
+rayon = "1"
+regress = "0.12"
+schemars = "0.8"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "fs", "io-util", "time", "sync"] }
+toml = "1"
+tracing = "0.1"
+typify = { version = "0.11", default-features = false }
+
 [workspace.lints.rust]
 unsafe_code = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
 missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]

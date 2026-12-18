@@ -1,0 +1,7 @@
+{
+  "code": "schema.unknown_key",
+  "category": "invalid_params",
+  "message": "unknown key `ned` in [time]",
+  "hint": "did you mean `end`?",
+  "location": {"file": "plate-heat/problem.toml", "line": 38, "column": 1, "length": 3}
+}

@@ -1,0 +1,186 @@
+//! The allocator: the only way memory is created (only fem-store calls it).
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use fem_ids::{IdGen, SegmentId};
+
+use crate::registry::Registry;
+use crate::segment::Segment;
+use crate::{ShmError, os};
+
+/// Where a segment's bytes live.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Backing {
+    /// Private process memory. Fastest; never shared with a module process.
+    Heap,
+    /// Shared memory a T1 module can map (memfd on Linux, shm_open on macOS,
+    /// D-074).
+    Shared,
+    /// A memory-mapped file (spill, inputs).
+    File {
+        /// The file.
+        path: PathBuf,
+        /// Map for writing as well as reading.
+        writable: bool,
+    },
+}
+
+/// [`Backing`] without its data, as reported to the release hook.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum BackingKind {
+    /// Private process memory.
+    Heap,
+    /// Shared memory.
+    Shared,
+    /// A mapped file.
+    File,
+}
+
+/// What to allocate. Alignment is always 64 bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SegmentSpec {
+    /// Size in bytes.
+    pub bytes: usize,
+    /// Where it lives. `File` here means "map this file" (see
+    /// [`Allocator::map_file`]).
+    pub backing: Backing,
+}
+
+/// Implemented by fem-store (D-064): told exactly once per segment when its
+/// memory is gone, with the right byte count.
+pub trait ReleaseHook: Send + Sync {
+    /// The segment's memory was released.
+    fn released(&self, id: SegmentId, bytes: usize, backing: BackingKind);
+}
+
+/// A hook that does nothing, for tests and tools.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct NoopHook;
+
+impl ReleaseHook for NoopHook {
+    fn released(&self, _: SegmentId, _: usize, _: BackingKind) {}
+}
+
+/// Huge pages for large heap segments (D-074). Off by default; Linux only,
+/// with a quiet fallback to normal pages.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum HugePages {
+    /// Normal pages (default).
+    #[default]
+    Off,
+    /// Ask the kernel for transparent huge pages (madvise).
+    Transparent,
+    /// Use reserved huge pages (MAP_HUGETLB), falling back to normal pages.
+    Reserved,
+}
+
+/// Creates segments. Holds the release hook, the segment id counter and the
+/// diagnostic lease registry.
+pub struct Allocator {
+    hook: Arc<dyn ReleaseHook>,
+    ids: IdGen<SegmentId>,
+    registry: Arc<Registry>,
+    huge_pages: HugePages,
+    huge_pages_min: usize,
+}
+
+impl std::fmt::Debug for Allocator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Allocator")
+            .field("segments_issued", &self.ids.issued())
+            .field("huge_pages", &self.huge_pages)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Default size from which huge pages are used (D-074): 32 MiB.
+pub const HUGE_PAGES_MIN: usize = 32 << 20;
+
+impl Allocator {
+    /// An allocator that reports every release to `hook`.
+    pub fn new(hook: Arc<dyn ReleaseHook>) -> Allocator {
+        Allocator {
+            hook,
+            ids: IdGen::new(),
+            registry: Arc::new(Registry::default()),
+            huge_pages: HugePages::Off,
+            huge_pages_min: HUGE_PAGES_MIN,
+        }
+    }
+
+    /// Turns huge pages on for heap segments of at least `min_bytes`.
+    pub fn with_huge_pages(mut self, mode: HugePages, min_bytes: usize) -> Allocator {
+        self.huge_pages = mode;
+        self.huge_pages_min = min_bytes;
+        self
+    }
+
+    /// Allocates a zero-filled segment (L-17). `Backing::File` maps the file
+    /// instead, like [`Allocator::map_file`].
+    pub fn alloc(&self, spec: SegmentSpec) -> Result<Segment, ShmError> {
+        let id = self.ids.next();
+        let (mem, kind) = match &spec.backing {
+            Backing::Heap => {
+                let huge = if spec.bytes >= self.huge_pages_min {
+                    self.huge_pages
+                } else {
+                    HugePages::Off
+                };
+                (os::heap(spec.bytes, huge)?, BackingKind::Heap)
+            }
+            Backing::Shared => (os::shared(spec.bytes, id)?, BackingKind::Shared),
+            Backing::File { path, writable } => return self.map_file(path, *writable),
+        };
+        tracing::trace!(target: "shm.alloc", id = id.0, bytes = spec.bytes, ?kind);
+        Ok(Segment::new(
+            id,
+            mem,
+            kind,
+            false,
+            self.hook.clone(),
+            self.registry.clone(),
+        ))
+    }
+
+    /// Maps a file. A read-only mapping is sealed from the start: it never
+    /// grants a write guard.
+    pub fn map_file(&self, path: &Path, writable: bool) -> Result<Segment, ShmError> {
+        let id = self.ids.next();
+        let mem = os::map_file(path, writable)?;
+        tracing::trace!(target: "shm.alloc", id = id.0, path = %path.display(), writable);
+        Ok(Segment::new(
+            id,
+            mem,
+            BackingKind::File,
+            !writable,
+            self.hook.clone(),
+            self.registry.clone(),
+        ))
+    }
+
+    /// Every guard currently held, for diagnostics and the run report.
+    pub fn leases(&self) -> Vec<crate::LeaseRecord> {
+        self.registry.snapshot()
+    }
+
+    /// Maps a shared segment another process created, from its handle: what
+    /// a module (or a test standing in for one) does. Read-only unless
+    /// `writable`; a sealed segment refuses a writable mapping on Linux.
+    pub fn open_shared(
+        &self,
+        handle: &crate::ShareHandle,
+        writable: bool,
+    ) -> Result<Segment, ShmError> {
+        let id = self.ids.next();
+        let mem = os::open_shared(handle, writable)?;
+        Ok(Segment::new(
+            id,
+            mem,
+            BackingKind::Shared,
+            !writable,
+            self.hook.clone(),
+            self.registry.clone(),
+        ))
+    }
+}

@@ -9,7 +9,14 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+bytemuck.workspace = true
 fem-ids.workspace = true
+libc.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(loom)'.dev-dependencies]
+loom.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,12 @@
+{"jsonrpc": "2.0", "id": 41, "error": {
+  "code": -32005,
+  "message": "linear solve did not converge",
+  "data": {
+    "code": "linalg.not_converged",
+    "category": "numerical",
+    "module": "fem.ref.cg_amg@1.2.0",
+    "stage": "time_loop",
+    "message": "linear solve did not converge",
+    "hint": "try [linalg.fallback] or a stronger preconditioner",
+    "details": {"iterations": 1000, "residual": 3.1e-4, "rtol": 1e-10}
+  }}}

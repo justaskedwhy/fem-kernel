@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://error/1.0",
+  "title": "ErrorObject",
+  "description": "The spec's error object: what every boundary emits (D-049, D-096, D-106).",
+  "type": "object",
+  "required": [
+    "code",
+    "category",
+    "message"
+  ],
+  "properties": {
+    "code": {
+      "type": "string",
+      "description": "Stable dotted code, e.g. units.unknown_symbol (D-096)",
+      "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)+$"
+    },
+    "category": {
+      "$ref": "#/$defs/Category"
+    },
+    "module": {
+      "type": "string",
+      "description": "Module id and version that raised it; absent for kernel errors"
+    },
+    "stage": {
+      "type": "string",
+      "description": "Pipeline stage, e.g. assemble"
+    },
+    "message": {
+      "type": "string",
+      "description": "Human-readable message"
+    },
+    "hint": {
+      "type": "string",
+      "description": "How to fix it"
+    },
+    "details": {
+      "type": "object",
+      "description": "Numbers behind the error; expected fields are listed per code in the catalog"
+    },
+    "cause": {
+      "description": "Inner error when this one was caused by a nested call (D-098)",
+      "$ref": "#"
+    },
+    "location": {
+      "$ref": "#/$defs/SourceSpan"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Category": {
+      "type": "string",
+      "enum": [
+        "invalid_params",
+        "unsupported",
+        "invalid_input",
+        "invalid_output",
+        "numerical",
+        "timeout_cancelled",
+        "crash",
+        "internal"
+      ],
+      "description": "The eight error categories (D-096)"
+    },
+    "SourceSpan": {
+      "type": "object",
+      "title": "SourceSpan",
+      "description": "A place in a problem file or weak form (D-070).",
+      "required": [
+        "file",
+        "line",
+        "column"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "Path of the file, as the user gave it"
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "description": "1-based column",
+          "minimum": 1
+        },
+        "length": {
+          "type": "integer",
+          "description": "Length in characters",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

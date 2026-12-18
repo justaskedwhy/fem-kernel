@@ -1,0 +1,48 @@
+manifest_version = 1
+
+[module]
+id = "org.example.quadtree_mesher"
+name = "Adaptive quadtree mesher"
+version = "0.3.1"
+type = "mesher"
+authors = ["Jane Doe <jane@example.org>"]
+license = "BSD-3-Clause"
+description = "Quadtree meshes with hanging-node-free balancing"
+language = "python"
+
+[interface]
+implements = ["mesher/1"]
+kernel_api = ">=1.0, <2.0"
+pxf = ">=1.0, <2.0"
+
+[[entry.driver]]
+tier = "T1"
+command = ["python", "-m", "quadtree_mesher", "--serve"]
+
+[[entry.driver]]
+tier = "T0"
+command = ["python", "-m", "quadtree_mesher", "--in", "{input}", "--out", "{output}"]
+
+[capabilities]
+dims = [2]
+cell_types = ["quad4"]
+dtypes = ["f64"]
+max_threads = 0
+stateful = false
+
+[parameters]
+type = "object"
+required = ["max_level"]
+
+[parameters.properties.max_level]
+type = "integer"
+minimum = 1
+maximum = 20
+description = "Deepest refinement level"
+
+[tests]
+conformance = "mesher/1"
+extra = ["tests/run_tests.sh"]
+
+[ports.outputs]
+mesh = { type = "Mesh", schema = "1.0", units = { points = "m" } }
