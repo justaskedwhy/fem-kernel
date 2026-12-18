@@ -146,6 +146,63 @@ impl PxfArray {
         Ok(PxfArray { meta, seg, offset })
     }
 
+    /// A finished, sealed array holding a copy of `data`, in its own
+    /// segment from `alloc` (shared memory when `shared`, so a T1 module
+    /// can map it). For kernel tables that are not part of a PXF object
+    /// (topology, dof maps) but must live in budgeted, shareable memory.
+    pub fn from_slice<T: Element>(
+        alloc: &fem_shm::Allocator,
+        shared: bool,
+        shape: &[usize],
+        unit: Option<Unit>,
+        data: &[T],
+    ) -> Result<PxfArray> {
+        let meta = ArrayMeta {
+            dtype: T::DTYPE,
+            shape: Shape::from_slice(shape),
+            unit,
+        };
+        if meta.len() != data.len() {
+            return Err(PxfError::Shape {
+                path: String::new(),
+                message: format!("{} values for shape {shape:?}", data.len()),
+            });
+        }
+        let seg = alloc.alloc(fem_shm::SegmentSpec {
+            bytes: meta.nbytes(),
+            backing: if shared {
+                fem_shm::Backing::Shared
+            } else {
+                fem_shm::Backing::Heap
+            },
+        })?;
+        {
+            let mut w = seg.try_write().ok_or_else(|| PxfError::BadRef {
+                reference: format!("segment {}", seg.id()),
+                message: "a new segment is busy".into(),
+            })?;
+            w.window_mut::<T>(0, data.len())?.copy_from_slice(data);
+        }
+        seal(&seg)?;
+        PxfArray::new(meta, seg, 0)
+    }
+
+    /// The same bytes seen with another shape of the same length (no copy).
+    pub fn reshaped(&self, shape: &[usize]) -> Result<PxfArray> {
+        let meta = ArrayMeta {
+            dtype: self.meta.dtype,
+            shape: Shape::from_slice(shape),
+            unit: self.meta.unit,
+        };
+        if meta.len() != self.meta.len() {
+            return Err(PxfError::Shape {
+                path: String::new(),
+                message: format!("{:?} cannot hold {} values", shape, self.meta.len()),
+            });
+        }
+        PxfArray::new(meta, self.seg.clone(), self.offset)
+    }
+
     /// Element type, shape and unit.
     pub fn meta(&self) -> &ArrayMeta {
         &self.meta

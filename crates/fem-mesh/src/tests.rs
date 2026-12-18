@@ -280,12 +280,7 @@ fn numbering_is_the_same_for_any_thread_count() {
             let c2f = t.connectivity(ctx, 3, 2).unwrap();
             let f2e = t.connectivity(ctx, 2, 1).unwrap();
             let o = t.orientations(ctx).unwrap();
-            (
-                c2e.as_ref().clone(),
-                c2f.as_ref().clone(),
-                f2e.as_ref().clone(),
-                o.as_ref().clone(),
-            )
+            (c2e, c2f, f2e, o)
         })
     };
     let one = run(1);
@@ -325,7 +320,7 @@ fn two_triangles_by_hand() {
         (c2e, e2v, (o.edge_flips(0), o.edge_flips(1)))
     });
     // Edges sorted by vertex pair: (0,1) (0,2) (1,2) (1,3) (2,3).
-    assert_eq!(e2v.targets, [0, 1, 0, 2, 1, 2, 1, 3, 2, 3]);
+    assert_eq!(e2v.targets(), [0, 1, 0, 2, 1, 2, 1, 3, 2, 3]);
     // Local edges of a triangle: (0,1) (0,2) (1,2).
     assert_eq!(c2e.row(0), [0, 1, 2]);
     assert_eq!(c2e.row(1), [3, 2, 4]);
@@ -820,4 +815,38 @@ fn polyhedra_are_checked() {
         !crate::poly::face_is_simple(&[[0., 0., 0.], [1., 0., 0.], [2., 0., 0.]]),
         "degenerate"
     );
+}
+
+/// Topology tables live in Segments from the given allocator (D-121):
+/// shared memory a module can map, counted by the allocator's hook.
+#[test]
+fn topology_tables_live_in_shared_segments() {
+    #[derive(Default)]
+    struct Count(std::sync::atomic::AtomicUsize);
+    impl fem_shm::ReleaseHook for Count {
+        fn allocated(&self, _: fem_ids::SegmentId, bytes: usize, _: fem_shm::BackingKind) {
+            self.0
+                .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+        }
+        fn released(&self, _: fem_ids::SegmentId, _: usize, _: fem_shm::BackingKind) {}
+    }
+    let m = mesh(&cube_grid(2, false)).unwrap();
+    let hook = Arc::new(Count::default());
+    let alloc = Allocator::new(hook.clone());
+    let (c2f, ori, bytes) = with_ctx(2, move |ctx| {
+        let t = Topology::with_allocator(m, alloc, true);
+        let c2f = t.connectivity(ctx, 3, 2).unwrap();
+        let ori = t.orientations(ctx).unwrap();
+        (c2f, ori, 0usize)
+    });
+    let bytes = bytes + c2f.nbytes() + ori.nbytes();
+    let (off, tgt) = c2f.arrays();
+    for a in [off, tgt, ori.arrays().0, ori.arrays().1] {
+        assert_eq!(a.segment().backing(), fem_shm::BackingKind::Shared);
+        assert!(a.segment().is_sealed());
+        assert!(a.segment().share_handle().is_some());
+    }
+    assert_eq!(c2f.len(), 8);
+    assert_eq!(c2f.row(0).len(), 6);
+    assert!(hook.0.load(std::sync::atomic::Ordering::Relaxed) >= bytes);
 }

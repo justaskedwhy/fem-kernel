@@ -14,7 +14,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use fem_ids::warnings;
+use fem_pxf::{ArrayRead, DType, PxfArray};
 use fem_runtime::TaskCtx;
+use fem_shm::{Allocator, NoopHook};
 use smallvec::SmallVec;
 
 use crate::mesh::{CellBlock, Mesh};
@@ -23,18 +25,83 @@ use crate::{MeshError, Result};
 
 /// Compressed rows: `targets[offsets[i]..offsets[i + 1]]` is row `i`
 /// (i64 offsets, i32 targets, D-076).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// Both arrays live in fem-shm Segments as sealed [`PxfArray`]s, from the
+/// topology's allocator, so the budget counts them and fem-host can hand
+/// them to a module (shared memory when the topology was built with
+/// `shared`). A `Csr` keeps one read lease on each array for its lifetime
+/// (the arrays are sealed, so the lease never blocks anyone) and hands out
+/// plain slices.
+#[derive(Debug)]
 pub struct Csr {
-    /// `rows + 1` offsets.
-    pub offsets: Vec<i64>,
-    /// Flat targets.
-    pub targets: Vec<i32>,
+    offsets: PxfArray,
+    targets: PxfArray,
+    ro: ArrayRead,
+    rt: ArrayRead,
 }
 
 impl Csr {
+    /// Wraps two finished arrays: `(R+1,)` i64 offsets and i32 targets.
+    pub fn from_arrays(offsets: PxfArray, targets: PxfArray) -> Result<Csr> {
+        let bad = |m: String| MeshError::Check(format!("CSR table: {m}"));
+        if offsets.dtype() != DType::I64 || targets.dtype() != DType::I32 {
+            return Err(bad("offsets must be i64 and targets i32".into()));
+        }
+        let (ro, rt) = (offsets.read()?, targets.read()?);
+        {
+            let o = ro.as_slice::<i64>()?;
+            if o.is_empty()
+                || o[0] != 0
+                || o.windows(2).any(|w| w[1] < w[0])
+                || *o.last().expect("not empty") as usize != targets.len()
+            {
+                return Err(bad(format!(
+                    "{} offsets do not rise from 0 to {} targets",
+                    o.len(),
+                    targets.len()
+                )));
+            }
+        }
+        Ok(Csr {
+            offsets,
+            targets,
+            ro,
+            rt,
+        })
+    }
+
+    /// Copies rows held in vectors into segments from `alloc`.
+    pub fn from_vecs(
+        alloc: &Allocator,
+        shared: bool,
+        offsets: &[i64],
+        targets: &[i32],
+    ) -> Result<Csr> {
+        Csr::from_arrays(
+            PxfArray::from_slice(alloc, shared, &[offsets.len()], None, offsets)?,
+            PxfArray::from_slice(alloc, shared, &[targets.len()], None, targets)?,
+        )
+    }
+
     /// Row `i`.
     pub fn row(&self, i: usize) -> &[i32] {
-        &self.targets[self.offsets[i] as usize..self.offsets[i + 1] as usize]
+        let o = self.offsets();
+        &self.targets()[o[i] as usize..o[i + 1] as usize]
+    }
+
+    /// The `rows + 1` offsets.
+    pub fn offsets(&self) -> &[i64] {
+        self.ro.as_slice::<i64>().expect("checked to be i64")
+    }
+
+    /// The flat targets.
+    pub fn targets(&self) -> &[i32] {
+        self.rt.as_slice::<i32>().expect("checked to be i32")
+    }
+
+    /// The two arrays, to share with a module or put in a PXF object.
+    pub fn arrays(&self) -> (&PxfArray, &PxfArray) {
+        (&self.offsets, &self.targets)
     }
 
     /// Number of rows.
@@ -52,8 +119,29 @@ impl Csr {
         self.offsets.len() * 8 + self.targets.len() * 4
     }
 
-    fn from_rows(rows: impl Iterator<Item = impl AsRef<[i32]>>) -> Csr {
-        let mut c = Csr {
+    /// The transpose: row `j` lists every `i` whose row holds `j`, in
+    /// increasing order.
+    pub fn transpose(&self, ncols: usize, alloc: &Allocator, shared: bool) -> Result<Csr> {
+        CsrVec::transpose_of(self.offsets(), self.targets(), ncols).into_csr(alloc, shared)
+    }
+}
+
+impl PartialEq for Csr {
+    fn eq(&self, other: &Csr) -> bool {
+        self.offsets() == other.offsets() && self.targets() == other.targets()
+    }
+}
+
+/// A CSR table being built, in plain vectors (scratch, never kept).
+#[derive(Debug, Default)]
+pub(crate) struct CsrVec {
+    offsets: Vec<i64>,
+    targets: Vec<i32>,
+}
+
+impl CsrVec {
+    fn from_rows(rows: impl Iterator<Item = impl AsRef<[i32]>>) -> CsrVec {
+        let mut c = CsrVec {
             offsets: vec![0],
             targets: Vec::new(),
         };
@@ -64,28 +152,30 @@ impl Csr {
         c
     }
 
-    /// The transpose: row `j` lists every `i` whose row holds `j`, in
-    /// increasing order.
-    pub fn transpose(&self, ncols: usize) -> Csr {
+    fn transpose_of(offsets: &[i64], targets: &[i32], ncols: usize) -> CsrVec {
         let mut counts = vec![0i64; ncols + 1];
-        for &t in &self.targets {
+        for &t in targets {
             counts[t as usize + 1] += 1;
         }
         for i in 0..ncols {
             counts[i + 1] += counts[i];
         }
         let mut fill = counts.clone();
-        let mut targets = vec![0i32; self.targets.len()];
-        for i in 0..self.len() {
-            for &t in self.row(i) {
-                targets[fill[t as usize] as usize] = i as i32;
+        let mut out = vec![0i32; targets.len()];
+        for i in 0..offsets.len().saturating_sub(1) {
+            for &t in &targets[offsets[i] as usize..offsets[i + 1] as usize] {
+                out[fill[t as usize] as usize] = i as i32;
                 fill[t as usize] += 1;
             }
         }
-        Csr {
+        CsrVec {
             offsets: counts,
-            targets,
+            targets: out,
         }
+    }
+
+    fn into_csr(self, alloc: &Allocator, shared: bool) -> Result<Csr> {
+        Csr::from_vecs(alloc, shared, &self.offsets, &self.targets)
     }
 }
 
@@ -95,7 +185,7 @@ type Key = SmallVec<[i32; 4]>;
 #[derive(Debug)]
 struct Entities {
     keys: Vec<Key>,
-    cells: Csr,
+    cells: Arc<Csr>,
 }
 
 /// Where each tagged facet sits: `(cell, local facet)` per facet, per
@@ -122,6 +212,8 @@ pub struct HangingEdge {
 #[derive(Debug)]
 pub struct Topology {
     mesh: Arc<Mesh>,
+    alloc: Allocator,
+    shared: bool,
     tdim: u8,
     base: OnceLock<Arc<Base>>,
     entities: [OnceLock<Arc<Entities>>; 3],
@@ -136,7 +228,7 @@ pub struct Topology {
 struct Base {
     vertex_points: Vec<i32>,
     point_vertex: Vec<i32>,
-    cell_vertices: Csr,
+    cell_vertices: Arc<Csr>,
     cell_block: Vec<u16>,
     /// Global number of the first cell of each block.
     block_start: Vec<usize>,
@@ -175,10 +267,20 @@ fn local_entities(
 }
 
 impl Topology {
-    /// Topology of a mesh. Nothing is computed until asked for.
+    /// Topology of a mesh, its tables in private heap memory outside any
+    /// budget (tools and tests). Nothing is computed until asked for.
     pub fn new(mesh: Arc<Mesh>) -> Topology {
+        Topology::with_allocator(mesh, Allocator::new(Arc::new(NoopHook)), false)
+    }
+
+    /// Topology whose tables come from `alloc` (fem-store's, so the budget
+    /// sees them), in shared memory when `shared` so fem-host can pass them
+    /// to T1 modules (D-121).
+    pub fn with_allocator(mesh: Arc<Mesh>, alloc: Allocator, shared: bool) -> Topology {
         Topology {
             tdim: mesh.dim,
+            alloc,
+            shared,
             mesh,
             base: OnceLock::new(),
             entities: Default::default(),
@@ -193,6 +295,11 @@ impl Topology {
     /// The mesh.
     pub fn mesh(&self) -> &Arc<Mesh> {
         &self.mesh
+    }
+
+    /// The allocator the tables come from, and whether they are shared.
+    pub fn allocator(&self) -> (&Allocator, bool) {
+        (&self.alloc, self.shared)
     }
 
     /// Topological dimension.
@@ -254,10 +361,7 @@ impl Topology {
         let base = Arc::new(Base {
             vertex_points: used,
             point_vertex,
-            cell_vertices: Csr {
-                offsets,
-                targets: rows,
-            },
+            cell_vertices: Arc::new(Csr::from_vecs(&self.alloc, self.shared, &offsets, &rows)?),
             cell_block,
             block_start: mesh.block_starts(),
         });
@@ -344,7 +448,7 @@ impl Topology {
         );
         let e = Arc::new(Entities {
             keys,
-            cells: Csr::from_rows(ids.iter()),
+            cells: Arc::new(CsrVec::from_rows(ids.iter()).into_csr(&self.alloc, self.shared)?),
         });
         Ok(slot.get_or_init(|| e))
     }
@@ -370,20 +474,29 @@ impl Topology {
         } else if from == t {
             self.entities(ctx, to)?.cells.clone()
         } else if to == 0 {
-            Csr::from_rows(self.entities(ctx, from)?.keys.iter())
+            Arc::new(
+                CsrVec::from_rows(self.entities(ctx, from)?.keys.iter())
+                    .into_csr(&self.alloc, self.shared)?,
+            )
         } else if from < to {
             let n = self.count(ctx, from)?;
-            self.connectivity(ctx, to, from)?.transpose(n)
+            Arc::new(
+                self.connectivity(ctx, to, from)?
+                    .transpose(n, &self.alloc, self.shared)?,
+            )
         } else {
             self.jit(&format!("({from}, {to})"));
-            self.down(ctx, from, to)?
+            Arc::new(
+                self.down(ctx, from, to)?
+                    .into_csr(&self.alloc, self.shared)?,
+            )
         };
-        Ok(slot.get_or_init(|| Arc::new(csr)).clone())
+        Ok(slot.get_or_init(|| csr).clone())
     }
 
     /// (from, to) for t > from > to > 0: through the first cell of each
     /// `from` entity.
-    fn down(&self, ctx: &TaskCtx, from: u8, to: u8) -> Result<Csr> {
+    fn down(&self, ctx: &TaskCtx, from: u8, to: u8) -> Result<CsrVec> {
         let base = self.base()?.clone();
         let up = self.connectivity(ctx, from, self.tdim)?;
         let c_from = self.connectivity(ctx, self.tdim, from)?;
@@ -408,7 +521,7 @@ impl Topology {
                     .collect()
             })
             .collect();
-        Ok(Csr::from_rows(rows.iter()))
+        Ok(CsrVec::from_rows(rows.iter()))
     }
 
     /// Per-cell edge flips and face permutation codes (D-024).
@@ -456,7 +569,13 @@ impl Topology {
                 }
             }
         }
-        let o = Arc::new(Orientations::new(edge_flips, face_perms, max_faces));
+        let o = Arc::new(Orientations::new(
+            &self.alloc,
+            self.shared,
+            &edge_flips,
+            &face_perms,
+            max_faces,
+        )?);
         Ok(self.orient.get_or_init(|| o).clone())
     }
 
