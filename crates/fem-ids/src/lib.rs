@@ -93,31 +93,38 @@ macro_rules! numeric_id {
 
 numeric_id!(
     /// A kernel task, issued by fem-plan's scheduler and run by fem-runtime.
-    TaskId, u32
+    TaskId,
+    u32
 );
 numeric_id!(
     /// A memory segment, issued by fem-shm.
-    SegmentId, u64
+    SegmentId,
+    u64
 );
 numeric_id!(
     /// A read or write lease on a segment, issued by a lease arbiter (D-064).
-    LeaseId, u64
+    LeaseId,
+    u64
 );
 numeric_id!(
     /// A published object, issued by fem-store.
-    ObjectId, u64
+    ObjectId,
+    u64
 );
 numeric_id!(
     /// One call into a module, issued by fem-host.
-    CallId, u64
+    CallId,
+    u64
 );
 numeric_id!(
     /// One run of the kernel; names the run folder and its checkpoints.
-    RunId, u64
+    RunId,
+    u64
 );
 numeric_id!(
     /// A history series a module appends to (D-035).
-    HistoryId, u64
+    HistoryId,
+    u64
 );
 
 // Name ids: a cheaply clonable shared string (`Arc<str>`).
