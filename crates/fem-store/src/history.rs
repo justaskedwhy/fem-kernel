@@ -12,9 +12,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 
 use fem_ids::HistoryId;
-use fem_pxf::{ArrayMeta, DType};
+use fem_pxf::{ArrayMeta, DType, PxfArray, Shape};
 use fem_runtime::TaskCtx;
-use fem_shm::{Backing, ReadGuard, Segment, SegmentSpec};
+use fem_shm::{Backing, ReadGuard, Segment, SegmentSpec, ShmError};
 use fem_units::Unit;
 
 use crate::budget::{Owner, Reservation};
@@ -312,9 +312,51 @@ impl Store {
     }
 
     /// `sum_k weights[k] * entry_k`, k = 0 the newest, as one vector
-    /// (D-035). The sum runs over k in fixed forward order for every value,
-    /// so the result is the same for any thread count (D-054, D-080).
+    /// (D-035): a sealed `(n,)` array with the entries' unit, in its own
+    /// shared segment charged to the history's owner, so the kernel can
+    /// hand it to a module without a copy (LLD 7, D-121). The sum runs
+    /// over k in fixed forward order for every value, so the result is
+    /// the same for any thread count (D-054, D-080).
     pub fn history_combine(
+        &mut self,
+        ctx: &TaskCtx,
+        id: HistoryId,
+        weights: &[f64],
+        mode: SumMode,
+    ) -> Result<PxfArray> {
+        let (n, unit, owner) = {
+            let h = self
+                .histories
+                .get(&id)
+                .ok_or(StoreError::HistoryUnknown(id))?;
+            (h.n, h.entry.unit, h.owner.clone())
+        };
+        let values = self.combine_values(ctx, id, weights, mode)?;
+        let meta = ArrayMeta {
+            dtype: DType::F64,
+            shape: Shape::from_slice(&[n]),
+            unit,
+        };
+        let seg = self.alloc(
+            ctx,
+            SegmentSpec {
+                bytes: meta.nbytes(),
+                backing: Backing::Shared,
+            },
+            &owner,
+        )?;
+        {
+            let mut w = seg.try_write().ok_or(StoreError::Alloc(ShmError::Busy))?;
+            w.window_mut::<f64>(0, n)?.copy_from_slice(&values);
+        }
+        match seg.seal() {
+            Ok(()) | Err(ShmError::SealUnsupported) => {}
+            Err(e) => return Err(e.into()),
+        }
+        Ok(PxfArray::new(meta, seg, 0)?)
+    }
+
+    fn combine_values(
         &mut self,
         ctx: &TaskCtx,
         id: HistoryId,
