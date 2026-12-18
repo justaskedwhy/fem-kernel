@@ -11,8 +11,8 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::fs::FileExt;
 use std::os::unix::net::UnixStream;
 
 use fem_transport::frame::{self, MAX_FRAME};
@@ -86,8 +86,22 @@ fn main() {
                     "echo" => Ok(params),
                     "sum" => {
                         let (f, len) = &segments[params["name"].as_str().unwrap()];
-                        let mut bytes = vec![0u8; *len];
-                        f.read_exact_at(&mut bytes, 0).unwrap();
+                        // Map it, as an SDK does: macOS shared-memory objects
+                        // cannot be read with pread, only mapped.
+                        let p = unsafe {
+                            libc::mmap(
+                                std::ptr::null_mut(),
+                                *len,
+                                libc::PROT_READ,
+                                libc::MAP_SHARED,
+                                f.as_raw_fd(),
+                                0,
+                            )
+                        };
+                        assert!(p != libc::MAP_FAILED, "mmap failed");
+                        let bytes =
+                            unsafe { std::slice::from_raw_parts(p as *const u8, *len) }.to_vec();
+                        unsafe { libc::munmap(p, *len) };
                         let s: f64 = bytes
                             .chunks_exact(8)
                             .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
