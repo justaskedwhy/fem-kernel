@@ -1,0 +1,698 @@
+use std::sync::Arc;
+
+use fem_ids::codes;
+use fem_mesh::{CellTypeId, Mesh, RefCellRegistry, Topology};
+use fem_pxf::{DType, PxfBuilder, types};
+use fem_runtime::{Runtime, RuntimeConfig, TaskCtx, TaskMode, TaskSpec};
+use fem_shm::{Allocator, NoopHook};
+use fem_units::Unit;
+use serde_json::json;
+
+use crate::*;
+
+fn with_ctx<R: Send + 'static>(cores: usize, f: impl FnOnce(&TaskCtx) -> R + Send + 'static) -> R {
+    let rt = Runtime::new(RuntimeConfig::with_cores(cores)).unwrap();
+    let spec = TaskSpec {
+        id: fem_ids::TaskId(1),
+        name: "test",
+        mode: TaskMode::Parallel { max_cores: cores },
+    };
+    rt.submit(spec, move |ctx| Ok(f(ctx))).wait().unwrap()
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn shuffle<T>(&mut self, v: &mut [T]) {
+        for i in (1..v.len()).rev() {
+            let j = (self.next() * (i + 1) as f64) as usize;
+            v.swap(i, j.min(i));
+        }
+    }
+}
+
+fn unit(s: &str) -> Unit {
+    Unit::parse(s).unwrap()
+}
+
+/// A mesh from points and one block of cells; the point numbering is
+/// shuffled by `seed` (0 = as given) to exercise every orientation code.
+fn mesh(
+    dim: u8,
+    points: &[[f64; 3]],
+    cell: &str,
+    conn: &[i32],
+    hanging: bool,
+    seed: u64,
+) -> Arc<Mesh> {
+    let a = Allocator::new(Arc::new(NoopHook));
+    let reg = RefCellRegistry::builtin();
+    let (_, order, k) = reg.resolve(cell).unwrap();
+    let mut perm: Vec<usize> = (0..points.len()).collect();
+    if seed != 0 {
+        Rng(seed).shuffle(&mut perm);
+    }
+    // perm[new] = old
+    let mut new_of_old = vec![0i32; points.len()];
+    for (n, &o) in perm.iter().enumerate() {
+        new_of_old[o] = n as i32;
+    }
+    let pts: Vec<f64> = perm.iter().flat_map(|&o| points[o]).collect();
+    let conn: Vec<i32> = conn.iter().map(|&p| new_of_old[p as usize]).collect();
+    let meta = json!({
+        "dim": dim, "gdim": dim, "node_ordering": "pxf-1",
+        "cell_blocks": [{"cell_type": cell, "order": order}],
+        "facet_blocks": [], "tag_names": {}, "hanging_faces": hanging,
+    });
+    let mut b = PxfBuilder::of::<types::Mesh>(&a, meta);
+    let p = b
+        .array("points", DType::F64, &[points.len(), 3], Some(unit("m")))
+        .unwrap();
+    let c = b
+        .array(
+            "blocks/0/connectivity",
+            DType::I32,
+            &[conn.len() / k, k],
+            None,
+        )
+        .unwrap();
+    b.fill_from(p, &pts).unwrap();
+    b.fill_from(c, &conn).unwrap();
+    Arc::new(Mesh::from_pxf(b.finish().unwrap(), &reg).unwrap())
+}
+
+fn grid_points(n: [usize; 3]) -> (Vec<[f64; 3]>, impl Fn(usize, usize, usize) -> i32) {
+    let mut pts = vec![];
+    for k in 0..=n[2] {
+        for j in 0..=n[1] {
+            for i in 0..=n[0] {
+                pts.push([i as f64, j as f64, k as f64]);
+            }
+        }
+    }
+    let id = move |i: usize, j: usize, k: usize| ((k * (n[1] + 1) + j) * (n[0] + 1) + i) as i32;
+    (pts, id)
+}
+
+fn hex_mesh(n: usize, seed: u64) -> Arc<Mesh> {
+    let (pts, id) = grid_points([n, n, n]);
+    let mut conn = vec![];
+    for k in 0..n {
+        for j in 0..n {
+            for i in 0..n {
+                for (dk, dj, di) in [
+                    (0, 0, 0),
+                    (0, 0, 1),
+                    (0, 1, 0),
+                    (0, 1, 1),
+                    (1, 0, 0),
+                    (1, 0, 1),
+                    (1, 1, 0),
+                    (1, 1, 1),
+                ] {
+                    conn.push(id(i + di, j + dj, k + dk));
+                }
+            }
+        }
+    }
+    mesh(3, &pts, "hex8", &conn, false, seed)
+}
+
+fn vol(p: &[[f64; 3]], t: &[i32]) -> f64 {
+    let a = p[t[0] as usize];
+    let s = |i: usize| {
+        let q = p[t[i] as usize];
+        [q[0] - a[0], q[1] - a[1], q[2] - a[2]]
+    };
+    let (u, v, w) = (s(1), s(2), s(3));
+    u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0])
+        + u[2] * (v[0] * w[1] - v[1] * w[0])
+}
+
+fn tet_mesh(n: usize, seed: u64) -> Arc<Mesh> {
+    let (pts, id) = grid_points([n, n, n]);
+    let mut conn = vec![];
+    for k in 0..n {
+        for j in 0..n {
+            for i in 0..n {
+                let c = |b: usize| id(i + (b & 1), j + ((b >> 1) & 1), k + ((b >> 2) & 1));
+                for t in [
+                    [0, 1, 3, 7],
+                    [0, 1, 5, 7],
+                    [0, 2, 3, 7],
+                    [0, 2, 6, 7],
+                    [0, 4, 5, 7],
+                    [0, 4, 6, 7],
+                ] {
+                    let mut tt = [c(t[0]), c(t[1]), c(t[2]), c(t[3])];
+                    if vol(&pts, &tt) < 0.0 {
+                        tt.swap(1, 2);
+                    }
+                    conn.extend(tt);
+                }
+            }
+        }
+    }
+    mesh(3, &pts, "tet4", &conn, false, seed)
+}
+
+fn wedge_mesh(seed: u64) -> Arc<Mesh> {
+    let (pts, id) = grid_points([2, 2, 2]);
+    let mut conn = vec![];
+    for k in 0..2i32 {
+        for j in 0..2 {
+            for i in 0..2 {
+                let tris = [
+                    [id(i, j, 0), id(i + 1, j, 0), id(i, j + 1, 0)],
+                    [id(i + 1, j, 0), id(i + 1, j + 1, 0), id(i, j + 1, 0)],
+                ];
+                let lift = |p: i32| p + (k * 9);
+                for t in tris {
+                    conn.extend(t.iter().map(|&p| lift(p)));
+                    conn.extend(t.iter().map(|&p| lift(p) + 9));
+                }
+            }
+        }
+    }
+    mesh(3, &pts, "wedge6", &conn, false, seed)
+}
+
+fn space(ctx: &TaskCtx, m: Arc<Mesh>, order: u8, renumber: bool) -> FunctionSpace {
+    let cell = m.blocks()[0].refcell().unwrap().clone();
+    let el: Arc<dyn Element> = Arc::new(Lagrange::on(cell, order).unwrap());
+    FunctionSpace::build(
+        ctx,
+        Arc::new(Topology::new(m)),
+        vec![el],
+        Arc::new(DefaultSpace { renumber }),
+        unit("m"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn lagrange_partition_of_unity_and_polynomial_exactness() {
+    let reg = RefCellRegistry::builtin();
+    let mut rng = Rng(7);
+    let cells = [
+        (CellTypeId::LINE, "line"),
+        (CellTypeId::TRI, "tri"),
+        (CellTypeId::QUAD, "quad"),
+        (CellTypeId::TET, "tet"),
+        (CellTypeId::HEX, "hex"),
+        (CellTypeId::WEDGE, "wedge"),
+        (CellTypeId::PYRAMID, "pyramid"),
+    ];
+    for (id, name) in cells {
+        let dim = reg.get(id).dim as usize;
+        let orders = if name == "pyramid" { 1..=1 } else { 1..=4 };
+        for k in orders {
+            let el = Lagrange::new(id, k).unwrap();
+            // Random points inside the cell.
+            let pts: Vec<[f64; 3]> = (0..6)
+                .map(|_| {
+                    let mut p = [rng.next(), rng.next(), rng.next()];
+                    match name {
+                        "tri" | "tet" | "pyramid" => {
+                            let s: f64 = p[..dim].iter().sum::<f64>() + 0.1;
+                            p.iter_mut().for_each(|x| *x /= s.max(1.0));
+                        }
+                        "wedge" => {
+                            let s = p[0] + p[1] + 0.1;
+                            p[0] /= s.max(1.0);
+                            p[1] /= s.max(1.0);
+                        }
+                        _ => {}
+                    }
+                    for x in p.iter_mut().skip(dim) {
+                        *x = 0.0;
+                    }
+                    p
+                })
+                .collect();
+            let mut t = BasisTable::default();
+            el.tabulate(&pts, if name == "pyramid" { 1 } else { 2 }, &mut t)
+                .unwrap();
+            let n = el.ndofs();
+            // A polynomial in the space: degree k in x, plus lower terms.
+            let f = |p: &[f64; 3]| -> f64 {
+                let lin = 1.0 + 0.5 * p[0] - 0.25 * p[1] + 0.75 * p[2];
+                if name == "pyramid" {
+                    lin
+                } else {
+                    lin + p[0].powi(k as i32)
+                        + if dim > 1 {
+                            p[1].powi(k as i32 - 1) * p[0]
+                        } else {
+                            0.0
+                        }
+                }
+            };
+            let nodal: Vec<f64> = el.layout().points.iter().map(f).collect();
+            for (q, p) in pts.iter().enumerate() {
+                let s: f64 = (0..n).map(|i| t.value(q, i)).sum();
+                assert!((s - 1.0).abs() < 1e-10, "{name} P{k}: sum {s}");
+                for a in 0..dim {
+                    let ds: f64 = (0..n).map(|i| t.deriv(q, i, a)).sum();
+                    assert!(ds.abs() < 1e-8, "{name} P{k}: d{a} sum {ds}");
+                }
+                let v: f64 = (0..n).map(|i| t.value(q, i) * nodal[i]).sum();
+                assert!((v - f(p)).abs() < 1e-9, "{name} P{k}: {v} vs {}", f(p));
+            }
+            // Kronecker property at the nodes.
+            el.tabulate(&el.layout().points, 0, &mut t).unwrap();
+            for a in 0..n {
+                for i in 0..n {
+                    let want = if a == i { 1.0 } else { 0.0 };
+                    assert!((t.value(a, i) - want).abs() < 1e-9, "{name} P{k}");
+                }
+            }
+        }
+    }
+    assert_eq!(
+        Lagrange::new(CellTypeId::PYRAMID, 2).unwrap_err().code(),
+        codes::SPACE_ELEMENT_CELL
+    );
+}
+
+/// Every dof's coordinates from every cell that touches it agree: the
+/// orientation permutations line up neighbours for every code.
+fn assert_shared_dofs_agree(sp: &FunctionSpace) {
+    let dm = sp.dofmap();
+    let coords = dm.dof_coords.as_ref().unwrap();
+    let el = &sp.elements()[0];
+    let pts = &el.functionals().unwrap().points;
+    let cells: Vec<i32> = (0..dm.num_cells() as i32).collect();
+    let mut t = GeomTable::default();
+    sp.geometry().eval(0, &cells, pts, &mut t).unwrap();
+    for c in 0..dm.num_cells() {
+        for (i, &nd) in dm.cell(c).iter().enumerate() {
+            let row = (c * pts.len() + i) * 3;
+            let x = &t.x[row..row + 3];
+            let y = coords[nd as usize];
+            let d = (0..3).map(|a| (x[a] - y[a]).abs()).fold(0.0, f64::max);
+            assert!(d < 1e-9, "cell {c} local {i} node {nd}: {x:?} vs {y:?}");
+        }
+    }
+}
+
+#[test]
+fn dofs_are_shared_across_every_orientation() {
+    with_ctx(4, |ctx| {
+        for seed in [0, 3, 11, 29] {
+            for order in [2, 3, 4] {
+                assert_shared_dofs_agree(&space(ctx, hex_mesh(2, seed), order, true));
+                assert_shared_dofs_agree(&space(ctx, tet_mesh(1, seed), order, false));
+                assert_shared_dofs_agree(&space(ctx, wedge_mesh(seed), order, true));
+            }
+        }
+        // P3 on 8 hexes: (3*2+1)^3 nodes.
+        assert_eq!(space(ctx, hex_mesh(2, 5), 3, true).num_dofs(), 343);
+    });
+}
+
+#[test]
+fn numbering_is_the_same_for_any_thread_count() {
+    let run = |cores: usize| {
+        with_ctx(cores, |ctx| {
+            let sp = space(ctx, tet_mesh(2, 17), 3, true);
+            sp.dofmap().cell_nodes.clone()
+        })
+    };
+    assert_eq!(run(1), run(16));
+}
+
+#[test]
+fn rcm_keeps_the_space_and_reduces_bandwidth() {
+    with_ctx(2, |ctx| {
+        let bw = |sp: &FunctionSpace| {
+            let dm = sp.dofmap();
+            (0..dm.num_cells())
+                .map(|c| {
+                    let r = dm.cell(c);
+                    r.iter().max().unwrap() - r.iter().min().unwrap()
+                })
+                .max()
+                .unwrap()
+        };
+        let a = space(ctx, hex_mesh(3, 9), 2, false);
+        let b = space(ctx, hex_mesh(3, 9), 2, true);
+        assert_eq!(a.num_dofs(), b.num_dofs());
+        assert!(bw(&b) < bw(&a), "{} vs {}", bw(&b), bw(&a));
+        assert_shared_dofs_agree(&b);
+    });
+}
+
+#[test]
+fn interpolation_and_transfer() {
+    with_ctx(2, |ctx| {
+        let m = hex_mesh(2, 4);
+        let p1 = space(ctx, m.clone(), 1, true);
+        let p2 = space(ctx, m, 2, true);
+        let f = |x: &[f64; 3], out: &mut [f64]| out[0] = 1.0 + 2.0 * x[0] - x[1] + 0.5 * x[2];
+        let u1 = p1.interpolate(ctx, &f).unwrap();
+        let u2 = p2.transfer(ctx, &p1, &u1).unwrap();
+        let want = p2.interpolate(ctx, &f).unwrap();
+        for (a, b) in u2.iter().zip(&want) {
+            assert!((a - b).abs() < 1e-12);
+        }
+    });
+}
+
+#[test]
+fn hanging_nodes_give_a_continuous_field() {
+    with_ctx(2, |ctx| {
+        let pts = [
+            [0., 0., 0.],
+            [1., 0., 0.],
+            [2., 0., 0.],
+            [0., 2., 0.],
+            [1., 2., 0.],
+            [2., 2., 0.],
+            [1., 1., 0.],
+            [2., 1., 0.],
+        ];
+        let conn = [0, 1, 3, 4, 1, 2, 6, 7, 6, 7, 4, 5];
+        for order in [1u8, 2, 3] {
+            let m = mesh(2, &pts, "quad4", &conn, true, 0);
+            let sp = space(ctx, m, order, true);
+            let cons = sp.constraints();
+            assert!(!cons.is_empty(), "P{order}: hanging constraints");
+            let mut rng = Rng(order as u64);
+            let mut u: Vec<f64> = (0..sp.num_dofs()).map(|_| rng.next()).collect();
+            for k in 0..cons.len() {
+                let (d, cols, vals) = cons.row(k);
+                u[d as usize] = cols
+                    .iter()
+                    .zip(vals)
+                    .map(|(&c, &w)| w * u[c as usize])
+                    .sum();
+            }
+            let el = &sp.elements()[0];
+            let eval = |c: usize, xi: [f64; 3]| {
+                let mut t = BasisTable::default();
+                el.tabulate(&[xi], 0, &mut t).unwrap();
+                sp.cell_dofs(c)
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &n)| t.value(0, i) * u[n as usize])
+                    .sum::<f64>()
+            };
+            for s in 0..=20 {
+                let y = 2.0 * s as f64 / 20.0;
+                let left = eval(0, [1.0, y / 2.0, 0.0]);
+                let right = if y <= 1.0 {
+                    eval(1, [0.0, y, 0.0])
+                } else {
+                    eval(2, [0.0, y - 1.0, 0.0])
+                };
+                assert!(
+                    (left - right).abs() < 1e-12,
+                    "P{order} y={y}: {left} vs {right}"
+                );
+            }
+        }
+    });
+}
+
+#[derive(Debug)]
+struct Nurbs;
+
+fn bern2(t: f64) -> ([f64; 3], [f64; 3]) {
+    (
+        [(1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t],
+        [-2.0 * (1.0 - t), 2.0 - 4.0 * t, 2.0 * t],
+    )
+}
+
+impl GeometryMap for Nurbs {
+    fn gdim(&self) -> u8 {
+        2
+    }
+    fn eval(&self, _b: u16, cells: &[i32], pts: &[[f64; 3]], out: &mut GeomTable) -> Result<()> {
+        // Quarter annulus, radii 1..2: angular rational quadratic, radial linear.
+        let q = [[1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let wa = [1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0];
+        let r = [1.0, 1.5, 2.0];
+        *out = GeomTable {
+            ncells: cells.len(),
+            npts: pts.len(),
+            gdim: 2,
+            dim: 2,
+            x: vec![],
+            j: vec![],
+            detj: vec![],
+            jinv: vec![0.0; cells.len() * pts.len() * 4],
+        };
+        for _ in cells {
+            for p in pts {
+                let (bu, du) = bern2(p[0]);
+                let (bv, dv) = bern2(p[1]);
+                let (mut w, mut wu, mut wv) = (0.0, 0.0, 0.0);
+                let (mut n, mut nu, mut nv) = ([0.0; 2], [0.0; 2], [0.0; 2]);
+                for i in 0..3 {
+                    for j in 0..3 {
+                        let ww = wa[i];
+                        let c = [r[j] * q[i][0], r[j] * q[i][1]];
+                        w += bu[i] * bv[j] * ww;
+                        wu += du[i] * bv[j] * ww;
+                        wv += bu[i] * dv[j] * ww;
+                        for a in 0..2 {
+                            n[a] += bu[i] * bv[j] * ww * c[a];
+                            nu[a] += du[i] * bv[j] * ww * c[a];
+                            nv[a] += bu[i] * dv[j] * ww * c[a];
+                        }
+                    }
+                }
+                let x = [n[0] / w, n[1] / w];
+                let jm = [
+                    (nu[0] - x[0] * wu) / w,
+                    (nv[0] - x[0] * wv) / w,
+                    (nu[1] - x[1] * wu) / w,
+                    (nv[1] - x[1] * wv) / w,
+                ];
+                out.x.extend(x);
+                out.j.extend(jm);
+                out.detj.push(jm[0] * jm[3] - jm[1] * jm[2]);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A stand-in for a function_space module: one Bezier cell, identity
+/// extraction, NURBS weights and its own geometry map.
+struct NurbsSpace;
+
+impl SpaceBuilder for NurbsSpace {
+    fn name(&self) -> &str {
+        "test.nurbs_space"
+    }
+    fn build(&self, ctx: &TaskCtx, topo: &Topology, elems: &BlockElements) -> Result<SpaceParts> {
+        let mut parts = DefaultSpace { renumber: false }.build(ctx, topo, elems)?;
+        let eye: Vec<f64> = (0..9).map(|k| if k % 4 == 0 { 1.0 } else { 0.0 }).collect();
+        parts.extraction = Some(Extraction::Tensor {
+            sizes: vec![3, 3],
+            per_dir: vec![eye.clone(), eye],
+            span_of_cell: vec![[0, 0, 0]],
+        });
+        parts.weights = Some(vec![1.0; 9]);
+        parts.geometry = Some(Arc::new(Nurbs));
+        Ok(parts)
+    }
+}
+
+fn gauss(n: usize) -> Vec<(f64, f64)> {
+    (0..n)
+        .map(|i| {
+            let mut x = (std::f64::consts::PI * (i as f64 + 0.75) / (n as f64 + 0.5)).cos();
+            let mut dp = 0.0;
+            for _ in 0..100 {
+                let (mut p0, mut p1) = (1.0, x);
+                for k in 2..=n {
+                    let p2 = ((2 * k - 1) as f64 * x * p1 - (k - 1) as f64 * p0) / k as f64;
+                    p0 = p1;
+                    p1 = p2;
+                }
+                dp = n as f64 * (x * p1 - p0) / (x * x - 1.0);
+                let dx = p1 / dp;
+                x -= dx;
+                if dx.abs() < 1e-16 {
+                    break;
+                }
+            }
+            ((x + 1.0) / 2.0, 1.0 / ((1.0 - x * x) * dp * dp))
+        })
+        .collect()
+}
+
+#[test]
+fn nurbs_quarter_annulus_area_is_exact() {
+    with_ctx(1, |ctx| {
+        let pts = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]];
+        let m = mesh(2, &pts, "quad4", &[0, 1, 2, 3], false, 0);
+        let el: Arc<dyn Element> = Arc::new(Lagrange::new(CellTypeId::QUAD, 2).unwrap());
+        let sp = FunctionSpace::build(
+            ctx,
+            Arc::new(Topology::new(m)),
+            vec![el],
+            Arc::new(NurbsSpace),
+            unit("m"),
+        )
+        .unwrap();
+        assert_eq!(sp.builder(), "test.nurbs_space");
+        assert_eq!(sp.extraction().unwrap().cell_matrix(0).unwrap().len(), 81);
+        let g = gauss(24);
+        let mut qp = vec![];
+        let mut qw = vec![];
+        for &(x, wx) in &g {
+            for &(y, wy) in &g {
+                qp.push([x, y, 0.0]);
+                qw.push(wx * wy);
+            }
+        }
+        let mut t = GeomTable::default();
+        sp.geometry().eval(0, &[0], &qp, &mut t).unwrap();
+        let area: f64 = t.detj.iter().zip(&qw).map(|(d, w)| d.abs() * w).sum();
+        let want = 0.75 * std::f64::consts::PI;
+        assert!((area - want).abs() < 1e-13, "{area} vs {want}");
+        assert_eq!(
+            sp.interpolate(ctx, &|_x, o| o[0] = 0.0).unwrap_err().code(),
+            codes::SPACE_NO_FUNCTIONALS
+        );
+    });
+}
+
+#[test]
+fn checks_catch_bad_parts() {
+    with_ctx(1, |ctx| {
+        let m = hex_mesh(1, 0);
+        let topo = Arc::new(Topology::new(m));
+        let el: Arc<dyn Element> = Arc::new(Lagrange::new(CellTypeId::HEX, 1).unwrap());
+        let elems: BlockElements = vec![el];
+        let good = || DefaultSpace::default().build(ctx, &topo, &elems).unwrap();
+        let u = unit("m");
+
+        let mut p = good();
+        p.dofmap.cell_nodes[0] = 99;
+        let e = check(ctx, &topo, &elems, &p, &u, "t").unwrap_err();
+        assert_eq!(e.code(), codes::SPACE_DOF_RANGE);
+
+        let mut p = good();
+        p.dofmap.num_nodes += 1;
+        assert_eq!(
+            check(ctx, &topo, &elems, &p, &u, "t").unwrap_err().code(),
+            codes::SPACE_DOF_UNUSED
+        );
+
+        let mut p = good();
+        p.constraints.push(0, &[(1, 1.0)], None);
+        p.constraints.push(1, &[(2, 1.0)], None);
+        p.constraints.push(2, &[(0, 0.5), (3, 0.5)], None);
+        let e = check(ctx, &topo, &elems, &p, &u, "t").unwrap_err();
+        assert_eq!(e.code(), codes::SPACE_CONSTRAINT_CYCLE);
+        let mut p = good();
+        p.constraints.push(0, &[(1, 1.0)], None);
+        p.constraints.push(1, &[(2, 1.0)], None);
+        check(ctx, &topo, &elems, &p, &u, "t").unwrap();
+
+        let mut p = good();
+        p.extraction = Some(Extraction::Table {
+            n: 8,
+            m: 7,
+            unique: vec![0.0; 56],
+            of_cell: vec![0],
+        });
+        assert_eq!(
+            check(ctx, &topo, &elems, &p, &u, "t").unwrap_err().code(),
+            codes::SPACE_EXTRACTION_SHAPE
+        );
+
+        let mut p = good();
+        p.unit = Some(unit("s"));
+        assert_eq!(
+            check(ctx, &topo, &elems, &p, &u, "t").unwrap_err().code(),
+            codes::SPACE_UNITS
+        );
+
+        // A tri element on a hex block.
+        let tri: Arc<dyn Element> = Arc::new(Lagrange::new(CellTypeId::TRI, 1).unwrap());
+        let e = DefaultSpace::default()
+            .build(ctx, &topo, &vec![tri])
+            .unwrap_err();
+        assert_eq!(e.code(), codes::SPACE_ELEMENT_CELL);
+    });
+}
+
+#[test]
+fn blocked_vector_space_and_pxf_output() {
+    with_ctx(1, |ctx| {
+        let m = hex_mesh(1, 0);
+        let el: Arc<dyn Element> = Arc::new(Lagrange::new(CellTypeId::HEX, 1).unwrap().blocked(3));
+        let sp = FunctionSpace::build(
+            ctx,
+            Arc::new(Topology::new(m)),
+            vec![el],
+            Arc::new(DefaultSpace::default()),
+            unit("m"),
+        )
+        .unwrap();
+        assert_eq!(sp.num_dofs(), 24);
+        let d = sp.dofmap().cell_dofs(0);
+        assert_eq!(d.len(), 24);
+        assert_eq!(d[1] - d[0], 1, "interleaved");
+        let u = sp
+            .interpolate(ctx, &|x, o| {
+                o[0] = x[0];
+                o[1] = x[1];
+                o[2] = x[2];
+            })
+            .unwrap();
+        let coords = sp.dofmap().dof_coords.as_ref().unwrap();
+        for (n, x) in coords.iter().enumerate() {
+            assert_eq!(&u[n * 3..n * 3 + 3], x);
+        }
+        let a = Allocator::new(Arc::new(NoopHook));
+        let obj = sp.dofmap().to_pxf(&a, unit("m")).unwrap();
+        obj.check::<types::DofMap>().unwrap();
+        assert_eq!(obj.meta()["block_size"], 3);
+    });
+}
+
+#[test]
+fn constraint_chains_and_rhs() {
+    let mut c = Constraints::new();
+    c.push(4, &[(1, 0.5), (2, 0.5)], Some(1.0));
+    c.push(5, &[(4, 1.0)], None);
+    assert_eq!(c.len(), 2);
+    assert_eq!(c.rhs.as_ref().unwrap(), &vec![1.0, 0.0]);
+    c.check(6, "t").unwrap();
+    assert_eq!(c.check(5, "t").unwrap_err().code(), codes::SPACE_DOF_RANGE);
+}
+
+#[test]
+fn tensor_extraction_is_a_kronecker_product() {
+    // 2 directions, sizes 2: A (x) and B (y); cell matrix = B (x) A with x fastest.
+    let a = vec![1.0, 2.0, 3.0, 4.0];
+    let b = vec![0.0, 1.0, 1.0, 0.0];
+    let x = Extraction::Tensor {
+        sizes: vec![2, 2],
+        per_dir: vec![a.clone(), b.clone()],
+        span_of_cell: vec![[0, 0, 0]],
+    };
+    let m = x.cell_matrix(0).unwrap();
+    for (iy, jy) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        for (ix, jx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            let r = iy * 2 + ix;
+            let c = jy * 2 + jx;
+            assert_eq!(m[r * 4 + c], b[iy * 2 + jy] * a[ix * 2 + jx]);
+        }
+    }
+    x.check(1, 4, 4, "t").unwrap();
+}

@@ -457,6 +457,12 @@ dependencies = [
  "fem-pxf",
  "fem-runtime",
  "fem-schema",
+ "fem-shm",
+ "fem-units",
+ "proptest",
+ "serde_json",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]
