@@ -1,21 +1,30 @@
 //! The LocalKernel plug (D-063, D-086) and the reference evaluator (L-38).
 //!
-//! A kernel gets plain numbers for a batch of cells (a [`CellBatch`]) and
-//! writes local matrices or vectors. The reference evaluator flattens the
-//! graph once into a tape of steps in dependency order and runs it at every
-//! quadrature point. Steps that do not depend on the test or trial basis
-//! function are computed once per point, steps that depend on only one of
-//! them once per basis function, and only the rest for every pair
-//! (invariant hoisting).
+//! A kernel gets plain numbers for a batch of cells or facets (a
+//! [`CellBatch`]) and writes local matrices or vectors. The reference
+//! evaluator flattens the graph once into a tape of steps in dependency
+//! order. Each step then runs over the whole batch at once: every
+//! quadrature point of every cell, in one contiguous array per step, so
+//! the loops vectorise and a module operator gets one call per batch
+//! (D-086). Steps that do not depend on the test or trial basis function
+//! run once per batch, steps that depend on only one of them once per
+//! basis function, and only the rest for every pair (invariant hoisting);
+//! their arrays are reused from pair to pair.
+//!
+//! Interior facets (dS) are two-sided: the batch holds the '+' side in its
+//! usual fields and the '-' side in [`CellBatch::minus`]; local dofs are
+//! the '+' cell's followed by the '-' cell's.
 
-use std::collections::BTreeMap;
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use smallvec::SmallVec;
 
 use crate::check::{Deg, degree};
 use crate::error::{FormError, Result};
 use crate::eval::{Val, apply};
-use crate::graph::{DepSet, ExprId, GeomQty, Graph, NodeKind};
+use crate::graph::{DepSet, ExprId, GeomQty, Graph, NodeKind, Side};
 use crate::lower::{MeasureKind, WeakForm, text};
 use crate::ops::Op;
 use crate::shape::Shape;
@@ -85,6 +94,20 @@ pub struct KernelNeeds {
     pub coefficients: Vec<CoefNeed>,
     /// Geometry.
     pub geom: GeomNeeds,
+    /// The qp_state field the kernel writes, if any (D-041).
+    pub qp_state: Option<QpNeed>,
+    /// Module operators the kernel calls, each needing an [`OpEval`]
+    /// (D-032).
+    pub ext_ops: Vec<String>,
+}
+
+/// A qp_state field a kernel writes at every quadrature point.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QpNeed {
+    /// The field.
+    pub name: String,
+    /// Shape at a point.
+    pub shape: Shape,
 }
 
 impl KernelNeeds {
@@ -96,7 +119,19 @@ impl KernelNeeds {
                 Some(i) => batch
                     .basis
                     .get(i)
-                    .map(|b| b.ndofs * b.block)
+                    .map(|b| {
+                        let minus = batch
+                            .minus
+                            .as_ref()
+                            .and_then(|m| m.basis.get(i))
+                            .map_or(0, |m| m.ndofs * m.block);
+                        b.ndofs * b.block
+                            + if self.measure == MeasureKind::DS {
+                                minus
+                            } else {
+                                0
+                            }
+                    })
                     .ok_or_else(|| {
                         FormError::Unsupported(format!(
                             "the batch has no basis for field {}",
@@ -175,6 +210,50 @@ pub struct CellBatch<'a> {
     pub coeffs: &'a [CoefView<'a>],
     /// Current time.
     pub time: f64,
+    /// The '-' side of interior facets (dS only).
+    pub minus: Option<SideView<'a>>,
+    /// The qp_state field the kernel writes: the step's trial copy (D-041,
+    /// LLD 7 step staging), `[(c * Q + q) * size + s]`.
+    pub qp_state: Option<QpStateView<'a>>,
+}
+
+/// What differs on the '-' side of an interior facet. Points, weights,
+/// the facet measure and x are shared; the normal there is -n('+').
+#[derive(Copy, Clone, Debug)]
+pub struct SideView<'a> {
+    /// Basis per field, at the facet points seen from the '-' cell.
+    pub basis: &'a [BasisView<'a>],
+    /// J^-1 of the '-' cell, laid out like [`GeomView::jinv`].
+    pub jinv: &'a [f64],
+    /// Coefficients from the '-' cell, laid out like [`CellBatch::coeffs`].
+    pub coeffs: &'a [CoefView<'a>],
+    /// Sizes of the '-' cells (may be empty).
+    pub h: &'a [f64],
+}
+
+/// A writable per-point array shared by reference, so a batch stays a
+/// plain `Copy` value. Each kernel call writes it from one thread.
+#[derive(Copy, Clone, Debug)]
+pub struct QpStateView<'a> {
+    /// Values per point.
+    pub size: usize,
+    /// `[(c * Q + q) * size + s]`.
+    pub values: &'a [Cell<f64>],
+}
+
+impl<'a> QpStateView<'a> {
+    /// A view of `values` (the trial copy's slice for these cells).
+    pub fn new(values: &'a mut [f64], size: usize) -> QpStateView<'a> {
+        QpStateView {
+            size,
+            values: Cell::from_mut(values).as_slice_of_cells(),
+        }
+    }
+
+    /// The values as plain numbers.
+    pub fn to_vec(&self) -> Vec<f64> {
+        self.values.iter().map(Cell::get).collect()
+    }
 }
 
 /// Where a kernel writes (overwritten, not added to).
@@ -197,6 +276,15 @@ pub trait LocalKernel: Send + Sync {
     fn eval(&self, batch: &CellBatch, out: LocalOut) -> Result<()>;
 }
 
+/// The evaluation of a module operator for the reference evaluator
+/// (D-032): fem-host backs it with one batched call to the operator's
+/// module per batch.
+pub trait OpEval: Send + Sync {
+    /// Evaluates the operator at `n` points. `args[k]` holds `n * size_k`
+    /// values, point after point; `out` gets `n * result size`.
+    fn eval(&self, n: usize, args: &[&[f64]], out: &mut [f64]) -> Result<()>;
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Deriv {
     Value,
@@ -214,23 +302,295 @@ enum Arg {
 #[derive(Clone, Debug)]
 enum Step {
     Const(f64),
-    Coef(usize, Deriv),
-    Basis(Arg, Deriv),
-    Geom(GeomQty),
+    /// Coefficient `k` from the given side (`Plus` = the batch's own).
+    Coef(usize, Deriv, Side),
+    /// The current test or trial basis function; on interior facets only
+    /// its value on one side (`None`: both sides, i.e. not on dS).
+    Basis(Arg, Deriv, Option<Side>),
+    Geom(GeomQty, Side),
     Op(Op, SmallVec<[usize; 3]>),
+    Ext(String, SmallVec<[usize; 3]>),
+    Fd(String, usize, SmallVec<[usize; 3]>),
+}
+
+/// One step of the tape; its result lives in the slot with its index.
+#[derive(Clone, Debug)]
+struct TapeStep {
+    step: Step,
+    shape: Shape,
+    /// Bit 0: depends on the test function, bit 1: on the trial function.
+    level: u8,
 }
 
 /// The reference evaluator for some terms of a form (one measure).
-#[derive(Debug)]
 pub struct RefKernel {
     needs: KernelNeeds,
-    steps: Vec<(usize, Step, Shape, u8)>, // (slot, step, shape, level)
+    steps: Vec<TapeStep>,
     roots: Vec<usize>,
-    nslots: usize,
+    update: Option<usize>,
+    ops: BTreeMap<String, Arc<dyn OpEval>>,
+}
+
+impl std::fmt::Debug for RefKernel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RefKernel")
+            .field("needs", &self.needs)
+            .field("steps", &self.steps.len())
+            .field("ops", &self.ops.keys().collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 fn unsupported(msg: String) -> FormError {
     FormError::Unsupported(msg)
+}
+
+/// Builds the tape: one step per (node, side), in dependency order.
+struct Builder<'f> {
+    g: &'f Graph,
+    out: OutKind,
+    measure: MeasureKind,
+    needs: KernelNeeds,
+    steps: Vec<TapeStep>,
+    memo: HashMap<(u32, Option<Side>), usize>,
+    /// Read trial fields as their current values even in a matrix kernel
+    /// (qp_state updates).
+    trial_as_state: bool,
+}
+
+impl Builder<'_> {
+    fn emit(&mut self, step: Step, shape: Shape, level: u8) -> usize {
+        self.steps.push(TapeStep { step, shape, level });
+        self.steps.len() - 1
+    }
+
+    fn level(&self, slots: &[usize]) -> u8 {
+        slots.iter().fold(0, |l, s| l | self.steps[*s].level)
+    }
+
+    fn coef_index(&mut self, name: &str, src: CoefSource, shape: Shape, grad: bool) -> usize {
+        let needs = &mut self.needs;
+        match needs
+            .coefficients
+            .iter()
+            .position(|c| c.name == name && c.source == src)
+        {
+            Some(i) => {
+                needs.coefficients[i].grad |= grad;
+                i
+            }
+            None => {
+                needs.coefficients.push(CoefNeed {
+                    name: name.into(),
+                    source: src,
+                    shape,
+                    grad,
+                });
+                needs.coefficients.len() - 1
+            }
+        }
+    }
+
+    /// A field or coefficient, or a derivative of one; `None` if `x` is
+    /// not a leaf.
+    fn leaf(
+        &mut self,
+        x: ExprId,
+        d: Deriv,
+        side: Option<Side>,
+        shape: Shape,
+    ) -> Result<Option<usize>> {
+        let ln = self.g.node(x);
+        let ds = self.measure == MeasureKind::DS;
+        let name = text(self.g, x);
+        let need_side = || {
+            unsupported(format!(
+                "on interior facets (dS) write {name}('+'), {name}('-'), jump({name}) or avg({name}) instead of {name} alone"
+            ))
+        };
+        let (arg, level) = match &ln.kind {
+            NodeKind::Test(_) if self.out == OutKind::Scalar => {
+                return Err(unsupported(format!(
+                    "a qp_state update cannot use the test function {name}"
+                )));
+            }
+            NodeKind::Test(_) => (Arg::Test, 1),
+            NodeKind::Trial(_) if self.out == OutKind::Matrix && !self.trial_as_state => {
+                (Arg::Trial, 2)
+            }
+            NodeKind::Trial(c) | NodeKind::Coef(c) | NodeKind::Known(c) => {
+                if ds && side.is_none() && d != Deriv::Value {
+                    return Err(need_side());
+                }
+                let src = match &ln.kind {
+                    NodeKind::Trial(_) => CoefSource::State,
+                    NodeKind::Coef(_) => CoefSource::Coef,
+                    _ => CoefSource::Known,
+                };
+                // A bare coefficient on dS takes the '+' value (like UFL's
+                // default restriction of continuous coefficients).
+                let k = self.coef_index(c, src, ln.shape, d != Deriv::Value);
+                let side = side.unwrap_or(Side::Plus);
+                return Ok(Some(self.emit(Step::Coef(k, d, side), shape, 0)));
+            }
+            _ => return Ok(None),
+        };
+        if ds && side.is_none() {
+            return Err(need_side());
+        }
+        self.needs.basis_derivs |= d != Deriv::Value;
+        Ok(Some(self.emit(Step::Basis(arg, d, side), shape, level)))
+    }
+
+    fn args(&mut self, args: &[ExprId], side: Option<Side>) -> Result<SmallVec<[usize; 3]>> {
+        let mut out = SmallVec::new();
+        for a in args {
+            out.push(self.compile(*a, side)?);
+        }
+        Ok(out)
+    }
+
+    fn compile(&mut self, id: ExprId, side: Option<Side>) -> Result<usize> {
+        if let Some(&s) = self.memo.get(&(id.0, side)) {
+            return Ok(s);
+        }
+        let g = self.g;
+        let n = g.node(id);
+        let ds = self.measure == MeasureKind::DS;
+        let facets_only = |what: &str| {
+            unsupported(format!(
+                "{what} exists only on interior facets (dS), not in {}",
+                text(g, id)
+            ))
+        };
+        let slot = match &n.kind {
+            NodeKind::Const(x) => self.emit(Step::Const(*x), n.shape, 0),
+            NodeKind::Coef(_) | NodeKind::Trial(_) | NodeKind::Test(_) | NodeKind::Known(_) => {
+                self.leaf(id, Deriv::Value, side, n.shape)?.expect("leaf")
+            }
+            NodeKind::Geom(q) => {
+                match q {
+                    GeomQty::X => self.needs.geom.x = true,
+                    GeomQty::N if self.measure != MeasureKind::Dx => self.needs.geom.normal = true,
+                    GeomQty::N => {
+                        return Err(unsupported(
+                            "the normal n exists only on facets (ds, dS)".into(),
+                        ));
+                    }
+                    GeomQty::H => self.needs.geom.h = true,
+                    GeomQty::T => {}
+                    GeomQty::Alpha => {
+                        return Err(unsupported(
+                            "alpha may appear only in dt_dist weights".into(),
+                        ));
+                    }
+                }
+                self.emit(Step::Geom(*q, side.unwrap_or(Side::Plus)), n.shape, 0)
+            }
+            NodeKind::Time(..) => {
+                return Err(unsupported(
+                    "time derivatives are not evaluated by a kernel".into(),
+                ));
+            }
+            NodeKind::Op(op @ (Op::Grad | Op::Div | Op::Curl), args) => {
+                let d = match op {
+                    Op::Grad => Deriv::Grad,
+                    Op::Div => Deriv::Div,
+                    _ => Deriv::Curl,
+                };
+                // grad(u('-')) is grad(u)('-').
+                let (x, side) = match &g.node(args[0]).kind {
+                    NodeKind::Op(Op::Restrict(s), inner) if ds && side.is_none() => {
+                        (inner[0], Some(*s))
+                    }
+                    _ => (args[0], side),
+                };
+                match self.leaf(x, d, side, n.shape)? {
+                    Some(s) => s,
+                    None => {
+                        return Err(unsupported(format!(
+                            "{}({}): the reference evaluator takes derivatives of fields and coefficients only, not of compound expressions",
+                            op.json_name(),
+                            text(g, args[0])
+                        )));
+                    }
+                }
+            }
+            NodeKind::Op(Op::Restrict(s), args) => {
+                if !ds {
+                    return Err(facets_only("a side restriction ('+' or '-')"));
+                }
+                if side.is_some() {
+                    return Err(unsupported(format!(
+                        "{} is restricted to a side twice",
+                        text(g, id)
+                    )));
+                }
+                self.compile(args[0], Some(*s))?
+            }
+            NodeKind::Op(op @ (Op::Jump | Op::Avg), args) => {
+                if !ds {
+                    return Err(facets_only(&op.json_name()));
+                }
+                if side.is_some() {
+                    return Err(unsupported(format!(
+                        "{} is inside a side restriction",
+                        text(g, id)
+                    )));
+                }
+                let a = self.compile(args[0], Some(Side::Plus))?;
+                let b = self.compile(args[0], Some(Side::Minus))?;
+                let lv = self.level(&[a, b]);
+                if *op == Op::Jump {
+                    let nb = self.emit(
+                        Step::Op(Op::Neg, SmallVec::from_slice(&[b])),
+                        n.shape,
+                        self.steps[b].level,
+                    );
+                    self.emit(
+                        Step::Op(Op::Add, SmallVec::from_slice(&[a, nb])),
+                        n.shape,
+                        lv,
+                    )
+                } else {
+                    let sum = self.emit(
+                        Step::Op(Op::Add, SmallVec::from_slice(&[a, b])),
+                        n.shape,
+                        lv,
+                    );
+                    let half = self.emit(Step::Const(0.5), Shape::Scalar, 0);
+                    self.emit(
+                        Step::Op(Op::Mul, SmallVec::from_slice(&[half, sum])),
+                        n.shape,
+                        lv,
+                    )
+                }
+            }
+            NodeKind::Op(Op::Ext(name), args) => {
+                let slots = self.args(args, side)?;
+                if !self.needs.ext_ops.contains(name) {
+                    self.needs.ext_ops.push(name.clone());
+                }
+                let lv = self.level(&slots);
+                self.emit(Step::Ext(name.clone(), slots), n.shape, lv)
+            }
+            NodeKind::Op(Op::Fd(name, k), args) => {
+                let slots = self.args(args, side)?;
+                if !self.needs.ext_ops.contains(name) {
+                    self.needs.ext_ops.push(name.clone());
+                }
+                let lv = self.level(&slots);
+                self.emit(Step::Fd(name.clone(), *k as usize, slots), n.shape, lv)
+            }
+            NodeKind::Op(op, args) => {
+                let slots = self.args(args, side)?;
+                let lv = self.level(&slots);
+                self.emit(Step::Op(op.clone(), slots), n.shape, lv)
+            }
+        };
+        self.memo.insert((id.0, side), slot);
+        Ok(slot)
+    }
 }
 
 impl RefKernel {
@@ -250,11 +610,6 @@ impl RefKernel {
             ));
         }
         let measure = form.terms[terms[0]].measure.kind;
-        if measure == MeasureKind::DS {
-            return Err(unsupported(
-                "interior-facet terms (dS) are not handled by the reference evaluator yet".into(),
-            ));
-        }
         let mut roots = Vec::new();
         for &t in terms {
             let term = &form.terms[t];
@@ -337,7 +692,7 @@ impl RefKernel {
         };
         let test = field_index(&test_field);
         let trial = field_index(&trial_field);
-        let mut needs = KernelNeeds {
+        let needs = KernelNeeds {
             measure,
             out,
             fields,
@@ -346,169 +701,111 @@ impl RefKernel {
             basis_derivs: false,
             coefficients: Vec::new(),
             geom: GeomNeeds::default(),
+            qp_state: None,
+            ext_ops: Vec::new(),
         };
-        let mut slot_of = vec![usize::MAX; g.len()];
-        let mut steps = Vec::new();
-        let mut coef_index = |needs: &mut KernelNeeds,
-                              name: &str,
-                              src: CoefSource,
-                              shape: Shape,
-                              grad: bool|
-         -> usize {
-            match needs
-                .coefficients
-                .iter()
-                .position(|c| c.name == name && c.source == src)
-            {
-                Some(i) => {
-                    needs.coefficients[i].grad |= grad;
-                    i
-                }
-                None => {
-                    needs.coefficients.push(CoefNeed {
-                        name: name.into(),
-                        source: src,
-                        shape,
-                        grad,
-                    });
-                    needs.coefficients.len() - 1
-                }
-            }
-        };
-        let mut nslots = 0;
-        for (i, n) in g.nodes().iter().enumerate() {
-            if !reach[i] {
-                continue;
-            }
-            let id = ExprId(i as u32);
-            let leaf = |needs: &mut KernelNeeds,
-                        coef_index: &mut dyn FnMut(
-                &mut KernelNeeds,
-                &str,
-                CoefSource,
-                Shape,
-                bool,
-            ) -> usize,
-                        x: ExprId,
-                        d: Deriv|
-             -> Result<Option<Step>> {
-                let ln = g.node(x);
-                Ok(Some(match &ln.kind {
-                    NodeKind::Test(_) => {
-                        needs.basis_derivs |= d != Deriv::Value;
-                        Step::Basis(Arg::Test, d)
-                    }
-                    NodeKind::Trial(u) if out == OutKind::Matrix => {
-                        let _ = u;
-                        needs.basis_derivs |= d != Deriv::Value;
-                        Step::Basis(Arg::Trial, d)
-                    }
-                    NodeKind::Trial(u) => Step::Coef(
-                        coef_index(needs, u, CoefSource::State, ln.shape, d != Deriv::Value),
-                        d,
-                    ),
-                    NodeKind::Coef(c) => Step::Coef(
-                        coef_index(needs, c, CoefSource::Coef, ln.shape, d != Deriv::Value),
-                        d,
-                    ),
-                    NodeKind::Known(c) => Step::Coef(
-                        coef_index(needs, c, CoefSource::Known, ln.shape, d != Deriv::Value),
-                        d,
-                    ),
-                    _ => return Ok(None),
-                }))
-            };
-            let step = match &n.kind {
-                NodeKind::Const(x) => Step::Const(*x),
-                NodeKind::Coef(_) | NodeKind::Trial(_) | NodeKind::Test(_) | NodeKind::Known(_) => {
-                    leaf(&mut needs, &mut coef_index, id, Deriv::Value)?.expect("leaf")
-                }
-                NodeKind::Geom(q) => {
-                    match q {
-                        GeomQty::X => needs.geom.x = true,
-                        GeomQty::N if measure == MeasureKind::Ds => needs.geom.normal = true,
-                        GeomQty::N => {
-                            return Err(unsupported(
-                                "the normal n exists only on facets (ds, dS)".into(),
-                            ));
-                        }
-                        GeomQty::H => needs.geom.h = true,
-                        GeomQty::T => {}
-                        GeomQty::Alpha => {
-                            return Err(unsupported(
-                                "alpha may appear only in dt_dist weights".into(),
-                            ));
-                        }
-                    }
-                    Step::Geom(*q)
-                }
-                NodeKind::Time(..) => {
-                    return Err(unsupported(
-                        "time derivatives are not evaluated by a kernel".into(),
-                    ));
-                }
-                NodeKind::Op(op @ (Op::Grad | Op::Div | Op::Curl), args) => {
-                    let d = match op {
-                        Op::Grad => Deriv::Grad,
-                        Op::Div => Deriv::Div,
-                        _ => Deriv::Curl,
-                    };
-                    match leaf(&mut needs, &mut coef_index, args[0], d)? {
-                        Some(s) => s,
-                        None => {
-                            return Err(unsupported(format!(
-                                "{}({}): the reference evaluator takes derivatives of fields and coefficients only, not of compound expressions",
-                                op.json_name(),
-                                text(g, args[0])
-                            )));
-                        }
-                    }
-                }
-                NodeKind::Op(op @ (Op::Jump | Op::Avg | Op::Restrict(_) | Op::Ext(_)), _) => {
-                    return Err(unsupported(format!(
-                        "operator '{}' is not handled by the reference evaluator yet",
-                        op.json_name()
-                    )));
-                }
-                NodeKind::Op(op, args) => {
-                    // Arguments consumed only by grad/div/curl have no slot.
-                    let slots: Result<SmallVec<[usize; 3]>> = args
-                        .iter()
-                        .map(|a| {
-                            let s = slot_of[a.index()];
-                            if s == usize::MAX {
-                                Err(FormError::Unsupported(format!(
-                                    "internal: argument {} has no slot",
-                                    a.0
-                                )))
-                            } else {
-                                Ok(s)
-                            }
-                        })
-                        .collect();
-                    Step::Op(op.clone(), slots?)
-                }
-            };
-            // grad(u) consumes u; u itself still gets a slot if used elsewhere.
-            let level = level_of(n.deps, out);
-            slot_of[i] = nslots;
-            steps.push((nslots, step, n.shape, level));
-            nslots += 1;
-        }
-        let roots = roots.iter().map(|r| slot_of[r.index()]).collect();
-        Ok(RefKernel {
+        let mut b = Builder {
+            g,
+            out,
+            measure,
             needs,
-            steps,
+            steps: Vec::new(),
+            memo: HashMap::new(),
+            trial_as_state: false,
+        };
+        let roots = roots
+            .iter()
+            .map(|r| b.compile(*r, None))
+            .collect::<Result<Vec<_>>>()?;
+        for r in &roots {
+            if b.steps[*r].shape != Shape::Scalar {
+                return Err(unsupported("a term must be a scalar".into()));
+            }
+        }
+        Ok(RefKernel {
+            needs: b.needs,
+            steps: b.steps,
             roots,
-            nslots,
+            update: None,
+            ops: BTreeMap::new(),
         })
     }
-}
 
-fn level_of(d: DepSet, out: OutKind) -> u8 {
-    let t = d.has(DepSet::TEST) as u8;
-    let u = (out == OutKind::Matrix && d.has(DepSet::TRIAL)) as u8;
-    t | (u << 1)
+    /// A kernel that only writes `expr` (a node of `form.graph`) into the
+    /// qp_state field `field` at every quadrature point of every cell
+    /// (D-041); it integrates nothing (scalar output, all zero). Trial
+    /// fields are read as their current values.
+    pub fn qp_update(form: &WeakForm, field: &str, expr: ExprId) -> Result<RefKernel> {
+        let needs = KernelNeeds {
+            measure: MeasureKind::Dx,
+            out: OutKind::Scalar,
+            fields: Vec::new(),
+            test: None,
+            trial: None,
+            basis_derivs: false,
+            coefficients: Vec::new(),
+            geom: GeomNeeds::default(),
+            qp_state: None,
+            ext_ops: Vec::new(),
+        };
+        RefKernel {
+            needs,
+            steps: Vec::new(),
+            roots: Vec::new(),
+            update: None,
+            ops: BTreeMap::new(),
+        }
+        .with_qp_update(form, field, expr)
+    }
+
+    /// The same kernel, writing also `expr` (a node of the same form's
+    /// graph, with no test or trial basis function) into the qp_state
+    /// field `field` at every quadrature point (D-041). Assembly passes
+    /// the step's trial copy as [`CellBatch::qp_state`] (LLD 7).
+    pub fn with_qp_update(self, form: &WeakForm, field: &str, expr: ExprId) -> Result<RefKernel> {
+        if self.update.is_some() {
+            return Err(unsupported(
+                "a kernel writes at most one qp_state field".into(),
+            ));
+        }
+        if self.needs.measure != MeasureKind::Dx {
+            return Err(unsupported(
+                "qp_state lives at the cell quadrature points; update it from a dx kernel".into(),
+            ));
+        }
+        let out = self.needs.out;
+        let mut b = Builder {
+            g: &form.graph,
+            out: OutKind::Scalar,
+            measure: MeasureKind::Dx,
+            needs: self.needs,
+            steps: self.steps,
+            memo: HashMap::new(),
+            trial_as_state: true,
+        };
+        let slot = b.compile(expr, None)?;
+        debug_assert_eq!(b.steps[slot].level, 0);
+        let shape = b.steps[slot].shape;
+        b.needs.qp_state = Some(QpNeed {
+            name: field.into(),
+            shape,
+        });
+        b.needs.out = out;
+        Ok(RefKernel {
+            needs: b.needs,
+            steps: b.steps,
+            roots: self.roots,
+            update: Some(slot),
+            ops: self.ops,
+        })
+    }
+
+    /// The same kernel with the evaluation of module operator `name`
+    /// (fem-host provides it, D-032).
+    pub fn with_op(mut self, name: &str, eval: Arc<dyn OpEval>) -> RefKernel {
+        self.ops.insert(name.into(), eval);
+        self
+    }
 }
 
 fn mark(g: &Graph, id: ExprId, reach: &mut [bool]) {
@@ -518,107 +815,6 @@ fn mark(g: &Graph, id: ExprId, reach: &mut [bool]) {
     reach[id.index()] = true;
     for a in g.args(id) {
         mark(g, a, reach);
-    }
-}
-
-struct Point<'b, 'a> {
-    b: &'b CellBatch<'a>,
-    c: usize,
-    q: usize,
-}
-
-impl Point<'_, '_> {
-    fn row(&self) -> usize {
-        self.c * self.b.n_qp + self.q
-    }
-
-    /// Physical gradient of scalar basis function `a` of `view`.
-    fn grad_phi(&self, view: &BasisView, a: usize) -> Result<SmallVec<[f64; 3]>> {
-        let gm = &self.b.geom;
-        let (dim, gdim) = (gm.dim, gm.gdim);
-        let r = self.row();
-        if view.derivs.len() < (self.q * view.ndofs + a + 1) * dim
-            || gm.jinv.len() < (r + 1) * dim * gdim
-        {
-            return Err(unsupported(
-                "the batch lacks basis derivatives or J^-1".into(),
-            ));
-        }
-        let mut gx: SmallVec<[f64; 3]> = SmallVec::from_elem(0.0, gdim);
-        for (rr, dphi) in view.derivs[(self.q * view.ndofs + a) * dim..][..dim]
-            .iter()
-            .enumerate()
-        {
-            for (i, o) in gx.iter_mut().enumerate() {
-                *o += dphi * gm.jinv[(r * dim + rr) * gdim + i];
-            }
-        }
-        Ok(gx)
-    }
-
-    fn basis(&self, view: &BasisView, l: usize, d: Deriv) -> Result<Val> {
-        let bs = view.block;
-        let (a, k) = (l / bs, l % bs);
-        Ok(match d {
-            Deriv::Value => {
-                let phi = view.values[self.q * view.ndofs + a];
-                if bs == 1 {
-                    SmallVec::from_slice(&[phi])
-                } else {
-                    let mut v: Val = SmallVec::from_elem(0.0, bs);
-                    v[k] = phi;
-                    v
-                }
-            }
-            Deriv::Grad => {
-                let gx = self.grad_phi(view, a)?;
-                if bs == 1 {
-                    SmallVec::from_slice(&gx)
-                } else {
-                    let gd = gx.len();
-                    let mut v: Val = SmallVec::from_elem(0.0, bs * gd);
-                    v[k * gd..(k + 1) * gd].copy_from_slice(&gx);
-                    v
-                }
-            }
-            Deriv::Div => SmallVec::from_slice(&[self.grad_phi(view, a)?[k]]),
-            Deriv::Curl => {
-                let gx = self.grad_phi(view, a)?;
-                // grad(u)[s][i] has one nonzero row s = k.
-                let mut gm: Val = SmallVec::from_elem(0.0, bs * gx.len());
-                gm[k * gx.len()..(k + 1) * gx.len()].copy_from_slice(&gx);
-                curl(&gm, bs, gx.len())
-            }
-        })
-    }
-
-    fn coef(&self, view: &CoefView, shape: Shape, d: Deriv) -> Result<Val> {
-        let size = shape.size();
-        let r = self.row();
-        let gdim = self.b.geom.gdim;
-        let short = || unsupported("a coefficient view is shorter than the batch".into());
-        if d == Deriv::Value {
-            return Ok(SmallVec::from_slice(
-                view.values
-                    .get(r * size..(r + 1) * size)
-                    .ok_or_else(short)?,
-            ));
-        }
-        let gm = view
-            .grads
-            .get(r * size * gdim..(r + 1) * size * gdim)
-            .ok_or_else(short)?;
-        Ok(match d {
-            Deriv::Grad => SmallVec::from_slice(gm),
-            Deriv::Div => {
-                if size == 1 {
-                    return Err(unsupported("div of a scalar".into()));
-                }
-                SmallVec::from_slice(&[(0..size.min(gdim)).map(|s| gm[s * gdim + s]).sum()])
-            }
-            Deriv::Curl => curl(gm, size, gdim),
-            Deriv::Value => unreachable!(),
-        })
     }
 }
 
@@ -632,81 +828,325 @@ fn curl(gm: &[f64], size: usize, gdim: usize) -> Val {
     }
 }
 
+/// Everything one batch evaluation reads.
+struct Run<'b, 'a> {
+    b: &'b CellBatch<'a>,
+    /// Points in the batch: cells (or facets) times quadrature points.
+    np: usize,
+    /// Test and trial dofs on the '+' side (all of them off dS).
+    plus_rows: usize,
+    plus_cols: usize,
+}
+
+fn short(what: &str) -> FormError {
+    unsupported(format!("the batch lacks {what} or it is too short"))
+}
+
+fn slice<'x>(v: &'x [f64], len: usize, what: &str) -> Result<&'x [f64]> {
+    v.get(..len).ok_or_else(|| short(what))
+}
+
 impl RefKernel {
-    #[allow(clippy::too_many_arguments)]
-    fn run_level(
+    fn basis_step(
         &self,
-        level: u8,
-        p: &Point,
+        r: &Run,
+        arg: Arg,
+        d: Deriv,
+        side: Option<Side>,
+        l: usize,
+        out: &mut [f64],
+    ) -> Result<()> {
+        let b = r.b;
+        let (fi, nplus) = match arg {
+            Arg::Test => (self.needs.test, r.plus_rows),
+            Arg::Trial => (self.needs.trial, r.plus_cols),
+        };
+        let fi = fi.ok_or_else(|| short("a basis"))?;
+        let (here, local) = if l < nplus {
+            (Side::Plus, l)
+        } else {
+            (Side::Minus, l - nplus)
+        };
+        if side.is_some_and(|s| s != here) {
+            return Ok(()); // zero on the other side
+        }
+        let (view, jinv) = match here {
+            Side::Plus => (b.basis.get(fi), b.geom.jinv),
+            Side::Minus => {
+                let m = b.minus.as_ref().ok_or_else(|| short("the '-' side"))?;
+                (m.basis.get(fi), m.jinv)
+            }
+        };
+        let view = view.ok_or_else(|| short("a basis"))?;
+        let (nq, nd, bs) = (b.n_qp, view.ndofs, view.block);
+        let (a, k) = (local / bs, local % bs);
+        slice(view.values, nq * nd, "basis values")?;
+        if d == Deriv::Value {
+            for p in 0..r.np {
+                out[p * bs + k] = view.values[(p % nq) * nd + a];
+            }
+            return Ok(());
+        }
+        let (dim, gd) = (b.geom.dim, b.geom.gdim);
+        slice(view.derivs, nq * nd * dim, "basis derivatives")?;
+        slice(jinv, r.np * dim * gd, "J^-1")?;
+        let mut gx = [0.0f64; 3];
+        let size = out.len() / r.np.max(1);
+        for p in 0..r.np {
+            let q = p % nq;
+            gx[..gd].fill(0.0);
+            for rr in 0..dim {
+                let dphi = view.derivs[(q * nd + a) * dim + rr];
+                let row = &jinv[(p * dim + rr) * gd..][..gd];
+                for (g, j) in gx.iter_mut().zip(row) {
+                    *g += dphi * j;
+                }
+            }
+            let o = &mut out[p * size..(p + 1) * size];
+            match d {
+                Deriv::Grad => o[k * gd..(k + 1) * gd].copy_from_slice(&gx[..gd]),
+                Deriv::Div => o[0] = if k < gd { gx[k] } else { 0.0 },
+                Deriv::Curl => {
+                    let mut gm = [0.0f64; 9];
+                    gm[k * gd..(k + 1) * gd].copy_from_slice(&gx[..gd]);
+                    o.copy_from_slice(&curl(&gm[..bs * gd], bs, gd));
+                }
+                Deriv::Value => unreachable!(),
+            }
+        }
+        Ok(())
+    }
+
+    fn coef_step(&self, r: &Run, k: usize, d: Deriv, side: Side, out: &mut [f64]) -> Result<()> {
+        let b = r.b;
+        let views = match side {
+            Side::Plus => b.coeffs,
+            Side::Minus => {
+                b.minus
+                    .as_ref()
+                    .ok_or_else(|| short("the '-' side"))?
+                    .coeffs
+            }
+        };
+        let view = views.get(k).ok_or_else(|| short("a coefficient"))?;
+        let size = self.needs.coefficients[k].shape.size();
+        let gd = b.geom.gdim;
+        match d {
+            Deriv::Value => {
+                out.copy_from_slice(slice(view.values, r.np * size, "coefficient values")?)
+            }
+            Deriv::Grad => out.copy_from_slice(slice(
+                view.grads,
+                r.np * size * gd,
+                "coefficient gradients",
+            )?),
+            Deriv::Div | Deriv::Curl => {
+                let gm = slice(view.grads, r.np * size * gd, "coefficient gradients")?;
+                if d == Deriv::Div && size == 1 {
+                    return Err(unsupported("div of a scalar".into()));
+                }
+                let os = out.len() / r.np.max(1);
+                for p in 0..r.np {
+                    let g = &gm[p * size * gd..(p + 1) * size * gd];
+                    let o = &mut out[p * os..(p + 1) * os];
+                    if d == Deriv::Div {
+                        o[0] = (0..size.min(gd)).map(|s| g[s * gd + s]).sum();
+                    } else {
+                        o.copy_from_slice(&curl(g, size, gd));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn geom_step(&self, r: &Run, q: GeomQty, side: Side, out: &mut [f64]) -> Result<()> {
+        let b = r.b;
+        let gd = b.geom.gdim;
+        match q {
+            GeomQty::X => out.copy_from_slice(slice(b.geom.x, r.np * gd, "x")?),
+            GeomQty::N => {
+                out.copy_from_slice(slice(b.geom.normal, r.np * gd, "normals")?);
+                if side == Side::Minus {
+                    out.iter_mut().for_each(|x| *x = -*x);
+                }
+            }
+            GeomQty::H => {
+                let h = match side {
+                    Side::Plus => b.geom.h,
+                    Side::Minus => b.minus.as_ref().ok_or_else(|| short("the '-' side"))?.h,
+                };
+                let h = slice(h, b.n_cells, "h")?;
+                for (p, o) in out.iter_mut().enumerate() {
+                    *o = h[p / b.n_qp];
+                }
+            }
+            GeomQty::T => out.fill(b.time),
+            GeomQty::Alpha => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn op_eval(&self, name: &str) -> Result<&Arc<dyn OpEval>> {
+        self.ops.get(name).ok_or_else(|| {
+            unsupported(format!(
+                "module operator '{name}' has no evaluation service; the reference evaluator needs its provider to offer one"
+            ))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn eval_step<'v>(
+        &self,
+        r: &Run,
+        st: &TapeStep,
         i: usize,
         j: usize,
-        cur: &mut [Val],
-        lv: [&[Val]; 4],
-        lv_level: u8,
+        get: &dyn Fn(usize) -> &'v [f64],
+        out: &mut [f64],
     ) -> Result<()> {
-        let b = p.b;
-        for (slot, step, shape, l) in &self.steps {
-            if *l != level {
+        let np = r.np;
+        match &st.step {
+            Step::Const(x) => out.fill(*x),
+            Step::Geom(q, side) => self.geom_step(r, *q, *side, out)?,
+            Step::Coef(k, d, side) => self.coef_step(r, *k, *d, *side, out)?,
+            Step::Basis(arg, d, side) => {
+                let l = if *arg == Arg::Test { i } else { j };
+                self.basis_step(r, *arg, *d, *side, l, out)?
+            }
+            Step::Op(op, args) => {
+                let a: SmallVec<[&[f64]; 3]> = args.iter().map(|s| get(*s)).collect();
+                let sz: SmallVec<[usize; 3]> =
+                    args.iter().map(|s| self.steps[*s].shape.size()).collect();
+                match (op, a.as_slice(), sz.as_slice()) {
+                    (Op::Add, [x, y], _) => {
+                        for ((o, x), y) in out.iter_mut().zip(*x).zip(*y) {
+                            *o = x + y;
+                        }
+                    }
+                    (Op::Neg, [x], _) => {
+                        for (o, x) in out.iter_mut().zip(*x) {
+                            *o = -x;
+                        }
+                    }
+                    (Op::Mul, [x, y], [1, s]) | (Op::Mul, [y, x], [s, 1]) => {
+                        let s = *s;
+                        for p in 0..np {
+                            let xp = x[p];
+                            for t in 0..s {
+                                out[p * s + t] = xp * y[p * s + t];
+                            }
+                        }
+                    }
+                    (Op::Divide, [x, y], [s, 1]) => {
+                        let s = *s;
+                        for p in 0..np {
+                            let yp = y[p];
+                            for t in 0..s {
+                                out[p * s + t] = x[p * s + t] / yp;
+                            }
+                        }
+                    }
+                    (Op::Inner, [x, y], [s, t]) if s == t => {
+                        let s = *s;
+                        for (p, o) in out.iter_mut().enumerate() {
+                            let xs = &x[p * s..(p + 1) * s];
+                            let ys = &y[p * s..(p + 1) * s];
+                            *o = xs.iter().zip(ys).map(|(a, b)| a * b).sum();
+                        }
+                    }
+                    _ => {
+                        let os = st.shape.size();
+                        for p in 0..np {
+                            let pa: SmallVec<[(&[f64], Shape); 3]> = args
+                                .iter()
+                                .zip(&a)
+                                .zip(&sz)
+                                .map(|((s, v), n)| (&v[p * n..(p + 1) * n], self.steps[*s].shape))
+                                .collect();
+                            out[p * os..(p + 1) * os].copy_from_slice(&apply(op, &pa)?);
+                        }
+                    }
+                }
+            }
+            Step::Ext(name, args) => {
+                let a: SmallVec<[&[f64]; 3]> = args.iter().map(|s| get(*s)).collect();
+                self.op_eval(name)?.eval(np, &a, out)?;
+            }
+            Step::Fd(name, k, args) => {
+                let f = self.op_eval(name)?;
+                let n = args.len() - 1;
+                let base: SmallVec<[&[f64]; 3]> = args[..n].iter().map(|s| get(*s)).collect();
+                let dir = get(args[n]);
+                let sz = self.steps[args[*k]].shape.size();
+                let x = base[*k];
+                // Central difference with a step relative to |x| (D-086).
+                let mut h = vec![0.0; np];
+                let (mut xp, mut xm) = (x.to_vec(), x.to_vec());
+                for (p, hp) in h.iter_mut().enumerate() {
+                    let w = p * sz..(p + 1) * sz;
+                    let nx = x[w.clone()].iter().map(|v| v * v).sum::<f64>().sqrt();
+                    let nd = dir[w.clone()].iter().map(|v| v * v).sum::<f64>().sqrt();
+                    if nd > 0.0 {
+                        *hp = f64::EPSILON.cbrt() * (1.0 + nx) / nd;
+                    }
+                    for t in w {
+                        xp[t] += *hp * dir[t];
+                        xm[t] -= *hp * dir[t];
+                    }
+                }
+                let mut fp = vec![0.0; out.len()];
+                let mut fm = vec![0.0; out.len()];
+                let mut a: SmallVec<[&[f64]; 3]> = base.iter().copied().collect();
+                a[*k] = &xp;
+                f.eval(np, &a, &mut fp)?;
+                a[*k] = &xm;
+                f.eval(np, &a, &mut fm)?;
+                let os = st.shape.size();
+                for (t, o) in out.iter_mut().enumerate() {
+                    let hp = h[t / os];
+                    *o = if hp > 0.0 {
+                        (fp[t] - fm[t]) / (2.0 * hp)
+                    } else {
+                        0.0
+                    };
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs every step of `level` into `cur` (indexed by slot); steps of
+    /// other levels are read from `lv`.
+    fn run_level(
+        &self,
+        r: &Run,
+        level: u8,
+        i: usize,
+        j: usize,
+        cur: &mut [Vec<f64>],
+        lv: [&[Vec<f64>]; 4],
+    ) -> Result<()> {
+        for (slot, st) in self.steps.iter().enumerate() {
+            if st.level != level {
                 continue;
             }
-            let v: Val = match step {
-                Step::Const(x) => SmallVec::from_slice(&[*x]),
-                Step::Geom(q) => match q {
-                    GeomQty::X => {
-                        let gd = b.geom.gdim;
-                        SmallVec::from_slice(
-                            b.geom
-                                .x
-                                .get(p.row() * gd..(p.row() + 1) * gd)
-                                .ok_or_else(|| unsupported("the batch lacks x".into()))?,
-                        )
+            let mut out = std::mem::take(&mut cur[slot]);
+            out.clear();
+            out.resize(r.np * st.shape.size(), 0.0);
+            {
+                let cur_ro: &[Vec<f64>] = cur;
+                let get = |a: usize| -> &[f64] {
+                    let l = self.steps[a].level;
+                    if l == level {
+                        &cur_ro[a]
+                    } else {
+                        &lv[l as usize][a]
                     }
-                    GeomQty::N => {
-                        let gd = b.geom.gdim;
-                        SmallVec::from_slice(
-                            b.geom
-                                .normal
-                                .get(p.row() * gd..(p.row() + 1) * gd)
-                                .ok_or_else(|| unsupported("the batch lacks normals".into()))?,
-                        )
-                    }
-                    GeomQty::H => SmallVec::from_slice(&[*b
-                        .geom
-                        .h
-                        .get(p.c)
-                        .ok_or_else(|| unsupported("the batch lacks h".into()))?]),
-                    GeomQty::T => SmallVec::from_slice(&[b.time]),
-                    GeomQty::Alpha => unreachable!(),
-                },
-                Step::Coef(k, d) => p.coef(&b.coeffs[*k], self.needs.coefficients[*k].shape, *d)?,
-                Step::Basis(arg, d) => {
-                    let (fi, l) = match arg {
-                        Arg::Test => (self.needs.test, i),
-                        Arg::Trial => (self.needs.trial, j),
-                    };
-                    let view = fi
-                        .and_then(|f| b.basis.get(f))
-                        .ok_or_else(|| unsupported("the batch lacks a basis".into()))?;
-                    p.basis(view, l, *d)?
-                }
-                Step::Op(op, args) => {
-                    let mut owned: SmallVec<[(Val, Shape); 3]> = SmallVec::new();
-                    for a in args {
-                        let (_, _, ashape, alevel) = &self.steps[*a];
-                        let v = if *alevel == lv_level {
-                            cur[*a].clone()
-                        } else {
-                            lv[*alevel as usize][*a].clone()
-                        };
-                        owned.push((v, *ashape));
-                    }
-                    let refs: SmallVec<[(&[f64], Shape); 3]> =
-                        owned.iter().map(|(v, s)| (v.as_slice(), *s)).collect();
-                    apply(op, &refs)?
-                }
-            };
-            debug_assert_eq!(v.len(), shape.size());
-            cur[*slot] = v;
+                };
+                self.eval_step(r, st, i, j, &get, &mut out)?;
+            }
+            cur[slot] = out;
         }
         Ok(())
     }
@@ -741,47 +1181,92 @@ impl LocalKernel for RefKernel {
                 "the batch has fewer coefficients than the kernel needs".into(),
             ));
         }
+        let ds = self.needs.measure == MeasureKind::DS;
+        if ds && batch.minus.is_none() {
+            return Err(short("the '-' side of the interior facets"));
+        }
         data.fill(0.0);
-        let rows = self
-            .needs
-            .test
-            .map(|f| batch.basis[f].ndofs * batch.basis[f].block)
-            .unwrap_or(1);
-        let cols = match self.needs.out {
-            OutKind::Matrix => self
-                .needs
-                .trial
-                .map(|f| batch.basis[f].ndofs * batch.basis[f].block)
-                .unwrap_or(1),
-            _ => 1,
+        let np = batch.n_cells * batch.n_qp;
+        let nq = batch.n_qp;
+        let dofs = |f: Option<usize>| -> (usize, usize) {
+            match f {
+                None => (1, 1),
+                Some(f) => {
+                    let p = batch.basis[f].ndofs * batch.basis[f].block;
+                    let m = match (&batch.minus, ds) {
+                        (Some(m), true) => m.basis.get(f).map_or(0, |b| b.ndofs * b.block),
+                        _ => 0,
+                    };
+                    (p, p + m)
+                }
+            }
         };
-        let empty: Vec<Val> = vec![SmallVec::new(); self.nslots];
+        let (plus_rows, rows) = dofs(self.needs.test);
+        let (plus_cols, cols) = match self.needs.out {
+            OutKind::Matrix => dofs(self.needs.trial),
+            _ => (1, 1),
+        };
+        let r = Run {
+            b: batch,
+            np,
+            plus_rows,
+            plus_cols,
+        };
+        let detj = slice(batch.geom.detj, np, "det J")?;
+        let qw = slice(batch.qweights, nq, "quadrature weights")?;
+        let wq: Vec<f64> = (0..np).map(|p| qw[p % nq] * detj[p].abs()).collect();
+        let n = self.steps.len();
+        let empty: Vec<Vec<f64>> = vec![Vec::new(); n];
         let mut l0 = empty.clone();
+        self.run_level(&r, 0, 0, 0, &mut l0, [&empty, &empty, &empty, &empty])?;
+        if let Some(slot) = self.update {
+            let qs = batch
+                .qp_state
+                .as_ref()
+                .ok_or_else(|| short("the qp_state array"))?;
+            let v = &l0[slot];
+            if qs.values.len() != v.len() || qs.size != self.steps[slot].shape.size() {
+                return Err(unsupported(format!(
+                    "qp_state array has {} values of size {} but the batch needs {} of size {}",
+                    qs.values.len(),
+                    qs.size,
+                    v.len(),
+                    self.steps[slot].shape.size()
+                )));
+            }
+            for (c, x) in qs.values.iter().zip(v) {
+                c.set(*x);
+            }
+        }
+        if self.roots.is_empty() {
+            return Ok(());
+        }
+        let mut l2: Vec<Vec<Vec<f64>>> = vec![empty.clone(); cols];
+        if self.needs.out == OutKind::Matrix {
+            for (j, l2j) in l2.iter_mut().enumerate() {
+                self.run_level(&r, 2, 0, j, l2j, [&l0, &empty, &empty, &empty])?;
+            }
+        }
         let mut l1 = empty.clone();
-        let mut l2: Vec<Vec<Val>> = vec![empty.clone(); cols];
         let mut l3 = empty.clone();
-        for c in 0..batch.n_cells {
-            for q in 0..batch.n_qp {
-                let p = Point { b: batch, c, q };
-                let w = batch.qweights[q] * batch.geom.detj[c * batch.n_qp + q].abs();
-                self.run_level(0, &p, 0, 0, &mut l0, [&empty, &empty, &empty, &empty], 0)?;
-                if self.needs.out == OutKind::Matrix {
-                    for (j, l2j) in l2.iter_mut().enumerate() {
-                        self.run_level(2, &p, 0, j, l2j, [&l0, &empty, &empty, &empty], 2)?;
+        let mut s = vec![0.0; np];
+        for i in 0..rows {
+            self.run_level(&r, 1, i, 0, &mut l1, [&l0, &empty, &empty, &empty])?;
+            for (j, l2j) in l2.iter().enumerate() {
+                self.run_level(&r, 3, i, j, &mut l3, [&l0, &l1, l2j, &empty])?;
+                let all = [&l0, &l1, l2j, &l3];
+                s.fill(0.0);
+                for root in &self.roots {
+                    let v = &all[self.steps[*root].level as usize][*root];
+                    for (a, b) in s.iter_mut().zip(v) {
+                        *a += b;
                     }
                 }
-                for i in 0..rows {
-                    self.run_level(1, &p, i, 0, &mut l1, [&l0, &empty, &empty, &empty], 1)?;
-                    for (j, l2j) in l2.iter().enumerate().take(cols) {
-                        self.run_level(3, &p, i, j, &mut l3, [&l0, &l1, l2j, &empty], 3)?;
-                        let all = [&l0, &l1, l2j, &l3];
-                        let mut s = 0.0;
-                        for r in &self.roots {
-                            let lvl = self.steps[*r].3 as usize;
-                            s += all[lvl][*r][0];
-                        }
-                        data[(c * rows + i) * cols + j] += w * s;
-                    }
+                for c in 0..batch.n_cells {
+                    let w = &wq[c * nq..(c + 1) * nq];
+                    let x = &s[c * nq..(c + 1) * nq];
+                    data[(c * rows + i) * cols + j] +=
+                        w.iter().zip(x).map(|(a, b)| a * b).sum::<f64>();
                 }
             }
         }

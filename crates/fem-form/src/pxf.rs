@@ -66,6 +66,12 @@ fn expr(g: &Graph, id: ExprId) -> Value {
                 json!({"op": op.json_name(), "args": v})
             }
             Op::Identity(d) => json!({"op": "Identity", "args": [{"const": d}]}),
+            Op::Fd(n, k) => json!({
+                "op": "fd",
+                "of": n,
+                "arg": k,
+                "args": args.iter().map(|a| expr(g, *a)).collect::<Vec<_>>()
+            }),
             Op::Restrict(s) => json!({
                 "op": "restrict",
                 "side": if *s == Side::Plus { "+" } else { "-" },
@@ -222,6 +228,30 @@ impl Reader<'_> {
                 want(1)?;
                 let d = self.num(&args[0])?;
                 self.g.op(Op::Identity(d as u8), &[])
+            }
+            "fd" => {
+                let of = v
+                    .get("of")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| bad("fd needs \"of\": the operator name"))?;
+                let k = v
+                    .get("arg")
+                    .and_then(Value::as_u64)
+                    .filter(|k| *k < 256)
+                    .ok_or_else(|| bad("fd needs \"arg\": the argument index"))?;
+                let sig = self.sym.ops.get(of).ok_or_else(|| {
+                    FormError::UnknownOp(format!("WeakForm/1.0: unknown operator '{of}'"))
+                })?;
+                if !sig.allow_fd {
+                    return Err(FormError::NoDerivative(format!(
+                        "WeakForm/1.0: fd of '{of}', which does not set allow_fd (D-086)"
+                    )));
+                }
+                let mut ids = Vec::with_capacity(args.len());
+                for a in args {
+                    ids.push(self.expr(a)?);
+                }
+                self.g.op(Op::Fd(of.into(), k as u8), &ids)
             }
             "restrict" => {
                 want(1)?;

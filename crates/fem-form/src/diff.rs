@@ -282,6 +282,11 @@ impl D<'_> {
                 Some(self.op(Op::IfElse, &[c, dx, dy])?)
             }
             Op::Indicator | Op::Identity(_) => None,
+            Op::Fd(name, _) => {
+                return Err(FormError::NoDerivative(format!(
+                    "the finite-difference derivative of '{name}' has no derivative itself"
+                )));
+            }
             Op::Gamma => {
                 return Err(FormError::NoDerivative(format!(
                     "gamma({}) depends on the unknown and has no derivative rule",
@@ -307,9 +312,17 @@ impl D<'_> {
                         a.push(*dx);
                         Some(self.op(Op::Ext(dname), &a)?)
                     }
+                    ([(k, dx)], None) if sig.as_ref().is_some_and(|s| s.allow_fd) => {
+                        let mut a: Vec<ExprId> = Vec::with_capacity(args.len() + 1);
+                        for x in args {
+                            a.push(self.base(*x)?);
+                        }
+                        a.push(*dx);
+                        Some(self.op(Op::Fd(name.clone(), *k as u8), &a)?)
+                    }
                     (_, None) => {
                         return Err(FormError::NoDerivative(format!(
-                            "module operator '{name}' declares no derivative (D-086)"
+                            "module operator '{name}' declares no derivative and does not set allow_fd (D-086)"
                         )));
                     }
                     _ => {

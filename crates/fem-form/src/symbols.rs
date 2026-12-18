@@ -47,6 +47,10 @@ pub struct OpSig {
     /// `deriv(args..., d_arg)` for the one argument that depends on the
     /// unknown (D-086).
     pub derivative: Option<String>,
+    /// The manifest allows a finite-difference derivative when no
+    /// `derivative` is given (D-086, L-37). Without either, a Jacobian
+    /// that needs one fails with form.no_derivative.
+    pub allow_fd: bool,
 }
 
 /// Every name a weak form may use.

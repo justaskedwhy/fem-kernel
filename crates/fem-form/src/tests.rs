@@ -4,6 +4,8 @@
 use fem_units::Unit;
 use serde_json::json;
 
+use std::sync::Arc;
+
 use crate::*;
 
 fn unit(s: &str) -> Unit {
@@ -520,6 +522,8 @@ fn run(k: &dyn LocalKernel, tri: &Tri, coefs: &[(Vec<f64>, Vec<f64>)], block: us
         geom: tri.geom(),
         coeffs: &views,
         time: 0.0,
+        minus: None,
+        qp_state: None,
     };
     let mut out = vec![0.0; k.needs().out_len(&batch).unwrap()];
     let o = match k.needs().out {
@@ -753,6 +757,7 @@ fn module_operators_need_a_signature_and_a_derivative() {
         result: one.clone(),
         linear: false,
         derivative: None,
+        allow_fd: false,
     });
     s.op(OpSig {
         name: "ext.mod.g".into(),
@@ -760,6 +765,7 @@ fn module_operators_need_a_signature_and_a_derivative() {
         result: one.clone(),
         linear: false,
         derivative: Some("ext.mod.dg".into()),
+        allow_fd: false,
     });
     s.op(OpSig {
         name: "ext.mod.dg".into(),
@@ -767,6 +773,7 @@ fn module_operators_need_a_signature_and_a_derivative() {
         result: one,
         linear: false,
         derivative: None,
+        allow_fd: false,
     });
     let f = parse_form("c*ext.mod.f(u)*v*dx", &s).unwrap();
     assert_eq!(
@@ -781,12 +788,13 @@ fn module_operators_need_a_signature_and_a_derivative() {
     let e = parse_form("c*ext.mod.h(u)*v*dx", &s).unwrap_err();
     assert_eq!(e.code(), fem_ids::codes::FORM_UNKNOWN_OP);
     assert!(e.to_string().contains("did you mean 'ext.mod.f'?"), "{e}");
-    // the reference evaluator has no evaluation service yet
+    // the kernel lists the module operators it needs evaluated
     assert_eq!(
         RefKernel::new(&f, &[0], OutKind::Vector)
-            .unwrap_err()
-            .code(),
-        fem_ids::codes::FORM_UNSUPPORTED
+            .unwrap()
+            .needs()
+            .ext_ops,
+        ["ext.mod.g"]
     );
 }
 
@@ -889,6 +897,8 @@ fn crosscheck_rejects_a_kernel_that_differs() {
         geom: tri.geom(),
         coeffs: &coefs,
         time: 0.0,
+        minus: None,
+        qp_state: None,
     };
     crosscheck(&r, &Scaled(&r, 1.0 + 1e-15), &batch, 1e-12).unwrap();
     let e = crosscheck(&r, &Scaled(&r, 1.001), &batch, 1e-12).unwrap_err();
@@ -948,4 +958,446 @@ fn gamma_and_weights() {
     assert!((gamma(0.5) - std::f64::consts::PI.sqrt()).abs() < 1e-14);
     assert!((gamma(1.5) - 0.886_226_925_452_758).abs() < 1e-14);
     assert!((gamma(-0.5) + 2.0 * std::f64::consts::PI.sqrt()).abs() < 1e-13);
+}
+
+// ------------------------------------- batched tape, dS, qp_state, ops
+
+/// Coefficients in a kernel's order: "u" from nodal values, the rest
+/// constant.
+fn coefs_in(k: &RefKernel, tri: &Tri, u: &[f64], bs: usize, c: f64) -> Vec<(Vec<f64>, Vec<f64>)> {
+    k.needs()
+        .coefficients
+        .iter()
+        .map(|n| {
+            if n.name == "u" {
+                tri.field(u, bs)
+            } else {
+                constant(c)
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_batch_of_cells_gives_each_cell_its_own_matrix() {
+    let mut s = Symbols::new(2, 2);
+    s.trial("u", 2, unit("m"))
+        .test("v", "u")
+        .coefficient("mu", 1, unit("Pa"))
+        .coefficient("lmbda", 1, unit("Pa"));
+    let f = parse_form(
+        "2*mu*inner(sym(grad(u)), sym(grad(v)))*dx + lmbda*div(u)*div(v)*dx",
+        &s,
+    )
+    .unwrap();
+    let k = RefKernel::new(&f, &all_terms(&f), OutKind::Matrix).unwrap();
+    let t1 = Tri::new([[0.1, 0.2], [1.3, 0.1], [0.4, 0.9]]);
+    let t2 = Tri::new([[0.0, 0.0], [2.0, 0.5], [-0.3, 1.1]]);
+    let one = run(&k, &t1, &[constant(1.0), constant(2.0)], 2);
+    let two = run(&k, &t2, &[constant(1.0), constant(2.0)], 2);
+    let cat = |a: &[f64], b: &[f64]| [a, b].concat();
+    let (x, detj, jinv) = (
+        cat(&t1.x, &t2.x),
+        cat(&t1.detj, &t2.detj),
+        cat(&t1.jinv, &t2.jinv),
+    );
+    let cv = [vec![1.0; 6], vec![2.0; 6]];
+    let coefs: Vec<CoefView> = cv
+        .iter()
+        .map(|v| CoefView {
+            values: v,
+            grads: &[],
+        })
+        .collect();
+    let basis = [t1.basis(2)];
+    let batch = CellBatch {
+        n_cells: 2,
+        n_qp: 3,
+        qweights: &QW,
+        basis: &basis,
+        geom: GeomView {
+            gdim: 2,
+            dim: 2,
+            x: &x,
+            detj: &detj,
+            jinv: &jinv,
+            normal: &[],
+            h: &[],
+        },
+        coeffs: &coefs,
+        time: 0.0,
+        minus: None,
+        qp_state: None,
+    };
+    let mut out = vec![0.0; k.needs().out_len(&batch).unwrap()];
+    k.eval(&batch, LocalOut::Matrix(&mut out)).unwrap();
+    assert_eq!(out.len(), 72);
+    for (a, b) in out.iter().zip(one.iter().chain(&two)) {
+        assert!((a - b).abs() < 1e-13, "{a} vs {b}");
+    }
+}
+
+/// Two P1 triangles sharing the edge (1,0)-(0,1): '+' = (0,0),(1,0),(0,1)
+/// and '-' = (1,0),(0,1),(1,1), with a 2-point Gauss rule on the edge.
+struct Facet {
+    x: Vec<f64>,
+    detj: Vec<f64>,
+    normal: Vec<f64>,
+    jinv_p: Vec<f64>,
+    jinv_m: Vec<f64>,
+    vals_p: Vec<f64>,
+    vals_m: Vec<f64>,
+    derivs: Vec<f64>,
+}
+
+const FW: [f64; 2] = [0.5, 0.5];
+
+impl Facet {
+    fn new() -> Facet {
+        let g = 0.5 / 3f64.sqrt();
+        let mut f = Facet {
+            x: vec![],
+            detj: vec![],
+            normal: vec![],
+            jinv_p: vec![],
+            jinv_m: vec![],
+            vals_p: vec![],
+            vals_m: vec![],
+            derivs: vec![],
+        };
+        for s in [0.5 - g, 0.5 + g] {
+            f.x.extend([1.0 - s, s]);
+            f.detj.push(2f64.sqrt());
+            let r = 0.5f64.sqrt();
+            f.normal.extend([r, r]);
+            f.jinv_p.extend([1.0, 0.0, 0.0, 1.0]);
+            // '-' map x = (1,0) + J xi with J = [[-1, 0], [1, 1]]; J^-1 = J.
+            f.jinv_m.extend([-1.0, 0.0, 1.0, 1.0]);
+            // '+' reference point = x; '-' reference point = (s, 0).
+            let (xp, yp) = (1.0 - s, s);
+            f.vals_p.extend([1.0 - xp - yp, xp, yp]);
+            f.vals_m.extend([1.0 - s, s, 0.0]);
+            f.derivs.extend([-1.0, -1.0, 1.0, 0.0, 0.0, 1.0]);
+        }
+        f
+    }
+}
+
+#[test]
+fn interior_facet_jump_and_avg() {
+    let mut s = Symbols::new(2, 2);
+    s.length_unit = Unit::ONE;
+    s.trial("u", 1, Unit::ONE)
+        .test("v", "u")
+        .coefficient("k", 1, Unit::ONE);
+    let f = parse_form(
+        "jump(u)*jump(v)*dS + inner(jump(grad(u)), n('+'))*avg(v)*dS + k('-')*avg(u)*avg(v)*dS + inner(grad(u('-')), n('-'))*v('+')*dS",
+        &s,
+    )
+    .unwrap();
+    let ks: Vec<RefKernel> = (0..4)
+        .map(|t| RefKernel::new(&f, &[t], OutKind::Matrix).unwrap())
+        .collect();
+    let fc = Facet::new();
+    let bp = [BasisView {
+        ndofs: 3,
+        block: 1,
+        dim: 2,
+        values: &fc.vals_p,
+        derivs: &fc.derivs,
+    }];
+    let bm = [BasisView {
+        ndofs: 3,
+        block: 1,
+        dim: 2,
+        values: &fc.vals_m,
+        derivs: &fc.derivs,
+    }];
+    let kp = [1.0; 2];
+    let km = [3.0; 2];
+    let eval = |k: &RefKernel| -> Vec<f64> {
+        let cp: Vec<CoefView> = k
+            .needs()
+            .coefficients
+            .iter()
+            .map(|_| CoefView {
+                values: &kp,
+                grads: &[],
+            })
+            .collect();
+        let cm: Vec<CoefView> = k
+            .needs()
+            .coefficients
+            .iter()
+            .map(|_| CoefView {
+                values: &km,
+                grads: &[],
+            })
+            .collect();
+        let batch = CellBatch {
+            n_cells: 1,
+            n_qp: 2,
+            qweights: &FW,
+            basis: &bp,
+            geom: GeomView {
+                gdim: 2,
+                dim: 2,
+                x: &fc.x,
+                detj: &fc.detj,
+                jinv: &fc.jinv_p,
+                normal: &fc.normal,
+                h: &[],
+            },
+            coeffs: &cp,
+            time: 0.0,
+            minus: Some(SideView {
+                basis: &bm,
+                jinv: &fc.jinv_m,
+                coeffs: &cm,
+                h: &[],
+            }),
+            qp_state: None,
+        };
+        let mut out = vec![0.0; k.needs().out_len(&batch).unwrap()];
+        k.eval(&batch, LocalOut::Matrix(&mut out)).unwrap();
+        out
+    };
+    let mv = |m: &[f64], x: &[f64]| -> Vec<f64> {
+        (0..6)
+            .map(|i| (0..6).map(|j| m[i * 6 + j] * x[j]).sum())
+            .collect()
+    };
+    let dot = |a: &[f64], b: &[f64]| -> f64 { a.iter().zip(b).map(|(x, y)| x * y).sum() };
+    // A continuous linear field u = 1 + 2x + 3y: no jump in u or grad u.
+    let u = |x: f64, y: f64| 1.0 + 2.0 * x + 3.0 * y;
+    let cont = [
+        u(0., 0.),
+        u(1., 0.),
+        u(0., 1.),
+        u(1., 0.),
+        u(0., 1.),
+        u(1., 1.),
+    ];
+    let (m0, m1, m2, m3) = (eval(&ks[0]), eval(&ks[1]), eval(&ks[2]), eval(&ks[3]));
+    assert_eq!(m0.len(), 36, "6 local dofs: '+' then '-'");
+    for r in mv(&m0, &cont).iter().chain(&mv(&m1, &cont)) {
+        assert!(r.abs() < 1e-13, "{r}");
+    }
+    // One on '+', zero on '-': the jump is 1 along the edge of length sqrt(2).
+    let ind = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+    assert!((dot(&ind, &mv(&m0, &ind)) - 2f64.sqrt()).abs() < 1e-13);
+    // avg of ones = 1, k('-') = 3.
+    let ones = [1.0; 6];
+    assert!((dot(&ones, &mv(&m2, &ones)) - 3.0 * 2f64.sqrt()).abs() < 1e-13);
+    // grad(u('-')) . n('-') = -(2, 3).(1, 1)/sqrt(2), against v('+') = 1.
+    let lin_m = [0.0, 0.0, 0.0, u(1., 0.), u(0., 1.), u(1., 1.)];
+    let got = dot(&ind, &mv(&m3, &lin_m));
+    assert!((got + 5.0).abs() < 1e-13, "{got}");
+    // Not restricted on dS, or restricted off it.
+    let e = parse_form("u*v*dS", &s).unwrap();
+    assert!(
+        RefKernel::new(&e, &[0], OutKind::Matrix)
+            .unwrap_err()
+            .to_string()
+            .contains("write u('+'), u('-'), jump(u) or avg(u)")
+    );
+    let e = parse_form("jump(u)*v*dx", &s).unwrap();
+    assert_eq!(
+        RefKernel::new(&e, &[0], OutKind::Matrix)
+            .unwrap_err()
+            .code(),
+        fem_ids::codes::FORM_UNSUPPORTED
+    );
+}
+
+#[test]
+fn qp_state_is_written_at_every_point() {
+    let mut s = Symbols::new(2, 2);
+    s.trial("u", 1, Unit::ONE)
+        .test("v", "u")
+        .coefficient("k", 1, unit("m^2"))
+        .known("ep", Shape::Scalar, Unit::ONE);
+    // The update expression is the factor in front of v.
+    let f = parse_form("(sqrt(u*u + 1) + ep)*v*dx", &s).unwrap();
+    let g = &f.graph;
+    let NodeKind::Op(Op::Mul, args) = &g.node(f.terms[0].expr).kind else {
+        panic!("product expected")
+    };
+    let expr = *args
+        .iter()
+        .find(|a| !matches!(g.node(**a).kind, NodeKind::Test(_)))
+        .unwrap();
+    let tri = Tri::new([[0.0, 0.0], [1.1, 0.2], [0.3, 0.8]]);
+    let u = [0.3, -0.7, 1.9];
+    let upd = RefKernel::qp_update(&f, "ep", expr).unwrap();
+    assert_eq!(upd.needs().qp_state.as_ref().unwrap().name, "ep");
+    let (uq, _) = tri.field(&u, 1);
+    let check = |k: &RefKernel, out_len: usize| {
+        let cs: Vec<(Vec<f64>, Vec<f64>)> = k
+            .needs()
+            .coefficients
+            .iter()
+            .map(|c| match c.name.as_str() {
+                "u" => tri.field(&u, 1),
+                "ep" => (vec![0.5; 3], vec![]),
+                _ => constant(1.0),
+            })
+            .collect();
+        let views: Vec<CoefView> = cs
+            .iter()
+            .map(|(v, g)| CoefView {
+                values: v,
+                grads: g,
+            })
+            .collect();
+        let basis = [tri.basis(1)];
+        let mut trial_copy = vec![0.0; 3];
+        let mut out = vec![0.0; out_len];
+        {
+            let batch = CellBatch {
+                n_cells: 1,
+                n_qp: 3,
+                qweights: &QW,
+                basis: &basis,
+                geom: tri.geom(),
+                coeffs: &views,
+                time: 0.0,
+                minus: None,
+                qp_state: Some(QpStateView::new(&mut trial_copy, 1)),
+            };
+            let o = match k.needs().out {
+                OutKind::Matrix => LocalOut::Matrix(&mut out),
+                _ => LocalOut::Scalar(&mut out),
+            };
+            k.eval(&batch, o).unwrap();
+        }
+        for q in 0..3 {
+            let want = (uq[q] * uq[q] + 1.0).sqrt() + 0.5;
+            assert!((trial_copy[q] - want).abs() < 1e-15);
+        }
+        out
+    };
+    assert!(check(&upd, 1).iter().all(|x| *x == 0.0));
+    // A stiffness kernel that also updates the state: u is the current value there.
+    let a = parse_form("k*inner(grad(u), grad(v))*dx", &s).unwrap();
+    let k = RefKernel::new(&a, &[0], OutKind::Matrix)
+        .unwrap()
+        .with_qp_update(&f, "ep", expr)
+        .unwrap();
+    let m = check(&k, 9);
+    assert!(
+        (m[0]
+            - run(
+                &RefKernel::new(&a, &[0], OutKind::Matrix).unwrap(),
+                &tri,
+                &[constant(1.0)],
+                1
+            )[0])
+            .abs()
+            < 1e-14
+    );
+}
+
+/// x^3 per point, as a module would compute it.
+struct Cube;
+
+impl OpEval for Cube {
+    fn eval(&self, n: usize, args: &[&[f64]], out: &mut [f64]) -> crate::Result<()> {
+        for p in 0..n {
+            out[p] = args[0][p].powi(3);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn module_operators_run_in_batches_and_allow_fd_gives_a_jacobian() {
+    let mut s = Symbols::new(2, 2);
+    s.trial("u", 1, Unit::ONE)
+        .test("v", "u")
+        .coefficient("c", 1, unit("m^-2"));
+    let one = FieldInfo {
+        shape: Shape::Scalar,
+        unit: Unit::ONE,
+    };
+    s.op(OpSig {
+        name: "ext.mod.cube".into(),
+        args: vec![one.clone()],
+        result: one,
+        linear: false,
+        derivative: None,
+        allow_fd: true,
+    });
+    let fe = parse_form("c*ext.mod.cube(u)*v*dx", &s).unwrap();
+    let fb = parse_form("c*u*u*u*v*dx", &s).unwrap();
+    let tri = Tri::new([[0.0, 0.0], [1.1, 0.2], [0.3, 0.8]]);
+    let u = [0.3, -0.7, 1.9];
+    let re = RefKernel::new(&fe, &[0], OutKind::Vector).unwrap();
+    assert_eq!(re.needs().ext_ops, ["ext.mod.cube"]);
+    let e = run_try(&re, &tri, &coefs_in(&re, &tri, &u, 1, 1.3)).unwrap_err();
+    assert_eq!(e.code(), fem_ids::codes::FORM_UNSUPPORTED);
+    assert!(e.to_string().contains("no evaluation service"), "{e}");
+    let re = re.with_op("ext.mod.cube", Arc::new(Cube));
+    let rb = RefKernel::new(&fb, &[0], OutKind::Vector).unwrap();
+    let a = run(&re, &tri, &coefs_in(&re, &tri, &u, 1, 1.3), 1);
+    let b = run(&rb, &tri, &coefs_in(&rb, &tri, &u, 1, 1.3), 1);
+    for (x, y) in a.iter().zip(&b) {
+        assert!((x - y).abs() < 1e-14);
+    }
+    // No derivative declared, allow_fd set: a central difference.
+    let je = derivative(&fe, "u").unwrap();
+    assert_eq!(je.text(), "c*fd[ext.mod.cube, 1](u, u)*v*dx");
+    assert_eq!(from_json(&to_json(&je), &s).unwrap().graph, je.graph);
+    let jb = derivative(&fb, "u").unwrap();
+    let ke = RefKernel::new(&je, &[0], OutKind::Matrix)
+        .unwrap()
+        .with_op("ext.mod.cube", Arc::new(Cube));
+    let kb = RefKernel::new(&jb, &all_terms(&jb), OutKind::Matrix).unwrap();
+    let a = run(&ke, &tri, &coefs_in(&ke, &tri, &u, 1, 1.3), 1);
+    let b = run(&kb, &tri, &coefs_in(&kb, &tri, &u, 1, 1.3), 1);
+    for (x, y) in a.iter().zip(&b) {
+        assert!((x - y).abs() < 1e-8 * (1.0 + y.abs()), "{x} vs {y}");
+    }
+    // The fd node is refused for an operator without allow_fd.
+    let mut s2 = s.clone();
+    s2.ops.get_mut("ext.mod.cube").unwrap().allow_fd = false;
+    assert_eq!(
+        from_json(&to_json(&je), &s2).unwrap_err().code(),
+        fem_ids::codes::FORM_NO_DERIVATIVE
+    );
+    assert_eq!(
+        derivative(&parse_form("c*ext.mod.cube(u)*v*dx", &s2).unwrap(), "u")
+            .unwrap_err()
+            .code(),
+        fem_ids::codes::FORM_NO_DERIVATIVE
+    );
+}
+
+fn run_try(
+    k: &dyn LocalKernel,
+    tri: &Tri,
+    coefs: &[(Vec<f64>, Vec<f64>)],
+) -> crate::Result<Vec<f64>> {
+    let views: Vec<CoefView> = coefs
+        .iter()
+        .map(|(v, g)| CoefView {
+            values: v,
+            grads: g,
+        })
+        .collect();
+    let basis: Vec<BasisView> = k.needs().fields.iter().map(|_| tri.basis(1)).collect();
+    let batch = CellBatch {
+        n_cells: 1,
+        n_qp: 3,
+        qweights: &QW,
+        basis: &basis,
+        geom: tri.geom(),
+        coeffs: &views,
+        time: 0.0,
+        minus: None,
+        qp_state: None,
+    };
+    let mut out = vec![0.0; k.needs().out_len(&batch)?];
+    k.eval(&batch, LocalOut::Vector(&mut out))?;
+    Ok(out)
 }

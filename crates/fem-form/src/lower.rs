@@ -749,6 +749,10 @@ pub fn text(g: &Graph, id: ExprId) -> String {
             Op::Divide => format!("{}/{}", wrap(g, args[0], 20), wrap(g, args[1], 21)),
             Op::Pow => format!("{}^{}", wrap(g, args[0], 41), wrap(g, args[1], 40)),
             Op::Identity(d) => format!("Identity({d})"),
+            Op::Fd(n, k) => {
+                let a: Vec<String> = args.iter().map(|a| text(g, *a)).collect();
+                format!("fd[{n}, {}]({})", k + 1, a.join(", "))
+            }
             Op::Restrict(s) => format!(
                 "{}('{}')",
                 wrap(g, args[0], 50),
