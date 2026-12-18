@@ -1,0 +1,23 @@
+[package]
+name = "fem-cli"
+description = "The `fem` command line tool."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "fem"
+path = "src/main.rs"
+
+[dependencies]
+fem-ids.workspace = true
+fem-schema.workspace = true
+fem-store.workspace = true
+fem-host.workspace = true
+fem-plan.workspace = true
+
+[lints]
+workspace = true

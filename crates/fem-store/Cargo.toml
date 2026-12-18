@@ -1,0 +1,19 @@
+[package]
+name = "fem-store"
+description = "Object store: memory budget, history, cache, checkpoints and spill."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+fem-ids.workspace = true
+fem-schema.workspace = true
+fem-runtime.workspace = true
+fem-shm.workspace = true
+fem-pxf.workspace = true
+
+[lints]
+workspace = true

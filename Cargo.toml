@@ -1,0 +1,55 @@
+# Cargo workspace for the FEM kernel: one repository, many crates.
+# Crates are listed bottom-up by layer (B, L0 ... L5). A crate may depend only
+# on crates in lower layers; see docs/crate-layers.md.
+[workspace]
+resolver = "3"
+members = [
+    "crates/fem-ids",
+    "crates/fem-units",
+    "crates/fem-schema",
+    "crates/fem-runtime",
+    "crates/fem-shm",
+    "crates/fem-pxf",
+    "crates/fem-mesh",
+    "crates/fem-store",
+    "crates/fem-transport",
+    "crates/fem-space",
+    "crates/fem-form",
+    "crates/fem-host",
+    "crates/fem-assembly",
+    "crates/fem-plan",
+    "crates/fem-cli",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/justaskedwhy/fem-kernel"
+
+[workspace.dependencies]
+fem-ids = { path = "crates/fem-ids" }
+fem-units = { path = "crates/fem-units" }
+fem-schema = { path = "crates/fem-schema" }
+fem-runtime = { path = "crates/fem-runtime" }
+fem-shm = { path = "crates/fem-shm" }
+fem-pxf = { path = "crates/fem-pxf" }
+fem-mesh = { path = "crates/fem-mesh" }
+fem-store = { path = "crates/fem-store" }
+fem-transport = { path = "crates/fem-transport" }
+fem-space = { path = "crates/fem-space" }
+fem-form = { path = "crates/fem-form" }
+fem-host = { path = "crates/fem-host" }
+fem-assembly = { path = "crates/fem-assembly" }
+fem-plan = { path = "crates/fem-plan" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+debug = "line-tables-only"

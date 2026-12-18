@@ -1,0 +1,18 @@
+[package]
+name = "fem-pxf"
+description = "Buffers, PXF objects and their encodings."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+fem-ids.workspace = true
+fem-units.workspace = true
+fem-schema.workspace = true
+fem-shm.workspace = true
+
+[lints]
+workspace = true

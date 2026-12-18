@@ -1,0 +1,4 @@
+# Settings for `cargo clippy`. Which lints are on is set in Cargo.toml
+# ([workspace.lints]); this file only tunes thresholds.
+msrv = "1.85"
+too-many-arguments-threshold = 8
