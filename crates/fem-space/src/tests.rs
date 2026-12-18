@@ -348,7 +348,7 @@ fn pyramid_rational_basis() {
 /// orientation permutations line up neighbours for every code.
 fn assert_shared_dofs_agree(sp: &FunctionSpace) {
     let dm = sp.dofmap();
-    let coords = dm.dof_coords.as_ref().unwrap();
+    let coords = dm.dof_coords().unwrap();
     let el = &sp.elements()[0];
     let pts = &el.functionals().unwrap().points;
     let cells: Vec<i32> = (0..dm.num_cells() as i32).collect();
@@ -385,7 +385,7 @@ fn numbering_is_the_same_for_any_thread_count() {
     let run = |cores: usize| {
         with_ctx(cores, |ctx| {
             let sp = space(ctx, tet_mesh(2, 17), 3, true);
-            sp.dofmap().cell_nodes.clone()
+            sp.dofmap().cell_nodes().to_vec()
         })
     };
     assert_eq!(run(1), run(16));
@@ -632,6 +632,21 @@ fn nurbs_quarter_annulus_area_is_exact() {
     });
 }
 
+/// A copy of `dm` with other cell nodes or node count (for check tests).
+fn rebuilt(topo: &Topology, dm: &DofMap, nodes: &[i32], num_nodes: usize) -> DofMap {
+    DofMap::from_vecs(
+        topo.allocator().0,
+        false,
+        dm.offsets(),
+        nodes,
+        num_nodes,
+        dm.block_size(),
+        dm.dof_coords().filter(|x| x.len() == num_nodes),
+        Some(unit("m")),
+    )
+    .unwrap()
+}
+
 #[test]
 fn checks_catch_bad_parts() {
     with_ctx(1, |ctx| {
@@ -643,12 +658,15 @@ fn checks_catch_bad_parts() {
         let u = unit("m");
 
         let mut p = good();
-        p.dofmap.cell_nodes[0] = 99;
+        let mut nodes = p.dofmap.cell_nodes().to_vec();
+        nodes[0] = 99;
+        p.dofmap = rebuilt(&topo, &p.dofmap, &nodes, p.dofmap.num_nodes());
         let e = check(ctx, &topo, &elems, &p, &u, "t").unwrap_err();
         assert_eq!(e.code(), codes::SPACE_DOF_RANGE);
 
         let mut p = good();
-        p.dofmap.num_nodes += 1;
+        let nodes = p.dofmap.cell_nodes().to_vec();
+        p.dofmap = rebuilt(&topo, &p.dofmap, &nodes, p.dofmap.num_nodes() + 1);
         assert_eq!(
             check(ctx, &topo, &elems, &p, &u, "t").unwrap_err().code(),
             codes::SPACE_DOF_UNUSED
@@ -717,7 +735,7 @@ fn blocked_vector_space_and_pxf_output() {
                 o[2] = x[2];
             })
             .unwrap();
-        let coords = sp.dofmap().dof_coords.as_ref().unwrap();
+        let coords = sp.dofmap().dof_coords().unwrap();
         for (n, x) in coords.iter().enumerate() {
             assert_eq!(&u[n * 3..n * 3 + 3], x);
         }
@@ -725,6 +743,36 @@ fn blocked_vector_space_and_pxf_output() {
         let obj = sp.dofmap().to_pxf(&a, unit("m")).unwrap();
         obj.check::<types::DofMap>().unwrap();
         assert_eq!(obj.meta()["block_size"], 3);
+    });
+}
+
+#[test]
+fn dofmap_lives_in_segments_and_the_space_gets_one_id() {
+    with_ctx(2, |ctx| {
+        let sp = space(ctx, hex_mesh(2, 1), 2, true);
+        let dm = sp.dofmap();
+        // The pxf object reuses the map's segments: no copy (LLD 9, D-121).
+        let obj = dm
+            .to_pxf(&Allocator::new(Arc::new(NoopHook)), unit("m"))
+            .unwrap();
+        let (_, tgt) = dm.cells().arrays();
+        let cd = obj.array("cell_dofs").unwrap();
+        assert_eq!(cd.segment().id(), tgt.segment().id());
+        assert!(cd.segment().is_sealed());
+        let coords = obj.array("dof_coords").unwrap();
+        assert_eq!(
+            coords.segment().id(),
+            dm.dof_coords_array().unwrap().segment().id()
+        );
+        // The id is set once by the planner after the store put.
+        assert_eq!(sp.id(), None);
+        sp.assign_id(fem_ids::ObjectId(7)).unwrap();
+        sp.assign_id(fem_ids::ObjectId(7)).unwrap();
+        assert_eq!(
+            sp.assign_id(fem_ids::ObjectId(8)),
+            Err(fem_ids::ObjectId(7))
+        );
+        assert_eq!(sp.id(), Some(fem_ids::ObjectId(7)));
     });
 }
 

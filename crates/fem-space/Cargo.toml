@@ -16,6 +16,7 @@ fem-runtime.workspace = true
 fem-shm.workspace = true
 fem-pxf.workspace = true
 fem-mesh.workspace = true
+bytemuck.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
