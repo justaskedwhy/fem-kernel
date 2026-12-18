@@ -17,6 +17,7 @@ fem-units = { path = "../crates/fem-units" }
 fem-schema = { path = "../crates/fem-schema" }
 fem-pxf = { path = "../crates/fem-pxf", default-features = false }
 fem-shm = { path = "../crates/fem-shm" }
+fem-transport = { path = "../crates/fem-transport" }
 serde_json = "1"
 
 # Keep this crate out of the main workspace.
@@ -53,6 +54,13 @@ bench = false
 [[bin]]
 name = "pxf_header"
 path = "fuzz_targets/pxf_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "transport_message"
+path = "fuzz_targets/transport_message.rs"
 test = false
 doc = false
 bench = false
