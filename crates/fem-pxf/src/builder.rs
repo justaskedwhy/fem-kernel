@@ -174,6 +174,27 @@ impl<'a> PxfBuilder<'a> {
         Ok(())
     }
 
+    /// Fills one array from raw little-endian bytes (copying another
+    /// array, whatever its dtype).
+    pub fn fill_bytes(&mut self, slot: Slot, data: &[u8]) -> Result<()> {
+        self.layout()?;
+        let s = &self.slots[slot.0];
+        if data.len() != s.meta.nbytes() {
+            return Err(PxfError::Shape {
+                path: s.path.to_string(),
+                message: format!("{} bytes given for {}", data.len(), s.meta.nbytes()),
+            });
+        }
+        let seg = &self.segs.as_ref().expect("laid out")[s.seg];
+        let mut w = seg.try_write().ok_or_else(|| PxfError::BadRef {
+            reference: s.path.to_string(),
+            message: "segment is busy".into(),
+        })?;
+        w.window_mut::<u8>(s.offset, data.len())?
+            .copy_from_slice(data);
+        Ok(())
+    }
+
     /// Fills one array by copying a slice of the same length.
     pub fn fill_from<T: Element>(&mut self, slot: Slot, data: &[T]) -> Result<()> {
         let want = self.slots[slot.0].meta.len();

@@ -1,0 +1,652 @@
+//! Unit tests: reference cells, mesh checks, topology, orientation,
+//! facets, hanging edges and ordering converters.
+
+use std::sync::Arc;
+
+use fem_ids::codes;
+use fem_pxf::{DType, PxfBuilder, PxfObject, types};
+use fem_runtime::{Runtime, RuntimeConfig, TaskCtx, TaskMode, TaskSpec};
+use fem_shm::{Allocator, NoopHook};
+use serde_json::{Value, json};
+
+use crate::*;
+
+fn alloc() -> Allocator {
+    Allocator::new(Arc::new(NoopHook))
+}
+
+/// Runs `f` inside a task with `cores` cores.
+fn with_ctx<R: Send + 'static>(cores: usize, f: impl FnOnce(&TaskCtx) -> R + Send + 'static) -> R {
+    let rt = Runtime::new(RuntimeConfig::with_cores(cores)).unwrap();
+    let spec = TaskSpec {
+        id: fem_ids::TaskId(1),
+        name: "test",
+        mode: TaskMode::Parallel { max_cores: cores },
+    };
+    rt.submit(spec, move |ctx| Ok(f(ctx))).wait().unwrap()
+}
+
+struct Spec<'a> {
+    dim: u8,
+    gdim: u8,
+    points: Vec<[f64; 3]>,
+    blocks: Vec<(&'a str, u8, Vec<i32>)>,
+    facets: Vec<(&'a str, Vec<i32>, Vec<i32>)>,
+    unit: &'a str,
+    hanging: bool,
+}
+
+fn object(a: &Allocator, s: &Spec) -> fem_pxf::Result<PxfObject> {
+    let reg = RefCellRegistry::builtin();
+    let meta = json!({
+        "dim": s.dim, "gdim": s.gdim, "node_ordering": "pxf-1",
+        "cell_blocks": s.blocks.iter().map(|(t, o, _)| json!({"cell_type": t, "order": o})).collect::<Vec<_>>(),
+        "facet_blocks": s.facets.iter().map(|(t, _, _)| json!({"cell_type": t})).collect::<Vec<_>>(),
+        "tag_names": {"1": "left", "2": "right"},
+        "hanging_faces": s.hanging,
+    });
+    let mut b = PxfBuilder::of::<types::Mesh>(a, meta);
+    let p = b.array(
+        "points",
+        DType::F64,
+        &[s.points.len(), 3],
+        Some(s.unit.parse().unwrap()),
+    )?;
+    let flat: Vec<f64> = s.points.iter().flatten().copied().collect();
+    let mut fills = vec![];
+    for (i, (t, _, conn)) in s.blocks.iter().enumerate() {
+        let k = reg.resolve(t).map(|r| r.2).unwrap_or(1);
+        let slot = b.array(
+            &format!("blocks/{i}/connectivity"),
+            DType::I32,
+            &[conn.len() / k, k],
+            None,
+        )?;
+        fills.push((slot, conn.clone()));
+        let tags = b.array(
+            &format!("blocks/{i}/cell_tags"),
+            DType::I32,
+            &[conn.len() / k],
+            None,
+        )?;
+        fills.push((tags, vec![0; conn.len() / k]));
+    }
+    for (i, (t, conn, tags)) in s.facets.iter().enumerate() {
+        let k = reg.resolve(t).unwrap().2;
+        let slot = b.array(
+            &format!("facets/{i}/connectivity"),
+            DType::I32,
+            &[conn.len() / k, k],
+            None,
+        )?;
+        fills.push((slot, conn.clone()));
+        let ts = b.array(&format!("facets/{i}/tags"), DType::I32, &[tags.len()], None)?;
+        fills.push((ts, tags.clone()));
+    }
+    b.fill_from(p, &flat)?;
+    for (s, v) in fills {
+        b.fill_from(s, &v)?;
+    }
+    b.finish()
+}
+
+fn mesh(s: &Spec) -> Result<Arc<Mesh>> {
+    let a = alloc();
+    Ok(Arc::new(Mesh::from_pxf(
+        object(&a, s)?,
+        &RefCellRegistry::builtin(),
+    )?))
+}
+
+/// nx * ny unit quads, pxf-1 (lexicographic) vertex order.
+fn quad_grid(nx: usize, ny: usize) -> Spec<'static> {
+    let id = |i: usize, j: usize| (j * (nx + 1) + i) as i32;
+    let points = (0..=ny)
+        .flat_map(|j| (0..=nx).map(move |i| [i as f64, j as f64, 0.0]))
+        .collect();
+    let mut conn = vec![];
+    for j in 0..ny {
+        for i in 0..nx {
+            conn.extend([id(i, j), id(i + 1, j), id(i, j + 1), id(i + 1, j + 1)]);
+        }
+    }
+    let left: Vec<i32> = (0..ny).flat_map(|j| [id(0, j), id(0, j + 1)]).collect();
+    let nl = left.len() / 2;
+    Spec {
+        dim: 2,
+        gdim: 2,
+        points,
+        blocks: vec![("quad4", 1, conn)],
+        facets: vec![("line2", left, vec![1; nl])],
+        unit: "m",
+        hanging: false,
+    }
+}
+
+/// n^3 unit hexes, or 6 tets per hex (Kuhn split, all positive).
+fn cube_grid(n: usize, tets: bool) -> Spec<'static> {
+    let id = |i: usize, j: usize, k: usize| ((k * (n + 1) + j) * (n + 1) + i) as i32;
+    let mut points = vec![];
+    for k in 0..=n {
+        for j in 0..=n {
+            for i in 0..=n {
+                points.push([i as f64, j as f64, k as f64]);
+            }
+        }
+    }
+    let mut conn = vec![];
+    for k in 0..n {
+        for j in 0..n {
+            for i in 0..n {
+                let v: Vec<i32> = (0..8)
+                    .map(|c| id(i + (c & 1), j + ((c >> 1) & 1), k + (c >> 2)))
+                    .collect();
+                if tets {
+                    // Paths from corner 0 to corner 7 through the 6 axis orders.
+                    for (a, b) in [(1, 3), (1, 5), (2, 3), (2, 6), (4, 5), (4, 6)] {
+                        let mut t = [v[0], v[a], v[b], v[7]];
+                        // Fix the orientation so the volume is positive.
+                        let det = {
+                            let p = |x: i32| points[x as usize];
+                            let s = |x: i32| {
+                                let (q, o) = (p(x), p(t[0]));
+                                [q[0] - o[0], q[1] - o[1], q[2] - o[2]]
+                            };
+                            let (u, w, z) = (s(t[1]), s(t[2]), s(t[3]));
+                            u[0] * (w[1] * z[2] - w[2] * z[1]) - u[1] * (w[0] * z[2] - w[2] * z[0])
+                                + u[2] * (w[0] * z[1] - w[1] * z[0])
+                        };
+                        if det < 0.0 {
+                            t.swap(1, 2);
+                        }
+                        conn.extend(t);
+                    }
+                } else {
+                    conn.extend(v);
+                }
+            }
+        }
+    }
+    Spec {
+        dim: 3,
+        gdim: 3,
+        points,
+        blocks: vec![(if tets { "tet4" } else { "hex8" }, 1, conn)],
+        facets: vec![],
+        unit: "mm",
+        hanging: false,
+    }
+}
+
+fn counts(cores: usize, m: Arc<Mesh>) -> Vec<usize> {
+    with_ctx(cores, move |ctx| {
+        let t = Topology::new(m);
+        (0..=t.dim()).map(|d| t.count(ctx, d).unwrap()).collect()
+    })
+}
+
+#[test]
+fn layouts_have_the_right_node_counts() {
+    let reg = RefCellRegistry::builtin();
+    for p in 1..=4u8 {
+        let q = p as usize;
+        let n = |c: CellTypeId| reg.get(c).layout(p).unwrap().len();
+        assert_eq!(n(CellTypeId::LINE), q + 1);
+        assert_eq!(n(CellTypeId::TRI), (q + 1) * (q + 2) / 2);
+        assert_eq!(n(CellTypeId::QUAD), (q + 1).pow(2));
+        assert_eq!(n(CellTypeId::TET), (q + 1) * (q + 2) * (q + 3) / 6);
+        assert_eq!(n(CellTypeId::HEX), (q + 1).pow(3));
+        assert_eq!(n(CellTypeId::WEDGE), (q + 1) * (q + 1) * (q + 2) / 2);
+        // Entity interiors: edges p-1, quad faces (p-1)^2, hex interior (p-1)^3.
+        let hex = reg.get(CellTypeId::HEX).layout(p).unwrap();
+        assert!(hex.entity_nodes[1].iter().all(|e| e.len() == q - 1));
+        assert!(
+            hex.entity_nodes[2]
+                .iter()
+                .all(|f| f.len() == (q - 1).pow(2))
+        );
+        assert_eq!(hex.entity_nodes[3][0].len(), (q - 1).pow(3));
+        let tet = reg.get(CellTypeId::TET).layout(p).unwrap();
+        // Hierarchical: vertices first.
+        assert_eq!(tet.vertex_nodes, [0, 1, 2, 3]);
+        assert!(
+            tet.entity_nodes[2]
+                .iter()
+                .all(|f| f.len() == (q.saturating_sub(1)) * q.saturating_sub(2) / 2)
+        );
+    }
+    // Tensor order: quad vertices sit at the lexicographic corners.
+    let q2 = reg.get(CellTypeId::QUAD).layout(2).unwrap();
+    assert_eq!(q2.vertex_nodes, [0, 2, 6, 8]);
+    assert_eq!(q2.entity_nodes[2][0], [4]);
+}
+
+#[test]
+fn cell_type_names() {
+    let reg = RefCellRegistry::builtin();
+    assert_eq!(reg.resolve("quad9").unwrap(), (CellTypeId::QUAD, 2, 9));
+    assert_eq!(reg.resolve("tri6").unwrap(), (CellTypeId::TRI, 2, 6));
+    assert_eq!(reg.resolve("hex27").unwrap(), (CellTypeId::HEX, 2, 27));
+    assert_eq!(reg.resolve("hex64").unwrap(), (CellTypeId::HEX, 3, 64));
+    assert_eq!(reg.resolve("prism6").unwrap(), (CellTypeId::WEDGE, 1, 6));
+    let e = reg.resolve("quad8").unwrap_err();
+    assert_eq!(e.code(), codes::MESH_UNKNOWN_CELL_TYPE);
+    assert!(e.to_string().contains("serendipity"), "{e}");
+    assert!(
+        reg.resolve("qaud4")
+            .unwrap_err()
+            .to_string()
+            .contains("did you mean `quad`")
+    );
+}
+
+#[test]
+fn quad_grid_counts_and_euler() {
+    let m = mesh(&quad_grid(4, 3)).unwrap();
+    let c = counts(2, m);
+    let (v, e, f) = (c[0] as i64, c[1] as i64, c[2] as i64);
+    assert_eq!((v, e, f), (20, 4 * 4 + 3 * 5, 12));
+    assert_eq!(v - e + f, 1, "Euler characteristic of a disk");
+}
+
+#[test]
+fn hex_and_tet_grids_euler() {
+    for tets in [false, true] {
+        let m = mesh(&cube_grid(3, tets)).unwrap();
+        let c = counts(4, m);
+        let chi = c[0] as i64 - c[1] as i64 + c[2] as i64 - c[3] as i64;
+        assert_eq!(chi, 1, "tets = {tets}: {c:?}");
+    }
+}
+
+#[test]
+fn numbering_is_the_same_for_any_thread_count() {
+    let run = |cores: usize| {
+        let m = mesh(&cube_grid(3, true)).unwrap();
+        with_ctx(cores, move |ctx| {
+            let t = Topology::new(m);
+            let c2e = t.connectivity(ctx, 3, 1).unwrap();
+            let c2f = t.connectivity(ctx, 3, 2).unwrap();
+            let f2e = t.connectivity(ctx, 2, 1).unwrap();
+            let o = t.orientations(ctx).unwrap();
+            (
+                c2e.as_ref().clone(),
+                c2f.as_ref().clone(),
+                f2e.as_ref().clone(),
+                o.as_ref().clone(),
+            )
+        })
+    };
+    let one = run(1);
+    assert_eq!(one, run(2));
+    assert_eq!(one, run(16));
+}
+
+#[test]
+fn two_triangles_by_hand() {
+    // 2---3
+    // | \ |
+    // 0---1     cells (0,1,2) and (1,3,2); (0,2,1) would be clockwise
+    let s = Spec {
+        dim: 2,
+        gdim: 2,
+        points: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]],
+        blocks: vec![("tri3", 1, vec![0, 1, 2, 0, 2, 1])],
+        facets: vec![],
+        unit: "m",
+        hanging: false,
+    };
+    // The second triangle (0,2,1) is clockwise: inverted.
+    assert_eq!(
+        mesh(&s).err().map(|e| e.code()),
+        Some(codes::MESH_INVERTED_CELL)
+    );
+    let s = Spec {
+        blocks: vec![("tri3", 1, vec![0, 1, 2, 1, 3, 2])],
+        ..s
+    };
+    let m = mesh(&s).unwrap();
+    let (c2e, e2v, flips) = with_ctx(1, move |ctx| {
+        let t = Topology::new(m);
+        let c2e = t.connectivity(ctx, 2, 1).unwrap();
+        let e2v = t.connectivity(ctx, 1, 0).unwrap();
+        let o = t.orientations(ctx).unwrap();
+        (c2e, e2v, (o.edge_flips(0), o.edge_flips(1)))
+    });
+    // Edges sorted by vertex pair: (0,1) (0,2) (1,2) (1,3) (2,3).
+    assert_eq!(e2v.targets, [0, 1, 0, 2, 1, 2, 1, 3, 2, 3]);
+    // Local edges of a triangle: (0,1) (0,2) (1,2).
+    assert_eq!(c2e.row(0), [0, 1, 2]);
+    assert_eq!(c2e.row(1), [3, 2, 4]);
+    // Cell 1 = (1,3,2): local edge (1,2) is global (3,2): reversed.
+    assert_eq!(flips, (0, 0b100));
+}
+
+#[test]
+fn face_codes() {
+    // Code = 2 * (position of the lowest) + (next > previous).
+    assert_eq!(face_code(&[1, 2, 3]), 0);
+    assert_eq!(face_code(&[1, 3, 2]), 1);
+    assert_eq!(face_code(&[3, 1, 2]), 2);
+    // Quad in tensor order a b c d, walked a b d c.
+    assert_eq!(face_code(&[0, 1, 2, 3]), 0);
+    assert_eq!(face_code(&[5, 7, 1, 9]), 6);
+}
+
+#[test]
+fn shared_faces_agree_across_cells() {
+    let m = mesh(&cube_grid(2, false)).unwrap();
+    with_ctx(2, move |ctx| {
+        let t = Topology::new(m.clone());
+        let f2c = t.connectivity(ctx, 2, 3).unwrap();
+        let c2f = t.connectivity(ctx, 3, 2).unwrap();
+        let c2v = t.connectivity(ctx, 3, 0).unwrap();
+        let o = t.orientations(ctx).unwrap();
+        let reg = RefCellRegistry::builtin();
+        let hex = reg.get(CellTypeId::HEX);
+        let mut shared = 0;
+        for f in 0..f2c.len() {
+            let cells = f2c.row(f);
+            assert!(cells.len() == 1 || cells.len() == 2);
+            if cells.len() == 2 {
+                shared += 1;
+                // Both cells see the same global vertex set and a valid code.
+                let verts = |c: i32| {
+                    let local = c2f
+                        .row(c as usize)
+                        .iter()
+                        .position(|&x| x as usize == f)
+                        .unwrap();
+                    let mut v: Vec<i32> = hex.sub_entities(2)[local]
+                        .iter()
+                        .map(|&l| c2v.row(c as usize)[l as usize])
+                        .collect();
+                    v.sort();
+                    (v, o.face_perm(c as usize, local))
+                };
+                let (a, ca) = verts(cells[0]);
+                let (b, cb) = verts(cells[1]);
+                assert_eq!(a, b);
+                assert!(ca < 8 && cb < 8);
+            }
+        }
+        assert_eq!(shared, 12);
+    });
+}
+
+#[test]
+fn facet_map_finds_cells() {
+    let m = mesh(&quad_grid(3, 2)).unwrap();
+    let fm = with_ctx(1, move |ctx| Topology::new(m).facet_map(ctx).unwrap());
+    // Left side facets belong to cells 0 and 3, local edge (0,2) = 1.
+    assert_eq!(fm.blocks[0], [(0, 1), (3, 1)]);
+
+    let mut s = quad_grid(3, 2);
+    s.facets = vec![("line2", vec![0, 5], vec![1])];
+    let m = mesh(&s).unwrap();
+    let e = with_ctx(1, move |ctx| Topology::new(m).facet_map(ctx).unwrap_err());
+    assert_eq!(e.code(), codes::MESH_FACET_NOT_FOUND);
+}
+
+#[test]
+fn stage_two_checks() {
+    let mut s = quad_grid(2, 1);
+    s.unit = "s";
+    assert_eq!(mesh(&s).err().map(|e| e.code()).unwrap(), codes::MESH_UNITS);
+
+    let mut s = quad_grid(2, 1);
+    if let Some((_, _, c)) = s.blocks.first_mut() {
+        c[1] = c[0];
+    }
+    assert_eq!(
+        mesh(&s).err().map(|e| e.code()).unwrap(),
+        codes::MESH_DUPLICATE_VERTEX
+    );
+
+    let mut s = quad_grid(2, 1);
+    s.points[0][2] = 0.5;
+    assert_eq!(mesh(&s).err().map(|e| e.code()).unwrap(), codes::MESH_CHECK);
+
+    let mut s = quad_grid(2, 1);
+    s.points[0][0] = f64::NAN;
+    assert_eq!(mesh(&s).err().map(|e| e.code()).unwrap(), codes::MESH_CHECK);
+
+    let mut s = cube_grid(1, false);
+    if let Some((_, _, c)) = s.blocks.first_mut() {
+        c.swap(0, 1);
+    }
+    assert_eq!(
+        mesh(&s).err().map(|e| e.code()).unwrap(),
+        codes::MESH_INVERTED_CELL
+    );
+
+    // A shell: 2D cells in 3D space are not checked for inversion.
+    let mut s = quad_grid(2, 1);
+    s.gdim = 3;
+    if let Some((_, _, c)) = s.blocks.first_mut() {
+        c.swap(0, 1);
+    }
+    mesh(&s).unwrap();
+}
+
+#[test]
+fn second_order_mesh_vertices() {
+    // One quad9 cell: 9 points, 4 vertices.
+    let points: Vec<[f64; 3]> = (0..9)
+        .map(|i| [(i % 3) as f64 * 0.5, (i / 3) as f64 * 0.5, 0.0])
+        .collect();
+    let s = Spec {
+        dim: 2,
+        gdim: 2,
+        points,
+        blocks: vec![("quad9", 2, (0..9).collect())],
+        facets: vec![],
+        unit: "m",
+        hanging: false,
+    };
+    let m = mesh(&s).unwrap();
+    let (c, vp) = with_ctx(1, move |ctx| {
+        let t = Topology::new(m);
+        let c: Vec<usize> = (0..=2).map(|d| t.count(ctx, d).unwrap()).collect();
+        (c, t.vertex_points().unwrap().to_vec())
+    });
+    assert_eq!(c, [4, 4, 1]);
+    assert_eq!(vp, [0, 2, 6, 8]);
+}
+
+#[test]
+fn orderings_round_trip() {
+    let reg = RefCellRegistry::builtin();
+    let o = Orderings::builtin();
+    assert_eq!(o.to_pxf1("vtk", "quad4", &reg).unwrap(), [0, 1, 3, 2]);
+    assert_eq!(
+        o.to_pxf1("vtk", "hex8", &reg).unwrap(),
+        [0, 1, 3, 2, 4, 5, 7, 6]
+    );
+    // VTK and Gmsh differ on tet10 nodes 8 and 9.
+    let v = o.to_pxf1("vtk", "tet10", &reg).unwrap();
+    let g = o.to_pxf1("gmsh", "tet10", &reg).unwrap();
+    assert_eq!((v[8], v[9]), (g[9], g[8]));
+    for t in OrderingTable::vtk()
+        .cells
+        .keys()
+        .chain(OrderingTable::gmsh().cells.keys())
+    {
+        let p = o.to_pxf1("vtk", t, &reg).unwrap();
+        let mut s = p.clone();
+        s.sort();
+        assert_eq!(s, (0..p.len() as u16).collect::<Vec<_>>(), "{t}");
+    }
+    assert_eq!(
+        o.to_pxf1("vtk", "hex64", &reg)
+            .err()
+            .map(|e| e.code())
+            .unwrap(),
+        codes::MESH_ORDERING_UNKNOWN
+    );
+
+    // A whole mesh: pxf-1 -> vtk -> gmsh -> pxf-1 is the identity.
+    let a = alloc();
+    let obj = object(&a, &quad_grid(2, 2)).unwrap();
+    let h0 = obj.content_hash();
+    let v = o.convert(&obj, "pxf-1", "vtk", &reg, &a).unwrap();
+    assert_eq!(v.meta()["node_ordering"], "vtk");
+    assert_eq!(
+        v.array("blocks/0/connectivity")
+            .unwrap()
+            .to_vec::<i32>()
+            .unwrap()[..4],
+        [0, 1, 4, 3]
+    );
+    assert_eq!(
+        Mesh::from_pxf(v, &reg).err().map(|e| e.code()).unwrap(),
+        codes::MESH_ORDERING_UNKNOWN
+    );
+    let v = o.convert(&obj, "pxf-1", "vtk", &reg, &a).unwrap();
+    let g = o.convert(&v, "vtk", "gmsh", &reg, &a).unwrap();
+    let back = o.convert(&g, "gmsh", "pxf-1", &reg, &a).unwrap();
+    assert_eq!(back.content_hash(), h0);
+}
+
+fn pyramid_descriptor() -> Value {
+    json!({
+        "name": "org.example.pyramid5", "dim": 3,
+        "vertices": [[0,0,0],[1,0,0],[0,1,0],[1,1,0],[0.5,0.5,1]],
+        "entities": {
+            "edges": [[0,1],[0,2],[1,3],[2,3],[0,4],[1,4],[2,4],[3,4]],
+            "faces": [[0,1,2,3],[0,1,4],[0,2,4],[1,3,4],[2,3,4]]
+        },
+        "vtk_map": [0,1,3,2,4]
+    })
+}
+
+#[test]
+fn refcell_descriptor_checks() {
+    let cell = RefCell::from_descriptor(&pyramid_descriptor()).unwrap();
+    assert_eq!(cell.count(1), 8);
+    let mut bad = pyramid_descriptor();
+    bad["entities"]["edges"].as_array_mut().unwrap().pop();
+    let e = RefCell::from_descriptor(&bad).unwrap_err();
+    assert_eq!(e.code(), codes::MESH_REFCELL_INVALID);
+    assert!(e.to_string().contains("entity closure"), "{e}");
+    let mut bad = pyramid_descriptor();
+    bad["entities"]["faces"].as_array_mut().unwrap().pop();
+    assert!(
+        RefCell::from_descriptor(&bad)
+            .unwrap_err()
+            .to_string()
+            .contains("Euler")
+    );
+    let mut bad = pyramid_descriptor();
+    bad["vtk_map"] = json!([0, 0, 1, 2, 3]);
+    assert!(
+        RefCell::from_descriptor(&bad)
+            .unwrap_err()
+            .to_string()
+            .contains("permutation")
+    );
+    let reg = RefCellRegistry::builtin().with(cell.clone()).unwrap();
+    assert!(reg.with(cell).is_err(), "registered twice");
+}
+
+#[test]
+fn registered_cell_through_topology() {
+    let reg = RefCellRegistry::builtin()
+        .with(RefCell::from_descriptor(&pyramid_descriptor()).unwrap())
+        .unwrap();
+    assert_eq!(
+        Orderings::builtin()
+            .to_pxf1("vtk", "org.example.pyramid5", &reg)
+            .unwrap(),
+        [0, 1, 3, 2, 4]
+    );
+    // Two pyramids sharing their base: apexes above and below.
+    let a = alloc();
+    let meta = json!({"dim": 3, "gdim": 3, "node_ordering": "pxf-1",
+        "cell_blocks": [{"cell_type": "org.example.pyramid5"}]});
+    let mut b = PxfBuilder::of::<types::Mesh>(&a, meta);
+    let p = b
+        .array("points", DType::F64, &[6, 3], Some("m".parse().unwrap()))
+        .unwrap();
+    let c = b
+        .array("blocks/0/connectivity", DType::I32, &[2, 5], None)
+        .unwrap();
+    #[rustfmt::skip]
+    b.fill_from(p, &[0., 0., 0., 1., 0., 0., 0., 1., 0., 1., 1., 0., 0.5, 0.5, 1., 0.5, 0.5, -1.]).unwrap();
+    b.fill_from(c, &[0, 1, 2, 3, 4, 0, 1, 2, 3, 5]).unwrap();
+    let m = Arc::new(Mesh::from_pxf(b.finish().unwrap(), &reg).unwrap());
+    let c = counts(2, m);
+    assert_eq!(c, [6, 12, 9, 2]);
+    assert_eq!(c[0] as i64 - c[1] as i64 + c[2] as i64 - c[3] as i64, 1);
+}
+
+#[test]
+fn hanging_edge_is_found() {
+    // Coarse quad [0,1]^2 on the left, two fine quads on the right.
+    let s = Spec {
+        dim: 2,
+        gdim: 2,
+        points: vec![
+            [0., 0., 0.],
+            [1., 0., 0.],
+            [0., 1., 0.],
+            [1., 1., 0.],
+            [1., 0.5, 0.],
+            [2., 0., 0.],
+            [2., 0.5, 0.],
+            [2., 1., 0.],
+        ],
+        blocks: vec![("quad4", 1, vec![0, 1, 2, 3, 1, 5, 4, 6, 4, 6, 3, 7])],
+        facets: vec![],
+        unit: "m",
+        hanging: true,
+    };
+    let m = mesh(&s).unwrap();
+    let (h, e2v) = with_ctx(1, move |ctx| {
+        let t = Topology::new(m);
+        (
+            t.hanging_edges(ctx).unwrap(),
+            t.connectivity(ctx, 1, 0).unwrap(),
+        )
+    });
+    assert_eq!(h.len(), 1);
+    let pv = |e: i32| e2v.row(e as usize).to_vec();
+    assert_eq!(pv(h[0].parent), [1, 3]);
+    assert_eq!(h[0].vertex, 4);
+    assert_eq!(pv(h[0].children[0]), [1, 4]);
+    assert_eq!(pv(h[0].children[1]), [3, 4]);
+}
+
+#[test]
+fn polygons() {
+    let a = alloc();
+    let meta = json!({"dim": 2, "gdim": 2, "node_ordering": "pxf-1",
+        "cell_blocks": [{"cell_type": "polygon"}]});
+    let mut b = PxfBuilder::of::<types::Mesh>(&a, meta);
+    let p = b
+        .array("points", DType::F64, &[5, 3], Some("m".parse().unwrap()))
+        .unwrap();
+    let o = b.array("blocks/0/offsets", DType::I64, &[3], None).unwrap();
+    let v = b
+        .array("blocks/0/vertices", DType::I32, &[7], None)
+        .unwrap();
+    #[rustfmt::skip]
+    b.fill_from(p, &[0., 0., 0., 1., 0., 0., 1., 1., 0., 0., 1., 0., 2., 0.5, 0.]).unwrap();
+    b.fill_from(o, &[0i64, 4, 7]).unwrap();
+    b.fill_from(v, &[0, 1, 2, 3, 1, 4, 2]).unwrap();
+    let m = Arc::new(Mesh::from_pxf(b.finish().unwrap(), &RefCellRegistry::builtin()).unwrap());
+    assert_eq!(counts(1, m), [5, 6, 2]);
+}
+
+#[test]
+fn bad_connections_are_refused() {
+    let m = mesh(&quad_grid(1, 1)).unwrap();
+    let e = with_ctx(1, move |ctx| {
+        Topology::new(m).connectivity(ctx, 3, 0).unwrap_err()
+    });
+    assert_eq!(e.code(), codes::MESH_CHECK);
+    // A node count that does not match the cell type.
+    let mut s = quad_grid(1, 1);
+    s.blocks[0].0 = "tri3";
+    assert!(mesh(&s).is_err());
+}

@@ -1,10 +1,38 @@
-//! `fem-mesh` (layer L1): Mesh topology, reference cells, orientation, facets and checks.
+//! `fem-mesh` (layer L1): mesh topology, reference cells, orientation,
+//! facets and checks.
 //!
-//! Milestone M0 placeholder: this crate is empty on purpose. It exists so the
-//! workspace and its dependency layers build and are checked by CI.
+//! It turns a `Mesh` PXF object into something the kernel can walk: which
+//! cells touch which edges, faces and facets, and how each edge and face is
+//! oriented (D-024). It also owns the reference-cell registry (D-042) and
+//! the node-ordering converters (D-017). It knows shapes and connections
+//! only: nothing about basis functions, dofs or equations (fem-space,
+//! fem-form), and it never calls modules.
+//!
+//! ```text
+//! let reg  = RefCellRegistry::builtin();
+//! let mesh = Arc::new(Mesh::from_pxf(obj, &reg)?);   // stage-2 checks
+//! let topo = Topology::new(mesh.clone());
+//! let c2e  = topo.connectivity(ctx, 2, 1)?;          // cell -> edges
+//! let ori  = topo.orientations(ctx)?;                // edge flips, face codes
+//! let fm   = topo.facet_map(ctx)?;                   // tagged facets -> (cell, local facet)
+//! ```
+
+#![forbid(unsafe_code)]
+
+mod error;
+mod geometry;
+mod mesh;
+pub mod ordering;
+mod orient;
+mod refcell;
+mod topology;
+
+pub use error::{MeshError, Result};
+pub use mesh::{CellBlock, FacetBlock, Mesh, is_mesh};
+pub use ordering::{OrderingTable, Orderings};
+pub use orient::{Orientations, face_code};
+pub use refcell::{CellTypeId, MAX_ORDER, NodeLayout, OrientRule, RefCell, RefCellRegistry};
+pub use topology::{Csr, FacetMap, HangingEdge, Topology};
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_builds() {}
-}
+mod tests;

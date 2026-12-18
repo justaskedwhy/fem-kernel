@@ -1,0 +1,507 @@
+//! The mesh as the kernel holds it, built from a `Mesh` PXF object.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use fem_pxf::{PxfArray, PxfObject, PxfType, types};
+use fem_units::{Dim, Unit};
+use serde::Deserialize;
+
+use crate::refcell::{CellTypeId, RefCell, RefCellRegistry};
+use crate::{MeshError, Result};
+
+/// One block of cells of the same type.
+#[derive(Clone, Debug)]
+pub enum CellBlock {
+    /// Cells with a fixed number of nodes.
+    Fixed {
+        /// Cell type.
+        cell: CellTypeId,
+        /// The reference cell.
+        refcell: Arc<RefCell>,
+        /// Polynomial order of the geometry.
+        order: u8,
+        /// `(C, k)` i32 node indices, pxf-1 order.
+        conn: PxfArray,
+        /// `(C,)` i32 tags, if given.
+        tags: Option<PxfArray>,
+    },
+    /// Polygons (D-021): CSR offsets into a flat vertex list, walking
+    /// around each polygon.
+    Poly {
+        /// Topological dimension (2 in v1).
+        dim: u8,
+        /// `(C+1,)` i64.
+        offsets: PxfArray,
+        /// i32 point indices.
+        conn: PxfArray,
+        /// `(C,)` i32 tags, if given.
+        tags: Option<PxfArray>,
+    },
+}
+
+impl CellBlock {
+    /// Number of cells in the block.
+    pub fn len(&self) -> usize {
+        match self {
+            CellBlock::Fixed { conn, .. } => conn.shape()[0],
+            CellBlock::Poly { offsets, .. } => offsets.len() - 1,
+        }
+    }
+
+    /// True for an empty block.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The cell tags, if given.
+    pub fn tags(&self) -> Option<&PxfArray> {
+        match self {
+            CellBlock::Fixed { tags, .. } | CellBlock::Poly { tags, .. } => tags.as_ref(),
+        }
+    }
+
+    /// The reference cell of a fixed block.
+    pub fn refcell(&self) -> Option<&Arc<RefCell>> {
+        match self {
+            CellBlock::Fixed { refcell, .. } => Some(refcell),
+            CellBlock::Poly { .. } => None,
+        }
+    }
+}
+
+/// A block of tagged boundary or interface facets (D-020).
+#[derive(Clone, Debug)]
+pub struct FacetBlock {
+    /// Facet cell type (line, tri, quad, ...).
+    pub cell: CellTypeId,
+    /// The reference cell.
+    pub refcell: Arc<RefCell>,
+    /// Polynomial order.
+    pub order: u8,
+    /// `(F, kf)` i32 node indices.
+    pub conn: PxfArray,
+    /// `(F,)` i32 tags, if given.
+    pub tags: Option<PxfArray>,
+}
+
+#[derive(Deserialize)]
+struct BlockMeta {
+    cell_type: String,
+    #[serde(default = "one")]
+    order: u8,
+}
+
+fn one() -> u8 {
+    1
+}
+
+#[derive(Deserialize)]
+struct MeshMeta {
+    dim: u8,
+    gdim: u8,
+    cell_blocks: Vec<BlockMeta>,
+    #[serde(default)]
+    facet_blocks: Vec<BlockMeta>,
+    #[serde(default)]
+    tag_names: BTreeMap<String, String>,
+    node_ordering: String,
+    #[serde(default)]
+    hanging_faces: bool,
+}
+
+/// The mesh as the kernel holds it. Immutable, shared by `Arc` (D-045).
+#[derive(Debug)]
+pub struct Mesh {
+    /// Topological dimension.
+    pub dim: u8,
+    /// Real coordinates per point; points are stored padded to 3 (D-077).
+    pub gdim: u8,
+    points: PxfArray,
+    blocks: Vec<CellBlock>,
+    facets: Vec<FacetBlock>,
+    tag_names: BTreeMap<i32, String>,
+    partition: Option<PxfArray>,
+    length_unit: Unit,
+    hanging_faces: bool,
+    source: PxfObject,
+}
+
+impl Mesh {
+    /// Reads and checks a `Mesh` object (the stage-2 contract, D-077): pxf-1
+    /// ordering, a length unit on points, finite coordinates padded with
+    /// zeros, known cell types with the right node counts, no repeated
+    /// vertex in a cell, every tagged facet on a cell, no inverted cell.
+    pub fn from_pxf(obj: PxfObject, reg: &RefCellRegistry) -> Result<Mesh> {
+        obj.check::<types::Mesh>()?;
+        let meta: MeshMeta = serde_json::from_value(obj.meta().clone())
+            .map_err(|e| MeshError::Check(format!("mesh meta: {e}")))?;
+        if meta.node_ordering != "pxf-1" {
+            return Err(MeshError::OrderingUnknown {
+                cell: "mesh".into(),
+                from: meta.node_ordering,
+                to: "pxf-1 (convert at the boundary with fem_mesh::ordering::convert)".into(),
+            });
+        }
+        if meta.gdim < meta.dim.max(1) {
+            return Err(MeshError::Check(format!(
+                "gdim {} is smaller than the mesh dimension {}",
+                meta.gdim, meta.dim
+            )));
+        }
+        let points = obj.array("points")?.clone();
+        let length_unit = points.unit().ok_or(MeshError::Units {
+            found: "no unit".into(),
+        })?;
+        let mut length = Dim::NONE;
+        length.0[0] = 1;
+        if length_unit.dim != length {
+            return Err(MeshError::Units {
+                found: format!("`{}`", length_unit.canonical()),
+            });
+        }
+        {
+            let r = points.read()?;
+            let xs = r.as_slice::<f64>()?;
+            for (i, p) in xs.chunks_exact(3).enumerate() {
+                if p.iter().any(|x| !x.is_finite()) {
+                    return Err(MeshError::Check(format!(
+                        "point {i} has a non-finite coordinate"
+                    )));
+                }
+                if p[meta.gdim as usize..].iter().any(|&x| x != 0.0) {
+                    return Err(MeshError::Check(format!(
+                        "point {i} has a non-zero coordinate beyond gdim = {} (D-077: pad with zeros)",
+                        meta.gdim
+                    )));
+                }
+            }
+        }
+
+        let mut blocks = Vec::with_capacity(meta.cell_blocks.len());
+        for (b, bm) in meta.cell_blocks.iter().enumerate() {
+            let get = |name: &str| obj.get(&format!("blocks/{b}/{name}")).cloned();
+            let tags = get("cell_tags");
+            if matches!(bm.cell_type.as_str(), "polygon" | "polyhedron") {
+                let (Some(offsets), Some(conn)) = (get("offsets"), get("vertices")) else {
+                    return Err(MeshError::Array(format!(
+                        "block {b} ({}) needs blocks/{b}/offsets and blocks/{b}/vertices",
+                        bm.cell_type
+                    )));
+                };
+                if bm.cell_type == "polyhedron" || meta.dim != 2 {
+                    return Err(MeshError::UnknownCellType {
+                        name: bm.cell_type.clone(),
+                        hint: Some("polytopal cells are polygons in a 2D mesh in v1".into()),
+                    });
+                }
+                blocks.push(CellBlock::Poly {
+                    dim: 2,
+                    offsets,
+                    conn,
+                    tags,
+                });
+                continue;
+            }
+            let (cell, order, nodes) = reg.resolve(&bm.cell_type)?;
+            let refcell = reg.get(cell).clone();
+            let conn = get("connectivity").ok_or_else(|| {
+                MeshError::Array(format!(
+                    "block {b} ({}) has no blocks/{b}/connectivity",
+                    bm.cell_type
+                ))
+            })?;
+            if order != bm.order {
+                return Err(MeshError::Array(format!(
+                    "block {b}: `{}` is order {order}, but the meta says order {}",
+                    bm.cell_type, bm.order
+                )));
+            }
+            if conn.shape()[1] != nodes {
+                return Err(MeshError::Array(format!(
+                    "block {b}: `{}` has {nodes} nodes per cell, connectivity has {}",
+                    bm.cell_type,
+                    conn.shape()[1]
+                )));
+            }
+            if refcell.dim != meta.dim {
+                return Err(MeshError::Check(format!(
+                    "block {b}: `{}` cells are {}D in a {}D mesh (mixed-dimensional meshes come in v2, D-078)",
+                    bm.cell_type, refcell.dim, meta.dim
+                )));
+            }
+            blocks.push(CellBlock::Fixed {
+                cell,
+                refcell,
+                order,
+                conn,
+                tags,
+            });
+        }
+        if obj.arrays().keys().any(|p| {
+            p.as_str()
+                .strip_prefix("blocks/")
+                .and_then(|r| r.split('/').next())
+                .and_then(|n| n.parse::<usize>().ok())
+                .is_some_and(|n| n >= blocks.len())
+        }) {
+            return Err(MeshError::Array(format!(
+                "arrays exist for more cell blocks than the meta's {}",
+                blocks.len()
+            )));
+        }
+
+        let mut facets = Vec::with_capacity(meta.facet_blocks.len());
+        for (f, fm) in meta.facet_blocks.iter().enumerate() {
+            let (cell, order, nodes) = reg.resolve(&fm.cell_type)?;
+            let refcell = reg.get(cell).clone();
+            let conn = obj
+                .get(&format!("facets/{f}/connectivity"))
+                .cloned()
+                .ok_or_else(|| {
+                    MeshError::Array(format!("facet block {f} has no facets/{f}/connectivity"))
+                })?;
+            if conn.shape()[1] != nodes || refcell.dim + 1 != meta.dim {
+                return Err(MeshError::Array(format!(
+                    "facet block {f}: `{}` does not fit a {}D mesh with {} nodes per facet",
+                    fm.cell_type,
+                    meta.dim,
+                    conn.shape()[1]
+                )));
+            }
+            facets.push(FacetBlock {
+                cell,
+                refcell,
+                order,
+                conn,
+                tags: obj.get(&format!("facets/{f}/tags")).cloned(),
+            });
+        }
+
+        let mut tag_names = BTreeMap::new();
+        for (k, v) in meta.tag_names {
+            let id: i32 = k
+                .parse()
+                .map_err(|_| MeshError::Check(format!("tag id `{k}` is not an integer")))?;
+            tag_names.insert(id, v);
+        }
+        let mesh = Mesh {
+            dim: meta.dim,
+            gdim: meta.gdim,
+            partition: obj.get("partition").cloned(),
+            points,
+            blocks,
+            facets,
+            tag_names,
+            length_unit,
+            hanging_faces: meta.hanging_faces,
+            source: obj,
+        };
+        if let Some(p) = &mesh.partition {
+            if p.len() != mesh.num_cells() {
+                return Err(MeshError::Array(format!(
+                    "partition has {} entries for {} cells",
+                    p.len(),
+                    mesh.num_cells()
+                )));
+            }
+        }
+        mesh.check_cells()?;
+        Ok(mesh)
+    }
+
+    /// Number of points (all nodes, including high-order ones).
+    pub fn num_points(&self) -> usize {
+        self.points.shape()[0]
+    }
+
+    /// Number of cells in all blocks.
+    pub fn num_cells(&self) -> usize {
+        self.blocks.iter().map(CellBlock::len).sum()
+    }
+
+    /// The `(N, 3)` f64 points.
+    pub fn points(&self) -> &PxfArray {
+        &self.points
+    }
+
+    /// The unit of the coordinates.
+    pub fn length_unit(&self) -> Unit {
+        self.length_unit
+    }
+
+    /// The cell blocks.
+    pub fn blocks(&self) -> &[CellBlock] {
+        &self.blocks
+    }
+
+    /// Global number of the first cell of each block, plus the total.
+    pub fn block_starts(&self) -> Vec<usize> {
+        let mut out = Vec::with_capacity(self.blocks.len() + 1);
+        let mut at = 0;
+        for b in &self.blocks {
+            out.push(at);
+            at += b.len();
+        }
+        out.push(at);
+        out
+    }
+
+    /// The facet blocks (D-020).
+    pub fn facets(&self) -> &[FacetBlock] {
+        &self.facets
+    }
+
+    /// Tag id to name.
+    pub fn tag_names(&self) -> &BTreeMap<i32, String> {
+        &self.tag_names
+    }
+
+    /// The id of a named tag.
+    pub fn tag_id(&self, name: &str) -> Option<i32> {
+        self.tag_names
+            .iter()
+            .find(|(_, n)| *n == name)
+            .map(|(i, _)| *i)
+    }
+
+    /// The partition array, kept for v2.
+    pub fn partition(&self) -> Option<&PxfArray> {
+        self.partition.as_ref()
+    }
+
+    /// True when the producer says the mesh is non-conforming (D-078).
+    pub fn has_hanging_faces(&self) -> bool {
+        self.hanging_faces
+    }
+
+    /// The object the mesh came from. Its content hash is the mesh id.
+    pub fn source(&self) -> &PxfObject {
+        &self.source
+    }
+
+    /// Calls `f(block, cell_in_block, vertex_points)` for every cell, in
+    /// order. Vertex points are the point indices of the cell's vertices
+    /// (high-order nodes left out).
+    pub fn for_each_cell(&self, mut f: impl FnMut(usize, usize, &[i32])) -> Result<()> {
+        let mut verts = Vec::new();
+        for (b, block) in self.blocks.iter().enumerate() {
+            match block {
+                CellBlock::Fixed {
+                    refcell,
+                    order,
+                    conn,
+                    ..
+                } => {
+                    let layout = refcell.layout(*order).expect("resolved order has a layout");
+                    let r = conn.read()?;
+                    let c = r.as_slice::<i32>()?;
+                    let k = conn.shape()[1];
+                    for (i, row) in c.chunks_exact(k.max(1)).enumerate() {
+                        verts.clear();
+                        verts.extend(layout.vertex_nodes.iter().map(|&n| row[n as usize]));
+                        f(b, i, &verts);
+                    }
+                }
+                CellBlock::Poly { offsets, conn, .. } => {
+                    let ro = offsets.read()?;
+                    let rc = conn.read()?;
+                    let (o, c) = (ro.as_slice::<i64>()?, rc.as_slice::<i32>()?);
+                    for i in 0..o.len() - 1 {
+                        f(b, i, &c[o[i] as usize..o[i + 1] as usize]);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_cells(&self) -> Result<()> {
+        let r = self.points.read()?;
+        let x = r.as_slice::<f64>()?;
+        let pt = |i: i32| -> [f64; 3] {
+            let i = i as usize * 3;
+            [x[i], x[i + 1], x[i + 2]]
+        };
+        // Repeated points inside a cell.
+        for (b, block) in self.blocks.iter().enumerate() {
+            let rows: Vec<Vec<i32>> = match block {
+                CellBlock::Fixed { conn, .. } => {
+                    let r = conn.read()?;
+                    let k = conn.shape()[1].max(1);
+                    r.as_slice::<i32>()?
+                        .chunks_exact(k)
+                        .map(<[i32]>::to_vec)
+                        .collect()
+                }
+                CellBlock::Poly { .. } => {
+                    let mut out = Vec::new();
+                    self.for_each_block_poly(b, |row| out.push(row.to_vec()))?;
+                    out
+                }
+            };
+            for (c, row) in rows.iter().enumerate() {
+                let mut s = row.clone();
+                s.sort_unstable();
+                if let Some(w) = s.windows(2).find(|w| w[0] == w[1]) {
+                    return Err(MeshError::DuplicateVertex {
+                        block: b,
+                        cell: c,
+                        point: w[0],
+                    });
+                }
+            }
+        }
+        // Inverted cells: only where the cell fills its space (dim == gdim).
+        let mut err = None;
+        self.for_each_cell(|b, c, v| {
+            if err.is_some() || self.dim != self.gdim || self.dim < 2 {
+                return;
+            }
+            let name = match &self.blocks[b] {
+                CellBlock::Fixed { refcell, .. } => refcell.name.as_str(),
+                CellBlock::Poly { .. } => "polygon",
+            };
+            let p: Vec<[f64; 3]> = v.iter().map(|&i| pt(i)).collect();
+            if let Some((vertex, det)) = crate::geometry::worst_corner(name, &p) {
+                if det <= 0.0 {
+                    let n = p.len() as f64;
+                    let mut at = [0.0; 3];
+                    for q in &p {
+                        for k in 0..3 {
+                            at[k] += q[k] / n;
+                        }
+                    }
+                    err = Some(MeshError::InvertedCell {
+                        block: b,
+                        cell: c,
+                        vertex,
+                        det,
+                        at,
+                    });
+                }
+            }
+        })?;
+        if let Some(e) = err {
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    fn for_each_block_poly(&self, b: usize, mut f: impl FnMut(&[i32])) -> Result<()> {
+        if let CellBlock::Poly { offsets, conn, .. } = &self.blocks[b] {
+            let ro = offsets.read()?;
+            let rc = conn.read()?;
+            let (o, c) = (ro.as_slice::<i64>()?, rc.as_slice::<i32>()?);
+            for i in 0..o.len() - 1 {
+                f(&c[o[i] as usize..o[i + 1] as usize]);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A shortcut for tests and tools: the PXF type of a mesh object.
+pub fn is_mesh(obj: &PxfObject) -> bool {
+    obj.header().schema.starts_with(types::Mesh::TYPE)
+}
