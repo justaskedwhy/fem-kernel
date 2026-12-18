@@ -115,6 +115,7 @@ pub struct ModuleProcess {
     sock: UnixStream,
     max_frame: usize,
     next_id: u64,
+    pending: Option<u64>,
     shared: BTreeMap<SegmentId, String>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
     logs: Vec<JoinHandle<()>>,
@@ -193,6 +194,7 @@ impl ModuleProcess {
             sock,
             max_frame: MAX_FRAME,
             next_id: 1,
+            pending: None,
             shared: BTreeMap::new(),
             stderr_tail: tail,
             logs,
@@ -237,16 +239,45 @@ impl ModuleProcess {
         let id = self.next_id;
         self.next_id += 1;
         self.send(&Message::request(id, method, params)).await?;
+        self.pending = Some(id);
         let wait = self.wait_response(Id::Num(id), handler);
-        match deadline {
+        let out = match deadline {
             None => wait.await,
             Some(d) => match tokio::time::timeout(d, wait).await {
                 Ok(r) => r,
-                Err(_) => Err(TransportError::Timeout {
-                    module: self.module.clone(),
-                    after_s: d.as_secs_f64(),
-                }),
+                Err(_) => {
+                    return Err(TransportError::Timeout {
+                        module: self.module.clone(),
+                        after_s: d.as_secs_f64(),
+                    });
+                }
             },
+        };
+        self.pending = None;
+        out
+    }
+
+    /// After a call's deadline passed: sends `$/cancel` for it and waits up
+    /// to `grace` for the module's answer (D-098, default 2 s). `Ok(true)`
+    /// when it answered in time, so the process can be used again;
+    /// `Ok(false)` when it did not, and the caller should kill it.
+    pub async fn cancel_pending(
+        &mut self,
+        grace: Duration,
+        handler: &mut dyn Handler,
+    ) -> Result<bool> {
+        let Some(id) = self.pending else {
+            return Ok(true);
+        };
+        self.notify("$/cancel", json!({ "id": id })).await?;
+        let wait = self.wait_response(Id::Num(id), handler);
+        match tokio::time::timeout(grace, wait).await {
+            Ok(Ok(_)) => {
+                self.pending = None;
+                Ok(true)
+            }
+            Ok(Err(e)) => Err(e),
+            Err(_) => Ok(false),
         }
     }
 

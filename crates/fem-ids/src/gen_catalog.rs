@@ -51,6 +51,8 @@ pub mod codes {
     pub const FORM_UNSUPPORTED: ErrorCode = ErrorCode("form.unsupported");
     /// T2 ABI too old or new
     pub const HOST_ABI_VERSION: ErrorCode = ErrorCode("host.abi_version");
+    /// A module changed a shared input; caught by the hash check where memory seals are not available
+    pub const HOST_INPUT_MODIFIED: ErrorCode = ErrorCode("host.input_modified");
     /// Installed folder hash differs from modules.lock
     pub const HOST_LOCK_MISMATCH: ErrorCode = ErrorCode("host.lock_mismatch");
     /// Module manifest invalid
@@ -61,6 +63,8 @@ pub mod codes {
     pub const HOST_NESTING_DEPTH: ErrorCode = ErrorCode("host.nesting_depth");
     /// No usable tier
     pub const HOST_NO_TIER: ErrorCode = ErrorCode("host.no_tier");
+    /// Module has no passing conformance record in modules.lock; allowed only in dev mode
+    pub const HOST_NOT_CONFORMANT: ErrorCode = ErrorCode("host.not_conformant");
     /// Port connection type mismatch
     pub const HOST_PORT_TYPE: ErrorCode = ErrorCode("host.port_type");
     /// Port connection units mismatch
@@ -430,6 +434,12 @@ pub const ERRORS: &[CatalogEntry] = &[
         from: "D-088",
     },
     CatalogEntry {
+        code: codes::HOST_INPUT_MODIFIED,
+        category: Some(Category::InvalidOutput),
+        meaning: "A module changed a shared input; caught by the hash check where memory seals are not available",
+        from: "D-065",
+    },
+    CatalogEntry {
         code: codes::HOST_LOCK_MISMATCH,
         category: Some(Category::InvalidInput),
         meaning: "Installed folder hash differs from modules.lock",
@@ -458,6 +468,12 @@ pub const ERRORS: &[CatalogEntry] = &[
         category: Some(Category::Unsupported),
         meaning: "No usable tier",
         from: "D-088",
+    },
+    CatalogEntry {
+        code: codes::HOST_NOT_CONFORMANT,
+        category: Some(Category::InvalidInput),
+        meaning: "Module has no passing conformance record in modules.lock; allowed only in dev mode",
+        from: "D-116",
     },
     CatalogEntry {
         code: codes::HOST_PORT_TYPE,

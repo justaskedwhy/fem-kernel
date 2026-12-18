@@ -17,6 +17,9 @@ impl IoHandle {
             .worker_threads(threads)
             .thread_name("fem-io")
             .enable_time()
+            // Sockets and child processes of T1 modules run on these threads
+            // too (fem-transport, D-081), so the I/O driver is on.
+            .enable_io()
             .build()
             .map_err(|e| RuntimeError::PoolBuild(e.to_string()))?;
         Ok(IoHandle { rt })

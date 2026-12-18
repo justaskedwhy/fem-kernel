@@ -15,7 +15,7 @@ fem-ids.workspace = true
 num_cpus.workspace = true
 rayon.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 tracing.workspace = true
 
 [dev-dependencies]

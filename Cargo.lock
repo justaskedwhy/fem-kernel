@@ -452,15 +452,27 @@ dependencies = [
 name = "fem-host"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "fem-form",
  "fem-ids",
+ "fem-mesh",
  "fem-pxf",
  "fem-runtime",
  "fem-schema",
  "fem-shm",
- "fem-store",
+ "fem-space",
  "fem-transport",
  "fem-units",
+ "libc",
+ "libloading",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tracing",
 ]
 
 [[package]]
