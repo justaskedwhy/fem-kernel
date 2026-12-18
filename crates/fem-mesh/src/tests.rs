@@ -467,22 +467,51 @@ fn orderings_round_trip() {
     let v = o.to_pxf1("vtk", "tet10", &reg).unwrap();
     let g = o.to_pxf1("gmsh", "tet10", &reg).unwrap();
     assert_eq!((v[8], v[9]), (g[9], g[8]));
-    for t in OrderingTable::vtk()
-        .cells
-        .keys()
-        .chain(OrderingTable::gmsh().cells.keys())
-    {
-        let p = o.to_pxf1("vtk", t, &reg).unwrap();
-        let mut s = p.clone();
-        s.sort();
-        assert_eq!(s, (0..p.len() as u16).collect::<Vec<_>>(), "{t}");
+    // Every entry of both tables whose pxf-1 layout exists is a permutation
+    // that puts each external node on its stated reference position.
+    let mut checked = 0;
+    for (fmt, table) in [
+        ("vtk", OrderingTable::vtk()),
+        ("gmsh", OrderingTable::gmsh()),
+    ] {
+        for (t, pos) in &table.cells {
+            // Pyramids above order 1 wait for their pxf-1 layouts.
+            let Ok((id, order, _)) = reg.resolve(t) else {
+                assert!(t.starts_with("pyramid"), "{fmt} {t}");
+                continue;
+            };
+            let layout = reg.get(id).layout(order).unwrap();
+            let p = o.to_pxf1(fmt, t, &reg).unwrap();
+            let mut s = p.clone();
+            s.sort();
+            assert_eq!(s, (0..p.len() as u16).collect::<Vec<_>>(), "{fmt} {t}");
+            for (j, &i) in p.iter().enumerate() {
+                let (x, y) = (pos[j], layout.points[i as usize]);
+                assert!(
+                    (0..3).all(|k| (x[k] - y[k]).abs() < 1e-9),
+                    "{fmt} {t} node {j}"
+                );
+            }
+            checked += 1;
+        }
+        assert!(
+            table.cell_types.len() == table.cells.len(),
+            "{fmt}: a type id per cell"
+        );
     }
+    assert!(checked >= 90, "{checked} tables checked");
+    // Orders above 2 (D-017): VTK's Lagrange quad of order 3 lists the
+    // vertices, then each edge's nodes along its direction, then the
+    // interior row by row; pxf-1 is the tensor order.
     assert_eq!(
-        o.to_pxf1("vtk", "hex64", &reg)
-            .err()
-            .map(|e| e.code())
-            .unwrap(),
-        codes::MESH_ORDERING_UNKNOWN
+        o.to_pxf1("vtk", "quad16", &reg).unwrap(),
+        [0, 3, 15, 12, 1, 2, 7, 11, 13, 14, 4, 8, 5, 6, 9, 10]
+    );
+    assert_eq!(OrderingTable::vtk().cell_types["hex64"], 72);
+    assert_eq!(OrderingTable::gmsh().cell_types["hex64"], 92);
+    assert!(
+        !OrderingTable::vtk().cells.contains_key("pyramid14"),
+        "VTK has no Lagrange pyramid"
     );
 
     // A whole mesh: pxf-1 -> vtk -> gmsh -> pxf-1 is the identity.

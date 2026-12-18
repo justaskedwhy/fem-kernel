@@ -6,6 +6,11 @@
 //! (`orderings/<name>.json`): each lists, per cell type, where every node
 //! of that convention sits in the pxf-1 reference cell. The permutation is
 //! found by matching coordinates, so adding a convention needs no code.
+//!
+//! The built-in tables cover orders 1 to 8: every Gmsh cell, and VTK's
+//! classic cells (orders 1 and 2) plus its Lagrange cells (orders 3 to 8;
+//! VTK has no Lagrange pyramid). `tools/orderings/gen.py` regenerates them
+//! from the Gmsh and VTK libraries themselves.
 
 use std::collections::BTreeMap;
 
@@ -23,6 +28,10 @@ pub struct OrderingTable {
     pub ordering: String,
     /// Cell type name -> node positions in the pxf-1 reference cell.
     pub cells: BTreeMap<String, Vec<[f64; 3]>>,
+    /// Cell type name -> the convention's own cell type number (VTK cell
+    /// type id, Gmsh element type), for writers. Optional.
+    #[serde(default)]
+    pub cell_types: BTreeMap<String, u32>,
 }
 
 impl OrderingTable {
