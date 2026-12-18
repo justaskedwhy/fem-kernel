@@ -1,0 +1,41 @@
+# Fuzz targets (cargo-fuzz). Not part of the workspace build; run with
+#   cargo install cargo-fuzz
+#   cargo +nightly fuzz run units_parse
+# Each target must never panic (LLD: fem-units and fem-schema Tests).
+[package]
+name = "fem-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+fem-units = { path = "../crates/fem-units" }
+fem-schema = { path = "../crates/fem-schema" }
+
+# Keep this crate out of the main workspace.
+[workspace]
+
+[[bin]]
+name = "units_parse"
+path = "fuzz_targets/units_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "schema_from_json"
+path = "fuzz_targets/schema_from_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "schema_from_toml"
+path = "fuzz_targets/schema_from_toml.rs"
+test = false
+doc = false
+bench = false

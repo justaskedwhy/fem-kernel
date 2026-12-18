@@ -5,8 +5,9 @@ Rust) stays fixed; anyone can write plug-in **modules** in any language (new
 mesh systems, elements, solvers, time integrators, writers) and run them
 through the standard examples.
 
-Status: **milestone M0, scaffold.** The workspace, crates, CI and folders exist;
-the crates are still empty.
+Status: **milestone M1, base crates.** `fem-ids`, `fem-units`, `fem-schema`,
+`fem-runtime` and `fem-shm` are implemented and tested. The other crates are
+still empty (M2 onwards).
 
 ## Layout
 
@@ -32,6 +33,8 @@ cargo test                  # run all tests
 cargo run -p fem-cli        # run the `fem` command line tool
 cargo fmt --all             # format the code (rules in rustfmt.toml)
 cargo clippy --all-targets  # Rust's linter: catches common mistakes
+cargo xtask gen             # regenerate Rust types from schemas/ (see schemas/README.md)
+cargo xtask check           # fail if the generated files are out of date
 ```
 
 A **crate** is Rust's unit of compilation, like a library or package. A
