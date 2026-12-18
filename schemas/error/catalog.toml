@@ -75,6 +75,8 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "store.not_found"             = { category = "internal", from = "D-045", meaning = "Object id unknown" }
 "store.history_full"          = { category = "invalid_input", from = "D-035", meaning = "History reserve exhausted" }
 "store.history_unknown"       = { category = "invalid_input", from = "D-035", meaning = "Unknown history name" }
+"store.history_range"         = { category = "invalid_input", from = "D-035", meaning = "History read, combine or drop asks for entries that are not stored (M2)" }
+"store.history_shape"         = { category = "invalid_input", from = "D-035", meaning = "History entry has the wrong length or dtype (M2)" }
 "store.cache_corrupt"         = { category = "invalid_input", from = "D-039", meaning = "Cache entry hash mismatch; entry is dropped and recomputed" }
 "store.checkpoint"            = { category = "internal", from = "D-035", meaning = "Checkpoint write failed" }
 "store.checkpoint_incomplete" = { category = "internal", from = "D-035", meaning = "Incomplete checkpoint found" }

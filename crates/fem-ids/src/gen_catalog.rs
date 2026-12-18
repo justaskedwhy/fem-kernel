@@ -241,6 +241,10 @@ pub mod codes {
     pub const STORE_CHECKPOINT_INCOMPLETE: ErrorCode = ErrorCode("store.checkpoint_incomplete");
     /// History reserve exhausted
     pub const STORE_HISTORY_FULL: ErrorCode = ErrorCode("store.history_full");
+    /// History read, combine or drop asks for entries that are not stored (M2)
+    pub const STORE_HISTORY_RANGE: ErrorCode = ErrorCode("store.history_range");
+    /// History entry has the wrong length or dtype (M2)
+    pub const STORE_HISTORY_SHAPE: ErrorCode = ErrorCode("store.history_shape");
     /// Unknown history name
     pub const STORE_HISTORY_UNKNOWN: ErrorCode = ErrorCode("store.history_unknown");
     /// Object id unknown
@@ -989,6 +993,18 @@ pub const ERRORS: &[CatalogEntry] = &[
         code: codes::STORE_HISTORY_FULL,
         category: Some(Category::InvalidInput),
         meaning: "History reserve exhausted",
+        from: "D-035",
+    },
+    CatalogEntry {
+        code: codes::STORE_HISTORY_RANGE,
+        category: Some(Category::InvalidInput),
+        meaning: "History read, combine or drop asks for entries that are not stored (M2)",
+        from: "D-035",
+    },
+    CatalogEntry {
+        code: codes::STORE_HISTORY_SHAPE,
+        category: Some(Category::InvalidInput),
+        meaning: "History entry has the wrong length or dtype (M2)",
         from: "D-035",
     },
     CatalogEntry {

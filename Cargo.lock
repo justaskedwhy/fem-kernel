@@ -463,11 +463,20 @@ dependencies = [
 name = "fem-store"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "fem-ids",
+ "fem-mesh",
  "fem-pxf",
  "fem-runtime",
  "fem-schema",
  "fem-shm",
+ "fem-units",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]

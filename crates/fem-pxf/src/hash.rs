@@ -21,7 +21,7 @@ pub(crate) fn content_hash(obj: &PxfObject) -> Hash256 {
 
 /// The same JSON with every object's keys sorted, whatever map order
 /// serde_json was built with.
-pub(crate) fn canonical(v: &serde_json::Value) -> serde_json::Value {
+pub fn canonical(v: &serde_json::Value) -> serde_json::Value {
     use serde_json::Value;
     match v {
         Value::Object(m) => {

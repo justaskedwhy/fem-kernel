@@ -43,6 +43,7 @@ pub use codec::hdf5;
 pub use codec::{bin, shm};
 pub use dtype::{DType, Element};
 pub use error::{PxfError, Result};
+pub use hash::canonical as canonical_json;
 pub use object::{
     ArrayMeta, ArrayPath, ArrayRead, Header, PXF_VERSION, PxfArray, PxfObject, Shape,
 };
