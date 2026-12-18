@@ -43,7 +43,7 @@ pxf_types!(
     /// Values at nodes, cells, dofs or quadrature points.
     Field,
     /// What a solve did.
-    SolverReport,
+    LinalgReport,
     /// Parent cells after refining or coarsening (D-097).
     CellMap,
     /// Eigenpairs (D-118).

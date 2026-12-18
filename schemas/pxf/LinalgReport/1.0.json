@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "fem://pxf/SolverReport/1.0",
-  "title": "SolverReportMeta",
+  "$id": "fem://pxf/LinalgReport/1.0",
+  "title": "LinalgReportMeta",
   "description": "What a linear solve did. The schema checks the header's meta; x-pxf lists the arrays.",
   "type": "object",
   "required": [
@@ -23,7 +23,7 @@
     }
   },
   "x-pxf": {
-    "type": "SolverReport",
+    "type": "LinalgReport",
     "version": "1.0",
     "symbols": {},
     "arrays": [

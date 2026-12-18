@@ -191,8 +191,8 @@ pub const SCHEMA_FILES: &[(&str, &str)] = &[
         include_str!("../../../schemas/pxf/Field/1.0.json"),
     ),
     (
-        "SolverReport/1.0",
-        include_str!("../../../schemas/pxf/SolverReport/1.0.json"),
+        "LinalgReport/1.0",
+        include_str!("../../../schemas/pxf/LinalgReport/1.0.json"),
     ),
     (
         "CellMap/1.0",
