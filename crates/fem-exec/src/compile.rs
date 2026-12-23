@@ -20,7 +20,7 @@ use fem_units::Unit;
 use serde_json::{Value, json};
 
 use crate::engine::{Engine, Res, store_err};
-use crate::system::Part;
+use crate::system::{Part, System, asm};
 
 /// How far a compiled kernel may be from the reference evaluator, relative
 /// to the largest entry.
@@ -58,6 +58,12 @@ impl std::fmt::Debug for Compiler {
 
 fn pxf(e: fem_pxf::PxfError) -> ErrorObject {
     ErrorObject::new(e.code(), e.to_string())
+}
+
+/// The qp_state field the kernel of a library writes.
+fn state_of(o: &PxfObject) -> Option<String> {
+    let mut kernels = o.meta()["kernels"].as_array()?.iter();
+    kernels.find_map(|k| k["qp_state"].as_str().map(str::to_string))
 }
 
 /// `(library, hash)` as `CompiledFormulation/1.0` says them, if the file
@@ -115,10 +121,11 @@ impl Compiler {
     /// The kernels of one integral, by cell block.
     pub(crate) fn part(
         &self,
+        sys: &System,
         p: &Part,
         i: &Integral<'_>,
         counts: &mut Counts,
-    ) -> Vec<Option<Arc<dyn LocalKernel>>> {
+    ) -> Res<Vec<Option<Arc<dyn LocalKernel>>>> {
         let mut out: Vec<Option<Arc<dyn LocalKernel>>> = Vec::new();
         for (b, block) in i.test.mesh().blocks().iter().enumerate() {
             let Some(cell) = block.refcell() else {
@@ -136,11 +143,33 @@ impl Compiler {
                 out.push(None);
                 continue;
             }
-            match self.kernel(p, i, b, cell, &elements) {
+            let mut state = None;
+            let made = self.kernel(p, i, b, cell, &elements, &mut state);
+            let made = made.and_then(|(k, cached)| {
+                let Some(name) = &state else {
+                    return Ok((k, cached));
+                };
+                let needs = p.kernel.needs();
+                if (needs.out, needs.measure) != (OutKind::Vector, MeasureKind::Dx) {
+                    let m = format!("only a vector kernel over dx can write {name}");
+                    return Err(ErrorObject::new(codes::PLAN_PROBLEM, m));
+                }
+                let rule = i.rule_on(cell, i.degree_on(b)).map_err(asm)?;
+                let size = sys.writable(name, b, &rule)?;
+                let shape = fem_form::Shape::of_components(size);
+                let name = name.clone();
+                Ok((k.with_state(fem_form::QpNeed { name, shape }), cached))
+            });
+            match made {
                 Ok((k, cached)) => {
                     counts.compiled += 1;
                     counts.cached += usize::from(cached);
                     out.push(Some(Arc::new(k)));
+                }
+                // Nothing else writes the field.
+                Err(e) if state.is_some() => {
+                    let e = e.with_module(self.record.id.as_str());
+                    return Err(e.with_stage("local_forms"));
                 }
                 Err(e) => {
                     counts.reference += 1;
@@ -157,7 +186,7 @@ impl Compiler {
                 }
             }
         }
-        out
+        Ok(out)
     }
 
     /// The library for one integral on one cell type, from the cache or the
@@ -169,8 +198,8 @@ impl Compiler {
         block: usize,
         cell: &RefCell,
         elements: &[Arc<dyn Element>],
+        state: &mut Option<String>,
     ) -> Res<(CompiledKernel, bool)> {
-        let asm = |e: fem_assembly::AssemblyError| ErrorObject::new(e.code(), e.to_string());
         let needs = p.kernel.needs();
         let alloc = self.host.allocator();
         let degree = i.degree_on(block);
@@ -213,6 +242,7 @@ impl Compiler {
             }),
         );
         let known = self.engine.store().cache_get(&key).map_err(store_err)?;
+        *state = known.as_ref().and_then(state_of);
         let known = known.as_ref().and_then(library_of);
         let cached = known.is_some();
         let library = match known {
@@ -236,6 +266,7 @@ impl Compiler {
                 }
                 spec.stage = Some(fem_ids::StageId::new("local_forms"));
                 let out = self.host.call(self.id, spec)?;
+                *state = out.output("library").and_then(|o| state_of(o));
                 self.keep(&key, out.output("library"))?
             }
         };

@@ -24,6 +24,8 @@ pub(super) struct Build {
     /// What the bc modules gave, by `[[bc]]` table.
     bcs: BTreeMap<usize, Condition>,
     conditions: Option<Conditions>,
+    /// The quadrature modules of the qp_state fields.
+    points: crate::points::PointRules,
     operators: Option<Operators>,
 }
 
@@ -170,8 +172,14 @@ impl Run {
                 .warn(ErrorObject::new(warnings::UNITS_MISMATCH, msg));
         }
         let mut unnoted = Diags::default();
-        let real = lower::field_defs(&self.problem.doc, &self.ucx, mesh.gdim, &mut unnoted);
-        for (planned, real) in self.forms.fields.iter().zip(&real) {
+        let real = lower::field_defs(
+            &self.problem.doc,
+            &self.pipe.uses(),
+            &self.ucx,
+            mesh.gdim,
+            &mut unnoted,
+        );
+        for (planned, real) in self.forms.fields.iter().zip(&real.unknowns) {
             if planned.ncomp != real.ncomp {
                 self.d.error(
                     codes::PLAN_PROBLEM,
@@ -190,7 +198,7 @@ impl Run {
         let forms = lower::lower(
             &self.problem.doc,
             &self.ucx,
-            &self.forms.fields,
+            &self.forms.given(),
             &self.forms.coeffs,
             &self.names,
             mesh.dim,
@@ -248,8 +256,22 @@ impl Run {
 
     /// Starts the module; assembly asks it for each rule once.
     pub(super) fn quadrature_module(&mut self, u: &SlotUse) -> Res<Flow> {
-        let i = self.field_of(u)?;
-        self.build.modules[i].rules = Some(crate::plugs::rules(&self.host, u)?);
+        let rules = crate::plugs::rules(&self.host, u)?;
+        let of = |n: &String| {
+            self.pipe
+                .spaces
+                .get(n)
+                .is_some_and(|s| s.uses().any(|x| x.slot == u.slot))
+        };
+        match self.forms.points.iter().find(|p| of(&p.name)) {
+            Some(p) => {
+                self.build.points.insert(p.name.clone(), rules);
+            }
+            None => {
+                let i = self.field_of(u)?;
+                self.build.modules[i].rules = Some(rules);
+            }
+        }
         Ok(Flow::Next)
     }
 
@@ -266,6 +288,10 @@ impl Run {
             let all: Arc<dyn fem_assembly::RuleSource> = Arc::new(crate::plugs::CellRules { own });
             for m in &mut self.build.modules {
                 m.rules.get_or_insert_with(|| all.clone());
+            }
+            for p in &self.forms.points {
+                let own = self.build.points.entry(p.name.clone());
+                own.or_insert_with(|| all.clone());
             }
         }
         for (def, m) in self.forms.fields.iter().zip(&mut self.build.modules) {
@@ -450,7 +476,8 @@ impl Run {
                 let held = b.conditions.ok_or_else(|| not_yet("the constraints"))?;
                 let ops = b.operators.ok_or_else(|| not_yet("the kernels"))?;
                 let mut d = Diags::default();
-                let s = System::new(ctx, mesh, fields, forms, held, ops, &mut d);
+                let s = System::new(ctx, mesh.clone(), fields, forms, held, ops, &mut d);
+                let s = s.map(|s| s.with_points(&mesh, &b.points, &mut d));
                 Ok((s, d))
             },
             |r: &mut Run, (s, d)| {
@@ -545,6 +572,7 @@ impl Run {
                 }
             }
         }
+        self.open_points(&sys)?;
         self.eng.forget_aux();
         *self.eng.sys.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(sys));
         Ok(Flow::Next)

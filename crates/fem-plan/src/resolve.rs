@@ -267,13 +267,6 @@ fn slot(
 
 /// Phase 2 and the module checks of phase 3.
 pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
-    let written = doc.output.iter().flat_map(|o| &o.fields);
-    for (k, f) in written.enumerate() {
-        if !doc.fields.contains_key(f) {
-            let msg = format!("`{f}` is not a field of [fields]");
-            d.error(codes::PLAN_PROBLEM, &format!("output.fields[{k}]"), msg);
-        }
-    }
     let mut stages: Vec<(&'static str, String)> = Vec::new();
     let providers = providers(doc, host, d);
     let (cells, cell_types, cell_rules) = cell_types(doc, host, d);
@@ -965,9 +958,37 @@ pub fn check_forms(
         }
         (None, false) => {}
     }
+    let written = doc.output.iter().flat_map(|o| &o.fields);
+    for (k, f) in written.enumerate() {
+        let msg = if forms.points.iter().any(|p| p.name == *f) {
+            format!("`{f}` is a qp_state field: it is kept in checkpoints, not written")
+        } else if !forms.fields.iter().any(|x| x.name == *f) {
+            format!("`{f}` is not a field of [fields]")
+        } else {
+            continue;
+        };
+        d.error(codes::PLAN_PROBLEM, &format!("output.fields[{k}]"), msg);
+    }
     // Initial conditions (D-036).
     let need = forms.max_order.ceil() as usize;
-    let known = |n: &String| forms.fields.iter().any(|f| f.name == *n);
+    for f in &forms.points {
+        let Some(g) = doc.initial.get(&f.name) else {
+            continue;
+        };
+        for (k, v) in &g.extra {
+            let e = match k.as_str() {
+                "value" => ucx.values(v, f.ncomp).err(),
+                _ => Some("a qp_state field has only a value".into()),
+            };
+            if let Some(e) = e {
+                let at = format!("initial.{}.{k}", f.name);
+                d.error(codes::PLAN_INITIAL_CONDITIONS, &at, e);
+            }
+        }
+    }
+    let known = |n: &String| {
+        forms.fields.iter().any(|f| f.name == *n) || forms.points.iter().any(|f| f.name == *n)
+    };
     for n in doc.initial.keys().filter(|n| !known(n)) {
         d.error(
             codes::PLAN_INITIAL_CONDITIONS,
@@ -979,7 +1000,7 @@ pub fn check_forms(
         let name = &f.name;
         let given = doc.initial.get(name);
         let own = forms.time_order(name).ceil() as usize;
-        if forms.stepped() {
+        if forms.stepped() && !f.aux {
             let has = |k: &str| given.is_some_and(|g| g.extra.contains_key(k));
             if INITIAL.iter().take(own).any(|k| !has(k)) {
                 d.error(

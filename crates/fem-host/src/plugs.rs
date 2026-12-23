@@ -379,7 +379,9 @@ pub fn element_spec(
 /// `geom.jinv`, `coef<i>.values`, `coef<i>.grads` (read-only) and `out`
 /// (written, overwritten). On facets also `geom.normal`; with `h` in the
 /// form `geom.h`; on interior facets the same names with `minus.` in front
-/// for the other side.
+/// for the other side. A kernel that writes a qp_state field (D-041) also
+/// gets the buffer `qp_state` (the values before, to overwrite) with its
+/// size per point in the params, when the kernel wants the new values.
 pub struct CompiledKernel {
     module: ModuleId,
     library: PathBuf,
@@ -449,6 +451,12 @@ impl CompiledKernel {
         Ok(k)
     }
 
+    /// The kernel also writes a qp_state field.
+    pub fn with_state(mut self, state: fem_form::QpNeed) -> CompiledKernel {
+        self.needs.qp_state = Some(state);
+        self
+    }
+
     fn another(&self) -> Result<T2Handle, ErrorObject> {
         T2Handle::load(self.module.clone(), &self.library, "fem_module_open_v1")
     }
@@ -491,7 +499,14 @@ impl fem_form::LocalKernel for CompiledKernel {
             name: "out",
             data: RawData::Write(out),
         });
-        let params = json!({
+        let mut state = b.qp_state.map(|s| s.to_vec());
+        if let Some(s) = &mut state {
+            bufs.push(RawBuf {
+                name: "qp_state",
+                data: RawData::Write(s),
+            });
+        }
+        let mut params = json!({
             "n_cells": b.n_cells,
             "n_qp": b.n_qp,
             "gdim": b.geom.gdim,
@@ -503,6 +518,9 @@ impl fem_form::LocalKernel for CompiledKernel {
             "test": self.needs.test,
             "trial": self.needs.trial,
         });
+        if let Some(s) = &b.qp_state {
+            params["qp_state"] = json!(s.size);
+        }
         let idle = || self.idle.lock().unwrap_or_else(|e| e.into_inner());
         let free = idle().pop();
         let t2 = match free {
@@ -511,7 +529,11 @@ impl fem_form::LocalKernel for CompiledKernel {
         };
         let done = t2.call_raw("kernel.eval", &params, &mut bufs, &mut NoCallbacks);
         idle().push(t2);
-        done.map(|_| ()).map_err(form_err)
+        done.map_err(form_err)?;
+        if let (Some(new), Some(s)) = (state, &b.qp_state) {
+            s.values.iter().zip(new).for_each(|(to, v)| to.set(v));
+        }
+        Ok(())
     }
 }
 

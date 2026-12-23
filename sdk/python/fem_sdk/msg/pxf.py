@@ -73,6 +73,7 @@ class CompiledFormulationMetaKernelsItem(Closed):
     measure: Literal["dx", "ds", "dS"]
     name: str
     out: Literal["matrix", "vector", "scalar"]
+    qp_state: str | None = _F(default=None, description="The qp_state field the kernel writes at the quadrature points (D-041)")
     terms: list[Annotated[int, _F(ge=0)]] | None = None
 
 

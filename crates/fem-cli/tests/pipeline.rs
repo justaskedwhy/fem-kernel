@@ -608,3 +608,150 @@ fn registered_cells_run_e1() {
     );
     assert!(e.contains("mesh.refcell_invalid"), "{e}");
 }
+
+/// dt(u) = 1 + n on a square, where `n` counts the steps.
+const COUNTER: &str = r#"
+schema = "fem.problem/1.0"
+[units]
+system = "nondimensional"
+[geometry]
+shape = "square"
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 2, cell = "quad" }
+[fields.u]
+space = { degree = 1 }
+units = "1"
+[fields.n]
+kind = "qp_state"
+space = { degree = 2 }
+units = "1"
+[equations]
+weak_form = "dt(u)*v*dx = (1 + n)*v*dx"
+[initial.u]
+value = 0
+[time]
+end = 0.5
+dt0 = 0.1
+[time_integrator]
+use = "fem.ref.bdf@^1"
+params = { order = 1 }
+[checkpoint]
+every = { every_steps = 2 }
+[linalg.default]
+use = "fem.ref.direct@^1"
+[expect.exact]
+u = 1.5
+[expect]
+"error.l2" = { value = 0.0, atol = 1e-12 }
+"#;
+
+#[test]
+fn a_module_keeps_state_at_the_quadrature_points() {
+    let caps = "[capabilities]\nmax_order = 2\nkernels = [\"cell\"]\n";
+    let p = Project::new().module("test.compiler", "form_compiler", caps);
+    let slot = |scale: f64| {
+        format!(
+            "[form_compiler]\nuse = \"test.compiler@^0.1\"\n\
+             params = {{ scale = {scale:?}, counts = \"n\", reference = \"{}\", log = \"{}\" }}\n",
+            reference_library(),
+            p.path().join("builds").display()
+        )
+    };
+    let counted = COUNTER.to_string() + &slot(1.0);
+    p.run("whole", &counted);
+    // Steps 1 to 4 are in the checkpoint, the count too.
+    let o = p.fem("rest", &counted, &["--resume", "whole"]);
+    assert!(o.status.success(), "{}", text(&o));
+
+    // Nobody writes it: it stays as it starts.
+    let still = with(COUNTER, "u = 1.5", "u = 1.0") + "[initial.n]\nvalue = 1\n";
+    p.run("still", &still);
+
+    // The reference evaluator cannot stand in for a kernel that writes.
+    let e = p.refused("wrong", &(COUNTER.to_string() + &slot(1.5)));
+    assert!(e.contains("form.kernel_mismatch"), "{e}");
+    let e = p.refused("facet", &with(&counted, "n)*v*dx", "n)*v*ds"));
+    assert!(e.contains("has no values on facets"), "{e}");
+    let e = p.refused(
+        "output",
+        &(counted.clone() + "[output]\nfields = [\"n\"]\n"),
+    );
+    assert!(e.contains("not written"), "{e}");
+}
+
+#[test]
+fn modules_add_fields_to_the_problem() {
+    let p = Project::new()
+        .module("test.scale", "form_transform", "")
+        .module(
+            "test.keeps",
+            "form_transform",
+            "[[storage]]\nname = \"m\"\nkind = \"qp_state\"\nunits = \"1\"\n",
+        );
+    let e1 = example("E01_poisson/problem.toml");
+    let slot = |id: &str, params: &str| {
+        format!("[[form_transform]]\nuse = \"{id}@^0.1\"\nparams = {{ {params} }}\n")
+    };
+    let kernel = p.run("e1", &e1);
+
+    // An unknown of the module's own: p = u, in an equation it adds.
+    let aux = "storage = [{ name = \"p\", kind = \"aux\", units = \"1\", space = { degree = 1 } }], \
+               factor = 1.0, terms = [\
+               { measure = { kind = \"dx\" }, expr = { op = \"mul\", args = [{ trial = \"p\" }, { test = \"v_p\" }] } }, \
+               { measure = { kind = \"dx\" }, expr = { op = \"mul\", args = [{ const = -1.0 }, { trial = \"u\" }, { test = \"v_p\" }] } }]";
+    let measured = with(&e1, "quantity = \"error.l2\"", "quantity = \"error.l2.p\"");
+    let measured = with(&measured, "\"error.h1\"", "\"error.h1.p\"");
+    let exact = "u = { expr = \"sin(pi*x)*sin(pi*y)\" }";
+    let measured = with(
+        &measured,
+        exact,
+        &format!("{exact}\np = {{ expr = \"sin(pi*x)*sin(pi*y)\" }}"),
+    );
+    p.run("aux", &(measured + &slot("test.scale", aux)));
+
+    // Numbers at the quadrature points, by a transform or a manifest; at
+    // the points the kernel itself takes for this load.
+    let ones = "storage = [{ name = \"n\", kind = \"qp_state\", units = \"1\", initial = 1.0, \
+                space = { degree = 3 } }], term = 1, expr = { op = \"mul\", args = \
+                [{ const = -1.0 }, { known = \"n\" }, { coef = \"f\" }, { test = \"v\" }] }";
+    let r = p.run("ones", &(e1.clone() + &slot("test.scale", ones)));
+    same_errors(&kernel, &r, 1e-12);
+    let m = with(&e1, "f*v*dx", "m*v*dx");
+    let start = "[initial.m]\nvalue = { expr = \"2*pi^2*sin(pi*x)*sin(pi*y)\" }\n";
+    p.run(
+        "manifest",
+        &(m + start + &slot("test.keeps", "factor = 1.0")),
+    );
+}
+
+/// An auxiliary unknown is solved for like any other and starts at 0.
+#[test]
+fn auxiliary_fields_join_the_system() {
+    let p = Project::new();
+    let two = |kind: &str, start: &str| {
+        let t = with(
+            COUNTER,
+            "[fields.n]\nkind = \"qp_state\"",
+            &format!("[fields.n]\n{kind}"),
+        );
+        let t = with(&t, "space = { degree = 2 }", "space = { degree = 1 }");
+        let t = with(
+            &t,
+            "[equations]\nweak_form = \"dt(u)*v*dx = (1 + n)*v*dx\"",
+            "[equations.weak_form]\nu = \"dt(u)*v*dx - n*v*dx = v*dx\"\nn = \"dt(n)*v*dx = v*dx\"",
+        );
+        // n = t, u = sum of dt (1 + t).
+        let t = with(&t, "u = 1.5", "u = 0.65\nn = 0.5");
+        let t = with(
+            &t,
+            "\"error.l2\" =",
+            "\"error.l2.n\" = { value = 0.0, atol = 1e-12 }\n\"error.l2.u\" =",
+        );
+        t + start
+    };
+    p.run("unknown", &two("", "[initial.n]\nvalue = 0\n"));
+    p.run("aux", &two("kind = \"aux\"", ""));
+    let e = p.refused("no_start", &two("", ""));
+    assert!(e.contains("initial.n"), "{e}");
+}

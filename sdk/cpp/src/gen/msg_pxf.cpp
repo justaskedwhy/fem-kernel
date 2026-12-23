@@ -119,11 +119,12 @@ json CellMapMeta::to_json() const {
 }
 
 CompiledFormulationMetaKernelsItem CompiledFormulationMetaKernelsItem::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"measure", "name", "out", "terms"}, true);
+    const Fields f(j, at, {"measure", "name", "out", "qp_state", "terms"}, true);
     CompiledFormulationMetaKernelsItem o;
     f.need("measure", o.measure, [](const json& j, const std::string& at) { return get_choice(j, at, {"dx", "ds", "dS"}); });
     f.need("name", o.name, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("out", o.out, [](const json& j, const std::string& at) { return get_choice(j, at, {"matrix", "vector", "scalar"}); });
+    f.maybe("qp_state", o.qp_state, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("terms", o.terms, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); }); });
     return o;
 }
@@ -133,6 +134,7 @@ json CompiledFormulationMetaKernelsItem::to_json() const {
     put(o, "measure", measure);
     put(o, "name", name);
     put(o, "out", out);
+    put(o, "qp_state", qp_state);
     put(o, "terms", terms);
     return o;
 }

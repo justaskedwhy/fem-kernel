@@ -6,6 +6,7 @@
 mod build;
 mod checkpoint;
 mod outputs;
+mod points;
 mod solve;
 mod span;
 mod stages;

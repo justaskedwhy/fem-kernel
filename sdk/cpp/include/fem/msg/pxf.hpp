@@ -129,6 +129,8 @@ struct CompiledFormulationMetaKernelsItem {
     std::string measure{};
     std::string name{};
     std::string out{};
+    /// The qp_state field the kernel writes at the quadrature points (D-041)
+    std::optional<std::string> qp_state{};
     std::optional<std::vector<std::int64_t>> terms{};
 
     /// Reads and checks it; throws `schema.invalid`.

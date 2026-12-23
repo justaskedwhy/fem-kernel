@@ -31,17 +31,18 @@ use fem_plan::lower::{FieldDef, Forms};
 use fem_plan::units::Val;
 
 use crate::conditions::Conditions;
+use crate::points::Held;
 
 type Res<T> = Result<T, ErrorObject>;
 
 /// A point function that can move to a worker thread.
 type SendFn = dyn Fn(&[f64], f64, &mut [f64]) + Send + Sync;
 
-fn asm(e: fem_assembly::AssemblyError) -> ErrorObject {
+pub(crate) fn asm(e: fem_assembly::AssemblyError) -> ErrorObject {
     ErrorObject::new(e.code(), e.to_string()).with_stage("assemble")
 }
 
-fn frm(e: fem_form::FormError) -> ErrorObject {
+pub(crate) fn frm(e: fem_form::FormError) -> ErrorObject {
     ErrorObject::new(e.code(), e.to_string()).with_stage("local_forms")
 }
 
@@ -161,6 +162,10 @@ pub struct System {
     kept: Mutex<BTreeMap<String, Arc<CsrMatrix>>>,
     /// Whether [`System::named_action`] stores the matrices it applies.
     pub keep_named: bool,
+    /// The qp_state fields.
+    pub points: Vec<crate::points::PointField>,
+    /// The fields kernels write, each with the part that does.
+    pub(crate) writers: Vec<(String, usize)>,
     /// The last sum of named matrices, with its terms.
     last_sum: Mutex<Option<(Terms, CsrMatrix)>>,
 }
@@ -487,6 +492,8 @@ impl System {
             unfolded: OnceLock::new(),
             kept: Mutex::default(),
             keep_named: true,
+            points: vec![],
+            writers: vec![],
             last_sum: Mutex::default(),
         };
         for (n, (_, v)) in &sys.forms.coeffs {
@@ -576,9 +583,8 @@ impl System {
             };
             let made = self.with_integrals(&self.plans, &[(1.0, op)], at, |ints| {
                 let each = op.parts.iter().zip(ints);
-                Ok(each
-                    .map(|(p, (_, i))| c.part(p, i, &mut counts))
-                    .collect::<Vec<_>>())
+                each.map(|(p, (_, i))| c.part(self, p, i, &mut counts))
+                    .collect::<Res<Vec<_>>>()
             })?;
             done.push(made);
         }
@@ -587,6 +593,7 @@ impl System {
                 p.compiled = k;
             }
         }
+        self.find_writers()?;
         Ok(counts)
     }
 
@@ -598,7 +605,7 @@ impl System {
         }
     }
 
-    fn ops(&self) -> impl Iterator<Item = &Op> {
+    pub(crate) fn ops(&self) -> impl Iterator<Item = &Op> {
         self.named
             .values()
             .chain([&self.residual, &self.jacobian])
@@ -664,6 +671,7 @@ impl System {
         k: &RefKernel,
         u: Option<&'a [f64]>,
         extra: &'a BTreeMap<String, Vec<f64>>,
+        held: &'a Held<'a>,
     ) -> Res<Vec<CoeffSource<'a>>> {
         let mut out = Vec::new();
         for c in &k.needs().coefficients {
@@ -673,7 +681,10 @@ impl System {
                 _ => self.field(&c.name),
             };
             let given = extra.get(&c.name);
-            let s = if let (Some(f), None) = (field, given) {
+            let kept = held.get(c.name.as_str());
+            let s = if let (Some((f, v)), None) = (kept, given) {
+                CoeffSource::Points(f.view(v))
+            } else if let (Some(f), None) = (field, given) {
                 let Some(u) = u else {
                     return Err(ErrorObject::new(
                         codes::FORM_UNSUPPORTED,
@@ -800,7 +811,7 @@ impl System {
     }
 
     /// Runs `f` with the integrals of `sum c_k op_k` over `plans`.
-    fn with_integrals<R>(
+    pub(crate) fn with_integrals<R>(
         &self,
         plans: &BTreeMap<PlanKey, AssemblyPlan>,
         terms: &[(f64, &Op)],
@@ -813,15 +824,20 @@ impl System {
             .iter()
             .flat_map(|(c, op)| op.parts.iter().map(move |p| (*c, p)))
             .collect();
+        let held = self.held(terms)?;
         let sources = parts
             .iter()
-            .map(|(_, p)| self.sources(&p.kernel, at.u, extra))
+            .map(|(_, p)| self.sources(&p.kernel, at.u, extra, &held))
             .collect::<Res<Vec<_>>>()?;
         let ints: Vec<(&AssemblyPlan, Integral<'_>)> = parts
             .iter()
             .zip(&sources)
             .map(|((c, p), s)| {
                 let test = &self.fields[p.key.0];
+                let (degree, rules) = match self.point_rule(p) {
+                    Some((d, r)) => (Some(d), r),
+                    None => (None, test.rules.as_deref()),
+                };
                 let i = Integral {
                     kernel: &p.kernel,
                     compiled: &p.compiled,
@@ -830,9 +846,9 @@ impl System {
                     coeffs: s,
                     scale: *c,
                     time: at.t,
-                    degree: None,
+                    degree,
                     place: self.place(p.key.0, p.trial),
-                    rules: test.rules.as_deref(),
+                    rules,
                 };
                 (&plans[&p.key], i)
             })

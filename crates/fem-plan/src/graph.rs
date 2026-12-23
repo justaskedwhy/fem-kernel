@@ -379,6 +379,14 @@ fn level(g: &mut TaskGraph, i: &Inputs<'_>) {
             rules.push(out);
         }
     }
+    for f in &i.forms.points {
+        let slots = i.pipe.spaces.get(&f.name);
+        if let Some(u) = slots.and_then(|s| s.quadrature.as_ref()) {
+            let out = format!("rules.{}", f.name);
+            g.call(u, "rule", &["forms"], &[&out], &[]);
+            rules.push(out);
+        }
+    }
     g.kernel("topology", "mesh", &strs(&elements), &["topology"]);
     let mut spaces = Vec::new();
     for f in &i.forms.fields {

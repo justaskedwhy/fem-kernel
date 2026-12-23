@@ -118,7 +118,7 @@ pub fn run(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Option<Res<(Value, Ou
         "run" if c.module.starts_with("test.whole") => Some(whole(a, m, c)),
         "apply" if c.module.starts_with("test.cells") => one("mesh", own_cells(a, c)),
         "describe" | "tabulate" | "rule" if c.module.starts_with("test.big") => big(a, c),
-        "transform" => one("form", scaled_term(a, c)),
+        "transform" => Some(rewritten(a, c).map(|o| (json!({}), o))),
         _ => None,
     }
 }
@@ -310,7 +310,7 @@ fn big(a: &Allocator, c: &Call<'_>) -> Option<Res<(Value, Outs)>> {
 
 /// The form with term `term` multiplied by `factor`; or, with `expr`, that
 /// term replaced by an expression.
-fn scaled_term(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
+fn rewritten(a: &Allocator, c: &Call<'_>) -> Res<Outs> {
     let conf = &c.params["config"];
     let mut form = c.input("form")?.meta().clone();
     let k = conf["term"].as_u64().unwrap_or(0) as usize;
@@ -319,7 +319,26 @@ fn scaled_term(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
         Some(e) => e.clone(),
         None => json!({"op": "mul", "args": [{"const": conf["factor"]}, term.clone()]}),
     };
-    Ok(Make::new::<types::WeakForm>(a, form).done())
+    // More terms, and fields of its own for them.
+    let list = |k: &str| conf[k].as_array().cloned().unwrap_or_default();
+    form["terms"].as_array_mut().unwrap().extend(list("terms"));
+    let mut outs = Vec::new();
+    for (k, s) in list("storage").into_iter().enumerate() {
+        if s["kind"] == "aux" {
+            let name = s["name"].as_str().unwrap_or_default();
+            let test = format!("v_{name}");
+            form["trial"].as_array_mut().unwrap().push(json!(name));
+            form["test"].as_array_mut().unwrap().push(json!(test));
+            form["test_fields"][&test] = json!(name);
+        }
+        let port = match k {
+            0 => "storage".to_string(),
+            k => format!("storage[{k}]"),
+        };
+        outs.push((port, Make::new::<types::AuxDecl>(a, s).done()));
+    }
+    outs.push(("form".into(), Make::new::<types::WeakForm>(a, form).done()));
+    Ok(outs)
 }
 
 // ------------------------------------------------------------ everything
@@ -488,7 +507,7 @@ fn compile(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
         .open(conf("log"));
     writeln!(log.map_err(io)?, "{}", lib.display()).map_err(io)?;
     let bytes = std::fs::read(&lib).map_err(io)?;
-    let meta = json!({
+    let mut meta = json!({
         "library": lib.display().to_string(),
         "hash": blake3::hash(&bytes).to_hex().as_str(),
         "form": c.input("form")?.content_hash().to_hex(),
@@ -498,6 +517,12 @@ fn compile(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
             "measure": form["terms"][0]["measure"]["kind"],
         }],
     });
+    // The kernel that reads this field also adds 1 to it.
+    let counts = &c.params["config"]["counts"];
+    let read = c.params["coefficients"].as_array().unwrap();
+    if c.params["out"] == "vector" && read.contains(counts) {
+        meta["kernels"][0]["qp_state"] = counts.clone();
+    }
     Ok(Make::new::<types::CompiledFormulation>(a, meta).done())
 }
 

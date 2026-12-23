@@ -14,6 +14,9 @@ use serde_json::Value;
 use crate::diag::Diags;
 use crate::resolve::SlotUse;
 
+/// Takes the meta of an `AuxDecl/1.0` and lets the form name the field.
+pub type Add<'a> = dyn FnMut(&Value, &mut Symbols) -> Result<(), String> + 'a;
+
 /// The started modules, in order.
 pub struct Rewriter {
     host: Arc<Host>,
@@ -46,12 +49,18 @@ impl Rewriter {
         })
     }
 
-    /// The form after every module; an error names the module's slot.
-    pub fn apply(&self, form: WeakForm, sym: &Symbols) -> Result<WeakForm, (String, ErrorObject)> {
+    /// The form after every module; an error names the module's slot. `add`
+    /// takes the storage a module asks for (D-041).
+    pub fn apply(
+        &self,
+        form: WeakForm,
+        sym: &mut Symbols,
+        add: &mut Add<'_>,
+    ) -> Result<WeakForm, (String, ErrorObject)> {
         let mut form = form;
         for (u, id) in &self.steps {
             form = self
-                .one(u, *id, &form, sym)
+                .one(u, *id, &form, sym, add)
                 .map_err(|e| (u.slot.clone(), e.with_module(u.record.id.as_str())))?;
         }
         Ok(form)
@@ -62,7 +71,8 @@ impl Rewriter {
         u: &SlotUse,
         id: InstanceId,
         form: &WeakForm,
-        sym: &Symbols,
+        sym: &mut Symbols,
+        add: &mut Add<'_>,
     ) -> Result<WeakForm, ErrorObject> {
         let bad = |e: fem_form::FormError| ErrorObject::new(e.code(), e.to_string());
         let obj = fem_form::to_pxf(form, self.host.allocator()).map_err(bad)?;
@@ -72,6 +82,11 @@ impl Rewriter {
         let new = out.output("form").ok_or_else(|| {
             ErrorObject::new(codes::HOST_PORT_TYPE, "transform: the module gave no form")
         })?;
+        let storage = |p: &str| p == "storage" || p.starts_with("storage[");
+        for (_, o) in out.outputs.iter().filter(|(p, _)| storage(p)) {
+            let bad = |m: String| ErrorObject::new(codes::PLAN_PROBLEM, format!("storage {m}"));
+            add(o.meta(), sym).map_err(bad)?;
+        }
         fem_form::from_json(new.meta(), sym).map_err(bad)
     }
 }

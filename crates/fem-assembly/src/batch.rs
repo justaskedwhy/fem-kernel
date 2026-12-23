@@ -8,7 +8,8 @@
 //! physical points.
 
 use fem_form::{
-    BasisView, CellBatch, CoefSource, CoefView, GeomView, LocalOut, MeasureKind, OutKind, SideView,
+    BasisView, CellBatch, CoefSource, CoefView, GeomView, LocalOut, MeasureKind, OutKind,
+    QpStateView, SideView,
 };
 use fem_space::{BasisTable, Element, Extractor, FunctionSpace, GeomTable};
 
@@ -37,6 +38,36 @@ pub enum CoeffSource<'a> {
         /// The function.
         f: &'a PointFn,
     },
+    /// Numbers kept at the quadrature points of the cells (qp_state,
+    /// D-041). The integral must use the rule they belong to.
+    Points(Points<'a>),
+}
+
+/// Values at the quadrature points of every cell.
+#[derive(Clone, Copy, Debug)]
+pub struct Points<'a> {
+    /// Numbers per point.
+    pub size: usize,
+    /// Where the values of each cell block start.
+    pub first: &'a [usize],
+    /// `[first[block] + (cell of the block * Q + q) * size + s]`.
+    pub values: &'a [f64],
+}
+
+impl Points<'_> {
+    /// Where the values of a cell with `nq` points are.
+    fn of(&self, block: u16, cell: i32, nq: usize) -> Result<std::ops::Range<usize>> {
+        let b = block as usize;
+        let start = self.first[b] + cell as usize * nq * self.size;
+        let end = self.first.get(b + 1).copied().unwrap_or(self.values.len());
+        let r = start..start + nq * self.size;
+        if r.end > end {
+            return Err(mismatch(
+                "values at quadrature points are used with another rule",
+            ));
+        }
+        Ok(r)
+    }
 }
 
 impl std::fmt::Debug for CoeffSource<'_> {
@@ -49,6 +80,7 @@ impl std::fmt::Debug for CoeffSource<'_> {
             CoeffSource::Function { size, .. } => {
                 f.debug_struct("Function").field("size", size).finish()
             }
+            CoeffSource::Points(p) => f.debug_struct("Points").field("size", &p.size).finish(),
         }
     }
 }
@@ -63,7 +95,7 @@ impl CoeffSource<'_> {
                 space.elements().get(block).map_or(0, |e| e.spec().order)
             }
             CoeffSource::Function { .. } => test + 1,
-            CoeffSource::Constant(_) => 0,
+            CoeffSource::Constant(_) | CoeffSource::Points(_) => 0,
         }
     }
 }
@@ -275,6 +307,18 @@ fn coef_values(
                 f(&g.x[p * gd..(p + 1) * gd], time, out);
             }
         }
+        CoeffSource::Points(p) => {
+            if p.size != size || need.grad {
+                return Err(mismatch(format!(
+                    "{} is {} numbers at each quadrature point: it has no gradient and no other shape",
+                    need.name, p.size
+                )));
+            }
+            for (c, &cell) in side.local_cells.iter().enumerate() {
+                let from = &p.values[p.of(side.block, cell, nq)?];
+                vals[c * nq * size..(c + 1) * nq * size].copy_from_slice(from);
+            }
+        }
         CoeffSource::Field { space, values } => {
             let el = &space.elements()[side.block as usize];
             let bs = el.block_size();
@@ -387,6 +431,29 @@ fn side_extraction(
 pub(crate) fn eval(
     work: &Work,
     integral: &Integral<'_>,
+    sink: impl FnMut(&[i32], &[i32], &[f64], f64) -> Result<()>,
+) -> Result<()> {
+    eval_with(work, integral, None, sink)
+}
+
+/// The new values of the qp_state field the kernel writes, for the cells
+/// of one block of work, each with its place (D-041).
+pub(crate) fn new_points(
+    work: &Work,
+    integral: &Integral<'_>,
+    old: Points<'_>,
+) -> Result<Vec<(usize, Vec<f64>)>> {
+    let mut out = Vec::new();
+    eval_with(work, integral, Some((old, &mut out)), |_, _, _, _| Ok(()))?;
+    Ok(out)
+}
+
+type NewPoints<'a> = (Points<'a>, &'a mut Vec<(usize, Vec<f64>)>);
+
+fn eval_with(
+    work: &Work,
+    integral: &Integral<'_>,
+    points: Option<NewPoints<'_>>,
     mut sink: impl FnMut(&[i32], &[i32], &[f64], f64) -> Result<()>,
 ) -> Result<()> {
     let needs = integral.kernel.needs();
@@ -581,6 +648,21 @@ pub(crate) fn eval(
             .collect()
     });
 
+    if work.measure != MeasureKind::Dx
+        && integral
+            .coeffs
+            .iter()
+            .any(|c| matches!(c, CoeffSource::Points(_)))
+    {
+        return Err(mismatch("qp_state fields live inside the cells"));
+    }
+    let mut state = Vec::new();
+    if let Some((old, _)) = &points {
+        for &cell in &plus.local_cells {
+            state.extend_from_slice(&old.values[old.of(work.block, cell, nq)?]);
+        }
+    }
+    let state_size = points.as_ref().map(|(old, _)| old.size);
     let batch = CellBatch {
         n_cells: nc,
         n_qp: nq,
@@ -606,7 +688,7 @@ pub(crate) fn eval(
             }),
             _ => None,
         },
-        qp_state: None,
+        qp_state: state_size.map(|size| QpStateView::new(&mut state, size)),
     };
     let len = needs
         .out_len(&batch)
@@ -627,6 +709,19 @@ pub(crate) fn eval(
     kernel
         .eval(&batch, lo)
         .map_err(|e| kernel_err(&work.cells, e))?;
+    if let Some((old, new)) = points {
+        let per = nq * old.size;
+        for (c, &cell) in plus.local_cells.iter().enumerate() {
+            let v = state[c * per..(c + 1) * per].to_vec();
+            if v.iter().any(|x| !x.is_finite()) {
+                return Err(AssemblyError::NonFinite {
+                    cell: plus.cells[c],
+                });
+            }
+            new.push((old.of(work.block, cell, nq)?.start, v));
+        }
+        return Ok(());
+    }
     let per = len / nc.max(1);
     if let Some(i) = out.iter().position(|v| !v.is_finite()) {
         return Err(AssemblyError::NonFinite {

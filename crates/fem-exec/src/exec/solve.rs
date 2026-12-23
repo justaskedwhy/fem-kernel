@@ -66,8 +66,11 @@ impl Run {
     /// The `k`-th entry of `[initial.<field>]` (0 = value, 1 = rate, ...)
     /// per component, and whether to interpolate it; `None` when not given.
     fn initial_data(&self, field: &lower::FieldDef, k: usize) -> Option<(Vec<Val>, bool)> {
-        let ini = self.problem.doc.initial.get(&field.name)?;
-        let v = ini.extra.get(INITIAL[k])?;
+        let ini = self.problem.doc.initial.get(&field.name);
+        let Some((ini, v)) = ini.and_then(|i| Some((i, i.extra.get(INITIAL[k])?))) else {
+            let v = Val::Const(field.initial, field.unit);
+            return (k == 0 && field.initial != 0.0).then(|| (vec![v; field.ncomp], false));
+        };
         let v = self.ucx.values(v, field.ncomp).ok()?;
         let interp = serde_json::to_value(ini.method).ok() == Some(json!("interpolate"));
         Some((v, interp))
@@ -140,10 +143,12 @@ impl Run {
         let t = start.and_then(|q| self.ucx.time(&q).ok());
         self.t = t.map_or(0.0, |x| x.0);
         self.u = self.initial_state(&sys, 0, self.t, false)?;
+        self.start_points(&sys, self.t)?;
         Ok(Flow::Next)
     }
 
     pub(super) fn commit_solution(&mut self) -> Res<Flow> {
+        self.commit_points(&self.u, self.t)?;
         self.due.push(Due::now(self.u.clone(), self.t, 0));
         self.last = Some((std::mem::take(&mut self.u), self.t));
         Ok(Flow::Next)
@@ -224,6 +229,7 @@ impl Run {
         let times = self.times.clone().expect("stepped");
         self.t = times.start;
         self.u = self.initial_state(&sys, 0, self.t, false)?;
+        self.start_points(&sys, self.t)?;
         self.due.push(Due::now(self.u.clone(), self.t, 0));
         let n = ((times.end - times.start) / times.dt0 - 1e-9).ceil();
         self.loads = Loads {
@@ -259,6 +265,7 @@ impl Run {
 
     pub(super) fn commit_load(&mut self) -> Res<Flow> {
         self.written.clear();
+        self.commit_points(&self.u, self.t)?;
         let times = self.times.as_ref().expect("stepped");
         let (k, t) = (self.loads.k, self.t);
         self.steps = k;
@@ -413,6 +420,7 @@ impl Run {
         let states = (0..sys.forms.states())
             .map(|k| self.initial_state(&sys, k, t, true))
             .collect::<Res<Vec<_>>>()?;
+        self.start_points(&sys, t)?;
         self.due.push(Due::now(states[0].clone(), t, 0));
         self.start_loop(Start {
             states,
@@ -625,13 +633,23 @@ impl Run {
             }
             Ok(())
         };
-        if let Err(e) = take(l) {
+        let u = take(l).and_then(|()| Engine::read_slot(&l.state.scratch()[0]));
+        let u = match u {
+            Ok(u) => u,
+            Err(e) => {
+                self.discard(stage);
+                return Err(blame(e, m));
+            }
+        };
+        if let Err(e) = self.write_points(&sys, &u, t_new) {
             self.discard(stage);
-            return Err(blame(e, m));
+            return Err(e);
         }
         self.eng.with_store_ctx("commit", move |st, ctx| {
             stage.commit(st, ctx).map_err(store_err)
         })?;
+        self.see_points(&sys)?;
+        let l = self.time.as_mut().ok_or_else(no_loop)?;
         l.state.swap();
         l.rejects = 0;
         l.t = t_new;

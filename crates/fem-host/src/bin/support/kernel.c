@@ -42,6 +42,11 @@ static int call(void *state, const fem_host_api *host, const char *method, const
     const fem_buffer *result = NULL;
     int first = 1;
     for (size_t i = 0; i < nbufs; i++) {
+        if (strcmp(bufs[i].name, "qp_state") == 0) {
+            double *v = (double *)bufs[i].ptr;
+            for (size_t k = 0; k < bufs[i].len / 8; k++) v[k] += 1.0;
+            continue;
+        }
         if (bufs[i].writable) {
             result = &bufs[i];
             continue;

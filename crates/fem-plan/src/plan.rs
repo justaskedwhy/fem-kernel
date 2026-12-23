@@ -82,14 +82,14 @@ pub fn plan(
     // the messages of the first one.
     let lower_in = |dim: u8| {
         let mut d = Diags::new(&d.file, &d.text);
-        let fields = lower::field_defs(&problem.doc, ucx, dim, &mut d);
+        let fields = lower::field_defs(&problem.doc, &pipe.uses(), ucx, dim, &mut d);
         let doc = &problem.doc;
         let forms = lower::lower(doc, ucx, &fields, &coeffs, &names, dim, dim, &mut d);
-        (d, fields, forms)
+        (d, forms)
     };
     let dims = mesher_dims(&pipe, &problem.doc);
     let first = lower_in(dims[0]);
-    let (tried, fields, forms) = if first.0.has_errors() {
+    let (tried, forms) = if first.0.has_errors() {
         let mut others = dims[1..].iter().map(|n| lower_in(*n));
         others.find(|t| !t.0.has_errors()).unwrap_or(first)
     } else {
@@ -128,7 +128,8 @@ pub fn plan(
     }
     let nonlinear = resolve::newton(&problem.doc, &forms, d);
 
-    let unknowns: Vec<_> = fields
+    let unknowns: Vec<_> = forms
+        .fields
         .iter()
         .map(|f| (f.name.clone(), f.unit, f.ncomp))
         .collect();
@@ -220,7 +221,13 @@ fn plan_json(
     let fields: Vec<Value> = forms
         .fields
         .iter()
-        .map(|f| json!({"name": f.name, "components": f.ncomp, "degree": f.degree, "units": f.unit.canonical()}))
+        .map(|f| {
+            let kind = if f.aux { "aux" } else { "unknown" };
+            json!({"name": f.name, "kind": kind, "components": f.ncomp, "degree": f.degree, "units": f.unit.canonical()})
+        })
+        .chain(forms.points.iter().map(|f| {
+            json!({"name": f.name, "kind": "qp_state", "components": f.ncomp, "degree": f.degree, "units": f.unit.canonical()})
+        }))
         .collect();
     json!({
         "plan_version": 2,

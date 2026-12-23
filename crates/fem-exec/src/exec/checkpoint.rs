@@ -219,6 +219,7 @@ impl Run {
             states.push(v);
             let _ = self.eng.store().drop_ref(id);
         }
+        self.see_points(&sys)?;
         self.eng.set_history_names(&l["histories"]);
         let old = std::fs::read(run.join("run.json")).unwrap_or_default();
         let old: Value = serde_json::from_slice(&old).unwrap_or_default();
