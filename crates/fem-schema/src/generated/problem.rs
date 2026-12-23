@@ -1223,6 +1223,41 @@ impl ::std::str::FromStr for ModulesUpdate {
         }
     }
 }
+#[doc = "When Newton stops, in stationary problems and core.nonlinear.solve: |R| <= atol + rtol |R_0| (D-128)"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Nonlinear {
+    #[doc = "Residual norm that is always small enough, in the unit of the weak form; default 0"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub atol: ::std::option::Option<f64>,
+    #[doc = "Default 25"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub max_iterations: ::std::option::Option<::std::num::NonZeroU64>,
+    #[doc = "Relative to the residual of the start; default 1e-10"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub rtol: ::std::option::Option<f64>,
+}
 #[doc = "Output settings"]
 #[derive(
     :: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, PartialEq, PartialOrd,
@@ -1498,6 +1533,12 @@ pub struct ProblemFile {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub monolithic: ::std::option::Option<Span>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub nonlinear: ::std::option::Option<Nonlinear>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",

@@ -79,6 +79,8 @@ struct Output {
     std::string path{};
     std::optional<std::int64_t> step{};
     std::optional<double> t{};
+    /// As that of the run
+    std::optional<bool> validated{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static Output parse(const json& j, const std::string& at = "Output");
@@ -160,6 +162,8 @@ struct RunRecord {
     std::string status{};
     /// Committed time steps
     std::optional<std::int64_t> steps{};
+    /// false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)
+    std::optional<bool> validated{};
     std::optional<std::vector<Note>> warnings{};
 
     /// Reads and checks it; throws `schema.invalid`.

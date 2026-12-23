@@ -251,6 +251,13 @@ pub struct Output {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub t: ::std::option::Option<f64>,
+    #[doc = "As that of the run"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub validated: ::std::option::Option<bool>,
 }
 #[doc = "`OutputHash`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -382,6 +389,13 @@ pub struct RunRecord {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub steps: ::std::option::Option<u64>,
+    #[doc = "false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub validated: ::std::option::Option<bool>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<Note>,
 }

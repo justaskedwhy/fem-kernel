@@ -14,6 +14,7 @@ struct Memory;
 struct Mesh;
 struct Meta;
 struct Modules;
+struct Nonlinear;
 struct OutputTimes3;
 struct ProblemFileCoefficientsValue2;
 struct Quantity3;
@@ -143,6 +144,20 @@ struct Modules {
 
     /// Reads and checks it; throws `schema.invalid`.
     static Modules parse(const json& j, const std::string& at = "Modules");
+    json to_json() const;
+};
+
+/// When Newton stops, in stationary problems and core.nonlinear.solve: |R| <= atol + rtol |R_0| (D-128)
+struct Nonlinear {
+    /// Residual norm that is always small enough, in the unit of the weak form; default 0
+    std::optional<double> atol{};
+    /// Default 25
+    std::optional<std::int64_t> max_iterations{};
+    /// Relative to the residual of the start; default 1e-10
+    std::optional<double> rtol{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Nonlinear parse(const json& j, const std::string& at = "Nonlinear");
     json to_json() const;
 };
 
@@ -523,6 +538,7 @@ struct ProblemFile {
     std::optional<Meta> meta{};
     std::optional<Modules> modules{};
     std::optional<Span> monolithic{};
+    std::optional<Nonlinear> nonlinear{};
     std::optional<Output> output{};
     std::optional<std::vector<Slot>> postprocessor{};
     std::optional<Runtime> runtime{};

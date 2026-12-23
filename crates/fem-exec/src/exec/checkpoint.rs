@@ -178,7 +178,7 @@ impl Run {
         if self.level_count() > 1 {
             return Err(ErrorObject::new(
                 codes::STORE_CHECKPOINT,
-                "a convergence study cannot be resumed: a checkpoint holds one of its levels",
+                "resuming a convergence study is not supported yet: a checkpoint holds one of its levels",
             )
             .with_hint("run it again, or leave out [expect.convergence]"));
         }
@@ -220,6 +220,11 @@ impl Run {
             let _ = self.eng.store().drop_ref(id);
         }
         self.eng.set_history_names(&l["histories"]);
+        let old = std::fs::read(run.join("run.json")).unwrap_or_default();
+        let old: Value = serde_json::from_slice(&old).unwrap_or_default();
+        if old["validated"] == Value::Bool(false) {
+            self.unverified_start = Some(format!("the run {}", run.display()));
+        }
         self.earlier_outputs(&sys, &run.join("results.h5"), step)?;
         self.steps = step;
         let modules = l["modules"].as_array().cloned().unwrap_or_default();

@@ -219,7 +219,7 @@ impl UnitCtx {
                 Err("a list is a vector or a matrix; one value is needed here".into())
             }
             Value::Variant4 { file, .. } => Err(format!(
-                "values from files ({file}) are read by the reference modules of M4; not supported yet"
+                "values from files ({file}) are not run by this kernel build"
             )),
         }
     }

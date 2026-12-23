@@ -412,6 +412,8 @@ use = "fem.ref.direct@^1"
         let rest = rest.expect("fem runs");
         assert!(rest.status.success(), "{name}: {}", text(&rest));
         assert_eq!(steps("rest"), steps("whole"), "{name}");
+        // Only built-in modules: the results are validated (D-023).
+        assert_eq!(rec("rest")["validated"], true, "{name}");
         // Names, times and hashes of every output.
         assert_eq!(rec("rest")["outputs"], rec("whole")["outputs"], "{name}");
     }

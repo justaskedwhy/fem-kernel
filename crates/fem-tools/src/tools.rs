@@ -330,7 +330,13 @@ pub fn report_text(run: &Path) -> Res<String> {
         ));
     }
     if let Some(Value::Array(o)) = r.get("outputs") {
-        s.push_str(&format!("outputs  {}\n", o.len()));
+        let mark = match r.get("validated") {
+            Some(Value::Bool(false)) => {
+                ", unverified (a module without a passing conformance record took part)"
+            }
+            _ => "",
+        };
+        s.push_str(&format!("outputs  {}{mark}\n", o.len()));
     }
     for (k, label) in [("errors", "error"), ("warnings", "warning")] {
         if let Some(Value::Array(es)) = r.get(k) {

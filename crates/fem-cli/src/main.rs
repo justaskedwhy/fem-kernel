@@ -428,12 +428,19 @@ fn print_outcome(con: &Console, out: &Outcome) {
     if con.json {
         println!(
             "{}",
-            json!({"status": out.status.name(), "exit_code": out.status.exit_code(), "run_dir": dir, "steps": out.steps, "outputs": out.outputs.len(), "expect": out.expect.iter().map(|r| r.to_json()).collect::<Vec<_>>()})
+            json!({"status": out.status.name(), "exit_code": out.status.exit_code(), "run_dir": dir, "steps": out.steps, "outputs": out.outputs.len(), "validated": out.unverified.is_empty(), "expect": out.expect.iter().map(|r| r.to_json()).collect::<Vec<_>>()})
         );
     } else if con.level > -2 {
         for r in &out.expect {
             println!("expect {r}");
         }
+        if !out.unverified.is_empty() {
+            println!(
+                "unverified results (dev mode), from: {}",
+                out.unverified.join(", ")
+            );
+        }
+        // Last, for scripts: the run folder ends it.
         println!("{summary}");
     }
 }

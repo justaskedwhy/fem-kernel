@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! cargo xtask gen     regenerate every generated file from schemas/
-//! cargo xtask check   fail if any generated file differs from what gen would write
+//! cargo xtask check   fail if any generated file differs from what gen would write,
+//!                     or docs/deferred.md does not list what the kernel refuses to run
 //! cargo xtask modules [--release] [--out DIR]
 //!                     build the reference modules and put them where `fem` finds them
 //! ```
@@ -17,6 +18,7 @@
 //! CI runs `check`, so the committed code can never drift from the schemas
 //! (D-070, L-07).
 
+mod deferred;
 mod modules;
 mod sdk;
 
@@ -116,9 +118,16 @@ fn main() -> ExitCode {
                     );
                 }
             }
-            if stale.is_empty() {
+            let missing = deferred::check(&root);
+            for m in &missing {
+                eprintln!("{m}");
+            }
+            if stale.is_empty() && missing.is_empty() {
                 println!("generated code is up to date");
+                println!("docs/deferred.md is up to date");
                 ExitCode::SUCCESS
+            } else if stale.is_empty() {
+                ExitCode::FAILURE
             } else {
                 eprintln!("generated code is out of date; run `cargo xtask gen` and commit:");
                 for s in stale {

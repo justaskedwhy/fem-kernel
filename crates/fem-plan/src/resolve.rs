@@ -202,8 +202,8 @@ fn slot(
 
 /// Phase 2 and the module checks of phase 3.
 pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
-    // Sections whose stage needs modules that come with M4 (or later):
-    // reported here rather than ignored.
+    // Sections this build does not run yet are reported, not ignored
+    // (docs/deferred.md).
     let later: [(&str, bool, &str); 7] = [
         (
             "form_transform",
@@ -740,6 +740,65 @@ pub fn check_forms(
 
 /// Entries of `[initial.<field>]`: the field and its time derivatives.
 pub const INITIAL: [&str; 4] = ["value", "rate", "d2", "d3"];
+
+/// When Newton stops (`[nonlinear]`, D-128): `|R| <= atol + rtol |R_0|`,
+/// or after `max_iterations`.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct NewtonSettings {
+    /// Absolute tolerance, in the unit of the weak form.
+    pub atol: f64,
+    /// Relative tolerance.
+    pub rtol: f64,
+    /// Most iterations.
+    pub max_iterations: u32,
+}
+
+impl Default for NewtonSettings {
+    fn default() -> NewtonSettings {
+        NewtonSettings {
+            atol: 0.0,
+            rtol: 1e-10,
+            max_iterations: 25,
+        }
+    }
+}
+
+/// Reads `[nonlinear]`; only stationary problems have it.
+pub fn newton(doc: &ProblemFile, forms: &Forms, d: &mut Diags) -> NewtonSettings {
+    let mut s = NewtonSettings::default();
+    let Some(n) = &doc.nonlinear else {
+        return s;
+    };
+    if forms.stepped() || forms.eigen {
+        d.error(
+            codes::PLAN_PROBLEM,
+            "nonlinear",
+            "[nonlinear] is for stationary problems: a time integrator has its own Newton settings (its params), an eigenvalue problem has none",
+        );
+    }
+    let mut bad = |key: &str, m: &str| {
+        d.error(codes::PLAN_PROBLEM, &format!("nonlinear.{key}"), m);
+    };
+    if let Some(v) = n.rtol {
+        if !(v > 0.0 && v.is_finite()) {
+            bad("rtol", "rtol must be a positive number");
+        }
+        s.rtol = v;
+    }
+    if let Some(v) = n.atol {
+        if !(v >= 0.0 && v.is_finite()) {
+            bad("atol", "atol must be a positive number, or 0 for none");
+        }
+        s.atol = v;
+    }
+    if let Some(v) = n.max_iterations {
+        match u32::try_from(v.get()) {
+            Ok(v) => s.max_iterations = v,
+            Err(_) => bad("max_iterations", "max_iterations is too large"),
+        }
+    }
+    s
+}
 
 /// A linear solver can only ask for inputs that `setup` has (D-025).
 fn check_aux_ports(u: &SlotUse, slot: &str, d: &mut Diags) {

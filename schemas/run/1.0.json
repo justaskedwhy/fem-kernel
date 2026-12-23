@@ -39,6 +39,7 @@
     "exit_code": { "type": "integer" },
     "dry_run": { "type": "boolean", "description": "true for fem check (D-091)" },
     "dev": { "type": "boolean", "description": "Dev mode was on (D-023)" },
+    "validated": { "type": "boolean", "description": "false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)" },
     "settings": {
       "type": "array",
       "description": "Every setting with the place its value came from (D-104)",
@@ -115,7 +116,8 @@
         "path": { "type": "string", "description": "Relative to the run folder" },
         "step": { "type": "integer", "minimum": 0 },
         "t": { "type": "number" },
-        "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "validated": { "type": "boolean", "description": "As that of the run" }
       },
       "additionalProperties": false
     },

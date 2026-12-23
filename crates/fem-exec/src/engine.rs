@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use fem_host::{CallSpec, Host, InstanceId, ServiceCtx};
 use fem_ids::{Hash256, HistoryId, IdGen, ObjectId, TaskId, codes};
+use fem_plan::resolve::NewtonSettings;
 use fem_pxf::PxfObject;
 use fem_runtime::{Runtime, TaskCtx, TaskMode, TaskSpec};
 use fem_schema::ErrorObject;
@@ -80,6 +81,8 @@ pub struct Engine {
     tasks: IdGen<TaskId>,
     /// Cores granted to the node that is running (D-091).
     grant: AtomicUsize,
+    /// `[nonlinear]` (D-128).
+    pub nonlinear: std::sync::OnceLock<NewtonSettings>,
     /// Time unit of the run (vectors of rates).
     pub time_unit: Unit,
     /// States a module emitted (`core.output.emit`), with their times;
@@ -111,9 +114,15 @@ impl Engine {
             histories: Mutex::new(BTreeMap::new()),
             tasks: IdGen::new(),
             grant: AtomicUsize::new(grant.max(1)),
+            nonlinear: std::sync::OnceLock::new(),
             time_unit: Unit::ONE,
             emitted: Mutex::new(Vec::new()),
         }
+    }
+
+    /// When Newton stops.
+    pub fn newton_settings(&self) -> NewtonSettings {
+        self.nonlinear.get().copied().unwrap_or_default()
     }
 
     /// The system; `plan.problem` before meshing.
@@ -539,7 +548,7 @@ impl Engine {
         slot: &str,
         u0: &[f64],
         t: f64,
-        limits: NewtonLimits,
+        limits: NewtonSettings,
     ) -> Res<(Newton, bool)> {
         let mut n = Newton::new(self.system()?, u0, t, limits)?;
         loop {
@@ -553,17 +562,6 @@ impl Engine {
             n.update(self, host, cx, slot, a)?;
         }
     }
-}
-
-/// When Newton stops: `|R| <= atol + rtol |R_0|`, or after `max` iterations.
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub struct NewtonLimits {
-    /// Absolute tolerance.
-    pub atol: f64,
-    /// Relative tolerance.
-    pub rtol: f64,
-    /// Most iterations.
-    pub max: u32,
 }
 
 /// What a residual means.
@@ -584,7 +582,7 @@ pub struct Newton {
     /// The iterate.
     pub u: Arc<Vec<f64>>,
     t: f64,
-    limits: NewtonLimits,
+    limits: NewtonSettings,
     free: Vec<bool>,
     r: Vec<f64>,
     /// The residual norm of every iterate.
@@ -603,7 +601,7 @@ impl std::fmt::Debug for Newton {
 
 impl Newton {
     /// Starts from `u0` with the constraint values at `t`.
-    pub fn new(sys: Arc<System>, u0: &[f64], t: f64, limits: NewtonLimits) -> Res<Newton> {
+    pub fn new(sys: Arc<System>, u0: &[f64], t: f64, limits: NewtonSettings) -> Res<Newton> {
         let u = sys.apply_constraints(u0, t, 0, false)?;
         let mut free = vec![true; sys.n()];
         for d in sys.constrained() {
@@ -640,7 +638,7 @@ impl Newton {
         let (k, l) = (self.iterations(), self.limits);
         if n <= l.atol + l.rtol * self.norms[0] || (k > 0 && n == 0.0) {
             NewtonStep::Converged
-        } else if k >= l.max {
+        } else if k >= l.max_iterations {
             NewtonStep::GivesUp
         } else {
             NewtonStep::GoesOn

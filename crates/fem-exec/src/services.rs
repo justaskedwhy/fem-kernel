@@ -14,7 +14,7 @@ use fem_store::{CacheKey, Owner, SumMode};
 use fem_units::Unit;
 use serde_json::{Value, json};
 
-use crate::engine::{Engine, Handle, NewtonLimits, Res, store_err};
+use crate::engine::{Engine, Handle, Res, store_err};
 use crate::system::{At, Op, System};
 use fem_plan::expr::Expr;
 use fem_plan::units::Val;
@@ -480,15 +480,17 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             if sys.forms.transient() {
                 return Err(bad(
                     codes::FORM_UNSUPPORTED,
-                    "core.nonlinear.solve serves the stationary residual; time integrators build their Newton loop from core.assemble.* (M3)",
+                    "core.nonlinear.solve serves the stationary residual; time integrators build their Newton loop from core.assemble.*",
                 ));
             }
             let u = values(cx, &a["u"])?;
-            let limits = NewtonLimits {
-                atol: a["atol"].as_f64().unwrap_or(0.0),
-                rtol: a["rtol"].as_f64().unwrap_or(1e-10),
-                max: a["max_iters"].as_u64().unwrap_or(20) as u32,
-            };
+            // What the call leaves out comes from [nonlinear] (D-128).
+            let mut limits = e.newton_settings();
+            limits.atol = a["atol"].as_f64().unwrap_or(limits.atol);
+            limits.rtol = a["rtol"].as_f64().unwrap_or(limits.rtol);
+            if let Some(n) = a["max_iters"].as_u64() {
+                limits.max_iterations = u32::try_from(n).unwrap_or(u32::MAX);
+            }
             let (n, ok) = e.newton(cx.host, Some(cx), &slot(&a), &u, t_of(&a), limits)?;
             let r = cx.put(e.vector(&n.u, sys.forms.state_unit())?);
             Ok(

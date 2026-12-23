@@ -494,6 +494,93 @@ fn plan_errors_say_what_is_wrong() {
     );
 }
 
+/// The keys of `[nonlinear]` reach Newton (D-128), and a wrong one is
+/// shown where it stands.
+#[test]
+fn nonlinear_settings() {
+    let nonlinear = POISSON.replace(
+        "inner(grad(u), grad(v))*dx = f*v*dx",
+        "(1 + u^2)*inner(grad(u), grad(v))*dx = 40*f*v*dx",
+    );
+    let run = |keys: &str| {
+        let p = Project::new();
+        let f = p.problem("n.toml", &format!("{nonlinear}\n[nonlinear]\n{keys}\n"));
+        (fem_exec::run(p.opts(&f)), p)
+    };
+    let iterations = |keys: &str| {
+        let (out, _project) = run(keys);
+        assert_eq!(out.status, Status::Ok, "{}", out.render());
+        let r = report(out.run_dir.as_ref().unwrap());
+        r["stats"]["newton_iterations"].as_u64().unwrap()
+    };
+    let full = iterations("");
+    let loose = iterations("rtol = 1e-2");
+    assert!(loose < full, "{loose} {full}");
+    assert_eq!(iterations("rtol = 1e-300\natol = 1e6"), 0);
+    let (out, _) = run("max_iterations = 1");
+    assert_eq!(out.status, Status::KernelFailed, "{}", out.render());
+    assert!(out.render().contains("nonlinear.not_converged"));
+    let plan = run("atol = 0.5\nrtol = 0.5").0.plan.unwrap();
+    assert_eq!(
+        plan["nonlinear"],
+        serde_json::json!({"rtol": 0.5, "atol": 0.5, "max_iterations": 25})
+    );
+    for (keys, words) in [
+        ("rtol = 0", "rtol"),
+        ("rtol = -1e-3", "rtol"),
+        ("atol = -1.0", "atol"),
+        ("max_iterations = 0", "max_iterations"),
+        ("max_iter = 5", "max_iter"),
+    ] {
+        let (out, _) = run(keys);
+        assert_eq!(out.status, Status::PlanFailed, "{keys}");
+        let r = out.render();
+        let line = nonlinear.lines().count() + 3;
+        assert!(
+            r.contains(words) && r.contains(&format!("n.toml:{line}:")),
+            "{r}"
+        );
+    }
+    fails_with(
+        &format!("{HEAT}\n[nonlinear]\nrtol = 1e-8\n"),
+        "plan.problem",
+        "stationary",
+    );
+}
+
+/// A solver may only ask for inputs the kernel has (D-025).
+#[test]
+fn unknown_solver_inputs_are_plan_errors() {
+    let p = Project::new();
+    let caps = "[capabilities]\naux_ports = [\"dof_coords\", \"magic\"]\n";
+    module(&p.root, "test.direct", "linalg", "T1", &[], caps);
+    let out = fem_exec::check(p.opts(&p.problem("a.toml", POISSON)));
+    assert_eq!(out.status, Status::PlanFailed);
+    let r = out.render();
+    assert!(r.contains("magic") && r.contains("near_nullspace"), "{r}");
+}
+
+/// Dev mode may run modules nobody checked; every result says so (D-023).
+#[test]
+fn unchecked_modules_mark_the_results() {
+    let p = Project::new();
+    let f = p.problem("p.toml", &heat_many());
+    let mut opts = p.opts(&f);
+    opts.dev = false;
+    assert_eq!(fem_exec::run(opts).status, Status::PlanFailed);
+    let out = fem_exec::run(p.opts(&f));
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    assert!(out.unverified.iter().any(|m| m.contains("test.be")));
+    let dir = out.run_dir.unwrap();
+    let r = record(&dir);
+    assert_eq!(r["validated"], false);
+    let outputs = r["outputs"].as_array().unwrap();
+    assert!(!outputs.is_empty() && outputs.iter().all(|o| o["validated"] == false));
+    assert_eq!(report(&dir)["validated"], false);
+    let mark = fem_pxf::hdf5::marked(&dir.join("results.h5"), "validated");
+    assert_eq!(mark.unwrap().as_deref(), Some("false"));
+}
+
 /// `[eigen]` is checked before anything runs (D-126).
 #[test]
 fn eigen_tables_are_checked() {

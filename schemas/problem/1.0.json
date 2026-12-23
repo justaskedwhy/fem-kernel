@@ -134,6 +134,9 @@
     "eigen": {
       "$ref": "#/$defs/Eigen"
     },
+    "nonlinear": {
+      "$ref": "#/$defs/Nonlinear"
+    },
     "linalg": {
       "type": "object",
       "additionalProperties": {
@@ -859,6 +862,28 @@
         },
         "time_scale": {
           "$ref": "#/$defs/Quantity"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Nonlinear": {
+      "type": "object",
+      "description": "When Newton stops, in stationary problems and core.nonlinear.solve: |R| <= atol + rtol |R_0| (D-128)",
+      "properties": {
+        "rtol": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Relative to the residual of the start; default 1e-10"
+        },
+        "atol": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Residual norm that is always small enough, in the unit of the weak form; default 0"
+        },
+        "max_iterations": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Default 25"
         }
       },
       "additionalProperties": false

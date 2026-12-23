@@ -265,8 +265,9 @@ impl Near {
         let n = *self.nodes.last().unwrap_or(&0);
         let mut first = vec![true; n + 1];
         for &(start, size, b) in blocks {
-            for d in start..(start + size).min(n) {
-                first[d] = (d - start) % b.max(1) == 0;
+            let end = (start + size).min(n);
+            for (k, f) in first[start.min(end)..end].iter_mut().enumerate() {
+                *f = k % b.max(1) == 0;
             }
         }
         self.nodes = (0..=n).filter(|&d| first[d]).collect();

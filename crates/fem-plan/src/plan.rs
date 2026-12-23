@@ -10,7 +10,7 @@ use crate::expect::Expectations;
 use crate::graph::{self, TaskGraph};
 use crate::load::{MemLimit, Problem};
 use crate::lower::{self, Forms};
-use crate::resolve::{self, Pipeline, SlotUse, Times};
+use crate::resolve::{self, NewtonSettings, Pipeline, SlotUse, Times};
 use crate::units::{UnitCtx, Val};
 
 /// Everything a run needs besides the loaded problem.
@@ -24,6 +24,8 @@ pub struct Plan {
     pub names: lower::Names,
     /// The time axis.
     pub times: Option<Times>,
+    /// `[nonlinear]` (D-128).
+    pub nonlinear: NewtonSettings,
     /// The `[expect]` table.
     pub expect: Expectations,
     /// What runs, in what order: fem-exec runs from this (D-131).
@@ -104,6 +106,7 @@ pub fn plan(
         bc_varies,
         d,
     );
+    let nonlinear = resolve::newton(&problem.doc, &forms, d);
 
     let unknowns: Vec<_> = fields
         .iter()
@@ -125,12 +128,19 @@ pub fn plan(
         resume: problem.resume,
         cores,
     });
-    let json = plan_json(problem, &pipe, &forms, times.as_ref(), &graph, cores);
+    let mut json = plan_json(problem, &pipe, &forms, times.as_ref(), &graph, cores);
+    if !forms.stepped() && !forms.eigen {
+        json["nonlinear"] = json!({
+            "rtol": nonlinear.rtol, "atol": nonlinear.atol,
+            "max_iterations": nonlinear.max_iterations,
+        });
+    }
     Some(Plan {
         pipe,
         forms,
         names,
         times,
+        nonlinear,
         expect,
         graph,
         json,

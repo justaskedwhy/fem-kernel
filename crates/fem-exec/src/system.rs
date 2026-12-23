@@ -1155,7 +1155,7 @@ pub fn dirichlet(
             d.error(
                 codes::PLAN_PROBLEM,
                 &p,
-                "a bc needs a value (Dirichlet) in this kernel build",
+                "bc entries without a value (Dirichlet) are not run by this kernel build",
             );
             continue;
         };

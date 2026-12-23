@@ -241,6 +241,7 @@ pub struct Host {
     next_call: AtomicU64,
     log: Mutex<Vec<CallLog>>,
     warnings: Mutex<Vec<ErrorObject>>,
+    unverified: Mutex<BTreeSet<String>>,
 }
 
 impl std::fmt::Debug for Host {
@@ -295,6 +296,7 @@ impl Host {
             next_call: AtomicU64::new(1),
             log: Mutex::new(Vec::new()),
             warnings: Mutex::new(Vec::new()),
+            unverified: Mutex::new(BTreeSet::new()),
         }
     }
 
@@ -321,6 +323,13 @@ impl Host {
     /// The lease arbiter.
     pub fn arbiter(&self) -> &ModuleArbiter {
         &self.arbiter
+    }
+
+    /// Modules admitted without a passing conformance record, which only dev
+    /// mode does (D-023): what they made is unverified.
+    pub fn unverified(&self) -> Vec<String> {
+        let g = self.unverified.lock().unwrap_or_else(|e| e.into_inner());
+        g.iter().cloned().collect()
     }
 
     /// A list capability of a started module: the names in it.
@@ -423,6 +432,8 @@ impl Host {
             .with_module(rec.id.as_str());
             w.cause = Some(Box::new(problem));
             self.warn(w);
+            let mut g = self.unverified.lock().unwrap_or_else(|e| e.into_inner());
+            g.insert(rec.label());
             Ok(())
         } else {
             Err(problem)

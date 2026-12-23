@@ -133,6 +133,8 @@ struct Run {
     /// What the modules kept at the checkpoint resumed from, until they
     /// have it back.
     saved_modules: (PathBuf, Vec<Value>),
+    /// The run resumed from, when its results are unverified.
+    unverified_start: Option<String>,
     /// State and time at the end of the current level.
     last: Option<(Vec<f64>, f64)>,
     levels: Vec<Level>,
@@ -272,10 +274,12 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         forms,
         names,
         times,
+        nonlinear,
         expect,
         graph,
         json: plan,
     } = plan;
+    let _ = eng.nonlinear.set(nonlinear);
     {
         let mut g = eng.linalg.lock().unwrap_or_else(|e| e.into_inner());
         for (n, u) in &pipe.linalg {
@@ -329,6 +333,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         mesh: None,
         build: Build::default(),
         saved_modules: Default::default(),
+        unverified_start: None,
         u: vec![],
         t: 0.0,
         newton: None,
@@ -425,6 +430,7 @@ fn finish_failed(
         expect: vec![],
         plan: None,
         record: Some(rec),
+        unverified: vec![],
         outputs: vec![],
         steps: 0,
     }
@@ -629,6 +635,15 @@ impl Run {
         Ok(Flow::Next)
     }
 
+    /// Why the results are unverified (D-023): modules without a passing
+    /// conformance record, or the run this one goes on from. Empty = they
+    /// are validated.
+    fn unverified(&self) -> Vec<String> {
+        let mut why = self.host.unverified();
+        why.extend(self.unverified_start.clone());
+        why
+    }
+
     /// results.h5: every output, one group each, read back from the store
     /// (spilled ones are mapped from their spill files).
     fn write_results(&mut self) -> Res<()> {
@@ -650,6 +665,10 @@ impl Run {
         }
         let items: Vec<_> = objs.iter().map(|(o, p)| (&**o, p.clone())).collect();
         fem_pxf::hdf5::append_all(&items, &path)
+            .and_then(|()| {
+                let valid = self.unverified().is_empty();
+                fem_pxf::hdf5::mark(&path, "validated", &valid.to_string())
+            })
             .map_err(|e| ErrorObject::new(e.code(), e.to_string()))
     }
 
@@ -658,6 +677,8 @@ impl Run {
             self.host.warn(ErrorObject::new(w.code, w.message));
         }
         let warnings = self.host.warnings();
+        let unverified = self.unverified();
+        let valid = unverified.is_empty();
         let outputs: Vec<OutputRecord> = self
             .kept
             .iter()
@@ -777,11 +798,12 @@ impl Run {
             "exit_code": status.exit_code(),
             "dry_run": dry,
             "dev": self.problem.settings.dev,
+            "validated": valid,
             "settings": settings,
             "modules": modules,
             "calls": calls,
             "steps": self.steps,
-            "outputs": outputs.iter().map(|o| json!({"path": format!("results.h5#/objects/{}", o.name), "step": o.step, "t": o.t, "hash": o.hash})).collect::<Vec<_>>(),
+            "outputs": outputs.iter().map(|o| json!({"path": format!("results.h5#/objects/{}", o.name), "step": o.step, "t": o.t, "hash": o.hash, "validated": valid})).collect::<Vec<_>>(),
             "memory": {"budget": budget, "peak": peak, "spilled": spilled},
             "expect": self.expect_results.iter().map(ExpectResult::to_json).collect::<Vec<_>>(),
             "warnings": warns,
@@ -819,7 +841,7 @@ impl Run {
             .map(|p| {
                 let bytes = std::fs::read(p).unwrap_or_default();
                 let path = p.strip_prefix(&self.folder.root).unwrap_or(p);
-                json!({"path": path.display().to_string(), "bytes": bytes.len(),
+                json!({"path": path.display().to_string(), "bytes": bytes.len(), "validated": valid,
                        "blake3": fem_ids::Hash256(*blake3::hash(&bytes).as_bytes()).to_hex()})
             })
             .collect();
@@ -831,6 +853,8 @@ impl Run {
             self.stats.insert("undeclared_topology", json!(late));
         }
         let report = json!({
+            "validated": valid,
+            "unverified": unverified,
             "files": files,
             "status": status.name(),
             "wall_s": self.clock.elapsed().as_secs_f64(),
@@ -860,6 +884,7 @@ impl Run {
             expect: self.expect_results,
             plan: Some(self.plan),
             record: Some(rec),
+            unverified,
             outputs,
             steps: self.steps,
         }

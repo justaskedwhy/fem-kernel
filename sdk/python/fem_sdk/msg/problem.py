@@ -133,6 +133,14 @@ class Modules(Closed):
     update: Literal["locked", "patch", "minor", "major"] | None = _F(default=None, description="Update policy (D-105)")
 
 
+class Nonlinear(Closed):
+    """When Newton stops, in stationary problems and core.nonlinear.solve: |R| <= atol + rtol |R_0| (D-128)"""
+
+    atol: Annotated[float, _F(ge=0)] | None = _F(default=None, description="Residual norm that is always small enough, in the unit of the weak form; default 0")
+    max_iterations: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Default 25")
+    rtol: float | None = _F(default=None, description="Relative to the residual of the start; default 1e-10")
+
+
 class Output(Closed):
     """Output settings"""
 
@@ -182,6 +190,7 @@ class ProblemFile(Closed):
     meta: Meta | None = None
     modules: Modules | None = None
     monolithic: Span | None = None
+    nonlinear: Nonlinear | None = None
     output: Output | None = None
     postprocessor: list[Slot] | None = None
     runtime: Runtime | None = None

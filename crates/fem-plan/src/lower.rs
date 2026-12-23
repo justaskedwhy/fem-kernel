@@ -337,7 +337,9 @@ pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> Coeffs {
                 d.error(
                     codes::PLAN_PROBLEM,
                     &p,
-                    format!("order-weight coefficients (of = \"{of}\") need a distributed-order integrator (M4)"),
+                    format!(
+                        "order-weight coefficients (of = \"{of}\") are not run by this kernel build"
+                    ),
                 );
             }
         }

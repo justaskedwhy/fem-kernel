@@ -7,17 +7,9 @@ use fem_plan::resolve::INITIAL;
 use fem_store::{StateSet, StepStage};
 
 use super::*;
-use crate::engine::{Newton, NewtonLimits, NewtonStep};
+use crate::engine::{Newton, NewtonStep};
 use crate::sched::{Flow, Work};
 use crate::system::At;
-
-/// Newton settings of stationary problems: the problem file has no keys
-/// for them.
-const NEWTON: NewtonLimits = NewtonLimits {
-    atol: 0.0,
-    rtol: 1e-10,
-    max: 25,
-};
 
 /// The time loop between two of its nodes.
 pub(super) struct TimeLoop {
@@ -154,7 +146,8 @@ impl Run {
     /// Newton on the whole form at the current time.
     pub(super) fn begin_newton(&mut self) -> Res<()> {
         let u = std::mem::take(&mut self.u);
-        self.newton = Some(Newton::new(self.eng.system()?, &u, self.t, NEWTON)?);
+        let set = self.eng.newton_settings();
+        self.newton = Some(Newton::new(self.eng.system()?, &u, self.t, set)?);
         Ok(())
     }
 
@@ -181,7 +174,8 @@ impl Run {
                     "Newton did not converge in {it} iterations at t = {t} (residuals {norms:?})"
                 ),
             )
-            .with_stage("solve"))
+            .with_stage("solve")
+            .with_hint("raise [nonlinear] max_iterations, loosen its rtol or atol, or start closer with [initial] or load steps"))
         }))
     }
 

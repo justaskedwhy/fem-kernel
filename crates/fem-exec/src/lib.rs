@@ -140,6 +140,9 @@ pub struct Outcome {
     pub plan: Option<Value>,
     /// run.json as written.
     pub record: Option<Value>,
+    /// Why the outputs are unverified (dev mode, D-023); empty = they are
+    /// validated.
+    pub unverified: Vec<String>,
     /// Outputs.
     pub outputs: Vec<OutputRecord>,
     /// Committed steps.
@@ -157,6 +160,7 @@ impl Outcome {
             expect: vec![],
             plan: None,
             record: None,
+            unverified: vec![],
             outputs: vec![],
             steps: 0,
         }
