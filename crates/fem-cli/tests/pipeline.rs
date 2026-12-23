@@ -513,3 +513,98 @@ fn modules_ask_each_other_through_the_kernel() {
     let e = p.refused("thief", &(whole("whole") + thief));
     assert!(e.contains("start with ext.test.thief."), "{e}");
 }
+
+#[test]
+fn registered_cells_run_e1() {
+    let cell = |name: &str, side: f64, corners: &str, edges: &str, more: &str| {
+        format!(
+            "[[provides.cell_type]]\nname = \"{name}\"\ndim = 2\nvertices = {}\n\
+             entities = {{ edges = {edges} }}\n{more}\n",
+            corners.replace('1', &side.to_string())
+        )
+    };
+    let around = "[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]";
+    let rows = "[[0, 0], [1, 0], [0, 1], [1, 1]]";
+    let (ring, grid) = (
+        "[[0, 1], [1, 2], [2, 3], [3, 0]]",
+        "[[0, 1], [0, 2], [1, 3], [2, 3]]",
+    );
+    let own = "quadrature = \"test.big_rule@^0.1\"\nvtk_map = [0, 1, 3, 2]";
+    let p = Project::new()
+        .module(
+            "test.cells",
+            "mesh_transform",
+            &cell("test.ring", 1.0, around, ring, ""),
+        )
+        .module(
+            "test.cells_big",
+            "mesh_transform",
+            &cell("test.big", 2.0, rows, grid, own),
+        )
+        .module(
+            "test.cells_open",
+            "mesh_transform",
+            &cell("test.open", 1.0, rows, "[[0, 1]]", ""),
+        )
+        .module("test.big", "element", "")
+        .module("test.big_rule", "quadrature", "")
+        .module("test.writer", "writer", "");
+    let e1 = with(
+        &example("E01_poisson/problem.toml"),
+        "cell = \"tri\"",
+        "cell = \"quad\"",
+    );
+    let e1 = with(&e1, "levels = 5", "levels = 3");
+    let used = |m: &str, cell: &str, corners: &str| {
+        format!(
+            "[[cell_type]]\nuse = \"test.{m}@^0.1\"\n[[mesh_transform]]\n\
+             use = \"test.{m}@^0.1\"\nparams = {{ cell = \"{cell}\", corners = {corners} }}\n"
+        )
+    };
+
+    // A quad with another name and its corners in a ring: refined by the
+    // reference module and written to the usual file.
+    let ring = used("cells", "test.ring", "[0, 1, 3, 2]");
+    for degree in [1, 2] {
+        let space = |t: &str| {
+            let t = with(
+                t,
+                "space = { degree = 1 }",
+                &format!("space = {{ degree = {degree} }}"),
+            );
+            // Only that the numbers agree counts here.
+            t.replace("tol = 0.1", "tol = 2.0")
+        };
+        let kernel = p.run(&format!("quad{degree}"), &space(&e1));
+        let r = p.run(&format!("ring{degree}"), &(space(&e1) + &ring));
+        same_errors(&kernel, &r, 1e-9);
+    }
+
+    // A cell the kernel has no polynomials and no quadrature for.
+    let one = &e1[..e1.find("[expect.convergence]").unwrap()];
+    let max = "[expect]\n\"error.l2\" = { value = 0.0, atol = 0.1 }\n";
+    let big = used("cells_big", "test.big", "[0, 1, 2, 3]");
+    let big = format!("{one}{max}{big}[[writer]]\nuse = \"test.writer@^0.1\"\n");
+    let own = with(
+        &big,
+        "degree = 1 }",
+        "degree = 1, element = \"test.big@^0.1\" }",
+    );
+    let error = |name: &str, problem: &str| -> f64 {
+        p.run(name, problem);
+        let r = std::fs::read(p.path().join("runs").join(name).join("run.json")).unwrap();
+        let r: Value = serde_json::from_slice(&r).unwrap();
+        r["expect"][0]["value"].as_f64().unwrap()
+    };
+    let near = error("near", &format!("{one}{max}"));
+    let x = error("big", &own);
+    assert!((x - near).abs() < 1e-3 * near, "{x} and {near}");
+    let e = p.refused("no_element", &big);
+    assert!(e.contains("it needs an element module"), "{e}");
+
+    let e = p.refused(
+        "open",
+        &(e1.clone() + &used("cells_open", "test.open", "[0]")),
+    );
+    assert!(e.contains("mesh.refcell_invalid"), "{e}");
+}

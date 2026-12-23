@@ -91,13 +91,32 @@ impl ModuleElement {
     pub fn new(
         host: Arc<Host>,
         instance: InstanceId,
-        cell_type: &str,
+        refcell: Arc<RefCell>,
         order: u8,
     ) -> Result<ModuleElement, ErrorObject> {
+        // A module that does not list a registered cell can still have an
+        // element for the built-in cell it is another name for (D-042).
+        let known = host.instance(instance);
+        let known = known
+            .as_ref()
+            .and_then(|i| i.record.capability("cell_types"));
+        let known = known.and_then(Value::as_array).cloned().unwrap_or_default();
+        let lists = |name: &str| known.iter().any(|k| k == name);
+        let mut order_kept = refcell
+            .like
+            .iter()
+            .flat_map(|l| l.vertices.iter().enumerate());
+        let asked = match lists(refcell.shape())
+            && !lists(&refcell.name)
+            && order_kept.all(|(i, v)| i == *v as usize)
+        {
+            true => refcell.shape().to_string(),
+            false => refcell.name.clone(),
+        };
         let out = host.call(
             instance,
             CallSpec::run("describe")
-                .param("cell_type", json!(cell_type))
+                .param("cell_type", json!(asked))
                 .param("order", json!(order))
                 .output("spec", "ElementSpec"),
         )?;
@@ -115,13 +134,13 @@ impl ModuleElement {
         ];
         let cell_type = m["cell_type"].as_str().unwrap_or_default().to_string();
         let reg = RefCellRegistry::builtin();
-        let (cid, _, _) = reg.resolve(&cell_type).map_err(|e| {
-            ErrorObject::new(
-                codes::HOST_PORT_TYPE,
-                format!("describe: cell type {cell_type}: {e}"),
-            )
-        })?;
-        let refcell = reg.get(cid).clone();
+        let named = reg
+            .resolve(&cell_type)
+            .map(|(id, ..)| reg.get(id).name.clone());
+        if cell_type != asked && named.is_ok_and(|n| n != asked) {
+            let m = format!("describe: the element is on {cell_type}, asked for {asked}");
+            return Err(ErrorObject::new(codes::HOST_PORT_TYPE, m));
+        }
         let dim = refcell.dim as usize;
         if dim >= 3 && per[2] > 1 {
             return Err(ErrorObject::new(

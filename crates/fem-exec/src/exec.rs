@@ -20,7 +20,7 @@ use fem_host::{
     CallSpec, Host, HostConfig, ModulesLock, Registry, SearchPath, UnitsCheck, UpdatePolicy,
 };
 use fem_ids::{ObjectId, codes, warnings};
-use fem_mesh::{Mesh, RefCellRegistry};
+use fem_mesh::Mesh;
 use fem_pxf::PxfObject;
 use fem_runtime::{Affinity, Determinism, Runtime, RuntimeConfig};
 use fem_schema::ErrorObject;
@@ -514,8 +514,9 @@ impl Run {
                 let exact = self.expect.exact[f].clone();
                 let field = sys.field(f).expect("checked");
                 let (s, u) = (field.space.clone(), u[field.range()].to_vec());
+                let rules = field.foreign_rules();
                 let (l2, h1) = self.eng.par("error norm", move |ctx| {
-                    crate::norms::errors(ctx, &s, &u, &exact, t)
+                    crate::norms::errors(ctx, &s, &u, &exact, t, rules.as_deref())
                 })?;
                 if matches!(q, Quantity::ErrorL2(_)) {
                     l2

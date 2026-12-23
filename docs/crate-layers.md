@@ -17,7 +17,7 @@ on `fem-ids`.
 | | fem-form | units, schema, runtime, shm, pxf |
 | L3 Kernel services | fem-host | units, schema, runtime, shm, pxf, mesh, transport, space, form |
 | | fem-assembly | units, quadrature, runtime, shm, pxf, mesh, space, form |
-| L4 Orchestration | fem-plan | units, schema, pxf, form, host |
+| L4 Orchestration | fem-plan | units, schema, pxf, mesh, form, host |
 | | fem-exec (above fem-plan) | units, schema, runtime, shm, pxf, mesh, store, space, form, host, assembly, plan (transport: test-module binary only) |
 | | fem-tools | schema, pxf, host |
 | L5 Entry | fem-cli (the `fem` binary) | schema, host, exec, tools (pxf, shm, transport, units: test-module binary only) |

@@ -559,7 +559,14 @@ impl Mesh {
                     }
                     Some((0, crate::poly::volume(&p, faces)))
                 }
-                None => crate::geometry::worst_corner(block.cell_name(), &p),
+                None => match block.refcell().and_then(|c| c.like.as_ref()) {
+                    None => crate::geometry::worst_corner(block.cell_name(), &p),
+                    Some(l) => {
+                        let q: Vec<_> = l.vertices.iter().map(|&v| p[v as usize]).collect();
+                        crate::geometry::worst_corner(&l.cell, &q)
+                            .map(|(v, det)| (l.vertices[v] as usize, det))
+                    }
+                },
             };
             if let Some((vertex, det)) = worst {
                 if det <= 0.0 {

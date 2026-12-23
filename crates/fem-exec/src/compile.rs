@@ -182,7 +182,11 @@ impl Compiler {
                 _ => "quad".to_string(),
             },
         };
-        let rule = i.rule(&on, degree).map_err(asm)?;
+        let rule = match needs.measure {
+            MeasureKind::Dx => i.rule_on(cell, degree),
+            _ => i.rule(&on, degree),
+        };
+        let rule = rule.map_err(asm)?;
         let specs = elements
             .iter()
             .map(|e| element_spec(alloc, e.as_ref()))
@@ -238,7 +242,7 @@ impl Compiler {
         let points = match needs.measure {
             MeasureKind::Dx => rule,
             // Any points of the cell do for a check.
-            _ => i.rule(&cell.name, 2).map_err(asm)?,
+            _ => i.rule_on(cell, 2).map_err(asm)?,
         };
         let k = self.checked(p, &library, elements, &points, i.test.mesh().gdim)?;
         Ok((k, cached))

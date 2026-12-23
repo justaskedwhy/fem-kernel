@@ -189,6 +189,14 @@
           "items": {
             "$ref": "#/$defs/Operator"
           }
+        },
+        "cell_type": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "description": "Reference cells the module registers, each a RefCell/1.0 descriptor (D-042)"
         }
       },
       "additionalProperties": false

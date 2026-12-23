@@ -8,7 +8,7 @@ use fem_mesh::CellBlock;
 use fem_pxf::{DType, PxfBuilder, PxfObject};
 use fem_schema::ErrorObject;
 use fem_shm::Allocator;
-use fem_space::{BasisTable, Element, Lagrange};
+use fem_space::BasisTable;
 use fem_units::Unit;
 use serde_json::json;
 
@@ -54,8 +54,7 @@ pub fn node_values(f: &FieldSpace, u: &[f64]) -> Res<Vec<f64>> {
             continue;
         };
         // Basis values at the block's mesh nodes.
-        let nodes = Lagrange::on(refcell.clone(), *order).map_err(space)?;
-        let points = nodes.functionals().map(|p| p.points.clone());
+        let points = refcell.layout(*order).map(|l| l.points.clone());
         let mut t = BasisTable::default();
         f.space.elements()[b]
             .tabulate(&points.unwrap_or_default(), 0, &mut t)

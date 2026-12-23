@@ -177,7 +177,15 @@ impl Integral<'_> {
         self.degree.unwrap_or(test + trial + coef.unwrap_or(0))
     }
 
-    /// The rule on a reference cell.
+    /// The rule on a cell: under its own name, else that of its shape.
+    pub fn rule_on(&self, cell: &fem_mesh::RefCell, degree: u8) -> Result<quadrature::Rule> {
+        match self.rule(&cell.name, degree) {
+            Err(_) if cell.like.is_some() => self.rule(cell.shape(), degree),
+            r => r,
+        }
+    }
+
+    /// The rule on a built-in reference cell.
     pub fn rule(&self, cell: &str, degree: u8) -> Result<quadrature::Rule> {
         match self.rules {
             Some(r) => r.rule(cell, degree).map_err(AssemblyError::SpaceMismatch),

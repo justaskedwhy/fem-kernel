@@ -766,11 +766,12 @@ fn module_elements_and_operators_back_the_kernel_plugs() {
     );
     let host = env.host(false, |_| {});
     let q1 = host.start("test.q1@0.1", "q1", json!({})).unwrap();
-    let el = ModuleElement::new(host.clone(), q1, "quad", 1).unwrap();
-    assert_eq!(el.ndofs(), 4);
     let reg = fem_mesh::RefCellRegistry::builtin();
     let (quad, _, _) = reg.resolve("quad").unwrap();
-    let lag = fem_space::Lagrange::on(reg.get(quad).clone(), 1).unwrap();
+    let quad = reg.get(quad).clone();
+    let el = ModuleElement::new(host.clone(), q1, quad.clone(), 1).unwrap();
+    assert_eq!(el.ndofs(), 4);
+    let lag = fem_space::Lagrange::on(quad, 1).unwrap();
     let pts = [[0.2, 0.3, 0.0], [0.9, 0.1, 0.0]];
     let mut a = fem_space::BasisTable::default();
     let mut b = fem_space::BasisTable::default();

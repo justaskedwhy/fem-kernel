@@ -768,7 +768,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             // A module that replaces the solve runs before there is a
             // system; what it emits is checked with its solution.
             if let Ok(sys) = e.system() {
-                check_len(&*sys, &u, "u")?;
+                check_len(&sys, &u, "u")?;
             }
             e.emitted
                 .lock()

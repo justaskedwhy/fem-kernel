@@ -406,7 +406,7 @@ pub(crate) fn eval(
     // Reference points of both sides.
     let (plus, minus, weights, fref) = match work.measure {
         MeasureKind::Dx => {
-            let r = integral.rule(&rc.name, degree)?;
+            let r = integral.rule_on(rc, degree)?;
             let side = Side {
                 block: work.block,
                 cells: work.cells.clone(),

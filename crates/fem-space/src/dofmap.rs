@@ -445,7 +445,7 @@ impl SpaceBuilder for DefaultSpace {
         };
         // Coordinates of nodal dofs (needed for hanging constraints and
         // handed to modules).
-        let geom = NodeGeometry::new(&mesh)?;
+        let geom = NodeGeometry::with(&mesh, elems)?;
         if elems.iter().all(|e| e.functionals().is_some()) {
             dm.dof_coords = Some(node_coords(&dm, elems, &geom, &starts)?);
         }

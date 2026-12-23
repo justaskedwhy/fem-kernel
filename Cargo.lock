@@ -1082,6 +1082,7 @@ dependencies = [
  "fem-form",
  "fem-host",
  "fem-ids",
+ "fem-mesh",
  "fem-pxf",
  "fem-schema",
  "fem-units",

@@ -130,7 +130,7 @@ impl FunctionSpace {
         let mesh = topo.mesh().clone();
         let geometry: Arc<dyn GeometryMap> = match &parts.geometry {
             Some(g) => g.clone(),
-            None => Arc::new(NodeGeometry::new(&mesh)?),
+            None => Arc::new(NodeGeometry::with(&mesh, &elements)?),
         };
         Ok(FunctionSpace {
             mesh,

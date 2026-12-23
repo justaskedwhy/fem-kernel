@@ -1,6 +1,6 @@
 //! From the mesher to the assembly plans: the boxes before the solve.
 
-use fem_mesh::Topology;
+use fem_mesh::{RefCell, Rename, Topology, rename_cells};
 use fem_space::FunctionSpace;
 use fem_store::Reservation;
 
@@ -59,9 +59,42 @@ impl Run {
             .param("geometry", Value::Object(self.problem.doc.geometry.clone()));
         spec.stage = Some(fem_ids::StageId::new("mesh"));
         let out = self.host.call(id, spec)?;
+        self.register_cells(&out, m)?;
         let mesh = mesh_output(&out, m, "mesh")?;
         self.mesh = Some(self.own_ordering(mesh, m)?);
         Ok(Flow::Next)
+    }
+
+    /// The mesher's own reference cells (D-042).
+    fn register_cells(&mut self, out: &fem_host::CallOutput, m: &SlotUse) -> Res<()> {
+        for k in 0.. {
+            let Some(o) = out.output(&item("refcells", k)) else {
+                break;
+            };
+            let cells = RefCell::from_descriptor(o.meta())
+                .and_then(|c| (*self.pipe.cells).clone().with(c))
+                .map_err(|e| {
+                    ErrorObject::new(e.code(), e.to_string())
+                        .with_stage("mesh")
+                        .with_module(m.record.id.as_str())
+                })?;
+            self.pipe.cells = Arc::new(cells);
+        }
+        Ok(())
+    }
+
+    /// The mesh for a module that does not know the registered cells.
+    pub(super) fn built_in_cells(&self, mesh: Arc<PxfObject>, m: &SlotUse) -> Res<Arc<PxfObject>> {
+        let known = m.record.capability("cell_types").and_then(Value::as_array);
+        let known = known.cloned().unwrap_or_default();
+        let blocks = mesh.meta()["cell_blocks"].as_array();
+        let mut blocks = blocks.into_iter().flatten();
+        if blocks.all(|b| known.contains(&b["cell_type"])) {
+            return Ok(mesh);
+        }
+        let new = rename_cells(&mesh, Rename::BuiltIn, &self.pipe.cells, &self.eng.alloc);
+        let new = new.map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
+        Ok(new.map_or(mesh, Arc::new))
     }
 
     /// The mesh in the kernel's node ordering: converted once, where it
@@ -71,13 +104,7 @@ impl Run {
         match from {
             "pxf-1" => Ok(mesh),
             _ => fem_mesh::Orderings::builtin()
-                .convert(
-                    &mesh,
-                    from,
-                    "pxf-1",
-                    &RefCellRegistry::builtin(),
-                    &self.eng.alloc,
-                )
+                .convert(&mesh, from, "pxf-1", &self.pipe.cells, &self.eng.alloc)
                 .map(Arc::new)
                 .map_err(|e| {
                     ErrorObject::new(e.code(), e.to_string())
@@ -93,10 +120,19 @@ impl Run {
         let id = self
             .host
             .start(&m.module_ref, &m.slot, Value::Object(m.params.clone()))?;
-        let mut spec = CallSpec::run("apply").input("mesh", mesh);
+        let given = self.built_in_cells(mesh.clone(), m)?;
+        let mut spec = CallSpec::run("apply").input("mesh", given);
         spec.stage = Some(fem_ids::StageId::new("mesh_transform"));
         let out = self.host.call(id, spec)?;
-        self.mesh = Some(mesh_output(&out, m, "mesh_transform")?);
+        let new = mesh_output(&out, m, "mesh_transform")?;
+        let own = rename_cells(
+            &new,
+            Rename::LikeIn(&mesh),
+            &self.pipe.cells,
+            &self.eng.alloc,
+        );
+        let own = own.map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
+        self.mesh = Some(own.map_or(new, Arc::new));
         Ok(Flow::Next)
     }
 
@@ -107,7 +143,7 @@ impl Run {
         let mesh = Mesh::from_pxf(
             PxfObject::assemble(obj.header().clone(), obj.arrays().clone())
                 .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?,
-            &RefCellRegistry::builtin(),
+            &self.pipe.cells,
         )
         .map_err(|e| {
             let e = ErrorObject::new(e.code(), e.to_string()).with_stage("mesh");
@@ -222,6 +258,16 @@ impl Run {
     /// built before anything uses it (D-077).
     pub(super) fn topology(&mut self) -> Res<Work<Run>> {
         let mesh = self.build.mesh.clone().ok_or_else(|| not_yet("the mesh"))?;
+        if !self.pipe.cell_rules.is_empty() {
+            let mut own = std::collections::HashMap::new();
+            for (cell, u) in &self.pipe.cell_rules {
+                own.insert(cell.clone(), crate::plugs::rules(&self.host, u)?);
+            }
+            let all: Arc<dyn fem_assembly::RuleSource> = Arc::new(crate::plugs::CellRules { own });
+            for m in &mut self.build.modules {
+                m.rules.get_or_insert_with(|| all.clone());
+            }
+        }
         for (def, m) in self.forms.fields.iter().zip(&mut self.build.modules) {
             m.elements = system::elements(&mesh, def, m, &mut self.d);
         }

@@ -116,6 +116,8 @@ pub fn run(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Option<Res<(Value, Ou
         "constraints" => one("constraints", bc_rows(a, c)),
         "compile" => one("library", compile(a, c)),
         "run" if c.module.starts_with("test.whole") => Some(whole(a, m, c)),
+        "apply" if c.module.starts_with("test.cells") => one("mesh", own_cells(a, c)),
+        "describe" | "tabulate" | "rule" if c.module.starts_with("test.big") => big(a, c),
         "transform" => one("form", scaled_term(a, c)),
         _ => None,
     }
@@ -217,6 +219,91 @@ fn geometry(a: &Allocator, m: &Memory, c: &Call<'_>) -> Res<PxfObject> {
     }
     let o = Make::new::<types::Array>(a, json!({}));
     Ok(o.f64("values", &[out.len() / 6, 6], Unit::ONE, &out).done())
+}
+
+/// Quads under the name `cell`, each with its corners in another order.
+fn own_cells(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
+    let conf = &c.params["config"];
+    let mut meta = c.input("mesh")?.meta().clone();
+    meta["cell_blocks"][0]["cell_type"] = conf["cell"].clone();
+    let order = conf["corners"].as_array().cloned().unwrap_or_default();
+    let order: Vec<usize> = order
+        .iter()
+        .filter_map(Value::as_u64)
+        .map(|v| v as usize)
+        .collect();
+    let cells = c.indices("mesh", "blocks/0/connectivity")?;
+    let cells: Vec<i32> = cells
+        .chunks(4)
+        .flat_map(|q| order.iter().map(|&i| q[i]).collect::<Vec<_>>())
+        .collect();
+    let points = c.numbers("mesh", "points")?;
+    let sides = c.indices("mesh", "facets/0/connectivity")?;
+    let tags = c.indices("mesh", "facets/0/tags")?;
+    Ok(Make::new::<types::Mesh>(a, meta)
+        .f64("points", &[points.len() / 3, 3], Unit::ONE, &points)
+        .i32("blocks/0/connectivity", &[cells.len() / 4, 4], &cells)
+        .i32("facets/0/connectivity", &[tags.len(), 2], &sides)
+        .i32("facets/0/tags", &[tags.len()], &tags)
+        .done())
+}
+
+/// The bilinear element and a Gauss rule on the square with side 2.
+fn big(a: &Allocator, c: &Call<'_>) -> Option<Res<(Value, Outs)>> {
+    let one = |port: &str, o: PxfObject| Some(Ok((json!({}), vec![(port.to_string(), o)])));
+    let cell = &c.params["cell_type"];
+    if cell != "test.big" {
+        return Some(Err(fail(format!("asked for {cell}"))));
+    }
+    match c.op {
+        "describe" => {
+            let meta = json!({
+                "family": "P", "order": 1, "cell_type": cell, "value_shape": [],
+                "dofs_per_entity": {"vertex": 1, "edge": 0, "face": 0, "cell": 0},
+                "continuity": "H1", "mapping": "identity",
+            });
+            let at = [0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 2.0, 2.0];
+            let o = Make::new::<types::ElementSpec>(a, meta);
+            one(
+                "spec",
+                o.f64("ref_dof_points", &[4, 2], Unit::ONE, &at).done(),
+            )
+        }
+        "tabulate" => {
+            let pts = match c.numbers("points", "values") {
+                Ok(p) => p,
+                Err(e) => return Some(Err(e)),
+            };
+            let (mut v, mut d) = (vec![], vec![]);
+            for p in pts.chunks(2) {
+                let (x, y) = (p[0] / 2.0, p[1] / 2.0);
+                v.extend([(1.0 - x) * (1.0 - y), x * (1.0 - y), (1.0 - x) * y, x * y]);
+                let own = [y - 1.0, x - 1.0, 1.0 - y, -x, -y, 1.0 - x, y, x];
+                d.extend(own.map(|g| g / 2.0));
+            }
+            let n = pts.len() / 2;
+            let o = Make::new::<types::BasisTable>(a, json!({"element_id": "P1 on test.big"}))
+                .f64("values", &[n, 4, 1], Unit::ONE, &v)
+                .f64("derivs", &[n, 4, 1, 2], Unit::ONE, &d);
+            one("table", o.done())
+        }
+        _ => {
+            let g = (3.0f64 / 5.0).sqrt();
+            let line = [(1.0 - g, 5.0 / 9.0), (1.0, 8.0 / 9.0), (1.0 + g, 5.0 / 9.0)];
+            let (mut p, mut w) = (vec![], vec![]);
+            for (y, wy) in line {
+                for (x, wx) in line {
+                    p.extend([x, y]);
+                    w.push(wx * wy);
+                }
+            }
+            let meta = json!({"cell_type": cell, "degree": 5});
+            let o = Make::new::<types::QuadratureRule>(a, meta)
+                .f64("points", &[9, 2], Unit::ONE, &p)
+                .f64("weights", &[9], Unit::ONE, &w);
+            one("rule", o.done())
+        }
+    }
 }
 
 // ------------------------------------------------------------ forms

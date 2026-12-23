@@ -77,6 +77,20 @@ pub struct FieldSpace {
 }
 
 impl FieldSpace {
+    /// Its quadrature module when there are cells the kernel has no rules
+    /// for (D-042).
+    pub fn foreign_rules(&self) -> Option<Arc<dyn RuleSource>> {
+        let foreign =
+            |c: &fem_mesh::RefCell| fem_assembly::quadrature::rule(c.shape(), 1).is_none();
+        let mut cells = self
+            .space
+            .mesh()
+            .blocks()
+            .iter()
+            .filter_map(|b| b.refcell());
+        self.rules.clone().filter(|_| cells.any(|c| foreign(c)))
+    }
+
     /// Its system dofs.
     pub fn range(&self) -> Range<usize> {
         self.start..self.start + self.space.num_dofs()

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use fem_host::{Host, ModuleRecord};
 use fem_ids::{codes, warnings};
+use fem_mesh::{RefCell, RefCellRegistry};
 use fem_schema::generated::problem::{
     ConstraintKind, ConvergenceVary, Eigen, OutputTimes, ProblemFile, Slot,
 };
@@ -117,6 +118,13 @@ pub struct Pipeline {
     pub writers: Vec<SlotUse>,
     /// Modules that replace several stages (D-014), in stage order.
     pub spans: Vec<SpanUse>,
+    /// The built-in reference cells and the registered ones (D-042).
+    pub cells: Arc<RefCellRegistry>,
+    /// Modules that registered cells, and those with rules for them, by
+    /// cell type.
+    pub cell_types: Vec<SlotUse>,
+    /// Quadrature modules by registered cell type.
+    pub cell_rules: BTreeMap<String, SlotUse>,
     /// Modules with services for the others (D-029).
     pub providers: Vec<SlotUse>,
     /// Stage -> what fills it, for plan.json.
@@ -166,6 +174,8 @@ impl Pipeline {
         v.extend(self.writers.iter());
         v.extend(self.spans.iter().map(|s| &s.slot));
         v.extend(self.providers.iter());
+        v.extend(self.cell_types.iter());
+        v.extend(self.cell_rules.values());
         v
     }
 }
@@ -257,22 +267,6 @@ fn slot(
 
 /// Phase 2 and the module checks of phase 3.
 pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
-    // Sections this build does not run yet are reported, not ignored
-    // (docs/deferred.md).
-    let later: [(&str, bool, &str); 1] = [(
-        "cell_type",
-        !doc.cell_type.is_empty(),
-        "registered cell types",
-    )];
-    for (key, present, what) in later {
-        if present {
-            d.error(
-                codes::PLAN_PROBLEM,
-                key,
-                format!("{what} are not run by this kernel build"),
-            );
-        }
-    }
     let written = doc.output.iter().flat_map(|o| &o.fields);
     for (k, f) in written.enumerate() {
         if !doc.fields.contains_key(f) {
@@ -282,6 +276,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     }
     let mut stages: Vec<(&'static str, String)> = Vec::new();
     let providers = providers(doc, host, d);
+    let (cells, cell_types, cell_rules) = cell_types(doc, host, d);
     let spans = spans(doc, host, d);
     let by_span = |stage: &str| spans.iter().find(|s| s.replaces(stage));
     let kept = |stage: &str| by_span(stage).is_none();
@@ -495,9 +490,73 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         postprocessors,
         writers,
         spans,
+        cells: Arc::new(cells),
+        cell_types,
+        cell_rules,
         providers,
         stages,
     }
+}
+
+/// `[[cell_type]]`: the reference cells their modules declare (D-042).
+fn cell_types(
+    doc: &ProblemFile,
+    host: &Host,
+    d: &mut Diags,
+) -> (RefCellRegistry, Vec<SlotUse>, BTreeMap<String, SlotUse>) {
+    let mut reg = RefCellRegistry::builtin();
+    let (mut list, mut rules) = (Vec::new(), BTreeMap::new());
+    for (k, s) in doc.cell_type.iter().enumerate() {
+        let name = format!("cell_type[{k}]");
+        let Some(u) = slot(host, s, &name, "mesh", ANY, d) else {
+            continue;
+        };
+        let given = u.record.manifest.provides.iter();
+        let given: Vec<_> = given.flat_map(|p| &p.cell_type).cloned().collect();
+        if given.is_empty() {
+            let m = format!("{} has no [[provides.cell_type]]", u.record.label());
+            d.error(codes::PLAN_PROBLEM, &format!("{name}.use"), m);
+        }
+        for c in given {
+            let cell = match RefCell::from_descriptor(&Json::Object(c)) {
+                Ok(c) => c,
+                Err(e) => {
+                    d.error(e.code(), &format!("{name}.use"), e.to_string());
+                    continue;
+                }
+            };
+            if let Some(q) = &cell.quadrature {
+                let at = format!("{name}.quadrature.{}", cell.name);
+                let own = q.split('@').next() == Some(u.record.id.as_str());
+                let s = match own {
+                    true => s.clone(),
+                    false => match q.parse() {
+                        Ok(r) => Slot {
+                            fallback: None,
+                            params: Map::new(),
+                            use_: r,
+                        },
+                        Err(_) => {
+                            let m = format!("{q} is not a module reference");
+                            d.error(codes::PLAN_PROBLEM, &at, m);
+                            continue;
+                        }
+                    },
+                };
+                let ty = "quadrature";
+                rules.extend(slot(host, &s, &at, "mesh", ty, d).map(|u| (cell.name.clone(), u)));
+            }
+            reg = match reg.clone().with(cell) {
+                Ok(r) => r,
+                Err(e) => {
+                    d.error(e.code(), &format!("{name}.use"), e.to_string());
+                    reg
+                }
+            };
+        }
+        list.push(u);
+    }
+    (reg, list, rules)
 }
 
 /// `[[service_provider]]`: their services are there for every module of

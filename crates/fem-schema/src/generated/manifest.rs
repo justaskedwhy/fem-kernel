@@ -627,6 +627,9 @@ pub struct ManifestPorts {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestProvides {
+    #[doc = "Reference cells the module registers, each a RefCell/1.0 descriptor (D-042)"]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub cell_type: ::std::vec::Vec<::serde_json::Map<::std::string::String, ::serde_json::Value>>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub operator: ::std::vec::Vec<Operator>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]

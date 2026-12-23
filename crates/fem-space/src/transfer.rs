@@ -169,7 +169,11 @@ impl FunctionSpace {
             .mesh()
             .blocks()
             .iter()
-            .map(|b| b.refcell().map(|r| r.name.clone()).unwrap_or_default())
+            .map(|b| {
+                b.refcell()
+                    .map(|r| r.shape().to_string())
+                    .unwrap_or_default()
+            })
             .collect();
         let centre = |b: usize| -> [f64; 3] {
             let r = from.mesh().blocks()[b].refcell().expect("fixed block");
