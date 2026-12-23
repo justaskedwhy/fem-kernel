@@ -605,6 +605,10 @@ fn t1() {
         input_names: BTreeMap::new(),
     };
     let mut st = State { matrix: None };
+    // Test knobs from the slot's params: crash_on = "<operation>" exits
+    // the process in that call; step_sleep_ms slows each step down.
+    let mut crash_on = String::new();
+    let mut step_sleep_ms = 0u64;
     while let Some(msg) = m.conn.recv() {
         match msg {
             Message::Notification { method, params } => m.handle_note(&method, &params),
@@ -615,7 +619,11 @@ fn t1() {
                         "module": params["module"], "version": "0.1.0",
                         "kernel_api": params["kernel_api"], "transport": "shm"
                     })),
-                    "configure" => Ok(json!({})),
+                    "configure" => {
+                        crash_on = params["crash_on"].as_str().unwrap_or_default().into();
+                        step_sleep_ms = params["step_sleep_ms"].as_u64().unwrap_or(0);
+                        Ok(json!({}))
+                    }
                     "shutdown" => {
                         m.conn.send(&Message::Response {
                             id,
@@ -624,6 +632,13 @@ fn t1() {
                         return;
                     }
                     "run" => {
+                        let op = params["operation"].as_str().unwrap_or_default();
+                        if !crash_on.is_empty() && op == crash_on {
+                            std::process::exit(9);
+                        }
+                        if op == "step" && step_sleep_ms > 0 {
+                            std::thread::sleep(std::time::Duration::from_millis(step_sleep_ms));
+                        }
                         let mut inputs = BTreeMap::new();
                         m.input_names.clear();
                         let mut err = None;

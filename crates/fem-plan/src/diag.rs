@@ -93,6 +93,31 @@ impl Diags {
         self.list.render(&self.file, &self.text)
     }
 
+    /// One JSON object per diagnostic, for `--log json` (LLD 14).
+    pub fn json_lines(&self) -> Vec<serde_json::Value> {
+        self.list
+            .0
+            .iter()
+            .map(|d| {
+                serde_json::json!({
+                    "severity": match d.severity {
+                        Severity::Error => "error",
+                        Severity::Warning => "warning",
+                        Severity::Note => "note",
+                    },
+                    "code": d.code.as_str(),
+                    "path": d.path,
+                    "file": d.span.as_ref().map(|s| s.file.clone()).unwrap_or_else(|| self.file.clone()),
+                    "line": d.span.as_ref().map(|s| s.line),
+                    "column": d.span.as_ref().map(|s| s.column),
+                    "message": d.message,
+                    "suggestion": d.suggestion,
+                    "help": d.help,
+                })
+            })
+            .collect()
+    }
+
     /// As error objects, for run.json.
     pub fn notes(&self, severity: Severity) -> Vec<(String, String)> {
         self.list

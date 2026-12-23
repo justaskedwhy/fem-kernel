@@ -28,6 +28,7 @@ pub mod resolve;
 pub mod runfolder;
 pub mod services;
 pub mod system;
+pub mod tools;
 pub mod units;
 
 use std::path::{Path, PathBuf};
@@ -85,14 +86,21 @@ impl PlanOptions {
     }
 
     /// The project folder.
+    /// Always absolute, so run folders and module call folders stay valid
+    /// whatever folder a module process runs in.
     pub fn project(&self) -> PathBuf {
-        self.project_dir.clone().unwrap_or_else(|| {
+        let p = self.project_dir.clone().unwrap_or_else(|| {
             self.problem
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| PathBuf::from("."))
-        })
+        });
+        let p = std::path::absolute(&p).unwrap_or(p);
+        // Drop `.` components (absolute() keeps them).
+        p.components()
+            .filter(|c| !matches!(c, std::path::Component::CurDir))
+            .collect()
     }
 }
 
@@ -149,7 +157,8 @@ impl Status {
             "store.over_budget"
             | "shm.oom"
             | "module.out_of_memory"
-            | "store.reserve_impossible" => Status::OutOfMemory,
+            | "store.reserve_impossible"
+            | "plan.budget" => Status::OutOfMemory,
             "runtime.cancelled" => Status::Interrupted,
             _ => match area {
                 "plan" | "problem" | "schema" | "units" | "form" | "registry" => Status::PlanFailed,

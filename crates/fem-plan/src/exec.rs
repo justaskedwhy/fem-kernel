@@ -8,9 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use fem_host::{
-    CallSpec, Host, HostConfig, ModulesLock, Registry, SearchPath, UnitsCheck, UpdatePolicy,
-};
+use fem_host::{CallSpec, Host, HostConfig, ModulesLock, Registry, UnitsCheck, UpdatePolicy};
 use fem_ids::{ObjectId, codes, warnings};
 use fem_mesh::{Mesh, RefCellRegistry};
 use fem_pxf::PxfObject;
@@ -114,16 +112,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     // standard places.
     let mut extra = opts.module_dirs.clone();
     extra.extend(s.search_path.iter().cloned());
-    let sp = if opts.isolated {
-        let mut dirs: Vec<_> = extra
-            .iter()
-            .map(|p| (p.clone(), fem_host::Origin::Extra))
-            .collect();
-        dirs.push((project.join("modules"), fem_host::Origin::Project));
-        SearchPath { dirs }
-    } else {
-        SearchPath::standard(&project, &extra)
-    };
+    let sp = crate::tools::search_path(&project, &extra, opts.isolated);
     let registry = match Registry::scan(&sp) {
         Ok(r) => r,
         Err(errs) => {
@@ -846,6 +835,7 @@ impl Run {
             return Ok(());
         }
         let path = self.folder.path("results.h5");
+        let mut objs = Vec::with_capacity(self.kept.len());
         for k in &self.kept {
             let id = k.id;
             let obj = self
@@ -855,10 +845,11 @@ impl Run {
                 name: Some(k.name.clone()),
                 ..Default::default()
             };
-            fem_pxf::hdf5::append(&obj, &path, &opts)
-                .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
+            objs.push((obj, opts));
         }
-        Ok(())
+        let items: Vec<_> = objs.iter().map(|(o, p)| (&**o, p.clone())).collect();
+        fem_pxf::hdf5::append_all(&items, &path)
+            .map_err(|e| ErrorObject::new(e.code(), e.to_string()))
     }
 
     fn finish(self, status: Status, dry: bool) -> Outcome {

@@ -49,6 +49,8 @@ fem-plan = { path = "crates/fem-plan" }
 
 # Third-party crates. Each new one needs a line in the review (LLD conventions).
 blake3 = "1"
+# fem-cli: the command line parser (LLD 14).
+clap = { version = "4.5", features = ["derive"] }
 bytemuck = { version = "1", features = ["derive"] }
 codespan-reporting = "0.13"
 # Benchmarks only (LLD fem-mesh Tests: topology on a 10M-cell hex mesh).
@@ -73,12 +75,16 @@ regress = "0.12"
 schemars = "0.8"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
+# fem-cli: Ctrl-C handling (first graceful, second immediate; L-52).
+signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
 smallvec = { version = "1", features = ["union", "const_generics"] }
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "fs", "io-util", "time", "sync"] }
 toml = "1"
 tracing = "0.1"
+# fem-cli: the log subscriber at the run folder's log path (D-061).
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std", "ansi", "registry"] }
 typify = { version = "0.11", default-features = false }
 
 [workspace.lints.rust]

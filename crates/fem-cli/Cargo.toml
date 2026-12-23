@@ -12,12 +12,31 @@ publish = false
 name = "fem"
 path = "src/main.rs"
 
+# The test module, as an installed binary for the end-to-end tests only.
+[[bin]]
+name = "fem-cli-test-module"
+path = "src/bin/test_module.rs"
+test = false
+doc = false
+
 [dependencies]
 fem-ids.workspace = true
 fem-schema.workspace = true
-fem-store.workspace = true
 fem-host.workspace = true
 fem-plan.workspace = true
+# Only for the test module binary (shared source with fem-host's).
+fem-pxf.workspace = true
+fem-shm.workspace = true
+fem-transport.workspace = true
+fem-units.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+signal-hook.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

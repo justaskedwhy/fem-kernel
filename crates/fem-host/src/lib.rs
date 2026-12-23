@@ -34,7 +34,7 @@ pub mod plugs;
 pub mod registry;
 pub mod services;
 
-pub use abi::T2Handle;
+pub use abi::{ABI_VERSION, T2Handle};
 pub use arbiter::ModuleArbiter;
 pub use batch::{BatchExecutor, EntryResult};
 pub use handle::{
@@ -45,7 +45,7 @@ pub use host::{
     CallLog, CallOutput, CallSpec, Host, HostConfig, Instance, InstanceId, KERNEL_API, UnitsCheck,
 };
 pub use registry::{
-    LockState, MANIFEST_FILE, ModuleRecord, ModulesLock, Origin, Registry, SearchPath, TofuIndex,
-    UpdatePolicy, check_lock, diff, tree_hash,
+    DiffLine, LOCK_FILE, LockState, MANIFEST_FILE, ModuleRecord, ModulesLock, Origin, Registry,
+    SearchPath, TofuIndex, UpdatePolicy, check_lock, diff, load_module, tree_hash,
 };
 pub use services::{FnService, ObjTable, ServiceCtx, ServiceProvider, ServiceSet, ServiceTable};

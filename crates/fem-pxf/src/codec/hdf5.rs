@@ -88,17 +88,38 @@ pub fn write(obj: &PxfObject, path: &Path, opts: &H5Options) -> Result<()> {
 /// (fem-plan's `results.h5`: one group per output). A group of the same
 /// name must not exist yet.
 pub fn append(obj: &PxfObject, path: &Path, opts: &H5Options) -> Result<()> {
-    if !path.exists() {
-        return write(obj, path, opts);
-    }
-    let file = h5::File::append(path).map_err(h5err)?;
-    let objects = if file.link_exists("objects") {
-        file.group("objects")
+    append_all(&[(obj, opts.clone())], path)
+}
+
+/// Adds several objects in one open of the file (each with its own
+/// options, e.g. its group name), creating the file when needed. Every
+/// HDF5 handle is dropped before the file closes, so the file lock is
+/// released at once (macOS enforces it strictly).
+pub fn append_all(items: &[(&PxfObject, H5Options)], path: &Path) -> Result<()> {
+    let fresh = !path.exists();
+    let file = if fresh {
+        h5::File::create(path)
     } else {
-        file.create_group("objects")
+        h5::File::append(path)
     }
     .map_err(h5err)?;
-    write_group(&objects, obj, opts)?;
+    if let (true, Some((first, _))) = (fresh, items.first()) {
+        put_attr(&file, "pxf_version", &first.header().pxf_version)?;
+        if let Some(p) = &first.header().producer {
+            put_attr(&file, "producer", p)?;
+        }
+    }
+    {
+        let objects = if file.link_exists("objects") {
+            file.group("objects")
+        } else {
+            file.create_group("objects")
+        }
+        .map_err(h5err)?;
+        for (obj, opts) in items {
+            write_group(&objects, obj, opts)?;
+        }
+    }
     file.close().map_err(h5err)?;
     Ok(())
 }
