@@ -92,7 +92,7 @@ FEM_TEST(systems_have_the_solutions_they_claim) {
 FEM_TEST(reference_batches) {
     using namespace fem::testing;
     near(reference("inner(grad(u), grad(v))*dx", unit_square_p1_batch()), laplace_p1_reference(), 1e-14);
-    for (const char* cell : {"triangle", "quad", "tet", "hex"}) {
+    for (const char* cell : {"tri", "quad", "tet", "hex"}) {
         // The rows of a stiffness matrix add up to zero.
         const auto b = random_batch(cell, 3, 1);
         const auto k = reference("inner(grad(u), grad(v))*dx", b);

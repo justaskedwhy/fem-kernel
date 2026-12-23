@@ -1,0 +1,16 @@
+[capabilities]
+accepts = { max_order = 1, densities = false, nonlinear_rhs = false, time_varying_constraints = true }
+adaptive_dt = false
+output = "exact"                # it lands on the output times itself
+
+# Every service the module calls.
+[requires.services]
+"core.assemble.combination" = "^1"
+"core.assemble.rhs" = "^1"
+"core.constraints.apply" = "^1"
+"core.linalg.solve" = "^1"
+"core.vector.combine" = "^1"
+
+[parameters]
+type = "object"
+additionalProperties = false

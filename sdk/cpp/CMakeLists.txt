@@ -83,6 +83,8 @@ install(FILES third_party/nlohmann/LICENSE.MIT DESTINATION "${CMAKE_INSTALL_DATA
         RENAME nlohmann-json.txt)
 install(FILES "${repo}/crates/fem-units-capi/include/fem_units.h" "${repo}/crates/fem-host/include/fem_module.h"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/fem/third_party")
+# for `fem new --lang cpp`
+install(DIRECTORY templates DESTINATION share/FemSDK)
 install(EXPORT FemSDKTargets NAMESPACE FemSDK:: DESTINATION "${package_dir}")
 configure_package_config_file(cmake/FemSDKConfig.cmake.in FemSDKConfig.cmake INSTALL_DESTINATION "${package_dir}"
                               PATH_VARS CMAKE_INSTALL_LIBDIR)

@@ -558,3 +558,28 @@ fn ctrl_c_stops_gracefully_with_a_checkpoint() {
     assert_eq!(rec["status"], "interrupted");
     assert_eq!(rec["exit_code"], 130);
 }
+
+#[test]
+fn new_module_from_a_template() {
+    let tmp = tempfile::tempdir().unwrap();
+    let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/cpp/templates");
+    let new = |id: &str| {
+        Command::new(FEM)
+            .current_dir(tmp.path())
+            .args(["new", "--lang", "cpp", "linalg", id, "--templates"])
+            .arg(&templates)
+            .output()
+            .unwrap()
+    };
+    let out = new("mylab.my_solver");
+    assert!(out.status.success(), "{}", text(&out));
+    let source = tmp.path().join("mylab.my_solver/src/mylab_my_solver.cpp");
+    let source = std::fs::read_to_string(source).unwrap();
+    assert!(source.contains("class MySolver : public fem::Linalg"));
+
+    let again = new("mylab.my_solver");
+    assert_eq!(again.status.code(), Some(1));
+    assert!(text(&again).contains("already there"), "{}", text(&again));
+    let reserved = new("fem.my_solver");
+    assert!(text(&reserved).contains("registry.id_reserved"));
+}

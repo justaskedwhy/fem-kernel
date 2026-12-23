@@ -1,0 +1,15 @@
+[capabilities]
+dims = [2]
+cell_types = ["quad"]
+max_order = 1
+
+# The params of the slot. The kernel checks them before the module starts.
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.cells]
+description = "Cells along each side"
+type = "integer"
+minimum = 1
+default = 8

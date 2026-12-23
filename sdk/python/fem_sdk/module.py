@@ -360,9 +360,9 @@ class Session:
             port = ports[name.partition("[")[0]]
             if port.list and port.object and isinstance(v, (list, tuple)):
                 for i, x in enumerate(v):
-                    outputs[f"{name}[{i}]" if i else name] = self._output(port, x)
+                    outputs[f"{name}[{i}]" if i else name] = self._output(call, port, x)
             elif port.object:
-                outputs[name] = self._output(port, v)
+                outputs[name] = self._output(call, port, v)
             else:
                 result[name] = v.to_json() if isinstance(v, StepResult) else pxf._json(v)
         for p in op.outputs:
@@ -376,7 +376,7 @@ class Session:
             result["metrics"] = pxf._json(self.ctx.metrics)
         return result
 
-    def _output(self, port: Port, v: Any) -> dict[str, Any]:
+    def _output(self, call: Call, port: Port, v: Any) -> dict[str, Any]:
         from .batch import Pending
 
         wire = self.ctx.wire
@@ -386,6 +386,10 @@ class Session:
             o = v
         elif type(v).__name__ == "ndarray" and "Vector" in port.types:
             o = pxf.Vector(v, units=wire.unit_at(v) or "1")
+        elif type(v).__name__ == "ndarray" and port.types[0] in ("LocalMatrices", "LocalVectors"):
+            # They belong to the block of cells that came in.
+            block = call.inputs.block.meta["cell_block"]
+            o = pxf.coerce(port.types[0], {"values": v, "cell_block": block, "units": "1"})
         else:
             o = pxf.coerce(port.types[0], v)
         if port.types[0] in pxf.BY_TYPE and o.TYPE not in port.types:

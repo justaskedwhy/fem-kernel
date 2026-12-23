@@ -1,0 +1,14 @@
+[capabilities]
+kinds = ["smooth"]              # refine, coarsen, reorder, partition or smooth
+keeps_tags = true
+
+# The params of the slot. The kernel checks them before the module starts.
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.factor]
+description = "Stretches the mesh along x"
+type = "number"
+exclusiveMinimum = 0
+default = 1.0

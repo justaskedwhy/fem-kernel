@@ -55,7 +55,7 @@ struct Shape {
 
 Shape shape(const std::string& cell) {
     Shape s;
-    if (cell == "triangle" || cell == "tet") {
+    if (cell == "tri" || cell == "tet") {
         s.simplex = true;
         s.dim = cell == "tet" ? 3 : 2;
         s.corners.assign(s.dim + 1, {});
@@ -83,7 +83,7 @@ Shape shape(const std::string& cell) {
             s.weights.push_back(1.0 / static_cast<double>(std::size_t{1} << s.dim));
         }
     } else {
-        throw std::invalid_argument("cell_type must be triangle, quad, tet or hex, not " + cell);
+        throw std::invalid_argument("cell_type must be tri, quad, tet or hex, not " + cell);
     }
     return s;
 }
@@ -155,7 +155,7 @@ std::vector<double> list(const Array& a) {
 detail::ReferenceLibrary::ReferenceLibrary(const char* path) { library() = path; }
 
 CellBatch unit_square_p1_batch() {
-    return CellBatch(batch("triangle", shape("triangle"),
+    return CellBatch(batch("tri", shape("tri"),
                            {{Point{0, 0}, Point{1, 0}, Point{0, 1}}, {Point{1, 1}, Point{0, 1}, Point{1, 0}}}, 1));
 }
 

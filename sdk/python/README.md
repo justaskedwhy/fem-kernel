@@ -5,6 +5,15 @@ runs the pipeline and owns the memory; your module gets its inputs as numpy
 arrays over that memory and fills arrays the kernel hands out. Nothing is copied
 on the way.
 
+## Starting a module
+
+```sh
+fem new --lang python linalg mylab.my_solver
+```
+
+makes the folder `mylab.my_solver` with a manifest, a small working solver, a test and a
+README. Any of the 14 module types can stand in the place of `linalg`.
+
 ## A complete module
 
 A linear solver, in two files. `fem-module.toml` says what the module is:

@@ -28,7 +28,9 @@ struct DescribeOut : Out {
 /// The inputs of `tabulate`.
 struct TabulateIn : In {
     using In::In;
+    std::string cell_type() const { return param<std::string>("cell_type", {}); }
     std::int64_t nderiv() const { return param<std::int64_t>("nderiv", {}); }
+    std::int64_t order() const { return param<std::int64_t>("order", {}); }
     /// `points`: Array.
     fem::Array points() const { return In::array("points"); }
 };

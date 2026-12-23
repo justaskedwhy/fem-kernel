@@ -62,7 +62,9 @@ class ElementTabulateParams(Open):
     call: int | None = None
     stage: str | None = None
     cores: int | None = None
+    cell_type: str | None = None
     nderiv: int | None = None
+    order: int | None = None
     inputs: ElementTabulateInputs
 
 

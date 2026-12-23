@@ -1,0 +1,13 @@
+[capabilities]
+symmetric = true
+
+# The params of the slot. The kernel checks them before the module starts.
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.k]
+description = "The conductivity"
+type = "number"
+exclusiveMinimum = 0
+default = 1.0

@@ -39,6 +39,8 @@ include = ["fem_sdk/templates/**/*"]
 testpaths = ["tests"]
 
 [tool.ruff]
+# templates have placeholders; sdk/test-templates.sh tests what comes out of them
+extend-exclude = ["fem_sdk/templates"]
 line-length = 100
 target-version = "py310"
 
@@ -58,6 +60,9 @@ known-first-party = ["fem_sdk"]
 "fem_sdk/msg/*" = ["UP007", "PYI016"]
 "fem_sdk/services.py" = ["UP007"]
 "fem_sdk/interfaces/*" = ["RUF012"]
+
+[tool.mypy]
+exclude = ["fem_sdk/templates/"]
 
 [[tool.mypy.overrides]]
 module = ["h5py.*", "scipy.*"]

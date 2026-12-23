@@ -1,0 +1,9 @@
+[capabilities]
+families = ["Lagrange"]
+cell_types = ["tri"]
+max_order = 1
+continuity = "H1"
+
+[parameters]
+type = "object"
+additionalProperties = false

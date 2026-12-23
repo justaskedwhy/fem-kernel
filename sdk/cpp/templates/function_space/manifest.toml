@@ -1,0 +1,6 @@
+[capabilities]
+extraction = "none"
+
+[parameters]
+type = "object"
+additionalProperties = false

@@ -1,0 +1,35 @@
+"""TODO: what this solver does. For now: a dense LU, for small problems only."""
+
+import numpy as np
+from fem_sdk import FemError, Module, codes
+
+mod = Module.from_manifest(__file__)
+
+
+@mod.setup
+def setup(ctx, call):
+    """Called for every new matrix.
+
+    call.inputs.matrix: a CsrMatrix, with indptr, indices, data and to_scipy().
+    Keep in ctx.state what `solve` needs. Copy arrays: inputs end with the call.
+    """
+    # TODO: factorize, or set up a preconditioner.
+    ctx.state["a"] = call.inputs.matrix.to_dense()
+
+
+@mod.solve
+def solve(ctx, call):
+    """Solves for one right-hand side.
+
+    call.inputs.rhs: the right-hand side. call.inputs.x0: a first guess, or None.
+    Fill call.out.solution, and return a report. Its `converged` must be honest.
+    """
+    # TODO: your solver.
+    try:
+        call.out.solution[:] = np.linalg.solve(ctx.state["a"], call.inputs.rhs)
+    except np.linalg.LinAlgError as e:
+        raise FemError(codes.linalg.singular, str(e)) from e
+    return {"report": {"converged": True, "iterations": 1}}
+
+
+# Optional: @mod.eigen for eigenvalue problems; add "eigen" to `ops` in [capabilities].

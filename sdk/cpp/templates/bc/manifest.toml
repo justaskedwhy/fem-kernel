@@ -1,0 +1,13 @@
+[capabilities]
+kinds = ["dirichlet"]
+time_dependent = true
+
+# The params of the slot. The kernel checks them before the module starts.
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.rate]
+description = "How fast the value on the boundary grows"
+type = "number"
+default = 1.0

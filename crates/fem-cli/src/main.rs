@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use fem_plan::scaffold::{Language, NewModule, new_module};
 use fem_plan::tools::{self, ModulesScope};
 use fem_plan::{Outcome, PlanOptions, Session, Status};
 use fem_schema::ErrorObject;
@@ -73,6 +74,9 @@ enum Command {
     /// Installed modules and modules.lock (D-016, D-087, D-105).
     #[command(subcommand)]
     Modules(ModulesCmd),
+    /// Start a module: a small working project with a test, from the
+    /// templates of an SDK.
+    New(NewArgs),
     /// Export the JSON Schemas and interface descriptors (editors, SDKs).
     Schema(SchemaArgs),
     /// Print a run's report in readable form.
@@ -169,6 +173,30 @@ struct ScopeArgs {
     /// Extra folder to search for modules first.
     #[arg(long = "module-dir", value_name = "DIR")]
     module_dir: Vec<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+struct NewArgs {
+    /// The language to write it in; the SDK for it must be installed.
+    #[arg(long, value_enum)]
+    lang: Lang,
+    /// The module type, e.g. linalg or time_integrator.
+    #[arg(value_name = "TYPE")]
+    module_type: String,
+    /// The module's id: <publisher>.<name>, e.g. mylab.my_solver.
+    id: String,
+    /// The folder to make (default: ./<id>). It must not be there yet.
+    #[arg(long, value_name = "DIR")]
+    out: Option<PathBuf>,
+    /// The template folder, if not the one of the installed SDK.
+    #[arg(long, value_name = "DIR")]
+    templates: Option<PathBuf>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+enum Lang {
+    Python,
+    Cpp,
 }
 
 #[derive(Args, Debug)]
@@ -587,6 +615,25 @@ fn main() {
             Err(e) => fail(&con, &[e]),
         },
         Command::Modules(m) => modules(&con, m),
+        Command::New(a) => {
+            let new = NewModule {
+                language: match a.lang {
+                    Lang::Python => Language::Python,
+                    Lang::Cpp => Language::Cpp,
+                },
+                module_type: a.module_type.clone(),
+                id: a.id.clone(),
+                out: a.out.clone(),
+                templates: a.templates.clone(),
+            };
+            match new_module(&new) {
+                Ok(dir) => {
+                    println!("made {}; its README.md says how to go on", dir.display());
+                    0
+                }
+                Err(e) => fail(&con, &[e]),
+            }
+        }
         Command::Schema(a) => schema(&con, a),
         Command::Report(a) => match tools::report_text(&a.run) {
             Ok(t) => {

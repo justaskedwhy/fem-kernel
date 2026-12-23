@@ -38,7 +38,7 @@ class Element(Interface):
         "tabulate": Operation(
             "tabulate",
             required=True,
-            params=["nderiv"],
+            params=["cell_type", "nderiv", "order"],
             inputs=(Port("points", ("Array",), False, False, True),),
             outputs=(Port("table", ("BasisTable",), False, False, True),),
         ),
@@ -65,7 +65,7 @@ class Element(Interface):
         """The tabulate operation.
 
         Required.
-        Params: nderiv (int).
+        Params: cell_type (string), nderiv (int), order (int).
         Inputs: points (Array).
         Outputs: table (BasisTable).
         """

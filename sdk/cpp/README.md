@@ -7,6 +7,15 @@ program that it starts (tier T1).
 
 Compilers: GCC 10.4, Clang 14 or Apple Clang 15, and newer. CMake 3.24.
 
+## Starting a module
+
+```sh
+fem new --lang cpp linalg mylab.my_solver
+```
+
+makes the folder `mylab.my_solver` with a manifest, a small working solver, a test and a
+README. Any of the 14 module types can stand in the place of `linalg`.
+
 ## A complete module
 
 Element matrices of `-div(k0 grad u)`:
@@ -117,7 +126,7 @@ using namespace fem::testing;
 
 FEM_TEST(agrees_with_the_weak_form) {
     FakeKernel k(FEM_MODULE_FILE);
-    const auto batch = random_batch("triangle", 4, /*seed=*/1);
+    const auto batch = random_batch("tri", 4, /*seed=*/1);
     near(k.eval_cells(batch, {{"k0", 2.5}}), reference("2.5*inner(grad(u), grad(v))*dx", batch), 1e-13);
 }
 

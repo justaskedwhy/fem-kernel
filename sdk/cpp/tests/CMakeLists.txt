@@ -1,6 +1,6 @@
 # The SDK's own tests, and those of the examples in both tiers.
 find_package(Python3 3.11 COMPONENTS Interpreter)
-find_package(Eigen3 3.4 NO_MODULE)
+find_package(Eigen3 3.4...5 NO_MODULE)
 
 fem_add_module_test(test_base SOURCES test_base.cpp)
 fem_add_module_test(test_transport SOURCES test_transport.cpp)

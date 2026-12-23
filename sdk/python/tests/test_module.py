@@ -230,3 +230,25 @@ def test_checkpoint(module):
     session = FakeKernel(mod)._start()
     session.handle("restore", session.handle("checkpoint", {}))
     assert got == [b"\x00\x01"]
+
+
+def test_local_matrices_and_vectors_can_be_bare_arrays(module):
+    mod = module("formulation")
+
+    @mod.local
+    def local(ctx, call):
+        return {"matrices": np.ones((2, 3, 3)), "vectors": np.zeros((2, 3))}
+
+    batch = pxf.CellBatch(
+        {
+            "cells": [4, 5],
+            "x": np.zeros((2, 1, 2)),
+            "weights": [0.5],
+            "detj": np.ones((2, 1)),
+            "jinv": np.ones((2, 1, 2, 2)),
+        },
+        {"cell_block": 1, "dim": 2, "gdim": 2},
+        "1",
+    )
+    out = FakeKernel(mod).call("local", block=batch)
+    assert out.matrices.shape == (2, 3, 3) and out.vectors.shape == (2, 3)

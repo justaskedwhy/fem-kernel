@@ -1,0 +1,6 @@
+[capabilities]
+locations = ["cell"]            # where its fields live: node, cell, dof or qp
+
+[parameters]
+type = "object"
+additionalProperties = false

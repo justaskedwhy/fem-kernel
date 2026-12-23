@@ -57,6 +57,11 @@ class Outcome(Params):
 
     metrics: dict[str, Any]
 
+    def __init__(self, given: Mapping[str, Any]) -> None:
+        super().__init__(given)
+        # An output may have the name of a method of dict, such as `values`.
+        self.__dict__.update(given)
+
 
 @dataclass
 class Run:

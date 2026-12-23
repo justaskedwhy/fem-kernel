@@ -147,7 +147,7 @@ struct Coefficient {
     std::string name;
     std::size_t components = 1;
 };
-/// Cells of random shape with random coefficients. `cell_type` is triangle, quad, tet
+/// Cells of random shape with random coefficients. `cell_type` is tri, quad, tet
 /// or hex, with one linear basis function per corner. The same seed gives the same
 /// batch on every platform.
 CellBatch random_batch(const std::string& cell_type, std::size_t cells, unsigned seed,
