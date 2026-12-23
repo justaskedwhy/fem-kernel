@@ -19,6 +19,6 @@ before the first release.
 | `mixed spaces are not run by this kernel build: give each unknown its own [fields.<name>] table (the spaces of the fields may differ, e.g. degree 2 and 1 for Taylor-Hood)` | `space = { mixed = [...] }` | D-104 | v1 (fix-up 2: A10) |
 | `order-weight coefficients (of = "{of}") are not run by this kernel build` | distributed order | D-031, D-033 | v1 (fix-up 2: A11) |
 | `values from files ({file}) are not run by this kernel build` | coefficients and initial values from PXF or HDF5 files | D-036, D-104 | v1 (fix-up 2: A12) |
-| `resuming a convergence study is not supported yet: a checkpoint holds one of its levels` | `--resume` with `[expect.convergence]` | D-102 | open: proposed v1.1 |
-| `functionals (scalar output) are not supported yet by the reference evaluator` | scalar forms; no problem file asks for one, a caller of fem-form can | D-086 | open: proposed v1.1 |
-| `serendipity cells are not supported yet; use quad9 or hex27` | quad8 and hex20 meshes | D-017 | open: proposed v1.1 |
+| `resuming a convergence study is not supported yet: a checkpoint holds one of its levels` | `--resume` with `[expect.convergence]` | D-102 | v1.1 (D-133) |
+| `functionals (scalar output) are not supported yet by the reference evaluator` | scalar forms; no problem file asks for one, a caller of fem-form can | D-086 | v1.1 (D-133) |
+| `serendipity cells are not supported yet; use quad9 or hex27` | quad8 and hex20 meshes | D-017 | v1.1 (D-133) |
