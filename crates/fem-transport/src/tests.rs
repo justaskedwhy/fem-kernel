@@ -86,6 +86,7 @@ fn t0_placeholders() {
         params: json!({}),
         inputs: vec![],
         outputs: vec!["mesh".into()],
+        optional: vec![],
         env: vec![],
     };
     assert_eq!(t0::fill("{output.mesh}", &call), "/run/c1/out/mesh.h5");

@@ -1,0 +1,32 @@
+manifest_version = 1
+
+[module]
+id = "test.services"
+version = "0.1.0"
+type = "time_integrator"
+license = "Apache-2.0"
+language = "cpp"
+
+[interface]
+implements = ["time_integrator/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libservices_T2.so"
+
+[capabilities]
+accepts = { max_order = 2 }
+
+[requires.services]
+"core.assemble.combination" = "^1"
+"core.assemble.matrix" = "^1"
+"core.history.append" = "^1"
+"core.history.combine" = "^1"
+"core.history.info" = "^1"
+"core.history.open" = "^1"
+"core.linalg.factorize" = "^1"
+"core.linalg.solve" = "^1"
+"core.vector.combine" = "^1"
+"core.vector.dot" = "^1"
+"core.vector.norm" = "^1"
+"ext.mylab.material.density.eval" = "^1"

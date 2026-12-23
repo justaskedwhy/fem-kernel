@@ -154,7 +154,8 @@ fn io_err(path: &Path, e: std::io::Error) -> ErrorObject {
 /// The tree hash of a module folder (D-105): BLAKE3 of every file (a
 /// symbolic link hashes its target path), then BLAKE3 over the sorted
 /// `path NUL file-hash` list. `.git` is left out, since what runs is the
-/// installed bytes, not the history.
+/// installed bytes, not the history, and `__pycache__`, which Python writes
+/// when a module runs.
 pub fn tree_hash(root: &Path) -> Result<Hash256, ErrorObject> {
     let files = tree_files(root)?;
     let mut h = blake3::Hasher::new();
@@ -183,7 +184,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Hash256)>) -> Result<(),
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let path = e.path();
-        if e.file_name() == ".git" {
+        if e.file_name() == ".git" || e.file_name() == "__pycache__" {
             continue;
         }
         let rel = path
@@ -254,14 +255,33 @@ pub fn load_module(root: &Path, origin: Origin) -> Result<ModuleRecord, ErrorObj
 /// D-105: `fem.*` is reserved for kernel-shipped modules and `ext.*` for
 /// service names.
 fn check_id(id: &ModuleId, origin: Origin, root: &Path) -> Result<(), ErrorObject> {
-    let s = id.as_str();
-    let reserved = s.starts_with("ext.") || (s.starts_with("fem.") && origin != Origin::Builtin);
-    if reserved {
+    if is_reserved(id, origin) {
+        let s = id.as_str();
         return Err(ErrorObject::new(
             codes::REGISTRY_ID_RESERVED,
             format!(
                 "module {s} in {}: ids starting with fem. are kept for modules shipped with the kernel, and ext. is the service namespace",
                 root.display()
+            ),
+        )
+        .with_hint("choose an id of the form <publisher>.<name>, e.g. mylab.my_mesher"));
+    }
+    Ok(())
+}
+
+fn is_reserved(id: &ModuleId, origin: Origin) -> bool {
+    let s = id.as_str();
+    s.starts_with("ext.") || (s.starts_with("fem.") && origin != Origin::Builtin)
+}
+
+/// Whether a module that is not shipped with the kernel may have this id
+/// (D-105).
+pub fn check_module_id(id: &ModuleId) -> Result<(), ErrorObject> {
+    if is_reserved(id, Origin::Project) {
+        return Err(ErrorObject::new(
+            codes::REGISTRY_ID_RESERVED,
+            format!(
+                "module id {id}: ids starting with fem. are kept for modules shipped with the kernel, and ext. is the service namespace"
             ),
         )
         .with_hint("choose an id of the form <publisher>.<name>, e.g. mylab.my_mesher"));

@@ -1,0 +1,7 @@
+[capabilities]
+accepts = []                    # the kinds of forms it takes
+produces = []
+
+[parameters]
+type = "object"
+additionalProperties = false

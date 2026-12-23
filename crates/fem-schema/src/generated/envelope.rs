@@ -114,7 +114,7 @@ pub struct BatchResult {
     PartialOrd,
 )]
 pub struct CancelParams {
-    pub call: u64,
+    pub id: u64,
 }
 #[doc = "`ConfigureParams`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, Eq, PartialEq)]

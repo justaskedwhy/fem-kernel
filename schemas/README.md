@@ -17,7 +17,8 @@ are generated from these files.
 | `run/1.0.json` | `run.json` in a run folder (D-061, D-091) | `RunRecord` |
 | `pxf/<Type>/1.0.json` | the PXF object types (Mesh, CsrMatrix, ...): the JSON Schema checks the header's `meta`, the `x-pxf` block lists the arrays with dtype, shape symbols, unit rule and index rules | read at run time by fem-pxf (`spec_for`) |
 | `error/catalog.toml` | every error and warning code with its category | constants in `fem_ids::codes` |
-| `examples/valid/`, `examples/invalid/` | samples every reader must accept or reject | used by the golden tests |
+| `examples/valid/`, `examples/invalid/` | samples every reader must accept or reject | used by the golden tests of the kernel and of every SDK |
+| `examples/frames/` | frames of the T1 protocol, recorded from a run: `frames.bin` holds the bytes one after another, `frames.json` says for each who sent it, which message it is and which type its params or result have. Read by fem-transport and every SDK |
 
 Each invalid example has a `.expect` file next to it listing the problems it
 must produce, one `code path` per line.

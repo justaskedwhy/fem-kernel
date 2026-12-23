@@ -31,6 +31,7 @@ pub mod output;
 pub mod plugs;
 pub mod resolve;
 pub mod runfolder;
+pub mod scaffold;
 pub mod services;
 pub mod system;
 pub mod tools;

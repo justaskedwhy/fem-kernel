@@ -1,0 +1,7 @@
+[capabilities]
+cell_types = ["line", "tri", "quad", "tet", "hex"]
+max_degree = 1
+
+[parameters]
+type = "object"
+additionalProperties = false

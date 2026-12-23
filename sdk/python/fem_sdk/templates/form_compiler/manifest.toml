@@ -1,0 +1,8 @@
+[capabilities]
+cell_types = ["tri"]
+max_order = 1
+kernels = ["cell"]
+
+[parameters]
+type = "object"
+additionalProperties = false

@@ -49,6 +49,12 @@ typedef struct fem_host_api {
     int  (*alloc)(void *cx, size_t bytes, fem_buffer *out);
     void (*log)(void *cx, int32_t level, const char *msg); /* 0 error .. 4 trace */
     void (*free_result)(void *cx, fem_result *r);
+    /* 1 when this call should stop: its deadline has passed, or the user
+     * stopped the run. Nothing can end a T2 module from outside, so a long
+     * loop asks this at least every second or so and then returns an error
+     * `runtime.cancelled` (D-098). Cheap; any thread may ask while the call
+     * runs. */
+    int  (*is_cancelled)(void *cx);
 } fem_host_api;
 
 typedef struct fem_module_v1 {

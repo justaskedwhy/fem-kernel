@@ -40,6 +40,9 @@ pub struct T0Call {
     pub inputs: Vec<(String, Arc<PxfObject>)>,
     /// Output ports the module must write.
     pub outputs: Vec<String>,
+    /// Output ports it may write: read when their file is there, with the
+    /// later objects of a list port (`<port>[1].h5`, ...).
+    pub optional: Vec<String>,
     /// Extra environment.
     pub env: Vec<(String, String)>,
 }
@@ -73,7 +76,7 @@ pub fn fill(arg: &str, call: &T0Call) -> String {
             &d.join("in").join(format!("{p}.h5")).display().to_string(),
         );
     }
-    for p in &call.outputs {
+    for p in call.outputs.iter().chain(&call.optional) {
         s = s.replace(
             &format!("{{output.{p}}}"),
             &d.join("out").join(format!("{p}.h5")).display().to_string(),
@@ -150,6 +153,19 @@ pub async fn run(call: &T0Call, alloc: &Allocator) -> Result<T0Output> {
             });
         }
         outputs.push((port.clone(), hdf5::read(&path, alloc)?));
+    }
+    for port in &call.optional {
+        for i in 0.. {
+            let name = match i {
+                0 => port.clone(),
+                _ => format!("{port}[{i}]"),
+            };
+            let path = outdir.join(format!("{name}.h5"));
+            if !path.exists() {
+                break;
+            }
+            outputs.push((name, hdf5::read(&path, alloc)?));
+        }
     }
     let resp = call.dir.join("response.json");
     let response = match std::fs::read(&resp) {

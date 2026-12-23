@@ -1,0 +1,18 @@
+manifest_version = 1
+
+[module]
+id = "@id@"
+version = "0.1.0"
+type = "@type@"
+license = "Apache-2.0"          # yours to choose
+language = "cpp"
+description = "What it does, in one sentence."
+
+[interface]
+implements = ["@type@/1"]
+
+[[entry.driver]]
+tier = "T2"                     # loaded into the kernel's process
+library = "build/lib@package@.so"
+
+@manifest@

@@ -1,0 +1,6 @@
+[capabilities]
+span = ["mesh", "solve"]        # the stages this module replaces
+
+[parameters]
+type = "object"
+additionalProperties = false

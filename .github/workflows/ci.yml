@@ -59,6 +59,120 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo xtask check
 
+  # The wheel as users get it: its tests, the echo module against the kernel's
+  # transport, a module of every type from `fem new`, and E1 with a solver in Python.
+  python-sdk:
+    name: Python SDK (${{ matrix.os }}, Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.10" }
+          - { os: ubuntu-latest, python: "3.13" }
+          - { os: ubuntu-24.04-arm, python: "3.13" }
+          - { os: macos-latest, python: "3.13" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: install HDF5 (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libhdf5-dev
+      - name: install HDF5 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install hdf5
+          echo "HDF5_DIR=$(brew --prefix hdf5)" >> "$GITHUB_ENV"
+      - name: build and install the wheel
+        run: |
+          python3 -m pip install "maturin>=1.9,<2"
+          maturin build --release --locked --manifest-path sdk/python/Cargo.toml --out dist
+          python3 -m pip install "$(ls dist/*.whl)[test,lint]"
+      - name: build the wheel for Intel Macs
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin
+          maturin build --release --locked --manifest-path sdk/python/Cargo.toml --target x86_64-apple-darwin --out dist-x86_64
+      - name: test
+        working-directory: sdk/python
+        run: pytest
+      - name: lint
+        working-directory: sdk/python
+        run: ruff check . && ruff format --check . && mypy fem_sdk
+      - name: test the examples
+        run: |
+          for e in sdk/python/examples/*/; do (cd "$e" && python3 -m pytest -q); done
+      - name: the echo module against fem-transport
+        run: FEM_TEST_PYTHON=python3 cargo test -p fem-transport --locked --test t1 -- --include-ignored
+      - name: build fem and the reference modules
+        run: |
+          cargo build --release --locked -p fem-cli
+          cargo xtask modules --release --out target/modules
+          echo "$PWD/target/release" >> "$GITHUB_PATH"
+          echo "FEM_BUILTIN_MODULES=$PWD/target/modules" >> "$GITHUB_ENV"
+      - run: sdk/test-templates.sh python
+      - run: sdk/test-e1.sh python
+
+  # The same for the C++ SDK, installed.
+  cpp-sdk:
+    name: C++ SDK (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: GCC, os: ubuntu-latest, cxx: g++ }
+          - { name: GCC 10, os: ubuntu-24.04, cxx: g++-10, packages: g++-10 }
+          - { name: Clang, os: ubuntu-latest, cxx: clang++ }
+          - { name: Apple Clang, os: macos-latest, cxx: c++ }
+    runs-on: ${{ matrix.os }}
+    env:
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: install libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libhdf5-dev libeigen3-dev libpetsc-real-dev libopenmpi-dev ${{ matrix.packages }}
+      - name: install libraries (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install hdf5 eigen
+          echo "HDF5_DIR=$(brew --prefix hdf5)" >> "$GITHUB_ENV"
+      - name: build
+        run: |
+          cmake -S sdk/cpp -B target/cpp -DFEM_SDK_WERROR=ON -DCMAKE_INSTALL_PREFIX="$PWD/target/fem-sdk"
+          cmake --build target/cpp -j 4
+      - run: ctest --test-dir target/cpp --output-on-failure
+      - name: install
+        run: |
+          cmake --install target/cpp
+          echo "CMAKE_PREFIX_PATH=$PWD/target/fem-sdk" >> "$GITHUB_ENV"
+      - name: build and test the examples
+        run: |
+          for e in sdk/cpp/examples/*/; do
+            cmake -S "$e" -B "$e/build"
+            cmake --build "$e/build" -j 4
+            ctest --test-dir "$e/build" --output-on-failure
+          done
+      - name: build fem and the reference modules
+        run: |
+          cargo build --release --locked -p fem-cli
+          cargo xtask modules --release --out target/modules
+          echo "$PWD/target/release" >> "$GITHUB_PATH"
+          echo "FEM_BUILTIN_MODULES=$PWD/target/modules" >> "$GITHUB_ENV"
+      - run: sdk/test-templates.sh cpp
+      - run: sdk/test-e1.sh cpp
+
   # Model-checks every interleaving of readers, writers and seal on the
   # fem-shm lease state word (LLD fem-shm, Tests).
   loom:

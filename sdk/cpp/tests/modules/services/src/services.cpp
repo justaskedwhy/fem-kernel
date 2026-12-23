@@ -1,0 +1,67 @@
+// A time integrator per way to use the kernel's services.
+#include <fem/sdk.hpp>
+
+class Services : public fem::TimeIntegrator {
+public:
+    void configure(fem::Ctx&, const fem::Params& p) override { mode_ = p.get<std::string>("mode"); }
+    void init(fem::Ctx&, const fem::time_integrator::InitIn&, fem::time_integrator::InitOut&) override {}
+
+    fem::StepResult step(fem::Ctx& ctx, const fem::time_integrator::StepIn& in,
+                         fem::time_integrator::StepOut& out) override {
+        const fem::Vector u = in.u();
+        const double dt = in.dt();
+        if (mode_ == "explicit_euler") {
+            // u' = -M^-1 (K u) with a batch: every call in it uses the one before.
+            const auto [kept, norm] = ctx.batch([&](fem::Batch& b) {
+                const auto r = b.keep(b.core().assemble.combination_action({{-1.0, "K"}}, u));
+                const auto k = b.core().linalg.solve(b.core().assemble.matrix("M"), r);
+                b.core().vector.combine({{1.0, u}, {dt, k}}, out.u_new());
+                return std::pair{r, b.core().vector.norm(k)};
+            });
+            if (kept.value().values().size() != u.values().size() || !(norm.value() > 0)) return fem::stop("wrong");
+            return fem::accept(dt);
+        }
+        if (mode_ == "one_by_one") {
+            const auto h = ctx.core().linalg.factorize(ctx.core().assemble.matrix("M"));
+            const fem::Vector r = ctx.core().assemble.combination_action({{-1.0, "K"}}, u);
+            fem::LinalgSolveOptions o;
+            o.handle = h;
+            const fem::Vector k = ctx.core().linalg.solve({}, r, {}, o);
+            ctx.core().vector.combine({{1.0, u}, {dt, k}}, out.u_new());
+            return fem::accept(dt);
+        }
+        if (mode_ == "singular") {
+            ctx.batch([&](fem::Batch& b) {
+                b.core().linalg.solve(b.core().assemble.combination({{0.0, "M"}}), u);
+            });
+        }
+        if (mode_ == "too_early") ctx.batch([&](fem::Batch& b) { b.core().vector.norm(u).value(); });
+        if (mode_ == "reject_and_stop") {
+            if (dt > 0.05) return fem::reject(0.05, "too large");
+            if (in.t() > 0.12) return fem::stop("steady");
+            for (std::size_t i = 0; i < u.values().size(); ++i) out.u_new()[i] = 0.5 * u.values()[i];
+            return fem::accept();
+        }
+        if (mode_ == "history") {
+            auto history = ctx.core().history;
+            const std::string h = history.open("u");
+            history.append(h, u);
+            if (dt > 0.3) return fem::reject(0.25);
+            const auto n = static_cast<std::size_t>(history.info(h).entries);
+            const fem::Vector sum = history.combine(h, std::vector<double>(n, 1.0));
+            std::ranges::copy(sum.values(), out.u_new().begin());
+            return fem::accept();
+        }
+        if (mode_ == "ext") {
+            const fem::Vector rho(ctx.ext("ext.mylab.material.density.eval", {{"x", u}}, {{"kind", "steel"}}));
+            std::ranges::copy(rho.values(), out.u_new().begin());
+            return fem::accept();
+        }
+        throw fem::Error("test.services.mode", fem::Category::invalid_params, mode_);
+    }
+
+private:
+    std::string mode_;
+};
+
+FEM_MODULE(Services)

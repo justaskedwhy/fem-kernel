@@ -558,3 +558,64 @@ fn ctrl_c_stops_gracefully_with_a_checkpoint() {
     assert_eq!(rec["status"], "interrupted");
     assert_eq!(rec["exit_code"], 130);
 }
+
+#[test]
+fn new_module_from_a_template() {
+    let tmp = tempfile::tempdir().unwrap();
+    let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/cpp/templates");
+    let new = |id: &str| {
+        Command::new(FEM)
+            .current_dir(tmp.path())
+            .args(["new", "--lang", "cpp", "linalg", id, "--templates"])
+            .arg(&templates)
+            .output()
+            .unwrap()
+    };
+    let out = new("mylab.my_solver");
+    assert!(out.status.success(), "{}", text(&out));
+    let source = tmp.path().join("mylab.my_solver/src/mylab_my_solver.cpp");
+    let source = std::fs::read_to_string(source).unwrap();
+    assert!(source.contains("class MySolver : public fem::Linalg"));
+
+    let again = new("mylab.my_solver");
+    assert_eq!(again.status.code(), Some(1));
+    assert!(text(&again).contains("already there"), "{}", text(&again));
+    let reserved = new("fem.my_solver");
+    assert!(text(&reserved).contains("registry.id_reserved"));
+}
+
+#[test]
+fn a_second_ctrl_c_stops_a_module_that_is_running() {
+    let p = Project::new();
+    p.write(
+        "heat.toml",
+        &SLOW_HEAT.replace("step_sleep_ms = 20", "step_sleep_ms = 60000"),
+    );
+    let child = p
+        .cmd(&["run", "heat.toml", "--dev", "--out", "heat"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let log = p.root.join("runs/heat/log.jsonl");
+    let t0 = std::time::Instant::now();
+    while !std::fs::read_to_string(&log).is_ok_and(|s| s.contains("fem start")) {
+        assert!(t0.elapsed().as_secs() < 60, "the run never started");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // By now or soon the first step sleeps for a minute.
+    for _ in 0..2 {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let k = Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(k.success());
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(t0.elapsed().as_secs() < 40, "it waited for the module");
+    assert_eq!(out.status.code(), Some(130), "{}", text(&out));
+    let run = std::fs::read(p.root.join("runs/heat/run.json")).unwrap();
+    let rec: serde_json::Value = serde_json::from_slice(&run).unwrap();
+    assert_eq!(rec["status"], "interrupted");
+}

@@ -1,0 +1,25 @@
+// A formulation module: element matrices of -div(k0 grad u).
+#include <fem/sdk.hpp>
+
+struct Diffusion : fem::Formulation {
+    double k0 = 1.0;
+
+    void configure(fem::Ctx&, const fem::Params& p) override { k0 = p.get<double>("k0", 1.0); }
+
+    // The kernel may call this from several threads at once, which is why it is const.
+    void eval_cells(fem::Ctx&, const fem::CellBatch& b, fem::LocalOut& out) const override {
+        const auto dphi = b.grad_basis();
+        const auto wdet = b.weights_detj();
+        auto K = out.matrices();
+        for (std::size_t c = 0; c < b.ncells(); ++c)
+            for (std::size_t q = 0; q < b.nqp(); ++q)
+                for (std::size_t i = 0; i < b.ndofs(); ++i)
+                    for (std::size_t j = 0; j < b.ndofs(); ++j) {
+                        double dot = 0.0;
+                        for (std::size_t d = 0; d < b.gdim(); ++d) dot += dphi(c, q, i, d) * dphi(c, q, j, d);
+                        K(c, i, j) += k0 * wdet(c, q) * dot;
+                    }
+    }
+};
+
+FEM_MODULE(Diffusion)

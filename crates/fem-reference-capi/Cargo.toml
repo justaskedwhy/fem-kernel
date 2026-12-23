@@ -1,0 +1,22 @@
+[package]
+name = "fem-reference-capi"
+description = "C interface to the reference evaluator, for the tests of formulation modules (D-030)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# Shared, because a test program already has fem-units as a static library.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fem-form.workspace = true
+fem-units.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

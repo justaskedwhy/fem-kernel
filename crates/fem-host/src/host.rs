@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -68,6 +68,10 @@ pub struct HostConfig {
     pub batch_max_entries: usize,
     /// `$/cancel` grace (D-098); per module `[capabilities] cancel_grace_s`.
     pub cancel_grace: Duration,
+    /// The user's Ctrl-C, as in fem-plan's options: from 2 on, running calls
+    /// are stopped. T1 gets `$/cancel` and is killed after `cancel_grace`, T0
+    /// is killed at once, T2 sees `is_cancelled`.
+    pub cancel: Option<Arc<AtomicU8>>,
     /// Shutdown grace; per module `[capabilities] shutdown_grace_s`.
     pub shutdown_grace: Duration,
     /// Re-hash shared inputs that are not OS-sealed after every call
@@ -90,6 +94,7 @@ impl HostConfig {
             max_depth: DEFAULT_MAX_DEPTH,
             batch_max_entries: DEFAULT_MAX_ENTRIES,
             cancel_grace: Duration::from_secs(2),
+            cancel: None,
             shutdown_grace: Duration::from_secs(5),
             hash_check: true,
             units_check: UnitsCheck::Error,
@@ -495,18 +500,20 @@ impl Host {
                         continue;
                     }
                     let sym = d.symbol.as_deref().unwrap_or("fem_module_open_v1");
-                    return Ok(Box::new(T2Handle::load(rec.id.clone(), &path, sym)?));
+                    let t2 = T2Handle::load(rec.id.clone(), &path, sym)?;
+                    return Ok(Box::new(t2.with_cancel(self.cfg.cancel.clone())));
                 }
                 Tier::T1 | Tier::T0 => {
                     if d.command.is_empty() {
                         continue;
                     }
                     let command = resolve_command(&rec.root, &d.command);
+                    let mut env = vec![("FEM_MODULE_ROOT".into(), rec.root.display().to_string())];
+                    env.extend(python_path(&rec.root, &d.command));
                     if tier == Tier::T1 {
                         let grace =
                             cap_secs(rec, "cancel_grace_s").unwrap_or(self.cfg.cancel_grace);
-                        let env = vec![("FEM_MODULE_ROOT".into(), rec.root.display().to_string())];
-                        return Ok(Box::new(T1Handle::spawn(
+                        let t1 = T1Handle::spawn(
                             self.rt.clone(),
                             rec.id.clone(),
                             command,
@@ -514,15 +521,18 @@ impl Host {
                             self.cfg.threads,
                             env,
                             grace,
-                        )?));
+                        )?;
+                        return Ok(Box::new(t1.with_cancel(self.cfg.cancel.clone())));
                     }
-                    return Ok(Box::new(T0Handle::new(
+                    let t0 = T0Handle::new(
                         self.rt.clone(),
                         rec.id.clone(),
                         command,
                         calls_dir,
+                        env,
                         self.alloc.clone(),
-                    )));
+                    );
+                    return Ok(Box::new(t0.with_cancel(self.cfg.cancel.clone())));
                 }
             }
         }
@@ -734,6 +744,11 @@ impl Host {
         let mut params = spec.params.clone();
         if let Some(op) = &spec.operation {
             params.insert("operation".into(), json!(op));
+            params.insert("call".into(), json!(call.0));
+            params.insert("cores".into(), json!(self.cfg.threads));
+            if let Some(s) = &spec.stage {
+                params.insert("stage".into(), json!(s.as_str()));
+            }
         }
         let mut chain = tree.chain.clone();
         chain.push(what.clone());
@@ -1152,6 +1167,21 @@ fn resolve_command(root: &Path, cmd: &[String]) -> Vec<String> {
         }
     }
     v
+}
+
+/// `python -m <package>` finds a package that lies in the module folder and is
+/// not installed: Python looks in `PYTHONPATH`, and the process runs in the run
+/// folder.
+fn python_path(root: &Path, cmd: &[String]) -> Option<(String, String)> {
+    let program = Path::new(cmd.first()?).file_name()?.to_str()?;
+    if !program.starts_with("python") {
+        return None;
+    }
+    let old = std::env::var_os("PYTHONPATH").unwrap_or_default();
+    let dirs = std::iter::once(root.to_path_buf())
+        .chain(std::env::split_paths(&old).filter(|p| !p.as_os_str().is_empty()));
+    let joined = std::env::join_paths(dirs).ok()?;
+    Some(("PYTHONPATH".into(), joined.into_string().ok()?))
 }
 
 fn cb_objects(objects: &Arc<Mutex<ObjTable>>, id: &str) -> Option<Arc<PxfObject>> {

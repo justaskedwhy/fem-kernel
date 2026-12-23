@@ -18,7 +18,7 @@ outputs  = { spec = "ElementSpec" }
 [[operation]]
 name     = "tabulate"
 required = true
-params   = { nderiv = "int" }
+params   = { cell_type = "string", order = "int", nderiv = "int" }
 inputs   = { points = "Array" }
 outputs  = { table = "BasisTable" }
 

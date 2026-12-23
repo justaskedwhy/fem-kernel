@@ -309,10 +309,10 @@
     "CancelParams": {
       "type": "object",
       "required": [
-        "call"
+        "id"
       ],
       "properties": {
-        "call": {
+        "id": {
           "type": "integer",
           "minimum": 0
         }

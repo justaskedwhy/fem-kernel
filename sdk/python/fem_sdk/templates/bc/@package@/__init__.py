@@ -1,0 +1,24 @@
+"""TODO: the boundary condition. For now: u = rate * t."""
+
+import numpy as np
+from fem_sdk import Module
+
+mod = Module.from_manifest(__file__)
+
+
+@mod.values
+def values(ctx, call):
+    """The prescribed values.
+
+    call.t: the time.
+    call.inputs.points: (N, gdim), where the constrained dofs sit.
+    call.inputs.tags: the tag of the boundary part of each.
+    Returns values (N).
+    """
+    points = np.asarray(call.inputs.points)
+    # TODO: your values.
+    return {"values": np.full(len(points), call.params.rate * call.t)}
+
+
+# Optional: @mod.constraints, for conditions that tie dofs to each other, such as
+# periodic ones; add their kind to [capabilities].

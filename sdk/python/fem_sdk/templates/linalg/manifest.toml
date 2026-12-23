@@ -1,0 +1,8 @@
+[capabilities]
+ops = ["solve"]                 # and "eigen"
+matrix_kinds = ["general"]
+reuses_setup = true             # one setup, many solves
+
+[parameters]
+type = "object"
+additionalProperties = false

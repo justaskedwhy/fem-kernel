@@ -1,0 +1,6 @@
+[capabilities]
+formats = ["csv"]
+
+[parameters]
+type = "object"
+additionalProperties = false

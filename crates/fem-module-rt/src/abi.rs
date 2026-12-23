@@ -48,7 +48,8 @@ impl FemResult {
     }
 }
 
-/// `fem_host_api`.
+/// `fem_host_api`, without `is_cancelled` at its end, which no reference
+/// module asks yet.
 #[repr(C)]
 #[derive(Debug)]
 pub struct FemHostApi {

@@ -1,7 +1,11 @@
 //! T1 and T0 round trips against real child processes: the echo module
-//! built from `src/bin/echo_module.rs`, and a shell script for T0.
+//! built from `src/bin/echo_module.rs`, the same module written with the
+//! Python SDK (`fem_sdk.testing.echo`), and a shell script for T0.
+//!
+//! The Python tests need an interpreter that has the SDK:
+//! `FEM_TEST_PYTHON=python3 cargo test -p fem-transport -- --ignored python`.
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use fem_ids::{ModuleId, codes};
@@ -18,10 +22,50 @@ fn rt() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-fn spec(dir: &std::path::Path) -> SpawnSpec {
+fn rust_echo() -> Vec<String> {
+    vec![env!("CARGO_BIN_EXE_fem-echo-module").into()]
+}
+
+fn python_echo() -> Vec<String> {
+    let python = std::env::var("FEM_TEST_PYTHON").expect("FEM_TEST_PYTHON names an interpreter");
+    vec![python, "-m".into(), "fem_sdk.testing.echo".into()]
+}
+
+/// Held for writing by the test that counts this process's descriptors, and
+/// for reading by the others, which open some.
+static DESCRIPTORS: RwLock<()> = RwLock::new(());
+
+/// Runs each test against both echo modules.
+macro_rules! echo_tests {
+    ($($lock:ident $name:ident),* $(,)?) => {
+        mod rust {
+            $(#[test] fn $name() {
+                let _g = super::DESCRIPTORS.$lock().unwrap_or_else(|e| e.into_inner());
+                super::$name(super::rust_echo());
+            })*
+        }
+        mod python {
+            $(#[test] #[ignore = "needs FEM_TEST_PYTHON"] fn $name() {
+                let _g = super::DESCRIPTORS.$lock().unwrap_or_else(|e| e.into_inner());
+                super::$name(super::python_echo());
+            })*
+        }
+    };
+}
+
+echo_tests!(
+    read every_message_kind_round_trips,
+    read shared_segments_reach_the_module_by_descriptor,
+    write many_segments_shared_and_closed_leak_no_descriptors,
+    read a_noisy_module_still_talks,
+    read a_crash_mid_call_is_noticed_with_stderr,
+    read killed_mid_call_and_deadlines,
+);
+
+fn spec(dir: &std::path::Path, command: Vec<String>) -> SpawnSpec {
     SpawnSpec {
         module: ModuleId::new("test.echo"),
-        command: vec![env!("CARGO_BIN_EXE_fem-echo-module").into()],
+        command,
         cwd: dir.to_path_buf(),
         env: vec![],
         threads: 2,
@@ -46,11 +90,12 @@ impl Handler for Doubler {
     }
 }
 
-#[test]
-fn every_message_kind_round_trips() {
+fn every_message_kind_round_trips(command: Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     rt().block_on(async {
-        let mut p = ModuleProcess::spawn(spec(dir.path())).await.unwrap();
+        let mut p = ModuleProcess::spawn(spec(dir.path(), command))
+            .await
+            .unwrap();
         let init = p
             .initialize(json!({"kernel_api": "1.0.0", "pxf": ["1.0"]}))
             .await
@@ -85,12 +130,13 @@ fn every_message_kind_round_trips() {
     });
 }
 
-#[test]
-fn shared_segments_reach_the_module_by_descriptor() {
+fn shared_segments_reach_the_module_by_descriptor(command: Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     let alloc = Allocator::new(Arc::new(NoopHook));
     rt().block_on(async {
-        let mut p = ModuleProcess::spawn(spec(dir.path())).await.unwrap();
+        let mut p = ModuleProcess::spawn(spec(dir.path(), command))
+            .await
+            .unwrap();
         let seg = alloc
             .alloc(SegmentSpec {
                 bytes: 8 * 4,
@@ -131,14 +177,15 @@ fn shared_segments_reach_the_module_by_descriptor() {
     });
 }
 
-#[test]
-fn many_segments_shared_and_closed_leak_no_descriptors() {
+fn many_segments_shared_and_closed_leak_no_descriptors(command: Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     let alloc = Allocator::new(Arc::new(NoopHook));
     let count = |p: &str| std::fs::read_dir(p).map(|d| d.count()).unwrap();
     let kernel_before = count("/dev/fd");
     rt().block_on(async {
-        let mut p = ModuleProcess::spawn(spec(dir.path())).await.unwrap();
+        let mut p = ModuleProcess::spawn(spec(dir.path(), command))
+            .await
+            .unwrap();
         let base = p
             .call("fd_count", json!({}), None, &mut NoServices)
             .await
@@ -177,11 +224,12 @@ fn many_segments_shared_and_closed_leak_no_descriptors() {
     assert!(count("/dev/fd") <= kernel_before + 2, "kernel side");
 }
 
-#[test]
-fn a_noisy_module_still_talks() {
+fn a_noisy_module_still_talks(command: Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     rt().block_on(async {
-        let mut p = ModuleProcess::spawn(spec(dir.path())).await.unwrap();
+        let mut p = ModuleProcess::spawn(spec(dir.path(), command))
+            .await
+            .unwrap();
         let r = p
             .call("spam", json!({}), None, &mut NoServices)
             .await
@@ -196,11 +244,12 @@ fn a_noisy_module_still_talks() {
     });
 }
 
-#[test]
-fn a_crash_mid_call_is_noticed_with_stderr() {
+fn a_crash_mid_call_is_noticed_with_stderr(command: Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     rt().block_on(async {
-        let mut p = ModuleProcess::spawn(spec(dir.path())).await.unwrap();
+        let mut p = ModuleProcess::spawn(spec(dir.path(), command))
+            .await
+            .unwrap();
         let e = p
             .call("crash", json!({}), None, &mut NoServices)
             .await
@@ -219,11 +268,12 @@ fn a_crash_mid_call_is_noticed_with_stderr() {
     });
 }
 
-#[test]
-fn killed_mid_call_and_deadlines() {
+fn killed_mid_call_and_deadlines(command: Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     rt().block_on(async {
-        let mut p = ModuleProcess::spawn(spec(dir.path())).await.unwrap();
+        let mut p = ModuleProcess::spawn(spec(dir.path(), command))
+            .await
+            .unwrap();
         let e = p
             .call(
                 "hang",
@@ -262,7 +312,7 @@ fn killed_mid_call_and_deadlines() {
 fn spawn_failure_names_the_command() {
     let dir = tempfile::tempdir().unwrap();
     rt().block_on(async {
-        let mut s = spec(dir.path());
+        let mut s = spec(dir.path(), vec![]);
         s.command = vec!["/no/such/program".into()];
         let e = ModuleProcess::spawn(s).await.unwrap_err();
         assert_eq!(e.code(), codes::TRANSPORT_SPAWN);
@@ -305,6 +355,7 @@ fn t0_round_trip_with_a_shell_script() {
         params: json!({"operation": "copy"}),
         inputs: vec![("u".into(), v)],
         outputs: vec!["v".into()],
+        optional: vec!["w".into()],
         env: vec![],
     };
     rt().block_on(async {

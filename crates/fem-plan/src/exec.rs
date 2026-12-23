@@ -181,6 +181,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     hc.update = UpdatePolicy::parse(&s.update).unwrap_or(UpdatePolicy::Locked);
     hc.batch_max_entries = s.batch_max_entries;
     hc.threads = grant as u32;
+    hc.cancel = opts.cancel.clone();
     hc.units_check = match ucx.check {
         crate::units::Check::Error => UnitsCheck::Error,
         crate::units::Check::Warn => UnitsCheck::Warn,

@@ -1,5 +1,6 @@
 /* A T2 test module for fem-host's tests: `scale` (y = 2x + 1, like the
- * Rust test module), `tamper` (writes into its input) and `kernel.eval`
+ * Rust test module), `tamper` (writes into its input),
+ * `wait` (runs until it is cancelled) and `kernel.eval`
  * (a mass-matrix kernel; build with -DSCALE=1.01 for a wrong one). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,6 +77,11 @@ static int call(void *state, const fem_host_api *host, const char *method, const
         if (x) x[0] += 1.0;
         out->json = dup("{}");
         return 0;
+    }
+    if (strstr(params, "\"operation\":\"wait\"")) { /* until it is told to stop */
+        while (!host->is_cancelled(host->cx)) {}
+        out->json = dup("{\"code\":\"runtime.cancelled\",\"category\":\"timeout_cancelled\",\"message\":\"stopped\"}");
+        return 1;
     }
     if (!x) { out->json = dup("{\"code\":\"host.module_error\",\"category\":\"invalid_input\",\"message\":\"no input x\"}"); return 1; }
     fem_buffer y;

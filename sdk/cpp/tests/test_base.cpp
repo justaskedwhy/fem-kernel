@@ -1,0 +1,124 @@
+// Units, errors, params, objects and the helpers for tests themselves.
+#include <fem/sdk.hpp>
+#include <fem/testing.hpp>
+
+using fem::json;
+namespace codes = fem::codes;
+
+FEM_TEST(units_follow_the_kernel) {
+    FEM_CHECK(fem::Unit("N/m^2") == fem::Unit("Pa"));
+    FEM_CHECK(!(fem::Unit("mm") == fem::Unit("m")));
+    FEM_CHECK(fem::Unit("m") * fem::Unit("m") == fem::Unit("m").pow(2));
+    FEM_CHECK((fem::Unit("m") / fem::Unit("m")).dimensionless());
+    FEM_CHECK_ERROR(fem::Unit("no_such_unit"), codes::units::unknown_symbol);
+    FEM_CHECK_ERROR(fem::check_units(fem::Unit("m"), fem::Unit("s"), "length"), codes::units::mismatch);
+    fem::UnitTable table({{"ksi", "1000 lbf/in^2"}});
+    FEM_CHECK(!table.parse("ksi").dimensionless());
+}
+
+FEM_TEST(quantities) {
+    const fem::Quantity q("200e9 Pa");
+    FEM_CHECK(q.value == 200e9 && q.unit == "Pa");
+    FEM_CHECK(q.in("N/m^2") == 200e9);
+    FEM_CHECK_ERROR(q.in("GPa"), codes::units::mismatch);
+    FEM_CHECK(fem::Quantity("3").unit == "1");
+}
+
+FEM_TEST(errors_keep_their_cause) {
+    try {
+        try {
+            throw fem::Error(codes::linalg::singular, "no pivot", {{"row", 3}});
+        } catch (const fem::Error&) {
+            throw fem::Error("mylab.step.failed", fem::Category::numerical, "the step failed").hint("smaller dt");
+        }
+    } catch (const fem::Error& e) {
+        const json o = e.object();
+        FEM_CHECK(o["code"] == "mylab.step.failed" && o["hint"] == "smaller dt");
+        FEM_CHECK(o["cause"]["code"] == "linalg.singular" && o["cause"]["details"]["row"] == 3);
+    }
+}
+
+FEM_TEST(params_say_what_is_wrong) {
+    const fem::Params p{{"k", 2.0}, {"name", "x"}};
+    FEM_CHECK(p.get<double>("k") == 2.0 && p.get("n", 7) == 7);
+    FEM_CHECK_ERROR(p.get<double>("name"), codes::schema::invalid);
+    FEM_CHECK_ERROR(p.get<double>("missing"), codes::schema::invalid);
+}
+
+FEM_TEST(objects_check_themselves) {
+    const auto a = fem::CsrMatrix::build(2, 2, std::vector<std::int64_t>{0, 1, 2}, std::vector<std::int32_t>{0, 1},
+                                         fem::Array({2.0, 4.0}, "N/m"));
+    a.check();
+    FEM_CHECK(a.rows() == 2 && a.nnz() == 2);
+    std::vector<double> y(2);
+    a.multiply(std::vector<double>{1.0, 1.0}, y);
+    FEM_CHECK(y[0] == 2.0 && y[1] == 4.0);
+
+    // One row start too few, a column that does not exist, and no unit.
+    FEM_CHECK_ERROR(fem::CsrMatrix::build(2, 2, std::vector<std::int64_t>{0, 2}, std::vector<std::int32_t>{0, 1},
+                                          fem::Array({2.0, 4.0}, "1")).check(), codes::pxf::shape);
+    FEM_CHECK_ERROR(fem::CsrMatrix::build(2, 2, std::vector<std::int64_t>{0, 1, 2}, std::vector<std::int32_t>{0, 5},
+                                          fem::Array({2.0, 4.0}, "1")).check(), codes::pxf::index_range);
+    FEM_CHECK_ERROR(fem::Vector(std::vector<double>{1.0}, "").check(), codes::pxf::unit_missing);
+    FEM_CHECK_ERROR(fem::Mesh(fem::Vector(std::vector<double>{1.0}, "m")), codes::host::port_type);
+}
+
+FEM_TEST(copies_outlive_their_source) {
+    std::vector<double> memory{1.0, 2.0};
+    const fem::Array a(fem::DType::f64, {2}, "m", reinterpret_cast<const std::byte*>(memory.data()));
+    const fem::Array kept = a.copy();
+    memory[0] = 9.0;
+    FEM_CHECK(a.span<double>()[0] == 9.0 && kept.span<double>()[0] == 1.0 && kept.unit() == "m");
+}
+
+FEM_TEST(systems_have_the_solutions_they_claim) {
+    using namespace fem::testing;
+    const auto residual = [](const System& s, const std::vector<double>& u, const std::vector<double>& du) {
+        std::vector<double> r = s.matrices.at(0).times(u), m = s.matrices.at(1).times(du);
+        for (std::size_t i = 0; i < r.size(); ++i) r[i] += m[i];
+        return r;
+    };
+    for (const System& s : {systems::scalar_decay(2.0), systems::heat_1d(8)}) {
+        constexpr double h = 1e-5, t = 0.05;
+        auto a = s.exact(t - h), b = s.exact(t + h);
+        for (std::size_t i = 0; i < a.size(); ++i) b[i] = (b[i] - a[i]) / (2 * h);
+        near(residual(s, s.exact(t), b), std::vector<double>(a.size(), 0.0), 1e-7);
+    }
+    near(systems::harmonic_oscillator(2.0).exact(0.3), {std::cos(0.6)}, 1e-15);
+    // E_(1/2)(-1) = e erfc(1)
+    near(systems::fractional_relaxation().exact(1.0), {std::exp(1.0) * std::erfc(1.0)}, 1e-12);
+}
+
+FEM_TEST(reference_batches) {
+    using namespace fem::testing;
+    near(reference("inner(grad(u), grad(v))*dx", unit_square_p1_batch()), laplace_p1_reference(), 1e-14);
+    for (const char* cell : {"tri", "quad", "tet", "hex"}) {
+        // The rows of a stiffness matrix add up to zero.
+        const auto b = random_batch(cell, 3, 1);
+        const auto k = reference("inner(grad(u), grad(v))*dx", b);
+        const std::size_t n = b.nrows();
+        FEM_CHECK(k.size() == 3 * n * n);
+        for (std::size_t i = 0; i < k.size(); i += n) {
+            double sum = 0;
+            for (std::size_t j = 0; j < n; ++j) sum += k[i + j];
+            near(sum, 0.0, 1e-12);
+        }
+    }
+}
+
+FEM_TEST(near_finds_the_worst_entry) {
+    using fem::testing::near;
+    near({1.0, 2.0}, {1.0, 2.0 + 1e-9}, 1e-8);
+    for (const auto& [a, b] : {std::pair<std::vector<double>, std::vector<double>>{{1.0, 2.0}, {1.0, 3.0}},
+                               {{1.0}, {1.0, 2.0}}, {{NAN}, {0.0}}}) {
+        bool failed = false;
+        try {
+            near(a, b, 1e-3);
+        } catch (const fem::testing::Failure&) {
+            failed = true;
+        }
+        FEM_CHECK(failed);
+    }
+}
+
+FEM_TEST_MAIN

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "fem://msg/services/core/1.0",
   "title": "CoreServices",
-  "description": "Params and results of every core.* service (spec, Kernel services; names D-115). Each service's params schema is $defs/<Name>Params; x-services lists name, version, the result schema and the type it returns, which the BatchExecutor uses to check $ref (D-101). A property's x-type is the type of object it expects.",
+  "description": "Params and results of every core.* service (spec, Kernel services; names D-115). Each service's params schema is $defs/<Name>Params; x-services lists name, version, the result schema and the type it returns, which the BatchExecutor uses to check $ref (D-101). A property's x-type is the type of object it expects; x-args lists the arguments the SDK methods take by position, in order (default: the required ones).",
   "x-services": {
     "core.memory.alloc": {
       "version": "1.0",
@@ -425,6 +425,7 @@
     },
     "LogMessageParams": {
       "type": "object",
+      "x-args": ["message", "level"],
       "properties": {
         "level": {
           "type": "string",
@@ -447,6 +448,7 @@
     },
     "LogProgressParams": {
       "type": "object",
+      "x-args": ["fraction", "message"],
       "properties": {
         "fraction": {
           "type": "number",
@@ -464,6 +466,7 @@
     },
     "AssembleMatrixParams": {
       "type": "object",
+      "x-args": ["op", "t"],
       "properties": {
         "op": {
           "$ref": "#/$defs/Operator"
@@ -491,6 +494,7 @@
     },
     "AssembleRhsParams": {
       "type": "object",
+      "x-args": ["t", "u"],
       "properties": {
         "t": {
           "type": "number"
@@ -511,6 +515,7 @@
     },
     "AssembleJacobianParams": {
       "type": "object",
+      "x-args": ["u", "t"],
       "properties": {
         "t": {
           "type": "number"
@@ -565,6 +570,7 @@
     },
     "AssembleActionParams": {
       "type": "object",
+      "x-args": ["op", "x", "scale"],
       "properties": {
         "op": {
           "$ref": "#/$defs/Operator"
@@ -661,6 +667,7 @@
     },
     "LinalgSolveParams": {
       "type": "object",
+      "x-args": ["a", "b"],
       "properties": {
         "a": {
           "$ref": "#/$defs/ObjId",
@@ -780,6 +787,7 @@
     },
     "NonlinearSolveParams": {
       "type": "object",
+      "x-args": ["u", "t"],
       "properties": {
         "t": {
           "type": "number"
@@ -898,6 +906,7 @@
     },
     "VectorNormParams": {
       "type": "object",
+      "x-args": ["x", "kind"],
       "properties": {
         "x": {
           "$ref": "#/$defs/ObjId",
@@ -941,6 +950,7 @@
     },
     "ConstraintsValuesParams": {
       "type": "object",
+      "x-args": ["t", "derivative"],
       "properties": {
         "t": {
           "type": "number"
@@ -970,6 +980,7 @@
     },
     "ConstraintsApplyParams": {
       "type": "object",
+      "x-args": ["x", "t"],
       "properties": {
         "x": {
           "$ref": "#/$defs/ObjId",
@@ -1244,6 +1255,7 @@
     },
     "FormEvalParams": {
       "type": "object",
+      "x-args": ["expr", "at"],
       "properties": {
         "expr": {
           "type": "string"

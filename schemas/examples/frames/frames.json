@@ -1,0 +1,642 @@
+[
+ {
+  "name": "initialize",
+  "from": "kernel",
+  "message": {
+   "id": 1,
+   "jsonrpc": "2.0",
+   "method": "initialize",
+   "params": {
+    "dev": true,
+    "instance": "time_integrator",
+    "kernel_api": "1.0",
+    "module": "example.backward_euler",
+    "threads": 3
+   }
+  },
+  "schema": "InitializeParams"
+ },
+ {
+  "name": "initialize_reply",
+  "from": "module",
+  "message": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "result": {
+    "kernel_api": "1.0",
+    "module": "example.backward_euler",
+    "version": "0.1.0",
+    "interface": "time_integrator/1.0",
+    "pxf": "1.0",
+    "transport": "T1",
+    "sdk": "fem-sdk-python/1.0.0.dev0",
+    "operations": [
+     "init",
+     "step"
+    ]
+   }
+  },
+  "schema": "InitializeResult",
+  "answers": "initialize"
+ },
+ {
+  "name": "configure",
+  "from": "kernel",
+  "message": {
+   "id": 2,
+   "jsonrpc": "2.0",
+   "method": "configure",
+   "params": {
+    "rtol": 0.0001
+   }
+  }
+ },
+ {
+  "name": "segment_open",
+  "from": "kernel",
+  "message": {
+   "jsonrpc": "2.0",
+   "method": "$/segment_open",
+   "params": {
+    "len": 128,
+    "name": "fem-17",
+    "sealed": true
+   }
+  },
+  "schema": "SegmentOpenParams"
+ },
+ {
+  "name": "run",
+  "from": "kernel",
+  "message": {
+   "id": 4,
+   "jsonrpc": "2.0",
+   "method": "run",
+   "params": {
+    "call": 17,
+    "cores": 3,
+    "dt": 0.005,
+    "inputs": {
+     "state": {
+      "header": {
+       "arrays": {
+        "values": {
+         "dtype": "f64",
+         "nbytes": 72,
+         "ref": "shm://fem-17/0",
+         "shape": [
+          9
+         ],
+         "unit": "1"
+        }
+       },
+       "meta": {},
+       "pxf_version": "1.0",
+       "schema": "Vector/1.0",
+       "type": "Vector"
+      },
+      "schema": "1.0",
+      "type": "Vector"
+     }
+    },
+    "operation": "step",
+    "stage": "solve",
+    "t": 0.0,
+    "t_end": 0.1,
+    "t_next_output": 0.025
+   }
+  },
+  "schema": "RunParams"
+ },
+ {
+  "name": "service",
+  "from": "module",
+  "message": {
+   "jsonrpc": "2.0",
+   "id": 2,
+   "method": "core.constraints.apply",
+   "params": {
+    "x": {
+     "type": "Vector",
+     "schema": "Vector/1.0",
+     "header": {
+      "pxf_version": "1.0",
+      "type": "Vector",
+      "schema": "Vector/1.0",
+      "meta": {},
+      "arrays": {
+       "values": {
+        "dtype": "f64",
+        "shape": [
+         9
+        ],
+        "nbytes": 72,
+        "ref": "shm://fem-17/0",
+        "unit": "1"
+       }
+      }
+     }
+    },
+    "t": 0.005
+   }
+  }
+ },
+ {
+  "name": "service_reply",
+  "from": "kernel",
+  "message": {
+   "id": 2,
+   "jsonrpc": "2.0",
+   "result": {
+    "header": {
+     "arrays": {
+      "values": {
+       "dtype": "f64",
+       "nbytes": 72,
+       "ref": "shm://fem-19/0",
+       "shape": [
+        9
+       ],
+       "unit": "1"
+      }
+     },
+     "meta": {},
+     "pxf_version": "1.0",
+     "schema": "Vector/1.0",
+     "type": "Vector"
+    },
+    "ref": "obj:2",
+    "type": "Vector"
+   }
+  },
+  "answers": "core.constraints.apply"
+ },
+ {
+  "name": "batch",
+  "from": "module",
+  "message": {
+   "jsonrpc": "2.0",
+   "id": 3,
+   "method": "batch",
+   "params": {
+    "requests": [
+     {
+      "id": "r0",
+      "method": "core.assemble.combination",
+      "params": {
+       "terms": [
+        [
+         200.0,
+         "M"
+        ],
+        [
+         1.0,
+         "K"
+        ]
+       ]
+      }
+     },
+     {
+      "id": "r1",
+      "method": "core.assemble.combination",
+      "params": {
+       "terms": [
+        [
+         200.0,
+         "M"
+        ],
+        [
+         1.0,
+         "K"
+        ]
+       ],
+       "mode": "action",
+       "x": "obj:2"
+      }
+     },
+     {
+      "id": "r2",
+      "method": "core.assemble.combination",
+      "params": {
+       "terms": [
+        [
+         200.0,
+         "M"
+        ]
+       ],
+       "mode": "action",
+       "x": {
+        "type": "Vector",
+        "schema": "Vector/1.0",
+        "header": {
+         "pxf_version": "1.0",
+         "type": "Vector",
+         "schema": "Vector/1.0",
+         "meta": {},
+         "arrays": {
+          "values": {
+           "dtype": "f64",
+           "shape": [
+            9
+           ],
+           "nbytes": 72,
+           "ref": "shm://fem-17/0",
+           "unit": "1"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "id": "r3",
+      "method": "core.assemble.rhs",
+      "params": {
+       "t": 0.005
+      }
+     },
+     {
+      "id": "r4",
+      "method": "core.vector.combine",
+      "params": {
+       "terms": [
+        [
+         -1.0,
+         {
+          "$ref": "r1"
+         }
+        ],
+        [
+         1.0,
+         {
+          "$ref": "r2"
+         }
+        ],
+        [
+         -1.0,
+         {
+          "$ref": "r3"
+         }
+        ]
+       ]
+      }
+     },
+     {
+      "id": "r5",
+      "method": "core.linalg.solve",
+      "params": {
+       "a": {
+        "$ref": "r0"
+       },
+       "b": {
+        "$ref": "r4"
+       }
+      }
+     },
+     {
+      "id": "r6",
+      "method": "core.vector.combine",
+      "params": {
+       "terms": [
+        [
+         1.0,
+         "obj:2"
+        ],
+        [
+         1.0,
+         {
+          "$ref": "r5"
+         }
+        ]
+       ]
+      }
+     }
+    ]
+   }
+  },
+  "schema": "BatchParams"
+ },
+ {
+  "name": "batch_reply",
+  "from": "kernel",
+  "message": {
+   "id": 3,
+   "jsonrpc": "2.0",
+   "result": {
+    "results": [
+     {
+      "id": "r0",
+      "result": {
+       "ref": "obj:3"
+      },
+      "status": "ok"
+     },
+     {
+      "id": "r1",
+      "result": {
+       "ref": "obj:4"
+      },
+      "status": "ok"
+     },
+     {
+      "id": "r2",
+      "result": {
+       "ref": "obj:6"
+      },
+      "status": "ok"
+     },
+     {
+      "id": "r3",
+      "result": {
+       "ref": "obj:7"
+      },
+      "status": "ok"
+     },
+     {
+      "id": "r4",
+      "result": {
+       "ref": "obj:8"
+      },
+      "status": "ok"
+     },
+     {
+      "id": "r5",
+      "result": {
+       "ref": "obj:9",
+       "report": {
+        "converged": true,
+        "iterations": 1,
+        "method": "scipy SuperLU",
+        "wall_time_s": 0.0005772609997620748
+       }
+      },
+      "status": "ok"
+     },
+     {
+      "id": "r6",
+      "result": {
+       "header": {
+        "arrays": {
+         "values": {
+          "dtype": "f64",
+          "nbytes": 72,
+          "ref": "shm://fem-20/0",
+          "shape": [
+           9
+          ],
+          "unit": "1"
+         }
+        },
+        "meta": {},
+        "pxf_version": "1.0",
+        "schema": "Vector/1.0",
+        "type": "Vector"
+       },
+       "ref": "obj:10",
+       "type": "Vector"
+      },
+      "status": "ok"
+     }
+    ]
+   }
+  },
+  "schema": "BatchResult",
+  "answers": "batch"
+ },
+ {
+  "name": "batch_reply_failed",
+  "from": "kernel",
+  "message": {
+   "id": 9,
+   "jsonrpc": "2.0",
+   "result": {
+    "results": [
+     {
+      "id": "r0",
+      "result": {
+       "ref": "obj:3"
+      },
+      "status": "ok"
+     },
+     {
+      "id": "r1",
+      "result": {
+       "ref": "obj:4"
+      },
+      "status": "ok"
+     },
+     {
+      "id": "r2",
+      "result": {
+       "ref": "obj:6"
+      },
+      "status": "ok"
+     },
+     {
+      "id": "r3",
+      "result": {
+       "ref": "obj:7"
+      },
+      "status": "ok"
+     },
+     {
+      "id": "r4",
+      "result": {
+       "ref": "obj:8"
+      },
+      "status": "ok"
+     },
+     {
+      "error": {
+       "category": "numerical",
+       "cause": {
+        "category": "numerical",
+        "cause": {
+         "category": "numerical",
+         "cause": {
+          "category": "numerical",
+          "code": "example.badsolver.pivot",
+          "details": {
+           "row": 17
+          },
+          "message": "pivot 17 is 1e-19"
+         },
+         "code": "linalg.singular",
+         "details": {
+          "equations": 25
+         },
+         "hint": "check the boundary conditions",
+         "message": "the matrix has no inverse"
+        },
+        "code": "host.module_error",
+        "message": "module example.badsolver failed: the matrix has no inverse",
+        "module": "example.badsolver",
+        "stage": "solve"
+       },
+       "code": "host.service_failed",
+       "details": {
+        "service": "core.linalg.solve"
+       },
+       "message": "core.linalg.solve failed: module example.badsolver failed: the matrix has no inverse"
+      },
+      "id": "r5",
+      "status": "error"
+     },
+     {
+      "id": "r6",
+      "status": "skipped"
+     }
+    ]
+   }
+  },
+  "schema": "BatchResult",
+  "answers": "batch"
+ },
+ {
+  "name": "run_reply",
+  "from": "module",
+  "message": {
+   "jsonrpc": "2.0",
+   "id": 4,
+   "result": {
+    "outputs": {
+     "solution": {
+      "type": "Vector",
+      "schema": "Vector/1.0",
+      "header": {
+       "pxf_version": "1.0",
+       "type": "Vector",
+       "schema": "Vector/1.0",
+       "meta": {},
+       "arrays": {
+        "values": {
+         "dtype": "f64",
+         "shape": [
+          9
+         ],
+         "nbytes": 72,
+         "ref": "shm://fem-f/0",
+         "unit": "1"
+        }
+       }
+      }
+     },
+     "report": {
+      "type": "LinalgReport",
+      "schema": "LinalgReport/1.0",
+      "header": {
+       "pxf_version": "1.0",
+       "type": "LinalgReport",
+       "schema": "LinalgReport/1.0",
+       "meta": {
+        "converged": true,
+        "iterations": 1,
+        "method": "scipy SuperLU",
+        "wall_time_s": 0.0003866709998874285
+       },
+       "arrays": {}
+      }
+     }
+    }
+   }
+  },
+  "schema": "RunResult",
+  "answers": "run"
+ },
+ {
+  "name": "run_reply_rejected",
+  "from": "module",
+  "message": {
+   "jsonrpc": "2.0",
+   "id": 4,
+   "result": {
+    "result": {
+     "status": "rejected",
+     "dt_next": 0.001,
+     "reason": "the error is 72 times the tolerance"
+    },
+    "outputs": {}
+   }
+  },
+  "schema": "RunResult",
+  "answers": "run"
+ },
+ {
+  "name": "error_reply",
+  "from": "module",
+  "message": {
+   "jsonrpc": "2.0",
+   "id": 5,
+   "error": {
+    "code": -32005,
+    "message": "core.linalg.solve failed: module example.badsolver failed: the matrix has no inverse",
+    "data": {
+     "category": "numerical",
+     "cause": {
+      "category": "numerical",
+      "cause": {
+       "category": "numerical",
+       "cause": {
+        "category": "numerical",
+        "code": "example.badsolver.pivot",
+        "details": {
+         "row": 17
+        },
+        "message": "pivot 17 is 1e-19"
+       },
+       "code": "linalg.singular",
+       "details": {
+        "equations": 25
+       },
+       "hint": "check the boundary conditions",
+       "message": "the matrix has no inverse"
+      },
+      "code": "host.module_error",
+      "message": "module example.badsolver failed: the matrix has no inverse",
+      "module": "example.badsolver",
+      "stage": "solve"
+     },
+     "code": "host.service_failed",
+     "details": {
+      "service": "core.linalg.solve"
+     },
+     "message": "core.linalg.solve failed: module example.badsolver failed: the matrix has no inverse"
+    }
+   }
+  },
+  "answers": "run"
+ },
+ {
+  "name": "segment_closed",
+  "from": "kernel",
+  "message": {
+   "jsonrpc": "2.0",
+   "method": "$/segment_closed",
+   "params": {
+    "name": "fem-17"
+   }
+  },
+  "schema": "SegmentClosedParams"
+ },
+ {
+  "name": "cancel",
+  "from": "kernel",
+  "message": {
+   "jsonrpc": "2.0",
+   "method": "$/cancel",
+   "params": {
+    "id": 5
+   }
+  }
+ },
+ {
+  "name": "shutdown",
+  "from": "kernel",
+  "message": {
+   "id": 6,
+   "jsonrpc": "2.0",
+   "method": "shutdown",
+   "params": {}
+  }
+ }
+]
