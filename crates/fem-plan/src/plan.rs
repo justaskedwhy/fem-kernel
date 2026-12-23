@@ -96,6 +96,9 @@ pub fn plan(
             .as_ref()
             .and_then(|v| ucx.values(v, UnitCtx::components(v)).ok())
             .is_some_and(|v| v.iter().any(Val::depends_on_t))
+    }) || pipe.bcs.iter().any(|u| {
+        let c = u.record.capability("time_dependent");
+        c.and_then(serde_json::Value::as_bool) == Some(true)
     });
     resolve::check_forms(
         &problem.doc,

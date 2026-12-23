@@ -260,7 +260,7 @@ class SolutionMeta(Open):
 
 
 class SpacePartsMeta(Open):
-    """What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083). The schema checks the header's meta; x-pxf lists the arrays."""
+    """What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083). Extraction table: extraction/matrices and extraction/cell; tensor: extraction/dir/<d>, one matrix per knot span of direction d, and extraction/span, each cell's span per direction. The schema checks the header's meta; x-pxf lists the arrays."""
 
     block_size: Annotated[int, _F(ge=1, le=255)]
     extraction: Literal["none", "tensor", "table", "module"] | None = None

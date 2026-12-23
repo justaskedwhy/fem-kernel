@@ -33,6 +33,7 @@ pub mod host;
 pub mod plugs;
 pub mod registry;
 pub mod services;
+pub mod space;
 
 pub use abi::{ABI_VERSION, T2Handle};
 pub use arbiter::ModuleArbiter;

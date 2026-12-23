@@ -36,6 +36,8 @@ impl Stages for Run {
                 "apply" => Work::here(move |r: &mut Run| r.transform(&u)),
                 "describe" => Work::here(move |r: &mut Run| r.element_module(&u)),
                 "rule" => Work::here(move |r: &mut Run| r.quadrature_module(&u)),
+                "build" => return self.space_module(&u),
+                "values" => return self.bc_module(&u),
                 "init" => Work::here(move |r: &mut Run| r.init_integrator(&u)),
                 "step" => Work::here(move |r: &mut Run| r.step(&u)),
                 "eigen" => Work::here(move |r: &mut Run| r.eigen(&u)),
@@ -46,7 +48,7 @@ impl Stages for Run {
             });
         }
         if let Some(f) = node.name.strip_prefix("space.") {
-            return self.space(f);
+            return self.space(f, None);
         }
         Ok(match node.name.as_str() {
             "relower" => Work::here(Run::relower),

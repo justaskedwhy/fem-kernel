@@ -78,12 +78,11 @@ impl ::std::convert::From<Quantity> for CheckpointEvery {
         Self::Quantity(value)
     }
 }
-#[doc = "Periodic, multipoint or general linear constraint (D-022); other keys depend on kind"]
+#[doc = "Periodic, multipoint or general linear constraint (D-022)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
     Clone,
-    Copy,
     Debug,
     Eq,
     Hash,
@@ -91,8 +90,12 @@ impl ::std::convert::From<Quantity> for CheckpointEvery {
     PartialEq,
     PartialOrd,
 )]
+#[serde(deny_unknown_fields)]
 pub struct Constraint {
     pub kind: ConstraintKind,
+    #[doc = "periodic: pairs of boundary tags; the unknowns on the second equal those on the first"]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub pairs: ::std::vec::Vec<[::std::string::String; 2usize]>,
 }
 #[doc = "`ConstraintKind`"]
 #[derive(

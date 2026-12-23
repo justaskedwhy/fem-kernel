@@ -17,6 +17,7 @@ class Bc(Interface):
     TYPE = "bc"
     STATEFUL = False
     CAPABILITIES = {
+        "derivatives": 0,
         "deterministic": True,
         "kinds": ["dirichlet"],
         "max_cells": 0,
@@ -26,7 +27,7 @@ class Bc(Interface):
         "values": Operation(
             "values",
             required=True,
-            params=["t"],
+            params=["derivative", "t"],
             inputs=(Port("points", ("Array",), False, False, True), Port("tags", ("Array",), False, False, True),),
             outputs=(Port("values", ("Array",), False, False, True),),
         ),
@@ -43,7 +44,7 @@ class Bc(Interface):
         """The values operation.
 
         Required.
-        Params: t (number).
+        Params: derivative (int?), t (number).
         Inputs: points (Array), tags (Array).
         Outputs: values (Array).
         """

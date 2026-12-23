@@ -274,6 +274,8 @@ inline constexpr Code seal_unsupported{"shm.seal_unsupported", Category::unsuppo
 namespace space {
 /// CellMap does not fit the meshes, or a point lies in none of its cells
 inline constexpr Code cell_map{"space.cell_map", Category::invalid_input};
+/// Two conditions want different things of one dof
+inline constexpr Code constraint_conflict{"space.constraint_conflict", Category::invalid_input};
 /// Constraints depend on each other in a loop
 inline constexpr Code constraint_cycle{"space.constraint_cycle", Category::invalid_input};
 /// DofMap out of range

@@ -41,7 +41,6 @@ pub fn node_values(f: &FieldSpace, u: &[f64]) -> Res<Vec<f64>> {
     let nc = f.def.ncomp;
     let mut sum = vec![0.0; mesh.num_points() * nc];
     let mut count = vec![0u32; mesh.num_points()];
-    let dofs = f.space.dofmap();
     let starts = mesh.block_starts();
     let err = |e: fem_pxf::PxfError| ErrorObject::new(e.code(), e.to_string());
     for (b, blk) in mesh.blocks().iter().enumerate() {
@@ -62,15 +61,17 @@ pub fn node_values(f: &FieldSpace, u: &[f64]) -> Res<Vec<f64>> {
             .tabulate(&points.unwrap_or_default(), 0, &mut t)
             .map_err(space)?;
         let conn: Vec<i32> = conn.to_vec().map_err(err)?;
+        let cells: Vec<i32> = (starts[b] as i32..starts[b + 1] as i32).collect();
+        let mut on = f.space.extractor(b as u16, &cells);
         for (c, nodes) in conn.chunks_exact(t.npts.max(1)).enumerate() {
-            let d = dofs.cell_dofs(starts[b] + c);
+            let d = on.coefficients(c, u).map_err(space)?;
             for (q, &p) in nodes.iter().enumerate() {
                 let p = p as usize;
                 count[p] += 1;
                 for i in 0..t.ndofs {
                     let n = t.value(q, i);
                     for s in 0..nc {
-                        sum[p * nc + s] += n * u[d[i * nc + s] as usize];
+                        sum[p * nc + s] += n * d[i * nc + s];
                     }
                 }
             }

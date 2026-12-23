@@ -5,8 +5,9 @@ use fem_space::FunctionSpace;
 use fem_store::Reservation;
 
 use super::*;
+use crate::conditions::{self, Clock, Condition, Conditions};
 use crate::sched::{Flow, Work};
-use crate::system::{self, DirichletBc, FieldSpace, Operators, SpaceModules};
+use crate::system::{self, FieldSpace, Operators, SpaceModules};
 
 /// The system while its parts are made.
 #[derive(Default)]
@@ -20,7 +21,9 @@ pub(super) struct Build {
     keys: Option<Reservation>,
     /// One per field.
     spaces: Vec<Option<Arc<FunctionSpace>>>,
-    bcs: Option<Vec<DirichletBc>>,
+    /// What the bc modules gave, by `[[bc]]` table.
+    bcs: BTreeMap<usize, Condition>,
+    conditions: Option<Conditions>,
     operators: Option<Operators>,
 }
 
@@ -173,10 +176,9 @@ impl Run {
 
     /// The field whose space names this module, by its place.
     fn field_of(&self, u: &SlotUse) -> Res<usize> {
-        let slot = |s: &Option<SlotUse>| s.as_ref().is_some_and(|x| x.slot == u.slot);
         let is = |f: &lower::FieldDef| {
             let s = self.pipe.spaces.get(&f.name);
-            s.is_some_and(|s| slot(&s.element) || slot(&s.quadrature))
+            s.is_some_and(|s| s.uses().any(|x| x.slot == u.slot))
         };
         let i = self.forms.fields.iter().position(is);
         i.ok_or_else(|| not_yet(&u.slot))
@@ -244,8 +246,22 @@ impl Run {
         ))
     }
 
-    /// The space of one field.
-    pub(super) fn space(&mut self, field: &str) -> Res<Work<Run>> {
+    /// The space of one field from its function_space module (D-060).
+    pub(super) fn space_module(&mut self, u: &SlotUse) -> Res<Work<Run>> {
+        let def = self.forms.fields[self.field_of(u)?].clone();
+        let id = self
+            .host
+            .start(&u.module_ref, &u.slot, Value::Object(u.params.clone()))?;
+        let b = fem_host::space::ModuleSpace::new(self.host.clone(), id, def.ncomp, def.unit);
+        self.space(&def.name, Some(Arc::new(b)))
+    }
+
+    /// The space of one field, by the kernel's own builder or another.
+    pub(super) fn space(
+        &mut self,
+        field: &str,
+        builder: Option<Arc<dyn fem_space::SpaceBuilder>>,
+    ) -> Res<Work<Run>> {
         let fields = &self.forms.fields;
         let i = fields.iter().position(|f| f.name == field);
         let i = i.ok_or_else(|| not_yet(field))?;
@@ -257,7 +273,7 @@ impl Run {
         Ok(Work::pool(
             move |ctx| {
                 let mut d = Diags::default();
-                let s = system::space(ctx, &topo, elements, &def, &mut d);
+                let s = system::space(ctx, &topo, elements, builder, &def, &mut d);
                 Ok((s, d))
             },
             move |r: &mut Run, (s, d)| {
@@ -273,19 +289,72 @@ impl Run {
         system::join_spaces(&self.forms.fields, spaces, &self.build.modules)
     }
 
-    /// The boundary conditions as values of dofs.
+    fn clock(&self) -> Clock {
+        let t = self.times.as_ref();
+        Clock {
+            start: t.map_or(0.0, |t| t.start),
+            dt: t.map_or(0.0, |t| t.dt0),
+        }
+    }
+
+    /// A bc module's first answer (D-097).
+    pub(super) fn bc_module(&mut self, u: &SlotUse) -> Res<Work<Run>> {
+        let doc = &self.problem.doc;
+        let is = |k: &usize| u.slot == format!("bc[{k}]");
+        let k = (0..doc.bc.len()).find(is);
+        let k = k.ok_or_else(|| not_yet(&u.slot))?;
+        let id = self
+            .host
+            .start(&u.module_ref, &u.slot, Value::Object(u.params.clone()))?;
+        let mesh = self.build.mesh.clone().ok_or_else(|| not_yet("the mesh"))?;
+        let (fields, bc, u) = (self.field_spaces(), doc.bc[k].clone(), u.clone());
+        let (who, clock) = ((self.host.clone(), id), self.clock());
+        Ok(Work::pool(
+            move |ctx| {
+                let mut d = Diags::default();
+                let c = conditions::module(ctx, &mesh, &fields, &bc, who, &u, clock, &mut d);
+                Ok((c, d))
+            },
+            move |r: &mut Run, (c, d)| {
+                r.build.bcs.extend(c.map(|c| (k, c)));
+                Ok(r.note(d))
+            },
+        ))
+    }
+
+    /// Everything the dofs are held to.
     pub(super) fn constraints(&mut self) -> Work<Run> {
+        let mut modules = std::mem::take(&mut self.build.bcs);
+        let start = self.clock().start;
         let (mesh, fields) = (self.build.mesh.clone(), self.field_spaces());
         let (problem, ucx) = (self.problem.clone(), self.ucx.clone());
         Work::pool(
             move |ctx| {
                 let mesh = mesh.ok_or_else(|| not_yet("the mesh"))?;
                 let mut d = Diags::default();
-                let bcs = system::dirichlet(ctx, &mesh, &fields, &problem.doc, &ucx, &mut d);
-                Ok((bcs, d))
+                let mut list = Vec::new();
+                for (k, bc) in problem.doc.bc.iter().enumerate() {
+                    let at = format!("bc[{k}]");
+                    list.extend(match bc.use_ {
+                        Some(_) => modules.remove(&k),
+                        None => conditions::given(ctx, &mesh, &fields, (bc, &at), &ucx, &mut d),
+                    });
+                }
+                list.extend(conditions::tables(
+                    ctx,
+                    &mesh,
+                    &fields,
+                    &problem.doc,
+                    &mut d,
+                ));
+                let c = match d.has_errors() {
+                    true => Conditions::default(),
+                    false => Conditions::new(list, &fields, start)?,
+                };
+                Ok((c, d))
             },
-            |r: &mut Run, (bcs, d)| {
-                r.build.bcs = Some(bcs);
+            |r: &mut Run, (c, d)| {
+                r.build.conditions = Some(c);
                 Ok(r.note(d))
             },
         )
@@ -318,10 +387,10 @@ impl Run {
             move |ctx| {
                 let mesh = b.mesh.ok_or_else(|| not_yet("the mesh"))?;
                 let forms = b.forms.ok_or_else(|| not_yet("the form"))?;
-                let bcs = b.bcs.ok_or_else(|| not_yet("the constraints"))?;
+                let held = b.conditions.ok_or_else(|| not_yet("the constraints"))?;
                 let ops = b.operators.ok_or_else(|| not_yet("the kernels"))?;
                 let mut d = Diags::default();
-                let s = System::new(ctx, mesh, fields, forms, bcs, ops, &mut d);
+                let s = System::new(ctx, mesh, fields, forms, held, ops, &mut d);
                 Ok((s, d))
             },
             |r: &mut Run, (s, d)| {

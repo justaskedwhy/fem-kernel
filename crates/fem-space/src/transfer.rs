@@ -116,7 +116,7 @@ impl FunctionSpace {
         values: &[f64],
         map: &CellMap,
     ) -> Result<Vec<f64>> {
-        if let Some(r) = self.builder_transfer(from, values) {
+        if let Some(r) = self.builder_transfer(from, values, map) {
             return r;
         }
         if from.extraction().is_some() || self.extraction().is_some() {

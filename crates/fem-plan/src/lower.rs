@@ -222,13 +222,6 @@ fn field_def(doc: &ProblemFile, ucx: &UnitCtx, name: &str, gdim: u8, d: &mut Dia
             "mixed spaces are not run by this kernel build: give each unknown its own [fields.<name>] table (the spaces of the fields may differ, e.g. degree 2 and 1 for Taylor-Hood)",
         );
     }
-    if sp.function_space.is_some() {
-        d.error(
-            codes::PLAN_PROBLEM,
-            &format!("{p}.space.function_space"),
-            "function_space modules are not run by this kernel build; leave it out to use the kernel default",
-        );
-    }
     let from_space = sp.components.map(|c| match c {
         SpaceComponents::Integer(n) => n.get() as usize,
         SpaceComponents::String(SpaceComponentsString::Vector) => gdim as usize,

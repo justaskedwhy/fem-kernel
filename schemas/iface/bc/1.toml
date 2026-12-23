@@ -12,7 +12,7 @@ checks = [
 [[operation]]
 name     = "values"
 required = true
-params   = { t = "number" }
+params   = { t = "number", derivative = "int?" }
 inputs   = { points = "Array", tags = "Array" }
 outputs  = { values = "Array" }
 
@@ -28,3 +28,4 @@ deterministic = { type = "bool", default = true, description = "Same inputs give
 max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
 kinds          = { type = "enum[]", values = ["dirichlet", "periodic", "multipoint"], default = ["dirichlet"] }
 time_dependent = { type = "bool", default = false }
+derivatives    = { type = "int", default = 0, description = "Highest time derivative values answers for when params has derivative; the kernel takes differences for the rest" }

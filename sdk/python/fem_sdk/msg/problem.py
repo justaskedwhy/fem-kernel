@@ -31,10 +31,11 @@ class CheckpointEvery2(Closed):
     every_steps: Annotated[int, _F(ge=1)]
 
 
-class Constraint(Open):
-    """Periodic, multipoint or general linear constraint (D-022); other keys depend on kind"""
+class Constraint(Closed):
+    """Periodic, multipoint or general linear constraint (D-022)"""
 
     kind: Literal["periodic", "multipoint", "linear"]
+    pairs: list[Annotated[list[str], _F(min_length=2, max_length=2)]] | None = _F(default=None, description="periodic: pairs of boundary tags; the unknowns on the second equal those on the first")
 
 
 class Convergence(Open):

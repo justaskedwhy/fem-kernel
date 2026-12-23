@@ -20,6 +20,8 @@
 //! - `leak`: takes a lease on its input and returns without releasing it;
 //! - `crash_with_lease`: takes a lease and exits with code 3;
 //! - `tamper`: writes into its input `x` and returns.
+//!
+//! `support/pipeline.rs` has the operations of the other module types.
 
 #![allow(unsafe_code)]
 
@@ -35,6 +37,9 @@ use fem_shm::{Allocator, NoopHook, Segment, ShareHandle};
 use fem_transport::frame::{self, MAX_FRAME};
 use fem_transport::{Id, Message, RpcError, fdpass};
 use serde_json::{Value, json};
+
+#[path = "support/pipeline.rs"]
+mod pipeline;
 
 type Res<T> = Result<T, RpcError>;
 
@@ -252,6 +257,11 @@ struct State {
     more_services: bool,
     /// Steps are this part of what was asked for.
     shrink: f64,
+    /// The id it runs as.
+    module: String,
+    /// The slot's params.
+    config: Value,
+    memory: pipeline::Memory,
 }
 
 fn run(
@@ -262,6 +272,17 @@ fn run(
 ) -> Res<(Value, Vec<(String, PxfObject)>)> {
     let op = params["operation"].as_str().unwrap_or_default().to_string();
     let a = heap();
+    let mut with = params.clone();
+    with["config"] = st.config.clone();
+    let call = pipeline::Call {
+        module: &st.module,
+        op: &op,
+        params: &with,
+        inputs,
+    };
+    if let Some(done) = pipeline::run(&a, &mut st.memory, &call) {
+        return done;
+    }
     let input = |p: &str| inputs.get(p).ok_or_else(|| fail(format!("no input {p}")));
     let last = op.rsplit('.').next().unwrap_or_default().to_string();
     Ok(match (op.as_str(), last.as_str()) {
@@ -630,6 +651,9 @@ fn t1() {
         matrix: None,
         more_services: false,
         shrink: 1.0,
+        module: String::new(),
+        config: Value::Null,
+        memory: Default::default(),
     };
     // Test knobs from the slot's params: crash_on = "<operation>" exits
     // the process in that call; step_sleep_ms slows each step down.
@@ -645,11 +669,15 @@ fn t1() {
             Message::Response { .. } => {}
             Message::Request { id, method, params } => {
                 let result: Res<Value> = match method.as_str() {
-                    "initialize" => Ok(json!({
-                        "module": params["module"], "version": "0.1.0",
-                        "kernel_api": params["kernel_api"], "transport": "shm"
-                    })),
+                    "initialize" => {
+                        st.module = params["module"].as_str().unwrap_or_default().into();
+                        Ok(json!({
+                            "module": params["module"], "version": "0.1.0",
+                            "kernel_api": params["kernel_api"], "transport": "shm"
+                        }))
+                    }
                     "configure" => {
+                        st.config = params.clone();
                         crash_on = params["crash_on"].as_str().unwrap_or_default().into();
                         step_sleep_ms = params["step_sleep_ms"].as_u64().unwrap_or(0);
                         counting = params["counting"] == true;
@@ -784,6 +812,9 @@ fn t0(dir: &Path) -> i32 {
         matrix: None,
         more_services: false,
         shrink: 1.0,
+        module: String::new(),
+        config: Value::Null,
+        memory: Default::default(),
     };
     match run(&mut env, &mut st, &params, &inputs) {
         Ok((res, outs)) => {

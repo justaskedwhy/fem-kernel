@@ -15,6 +15,7 @@ use crate::dofmap::DofMap;
 use crate::element::{BasisTable, Element};
 use crate::extraction::Extraction;
 use crate::geometry::{GeomTable, GeometryMap, NodeGeometry};
+use crate::transfer::CellMap;
 use crate::{Result, SpaceError};
 
 /// One element per cell block.
@@ -62,14 +63,31 @@ pub trait SpaceBuilder: Send + Sync {
         None
     }
 
-    /// The builder's own transfer; `None` = use the evaluate-based fallback.
+    /// The builder's own transfer, across a mesh step with its `map`;
+    /// `None` = use the evaluate-based fallback.
     fn transfer(
         &self,
         _from: &FunctionSpace,
         _to: &FunctionSpace,
         _values: &[f64],
+        _map: Option<&CellMap>,
     ) -> Option<Result<Vec<f64>>> {
         None
+    }
+
+    /// True when `interpolate` gives values.
+    fn interpolates(&self) -> bool {
+        false
+    }
+
+    /// The extraction matrices of some cells of one block, one after the
+    /// other, each `n x m` row by row: `n` dofs from `m` element functions.
+    /// Asked for only with [`Extraction::Module`].
+    fn extract(&self, _block: u16, _cells: &[i32], _n: usize, _m: usize) -> Result<Vec<f64>> {
+        Err(SpaceError::ExtractionShape {
+            source_name: self.name().into(),
+            msg: "the builder does not apply its extraction".into(),
+        })
     }
 }
 
@@ -167,6 +185,22 @@ impl FunctionSpace {
         self.parts.extraction.as_ref()
     }
 
+    /// The extraction matrix of each of `cells` in turn.
+    pub fn extractor<'a>(&'a self, block: u16, cells: &'a [i32]) -> Extractor<'a> {
+        Extractor {
+            space: self,
+            block,
+            cells,
+            from: 0,
+            asked: Vec::new(),
+        }
+    }
+
+    /// True when the builder has an interpolation of its own.
+    pub fn interpolates(&self) -> bool {
+        self.interp.as_ref().is_some_and(|b| b.interpolates())
+    }
+
     /// NURBS weights.
     pub fn weights(&self) -> Option<&[f64]> {
         self.parts.weights.as_deref()
@@ -258,10 +292,11 @@ impl FunctionSpace {
         &self,
         from: &FunctionSpace,
         values: &[f64],
+        map: &CellMap,
     ) -> Option<Result<Vec<f64>>> {
         self.interp
             .as_ref()
-            .and_then(|b| b.transfer(from, self, values))
+            .and_then(|b| b.transfer(from, self, values, Some(map)))
     }
 
     /// Moves `values` from `from` into this space: the builder's own
@@ -277,7 +312,7 @@ impl FunctionSpace {
         if let Some(r) = self
             .interp
             .as_ref()
-            .and_then(|b| b.transfer(from, self, values))
+            .and_then(|b| b.transfer(from, self, values, None))
         {
             return r;
         }
@@ -327,6 +362,90 @@ impl FunctionSpace {
             }
         }
         Ok(v)
+    }
+}
+
+/// The extraction matrices of a list of cells, see
+/// [`FunctionSpace::extractor`]. Those a module makes are asked for a few
+/// cells at a time.
+#[derive(Debug)]
+pub struct Extractor<'a> {
+    space: &'a FunctionSpace,
+    block: u16,
+    cells: &'a [i32],
+    /// The matrices asked for start at this cell of the list.
+    from: usize,
+    asked: Vec<Vec<f64>>,
+}
+
+/// Cells per call of a module's `extract`.
+const EXTRACT_CELLS: usize = 256;
+
+impl Extractor<'_> {
+    /// The matrix of the `k`-th cell with its rows (dofs) and columns
+    /// (element functions); `None` when the space has no extraction.
+    pub fn get(&mut self, k: usize) -> Result<Option<(Vec<f64>, usize, usize)>> {
+        let parts = &self.space.parts;
+        let Some(e) = &parts.extraction else {
+            return Ok(None);
+        };
+        let cell = self.cells[k] as usize;
+        if let (Some((n, m)), Some(c)) = (e.shape(), e.cell_matrix(cell)) {
+            return Ok(Some((c, n, m)));
+        }
+        let n = parts.dofmap.cell(cell).len();
+        let m = self.space.elements[self.block as usize].ndofs();
+        if k < self.from || k >= self.from + self.asked.len() {
+            // Cells of one block have the same number of dofs or are
+            // asked for apart.
+            let same = |c: &&i32| parts.dofmap.cell(**c as usize).len() == n;
+            let list: Vec<i32> = self.cells[k..]
+                .iter()
+                .take(EXTRACT_CELLS)
+                .take_while(same)
+                .copied()
+                .collect();
+            let builder = self.space.interp.as_ref().ok_or_else(|| {
+                let msg = "the builder of the space is gone".into();
+                let source_name = self.space.builder.clone();
+                SpaceError::ExtractionShape { source_name, msg }
+            })?;
+            let all = builder.extract(self.block, &list, n, m)?;
+            if all.len() != list.len() * n * m {
+                return Err(SpaceError::ExtractionShape {
+                    source_name: self.space.builder.clone(),
+                    msg: format!(
+                        "{} numbers for {} matrices of {n} x {m}",
+                        all.len(),
+                        list.len()
+                    ),
+                });
+            }
+            self.asked = all.chunks_exact((n * m).max(1)).map(Vec::from).collect();
+            self.from = k;
+        }
+        Ok(Some((self.asked[k - self.from].clone(), n, m)))
+    }
+
+    /// The dof values of the `k`-th cell as coefficients of its element
+    /// functions: `C^T u`, components of a node side by side.
+    pub fn coefficients(&mut self, k: usize, values: &[f64]) -> Result<Vec<f64>> {
+        let dm = &self.space.parts.dofmap;
+        let dofs = dm.cell_dofs(self.cells[k] as usize);
+        let u: Vec<f64> = dofs.iter().map(|&d| values[d as usize]).collect();
+        let Some((c, n, m)) = self.get(k)? else {
+            return Ok(u);
+        };
+        let bs = dm.block_size();
+        let mut out = vec![0.0; m * bs];
+        for i in 0..n {
+            for j in 0..m {
+                for s in 0..bs {
+                    out[j * bs + s] += c[i * m + j] * u[i * bs + s];
+                }
+            }
+        }
+        Ok(out)
     }
 }
 

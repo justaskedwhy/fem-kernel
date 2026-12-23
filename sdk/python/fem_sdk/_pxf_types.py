@@ -261,7 +261,7 @@ TYPES: dict[str, TypeSpec] = {
     ),
     "SpaceParts": TypeSpec(
         "1.0",
-        "What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083).",
+        "What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083). Extraction table: extraction/matrices and extraction/cell; tensor: extraction/dir/<d>, one matrix per knot span of direction d, and extraction/span, each cell's span per direction.",
         {},
         (
             ArraySpec("cell_dofs", "i32", ("C", "L",), False, "index", "N"),
@@ -270,6 +270,8 @@ TYPES: dict[str, TypeSpec] = {
             ArraySpec("dof_coords", "f64", ("N", "3",), False, "required", None),
             ArraySpec("extraction/matrices", "f64", ("E", "L", "B",), False, "dimensionless", None),
             ArraySpec("extraction/cell", "i32", ("C",), False, "index", "E"),
+            ArraySpec("extraction/dir/*", "f64", ("S*", "P*", "P*",), False, "dimensionless", None),
+            ArraySpec("extraction/span", "i32", ("C", "T",), False, "index", None),
             ArraySpec("weights", "f64", ("N",), False, "dimensionless", None),
             ArraySpec("constraints/rows", "i32", ("R",), False, "index", None),
             ArraySpec("constraints/offsets", "i64", ("R+1",), False, "index", None),

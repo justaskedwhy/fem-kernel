@@ -106,6 +106,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "space.extraction_shape"      = { category = "invalid_output", from = "D-083", meaning = "Extraction matrix has the wrong shape" }
 "space.no_functionals"        = { category = "invalid_output", from = "D-043", meaning = "Element gives no functionals for interpolation" }
 "space.constraint_cycle"      = { category = "invalid_input", from = "D-022", meaning = "Constraints depend on each other in a loop" }
+"space.constraint_conflict"   = { category = "invalid_input", from = "D-022", meaning = "Two conditions want different things of one dof" }
 "space.cell_map"              = { category = "invalid_input", from = "D-097", meaning = "CellMap does not fit the meshes, or a point lies in none of its cells" }
 
 # ---------- Weak form and assembly ----------

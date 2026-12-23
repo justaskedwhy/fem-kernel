@@ -1,0 +1,277 @@
+//! Every module type and pipeline part through the real `fem run`: small
+//! test modules next to the reference modules, on problems whose answer is
+//! known or that also run without the module.
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+mod support;
+use support::{modules, root, text};
+
+const TEST: &str = env!("CARGO_BIN_EXE_fem-cli-test-module");
+
+/// A project folder with test modules.
+struct Project(tempfile::TempDir);
+
+impl Project {
+    fn new() -> Project {
+        Project(tempfile::tempdir().expect("a folder"))
+    }
+
+    /// Adds the test module under an id; `extra` ends its manifest.
+    fn module(self, id: &str, ty: &str, extra: &str) -> Project {
+        let dir = self.0.path().join("modules").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = format!(
+            "manifest_version = 1\n[module]\nid = \"{id}\"\nversion = \"0.1.0\"\ntype = \"{ty}\"\n\
+             license = \"Apache-2.0\"\n[interface]\nimplements = [\"{ty}/1\"]\n\
+             [[entry.driver]]\ntier = \"T1\"\ncommand = [\"{TEST}\", \"t1\"]\n{extra}"
+        );
+        std::fs::write(dir.join("fem-module.toml"), t).unwrap();
+        self
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+
+    fn fem(&self, name: &str, problem: &str, args: &[&str]) -> Output {
+        let file = self.path().join(format!("{name}.toml"));
+        std::fs::write(&file, problem).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_fem"))
+            .env("FEM_BUILTIN_MODULES", modules())
+            .args(["run", "--dev", "--out", name, "--project"])
+            .arg(self.path())
+            .arg(&file)
+            .args(args)
+            .output()
+            .expect("fem runs")
+    }
+
+    /// Runs a problem that must succeed; gives its report.
+    fn run(&self, name: &str, problem: &str) -> Value {
+        let o = self.fem(name, problem, &[]);
+        assert!(o.status.success(), "{name}:\n{}", text(&o));
+        let r = self.path().join("runs").join(name).join("report.json");
+        serde_json::from_slice(&std::fs::read(r).unwrap()).unwrap()
+    }
+
+    /// Runs a problem that must fail; gives what it said.
+    fn refused(&self, name: &str, problem: &str) -> String {
+        let o = self.fem(name, problem, &[]);
+        assert!(!o.status.success(), "{name} ran:\n{}", text(&o));
+        text(&o)
+    }
+}
+
+fn example(file: &str) -> String {
+    std::fs::read_to_string(root().join("examples").join(file)).unwrap()
+}
+
+/// `text` with one part replaced, which must be there.
+fn with(text: &str, old: &str, new: &str) -> String {
+    assert!(text.contains(old), "no {old:?} in the problem");
+    text.replace(old, new)
+}
+
+/// Both runs measured the same on every level of their study.
+fn same_errors(a: &Value, b: &Value, tol: f64) {
+    let levels = |r: &Value| r["stats"]["convergence"].as_array().unwrap().clone();
+    let (a, b) = (levels(a), levels(b));
+    assert!(!a.is_empty() && a.len() == b.len());
+    for (a, b) in a.iter().zip(&b) {
+        for (k, x) in a["values"].as_object().unwrap() {
+            let (x, y) = (x.as_f64().unwrap(), b["values"][k].as_f64().unwrap());
+            assert!((x - y).abs() <= tol * x.abs(), "{k}: {x} and {y}");
+        }
+    }
+}
+
+const MIXED_SPACE: &str = "[capabilities]\ninterpolate = true\n";
+
+#[test]
+fn function_space_modules_rebuild_e1() {
+    let p = Project::new()
+        .module(
+            "test.space",
+            "function_space",
+            "[capabilities]\ninterpolate = true\nprovides_geometry = true\n",
+        )
+        .module(
+            "test.space_table",
+            "function_space",
+            &format!("{MIXED_SPACE}extraction = \"table\"\n"),
+        )
+        .module(
+            "test.space_module",
+            "function_space",
+            &format!("{MIXED_SPACE}extraction = \"module\"\n"),
+        );
+    let e1 = example("E01_poisson/problem.toml");
+    let kernel = p.run("kernel", &e1);
+    for m in ["space", "space_table", "space_module"] {
+        let space = format!("space = {{ degree = 1, function_space = \"test.{m}@^0.1\" }}");
+        let r = p.run(m, &with(&e1, "space = { degree = 1 }", &space));
+        same_errors(&kernel, &r, 1e-9);
+    }
+}
+
+/// u = x t^2, which Newmark's average acceleration gives exactly.
+const WAVE: &str = r#"
+schema = "fem.problem/1.0"
+[units]
+system = "nondimensional"
+[geometry]
+shape = "square"
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 3, cell = "quad" }
+[fields.u]
+space = { degree = 1 }
+units = "1"
+[coefficients]
+f = { expr = "2*x" }
+[equations]
+weak_form = "dt2(u)*v*dx + inner(grad(u), grad(v))*dx = f*v*dx"
+[[bc]]
+field = "u"
+on = ["left", "right"]
+use_
+[initial.u]
+value = 0
+rate = 0
+[time]
+end = 0.5
+dt0 = 0.1
+[time_integrator]
+use = "fem.ref.newmark@^1"
+[linalg.default]
+use = "fem.ref.direct@^1"
+[expect.exact]
+u = { expr = "x*t^2" }
+[expect]
+"error.l2" = { value = 0, atol = 1e-8 }
+"#;
+
+/// Heat with u = x t + the solution of E6, so that the boundary moves.
+fn heat() -> String {
+    let e6 = example("E06_heat/problem.toml");
+    let e6 = with(
+        &e6,
+        "dx = 0\"",
+        "dx = f*v*dx\"\n[coefficients]\nf = { expr = \"x\" }",
+    );
+    with(
+        &e6,
+        "sin(pi*x)*sin(pi*y)\" }\n\n[expect.conv",
+        "sin(pi*x)*sin(pi*y) + x*t\" }\n\n[expect.conv",
+    )
+}
+
+#[test]
+fn function_space_modules_interpolate_initial_values() {
+    let caps = format!("{MIXED_SPACE}extraction = \"table\"\n");
+    let p = Project::new().module("test.space_table", "function_space", &caps);
+    let e6 = with(
+        &example("E06_heat/problem.toml"),
+        "degree = 4",
+        "degree = 1",
+    );
+    let e6 = with(
+        &e6,
+        "rate = { value = 1.0, tol = 0.1 }",
+        "rate = { value = 1.0, tol = 100 }",
+    );
+    let e6 = with(&e6, "[initial.u]", "[initial.u]\nmethod = \"interpolate\"");
+    let kernel = p.run("kernel", &e6);
+    let own = "degree = 1, function_space = \"test.space_table@^0.1\"";
+    same_errors(&kernel, &p.run("own", &with(&e6, "degree = 1", own)), 1e-9);
+}
+
+#[test]
+fn bc_modules_give_e1_and_moving_boundary_values() {
+    let vary = "[capabilities]\ntime_dependent = true\n";
+    let rates = format!("{vary}derivatives = 2\n");
+    let p = Project::new()
+        .module("test.bc", "bc", "")
+        .module("test.bc_time", "bc", vary)
+        .module("test.bc_rates", "bc", &rates);
+    let use_ = |m: &str, params: &str| format!("use = \"test.{m}@^0.1\"\nparams = {{ {params} }}");
+    let e1 = example("E01_poisson/problem.toml");
+    let own = with(&e1, "value = 0", &use_("bc", "scale = 0"));
+    same_errors(&p.run("e1", &e1), &p.run("e1_own", &own), 1e-12);
+
+    let kernel = p.run(
+        "e6",
+        &with(&heat(), "value = 0", "value = { expr = \"x*t\" }"),
+    );
+    let own = with(&heat(), "value = 0", &use_("bc_time", "power = 1"));
+    same_errors(&kernel, &p.run("e6_own", &own), 1e-9);
+
+    // Newmark asks for the second derivative: the module's own, or the
+    // kernel's difference of its values.
+    for m in ["bc_time", "bc_rates"] {
+        p.run(m, &with(WAVE, "use_", &use_(m, "power = 2")));
+    }
+    let both = "value = 0\nuse = \"test.bc@^0.1\"";
+    let said = p.refused("both", &with(&e1, "value = 0", both));
+    assert!(said.contains("not both"), "{said}");
+}
+
+/// u = sin(2 pi x) sin(pi y): periodic in x.
+fn periodic() -> String {
+    let e1 = example("E01_poisson/problem.toml");
+    let e1 = e1.replace("2*pi^2*sin(pi*x)", "5*pi^2*sin(2*pi*x + 1)");
+    let e1 = e1.replace("sin(pi*x)*sin(pi*y)\" }", "sin(2*pi*x + 1)*sin(pi*y)\" }");
+    with(&e1, "\"left\", \"right\", ", "")
+}
+
+#[test]
+fn periodic_sides() {
+    let p = Project::new().module(
+        "test.bc_periodic",
+        "bc",
+        "[capabilities]\nkinds = [\"periodic\"]\n",
+    );
+    let table = "[[constraint]]\nkind = \"periodic\"\npairs = [[\"left\", \"right\"]]\n";
+    // The rates are those of the example.
+    let kernel = p.run("table", &(periodic() + table));
+    let own = "[[bc]]\nfield = \"u\"\non = \"right\"\nuse = \"test.bc_periodic@^0.1\"\n";
+    same_errors(&kernel, &p.run("module", &(periodic() + own)), 1e-9);
+
+    // Periodic in both directions: every corner is one dof.
+    let both = periodic().replace("sin(pi*y)", "sin(2*pi*y)");
+    let both = both.replace("5*pi^2", "(8*pi^2 + 1)");
+    let both = with(
+        &both,
+        "[[bc]]\nfield = \"u\"\non = [\"bottom\", \"top\"]\nvalue = 0\n",
+        "",
+    );
+    let both = with(&both, "cells = 4", "cells = 8");
+    let both = with(&both, "*dx = f", "*dx + u*v*dx = f");
+    let pairs = "pairs = [[\"left\", \"right\"], [\"bottom\", \"top\"]]";
+    p.run(
+        "both",
+        &(both + &with(table, "pairs = [[\"left\", \"right\"]]", pairs)),
+    );
+}
+
+#[test]
+fn constraints_that_disagree_are_refused() {
+    let p = Project::new();
+    let table = "[[constraint]]\nkind = \"periodic\"\npairs = [[\"left\", \"right\"]]\n";
+    let side = |on: &str, v: u8| format!("[[bc]]\nfield = \"u\"\non = \"{on}\"\nvalue = {v}\n");
+    let text = periodic() + &side("left", 0) + &side("right", 1) + table;
+    let said = p.refused("values", &text);
+    assert!(said.contains("space.constraint_conflict"), "{said}");
+
+    let said = p.refused("sides", &(periodic() + &with(table, "right", "top")));
+    assert!(said.contains("matches"), "{said}");
+    let said = p.refused(
+        "linear",
+        &(periodic() + "[[constraint]]\nkind = \"linear\"\n"),
+    );
+    assert!(said.contains("kind linear"), "{said}");
+}

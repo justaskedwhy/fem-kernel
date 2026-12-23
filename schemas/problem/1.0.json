@@ -519,7 +519,7 @@
     },
     "Constraint": {
       "type": "object",
-      "description": "Periodic, multipoint or general linear constraint (D-022); other keys depend on kind",
+      "description": "Periodic, multipoint or general linear constraint (D-022)",
       "required": [
         "kind"
       ],
@@ -531,8 +531,21 @@
             "multipoint",
             "linear"
           ]
+        },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "periodic: pairs of boundary tags; the unknowns on the second equal those on the first"
         }
-      }
+      },
+      "additionalProperties": false
     },
     "Initial": {
       "type": "object",

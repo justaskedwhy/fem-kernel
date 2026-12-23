@@ -604,7 +604,7 @@ impl Newton {
     pub fn new(sys: Arc<System>, u0: &[f64], t: f64, limits: NewtonSettings) -> Res<Newton> {
         let u = sys.apply_constraints(u0, t, 0, false)?;
         let mut free = vec![true; sys.n()];
-        for d in sys.constrained() {
+        for d in sys.constrained()? {
             free[d as usize] = false;
         }
         Ok(Newton {

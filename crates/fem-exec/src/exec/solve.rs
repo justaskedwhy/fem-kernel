@@ -81,8 +81,14 @@ impl Run {
             let Some((v, interp)) = self.initial_data(&f.def, k) else {
                 continue;
             };
-            let x = if interp || !project {
-                sys.interpolate(i, &v, t)?
+            // Without points or an interpolation of its own, a space gets
+            // the projection (D-043).
+            let direct = f.space.interpolates()
+                || f.space.dofmap().dof_coords().is_some() && f.space.extraction().is_none();
+            let x = if (interp || !project) && direct {
+                let s = sys.clone();
+                self.eng
+                    .par("interpolate", move |ctx| s.interpolate(ctx, i, &v, t))?
             } else {
                 self.project(sys, i, v, t, k as u8)?
             };
@@ -115,11 +121,11 @@ impl Run {
             .map(|f| self.initial_data(&f.def, 0).map(|v| v.0))
             .collect();
         let at = |f: usize, c: usize, x: &[f64; 3]| given[f].as_ref().map(|v| v[c].at(x, t0));
-        match sys.constraint_mismatch(&at, t0) {
+        match sys.conditions.mismatch(&at, t0)? {
             None => Ok(()),
-            Some((field, x, a, b)) => Err(ErrorObject::new(
+            Some((i, x, a, b)) => Err(ErrorObject::new(
                 codes::PLAN_INITIAL_CONDITIONS,
-                format!("the initial value {a} of {field} does not match the boundary value {b} at {x:?}, t = {t0} (D-036)"),
+                format!("the initial value {a} of {} does not match the boundary value {b} at {x:?}, t = {t0} (D-036)", sys.fields[i].def.name),
             )
             .with_stage("solve")),
         }
@@ -273,7 +279,7 @@ impl Run {
     /// `K` and `M` of `K phi = lambda M phi` on the free dofs (D-117).
     pub(super) fn eigen_matrices(&mut self) -> Res<Work<Run>> {
         let sys = self.eng.system()?;
-        let cons = sys.constraints(0.0, 0);
+        let cons = sys.constraints(0.0, 0)?;
         if cons
             .rhs
             .as_ref()
@@ -291,7 +297,7 @@ impl Run {
                 let reduced = |order: f64| {
                     let name = sys.forms.op_name(order);
                     let a = sys.matrix(ctx, &[(1.0, sys.named(&name)?)], At::time(0.0))?;
-                    let cons = sys.constraints(0.0, 0);
+                    let cons = sys.constraints(0.0, 0)?;
                     fem_assembly::reduced_system(&a, None, &cons).map_err(asm_err)
                 };
                 let object = |a: &fem_assembly::CsrMatrix, unit| {
@@ -742,7 +748,7 @@ impl Run {
             "max_order": f.max_order,
             "initial": f.states(),
             "field_split": split,
-            "constraints": {"constrained": sys.constrained().len(), "time_varying": sys.constraints_vary()},
+            "constraints": {"constrained": sys.constrained()?.len(), "time_varying": sys.conditions.vary()},
         });
         let rest = f.eqs.iter().filter_map(|e| e.time.rhs.as_ref());
         let rest: Vec<String> = rest.map(|r| r.text()).collect();

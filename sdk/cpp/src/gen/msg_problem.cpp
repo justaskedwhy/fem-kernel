@@ -19,16 +19,17 @@ json CheckpointEvery2::to_json() const {
 }
 
 Constraint Constraint::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"kind"}, false);
+    const Fields f(j, at, {"kind", "pairs"}, true);
     Constraint o;
     f.need("kind", o.kind, [](const json& j, const std::string& at) { return get_choice(j, at, {"periodic", "multipoint", "linear"}); });
-    o.unknown = f.rest();
+    f.maybe("pairs", o.pairs, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_list(j, at, 2, 2, [](const json& j, const std::string& at) { return get_text(j, at); }); }); });
     return o;
 }
 
 json Constraint::to_json() const {
-    json o = write(unknown);
+    json o = json::object();
     put(o, "kind", kind);
+    put(o, "pairs", pairs);
     return o;
 }
 

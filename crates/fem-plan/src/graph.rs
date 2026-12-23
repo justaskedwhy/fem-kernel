@@ -367,10 +367,19 @@ fn level(g: &mut TaskGraph, i: &Inputs<'_>) {
         let mut reads = vec!["topology"];
         reads.extend(elements.contains(&own).then_some(own.as_str()));
         let out = format!("space.{}", f.name);
-        g.kernel(&out, "function_space", &reads, &[&out]);
+        let slots = i.pipe.spaces.get(&f.name);
+        match slots.and_then(|s| s.function_space.as_ref()) {
+            Some(u) => g.call(u, "build", &reads, &[&out], &[]),
+            None => g.kernel(&out, "function_space", &reads, &[&out]),
+        }
         spaces.push(out);
     }
-    g.kernel("constraints", "bc", &strs(&spaces), &["constraints"]);
+    let mut held = spaces.clone();
+    for u in &i.pipe.bcs {
+        g.call(u, "values", &strs(&spaces), &[&u.slot], &[]);
+        held.push(u.slot.clone());
+    }
+    g.kernel("constraints", "bc", &strs(&held), &["constraints"]);
     let mut reads = strs(&spaces);
     reads.push("forms");
     g.kernel("kernels", "local_forms", &reads, &["kernels"]);

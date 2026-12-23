@@ -51,11 +51,11 @@ struct CheckpointEvery2 {
     json to_json() const;
 };
 
-/// Periodic, multipoint or general linear constraint (D-022); other keys depend on kind
+/// Periodic, multipoint or general linear constraint (D-022)
 struct Constraint {
     std::string kind{};
-    /// Fields this version does not know.
-    json unknown = json::object();
+    /// periodic: pairs of boundary tags; the unknowns on the second equal those on the first
+    std::optional<std::vector<std::vector<std::string>>> pairs{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static Constraint parse(const json& j, const std::string& at = "Constraint");

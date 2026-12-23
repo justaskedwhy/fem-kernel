@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "fem://pxf/SpaceParts/1.0",
   "title": "SpacePartsMeta",
-  "description": "What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083). The schema checks the header's meta; x-pxf lists the arrays.",
+  "description": "What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083). Extraction table: extraction/matrices and extraction/cell; tensor: extraction/dir/<d>, one matrix per knot span of direction d, and extraction/span, each cell's span per direction. The schema checks the header's meta; x-pxf lists the arrays.",
   "type": "object",
   "required": [
     "num_dofs",
@@ -99,6 +99,27 @@
         "required": false,
         "unit": "index",
         "index_of": "E"
+      },
+      {
+        "path": "extraction/dir/*",
+        "dtype": "f64",
+        "shape": [
+          "S*",
+          "P*",
+          "P*"
+        ],
+        "required": false,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "extraction/span",
+        "dtype": "i32",
+        "shape": [
+          "C",
+          "T"
+        ],
+        "required": false,
+        "unit": "index"
       },
       {
         "path": "weights",

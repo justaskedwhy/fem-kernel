@@ -76,6 +76,16 @@ pub enum SpaceError {
         /// The dofs in the loop.
         dofs: Vec<i32>,
     },
+    /// A module behind one of the space's plugs failed.
+    #[error("{module}: {msg}")]
+    Module {
+        /// The error's code.
+        code: ErrorCode,
+        /// The module.
+        module: String,
+        /// What happened.
+        msg: String,
+    },
     /// A mesh or topology error.
     #[error(transparent)]
     Mesh(#[from] MeshError),
@@ -97,6 +107,7 @@ impl SpaceError {
             SpaceError::NoFunctionals(_) => codes::SPACE_NO_FUNCTIONALS,
             SpaceError::CellMap(_) => codes::SPACE_CELL_MAP,
             SpaceError::ConstraintCycle { .. } => codes::SPACE_CONSTRAINT_CYCLE,
+            SpaceError::Module { code, .. } => *code,
             SpaceError::Mesh(e) => e.code(),
             SpaceError::Pxf(e) => e.code(),
         }

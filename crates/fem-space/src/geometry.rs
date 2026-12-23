@@ -36,6 +36,30 @@ pub struct GeomTable {
     pub jinv: Vec<f64>,
 }
 
+impl GeomTable {
+    /// The table for given points and Jacobians; determinants and inverses
+    /// follow from the Jacobians.
+    pub fn from_map(npts: usize, gdim: usize, dim: usize, x: Vec<f64>, j: Vec<f64>) -> GeomTable {
+        let rows = x.len() / gdim.max(1);
+        let mut t = GeomTable {
+            ncells: rows / npts.max(1),
+            npts,
+            gdim,
+            dim,
+            x,
+            detj: vec![0.0; rows],
+            jinv: vec![0.0; rows * dim * gdim],
+            j,
+        };
+        let k = gdim * dim;
+        for r in 0..rows {
+            let inv = &mut t.jinv[r * k..(r + 1) * k];
+            t.detj[r] = invert_jacobian(&t.j[r * k..(r + 1) * k], gdim, dim, inv);
+        }
+        t
+    }
+}
+
 /// Reference -> physical map (D-082).
 pub trait GeometryMap: Send + Sync + Debug {
     /// Space dimension.

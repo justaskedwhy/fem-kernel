@@ -9,8 +9,7 @@
 //! - [`ModuleOperator`]: fem-form's `OpEval`, one batched call of the
 //!   operator's `eval_service` per batch (D-032, D-086, D-122).
 //!
-//! fem-space's own SpaceBuilder and GeometryMap are used until a
-//! function_space module exists that needs those plugs.
+//! The plugs of a function_space module are in [`crate::space`].
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -26,11 +25,14 @@ use crate::abi::{RawBuf, RawData};
 use crate::handle::NoCallbacks;
 use crate::host::{CallSpec, Host, InstanceId};
 
-fn space_err(e: ErrorObject) -> fem_space::SpaceError {
-    fem_space::SpaceError::ElementCell {
-        element: e.module.clone().unwrap_or_else(|| "module element".into()),
-        cell: String::new(),
-        msg: format!("{}: {}", e.code.as_str(), e.message),
+pub(crate) fn space_err(e: ErrorObject) -> fem_space::SpaceError {
+    let mut known = fem_ids::ERRORS.iter().map(|c| c.code);
+    fem_space::SpaceError::Module {
+        code: known
+            .find(|c| c.as_str() == e.code.as_str())
+            .unwrap_or(codes::HOST_MODULE_ERROR),
+        module: e.module.unwrap_or_else(|| "a module".into()),
+        msg: e.message,
     }
 }
 

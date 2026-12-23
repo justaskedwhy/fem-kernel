@@ -1041,7 +1041,10 @@ impl Host {
                     .any(|(n, _)| fem_pxf::spec_for(&format!("{n}/1.0")).is_some());
                 if pxf
                     && !pt.optional
-                    && !spec.inputs.iter().any(|(p, _)| p == port)
+                    && !spec
+                        .inputs
+                        .iter()
+                        .any(|(p, _)| p.split('[').next() == Some(port))
                     && !op_is_ext(spec)
                 {
                     return Err(ErrorObject::new(

@@ -10,7 +10,7 @@
 use fem_form::{
     BasisView, CellBatch, CoefSource, CoefView, GeomView, LocalOut, MeasureKind, OutKind, SideView,
 };
-use fem_space::{BasisTable, Element, FunctionSpace, GeomTable};
+use fem_space::{BasisTable, Element, Extractor, FunctionSpace, GeomTable};
 
 use crate::plan::{Work, facet_vertices, refcell_of};
 use crate::{AssemblyError, Integral, Result};
@@ -286,10 +286,17 @@ fn coef_values(
             }
             let t = tabulate(el.as_ref(), &side.pts, u8::from(need.grad))?;
             let m = t.ndofs;
+            let mut ex = space.extractor(side.block, &side.cells);
             for (c, &cell) in side.cells.iter().enumerate() {
-                let dofs = space.dofmap().cell_dofs(cell as usize);
                 // Element-basis coefficients: U_b = C^T U_cell (D-043).
-                let ub = element_coeffs(space, cell, &dofs, values, m, bs)?;
+                let ub = ex.coefficients(c, values)?;
+                if ub.len() != m * bs {
+                    return Err(mismatch(format!(
+                        "cell {cell} has {} dofs, its element {}",
+                        ub.len(),
+                        m * bs
+                    )));
+                }
                 for q in 0..nq {
                     let p = c * nq + q;
                     for a in 0..m {
@@ -320,52 +327,11 @@ fn coef_values(
     Ok((vals, grads))
 }
 
-/// Coefficients of the element basis on one cell: the cell's dof values,
-/// through the transpose of the extraction when there is one.
-fn element_coeffs(
-    space: &FunctionSpace,
-    cell: i32,
-    dofs: &[i32],
-    values: &[f64],
-    m: usize,
-    bs: usize,
-) -> Result<Vec<f64>> {
-    let u: Vec<f64> = dofs.iter().map(|&d| values[d as usize]).collect();
-    match space
-        .extraction()
-        .and_then(|e| e.cell_matrix(cell as usize))
-    {
-        None => {
-            if u.len() != m * bs {
-                return Err(mismatch(format!(
-                    "cell {cell} has {} dofs, its element {}",
-                    u.len(),
-                    m * bs
-                )));
-            }
-            Ok(u)
-        }
-        Some(cm) => {
-            let n = dofs.len() / bs;
-            let mut ub = vec![0.0; m * bs];
-            for i in 0..n {
-                for j in 0..m {
-                    let c = cm[i * m + j];
-                    for s in 0..bs {
-                        ub[j * bs + s] += c * u[i * bs + s];
-                    }
-                }
-            }
-            Ok(ub)
-        }
-    }
-}
+/// A matrix row by row, its rows and its columns.
+type Matrix = (Vec<f64>, usize, usize);
 
-/// `C_b = C (x) I_bs` of a cell, or `None` without extraction.
-fn extraction(space: &FunctionSpace, cell: i32, bs: usize) -> Option<(Vec<f64>, usize, usize)> {
-    let e = space.extraction()?;
-    let (n, m) = e.shape()?;
-    let c = e.cell_matrix(cell as usize)?;
+/// `C (x) I_bs`.
+fn blocked((c, n, m): Matrix, bs: usize) -> Matrix {
     let (rn, rm) = (n * bs, m * bs);
     let mut out = vec![0.0; rn * rm];
     for i in 0..n {
@@ -375,19 +341,22 @@ fn extraction(space: &FunctionSpace, cell: i32, bs: usize) -> Option<(Vec<f64>, 
             }
         }
     }
-    Some((out, rn, rm))
+    (out, rn, rm)
 }
 
-/// Block-diagonal extraction over the sides of one item, or `None`.
+/// Block-diagonal extraction over the sides of item `k`, or `None`.
 fn side_extraction(
-    space: &FunctionSpace,
-    cells: &[i32],
+    sides: &mut [Extractor<'_>],
+    k: usize,
     bs: usize,
     sizes: &[usize],
-) -> Option<(Vec<f64>, usize, usize)> {
-    let parts: Vec<_> = cells.iter().map(|&c| extraction(space, c, bs)).collect();
+) -> Result<Option<Matrix>> {
+    let mut parts = Vec::with_capacity(sides.len());
+    for s in sides {
+        parts.push(s.get(k)?.map(|c| blocked(c, bs)));
+    }
     if parts.iter().all(Option::is_none) {
-        return None;
+        return Ok(None);
     }
     let dims: Vec<(usize, usize)> = parts
         .iter()
@@ -409,7 +378,7 @@ fn side_extraction(
         r0 += r;
         c0 += c;
     }
-    Some((out, rn, rm))
+    Ok(Some((out, rn, rm)))
 }
 
 /// Evaluates `integral` on one block of work and hands each item's local
@@ -679,6 +648,11 @@ pub(crate) fn eval(
         };
     let mut rows = Vec::new();
     let mut cols = Vec::new();
+    let sides = || [Some(&plus), minus.as_ref()].into_iter().flatten();
+    let mut ex_r: Vec<_> = sides().map(|s| test.extractor(s.block, &s.cells)).collect();
+    let mut ex_c: Vec<_> = sides()
+        .map(|s| trial.extractor(s.block, &s.cells))
+        .collect();
     for k in 0..nc {
         let local = &out[k * per..(k + 1) * per];
         let mut cells = vec![work.cells[k]];
@@ -717,10 +691,10 @@ pub(crate) fn eval(
         let er = if needs.out == OutKind::Scalar {
             None
         } else {
-            side_extraction(test, &cells, test.dofmap().block_size(), &sz_r)
+            side_extraction(&mut ex_r, k, test.dofmap().block_size(), &sz_r)?
         };
         let ec = if needs.out == OutKind::Matrix {
-            side_extraction(trial, &cells, trial.dofmap().block_size(), &sz_c)
+            side_extraction(&mut ex_c, k, trial.dofmap().block_size(), &sz_c)?
         } else {
             None
         };

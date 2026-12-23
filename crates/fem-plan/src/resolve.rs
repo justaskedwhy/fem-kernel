@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use fem_host::{Host, ModuleRecord};
 use fem_ids::{codes, warnings};
-use fem_schema::generated::problem::{ConvergenceVary, Eigen, OutputTimes, ProblemFile, Slot};
+use fem_schema::generated::problem::{
+    ConstraintKind, ConvergenceVary, Eigen, OutputTimes, ProblemFile, Slot,
+};
 use serde_json::{Map, Value as Json, json};
 
 use crate::diag::Diags;
@@ -76,6 +78,16 @@ pub struct SpaceSlots {
     pub element: Option<SlotUse>,
     /// `space.quadrature`.
     pub quadrature: Option<SlotUse>,
+    /// `space.function_space`.
+    pub function_space: Option<SlotUse>,
+}
+
+impl SpaceSlots {
+    /// The modules named.
+    pub fn uses(&self) -> impl Iterator<Item = &SlotUse> {
+        let all = self.element.iter().chain(&self.quadrature);
+        all.chain(&self.function_space)
+    }
 }
 
 /// Who does each stage.
@@ -93,6 +105,8 @@ pub struct Pipeline {
     pub linalg: BTreeMap<String, SlotUse>,
     /// Element and quadrature modules by field.
     pub spaces: BTreeMap<String, SpaceSlots>,
+    /// Modules of the `[[bc]]` tables that name one, as slot `bc[k]`.
+    pub bcs: Vec<SlotUse>,
     /// Postprocessors, in order.
     pub postprocessors: Vec<SlotUse>,
     /// Writers, in order.
@@ -110,8 +124,9 @@ impl Pipeline {
         v.extend(self.integrator.iter());
         v.extend(self.linalg.values());
         for s in self.spaces.values() {
-            v.extend(s.element.iter().chain(&s.quadrature));
+            v.extend(s.uses());
         }
+        v.extend(self.bcs.iter());
         v.extend(self.postprocessors.iter());
         v.extend(self.writers.iter());
         v
@@ -204,7 +219,7 @@ fn slot(
 pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     // Sections this build does not run yet are reported, not ignored
     // (docs/deferred.md).
-    let later: [(&str, bool, &str); 7] = [
+    let later: [(&str, bool, &str); 6] = [
         (
             "form_transform",
             !doc.form_transform.is_empty(),
@@ -221,11 +236,6 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             "cell_type",
             !doc.cell_type.is_empty(),
             "registered cell types",
-        ),
-        (
-            "constraint",
-            !doc.constraint.is_empty(),
-            "[[constraint]] tables (periodic, ...)",
         ),
         (
             "service_provider",
@@ -333,8 +343,39 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         let s = SpaceSlots {
             element: one(&element, "element"),
             quadrature: one(&def.space.quadrature, "quadrature"),
+            function_space: one(&def.space.function_space, "function_space"),
         };
         spaces.insert(f.clone(), s);
+    }
+    let mut bcs = Vec::new();
+    for (k, bc) in doc.bc.iter().enumerate() {
+        let name = format!("bc[{k}]");
+        let Some(m) = &bc.use_ else { continue };
+        if bc.value.is_some() {
+            let msg = "give a value or a module in `use`, not both";
+            d.error(codes::PLAN_PROBLEM, &name, msg);
+        }
+        let s = Slot {
+            params: bc.params.clone(),
+            ..module_slot(m.as_str())
+        };
+        bcs.extend(slot(host, &s, &name, "bc", "bc", d));
+    }
+    for (k, c) in doc.constraint.iter().enumerate() {
+        let name = format!("constraint[{k}]");
+        match c.kind {
+            ConstraintKind::Periodic if c.pairs.is_empty() => {
+                let msg = "a periodic constraint needs pairs of boundary tags: pairs = [[\"left\", \"right\"]]";
+                d.error(codes::PLAN_PROBLEM, &name, msg);
+            }
+            ConstraintKind::Periodic => {}
+            kind => {
+                let msg = format!(
+                    "[[constraint]] tables of kind {kind} are not supported yet: a bc module can give such rows"
+                );
+                d.error(codes::PLAN_PROBLEM, &format!("{name}.kind"), msg);
+            }
+        }
     }
     let mut each = |list: &[Slot], stage: &'static str, ty: &str| -> Vec<SlotUse> {
         let named = |(k, s): (usize, &Slot)| slot(host, s, &format!("{ty}[{k}]"), stage, ty, d);
@@ -364,7 +405,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             "function_space" => {
                 let own: Vec<SlotUse> = spaces
                     .values()
-                    .flat_map(|s: &SpaceSlots| s.element.iter().chain(&s.quadrature).cloned())
+                    .flat_map(|s: &SpaceSlots| s.uses().cloned())
                     .collect();
                 match own.is_empty() {
                     true => "kernel default (fem.ref.lagrange built in)".into(),
@@ -373,7 +414,8 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             }
             "local_forms" => "kernel reference evaluator (D-030)".into(),
             "assemble" => "kernel (fem-assembly)".into(),
-            "bc" => "kernel default (Dirichlet values)".into(),
+            "bc" if bcs.is_empty() => "kernel default (Dirichlet values)".into(),
+            "bc" => format!("kernel, with {}", list(&bcs)),
             "solve" => {
                 let la: Vec<String> = linalg
                     .values()
@@ -398,6 +440,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         integrator,
         linalg,
         spaces,
+        bcs,
         postprocessors,
         writers,
         stages,

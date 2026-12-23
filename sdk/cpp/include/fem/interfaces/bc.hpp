@@ -14,6 +14,7 @@ const InterfaceSpec& spec();
 /// The inputs of `values`.
 struct ValuesIn : In {
     using In::In;
+    json derivative() const { return param<json>("derivative", {}); }
     double t() const { return param<double>("t", {}); }
     /// `points`: Array.
     fem::Array points() const { return In::array("points"); }

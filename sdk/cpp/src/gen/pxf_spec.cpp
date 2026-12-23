@@ -149,6 +149,8 @@ const TypeSpec* type_spec(std::string_view type) {
              {"dof_coords", DType::f64, {"N", "3"}, false, "required", ""},
              {"extraction/matrices", DType::f64, {"E", "L", "B"}, false, "dimensionless", ""},
              {"extraction/cell", DType::i32, {"C"}, false, "index", "E"},
+             {"extraction/dir/*", DType::f64, {"S*", "P*", "P*"}, false, "dimensionless", ""},
+             {"extraction/span", DType::i32, {"C", "T"}, false, "index", ""},
              {"weights", DType::f64, {"N"}, false, "dimensionless", ""},
              {"constraints/rows", DType::i32, {"R"}, false, "index", ""},
              {"constraints/offsets", DType::i64, {"R+1"}, false, "index", ""},
