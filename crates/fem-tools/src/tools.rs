@@ -11,29 +11,6 @@ use serde_json::Value;
 
 type Res<T> = Result<T, ErrorObject>;
 
-/// The module search path of a project (D-087): `extra` (`--module-dir`),
-/// `<project>/modules`, then, unless `isolated`, `~/.fem/modules`,
-/// `FEM_MODULE_PATH` and the built-in folder.
-pub fn search_path(project: &Path, extra: &[PathBuf], isolated: bool) -> SearchPath {
-    if isolated {
-        let mut dirs: Vec<_> = extra
-            .iter()
-            .map(|p| {
-                let p = if p.is_absolute() {
-                    p.clone()
-                } else {
-                    project.join(p)
-                };
-                (p, Origin::Extra)
-            })
-            .collect();
-        dirs.push((project.join("modules"), Origin::Project));
-        SearchPath { dirs }
-    } else {
-        SearchPath::standard(project, extra)
-    }
-}
-
 /// Where the `fem modules` commands look.
 #[derive(Clone, Debug)]
 pub struct ModulesScope {
@@ -47,7 +24,11 @@ pub struct ModulesScope {
 
 impl ModulesScope {
     fn registry(&self) -> Result<Registry, Vec<ErrorObject>> {
-        Registry::scan(&search_path(&self.project, &self.extra, self.isolated))
+        Registry::scan(&SearchPath::of_project(
+            &self.project,
+            &self.extra,
+            self.isolated,
+        ))
     }
 
     fn lock_path(&self) -> PathBuf {

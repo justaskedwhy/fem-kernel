@@ -1,8 +1,8 @@
 //! `fem`: the command line entry point of the FEM kernel (layer L5, LLD 14).
 //!
 //! It parses the command line, installs the log subscriber at the path
-//! fem-plan gives it (D-061), calls fem-plan and turns the outcome into
-//! output and an exit code. Every command's work is a fem-plan function.
+//! fem-exec gives it (D-061), calls fem-exec or fem-tools and turns the
+//! outcome into output and an exit code. It holds no logic of its own.
 //!
 //! Exit codes (D-092, L-54): 0 success, 1 plan errors (nothing ran), 2 the
 //! kernel failed, 3 a module failed or crashed, 4 out of the memory
@@ -14,10 +14,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use fem_plan::scaffold::{Language, NewModule, new_module};
-use fem_plan::tools::{self, ModulesScope};
-use fem_plan::{Outcome, PlanOptions, Session, Status};
+use fem_exec::{Outcome, PlanOptions, Session, Status};
 use fem_schema::ErrorObject;
+use fem_tools::scaffold::{Language, NewModule, new_module};
+use fem_tools::{self as tools, ModulesScope};
 use serde_json::{Value, json};
 
 #[derive(Parser, Debug)]

@@ -196,7 +196,7 @@ impl FunctionSpace {
 
     /// Interpolates `f(x, out)` (out has `block_size` values): the
     /// builder's own interpolation, else point functionals. Fails with
-    /// `space.no_functionals` when neither exists; fem-plan then projects
+    /// `space.no_functionals` when neither exists; fem-exec then projects
     /// (L2 projection needs assembly, C-4).
     pub fn interpolate(
         &self,

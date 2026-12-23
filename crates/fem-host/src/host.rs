@@ -68,7 +68,7 @@ pub struct HostConfig {
     pub batch_max_entries: usize,
     /// `$/cancel` grace (D-098); per module `[capabilities] cancel_grace_s`.
     pub cancel_grace: Duration,
-    /// The user's Ctrl-C, as in fem-plan's options: from 2 on, running calls
+    /// The user's Ctrl-C, as in fem-exec's options: from 2 on, running calls
     /// are stopped. T1 gets `$/cancel` and is killed after `cancel_grace`, T0
     /// is killed at once, T2 sees `is_cancelled`.
     pub cancel: Option<Arc<AtomicU8>>,
@@ -314,7 +314,7 @@ impl Host {
         self.instances.read().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Adds a service provider (core.* from fem-plan, ext.* from modules).
+    /// Adds a service provider (core.* from fem-exec, ext.* from modules).
     pub fn register_service(&self, p: Arc<dyn ServiceProvider>) -> Result<(), ErrorObject> {
         self.services
             .write()
@@ -603,7 +603,7 @@ impl Host {
 
     // ------------------------------------------------------ calls
 
-    /// One call from fem-plan (depth 0). Objects the module got from
+    /// One call from fem-exec (depth 0). Objects the module got from
     /// services during the call are forgotten when it ends.
     pub fn call(&self, id: InstanceId, spec: CallSpec) -> Result<CallOutput, ErrorObject> {
         let tree = Tree {
@@ -729,7 +729,7 @@ impl Host {
             }
         }
         if inst.tier() == Tier::T1 {
-            // A process can only map shared memory. fem-plan places T1
+            // A process can only map shared memory. fem-exec places T1
             // inputs there (D-055); anything else is copied once here.
             for (_, o) in spec.inputs.iter_mut() {
                 if fem_pxf::shm::segments(o)

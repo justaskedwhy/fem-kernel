@@ -951,12 +951,13 @@ name = "fem-cli"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "fem-exec",
  "fem-host",
  "fem-ids",
- "fem-plan",
  "fem-pxf",
  "fem-schema",
  "fem-shm",
+ "fem-tools",
  "fem-transport",
  "fem-units",
  "hdf5-metno",
@@ -965,6 +966,31 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "fem-exec"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "fem-assembly",
+ "fem-form",
+ "fem-host",
+ "fem-ids",
+ "fem-mesh",
+ "fem-plan",
+ "fem-pxf",
+ "fem-runtime",
+ "fem-schema",
+ "fem-shm",
+ "fem-space",
+ "fem-store",
+ "fem-transport",
+ "fem-units",
+ "serde_json",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
 ]
 
 [[package]]
@@ -1052,24 +1078,15 @@ name = "fem-plan"
 version = "0.0.0"
 dependencies = [
  "blake3",
- "fem-assembly",
  "fem-form",
  "fem-host",
  "fem-ids",
- "fem-mesh",
  "fem-pxf",
- "fem-runtime",
  "fem-schema",
- "fem-shm",
- "fem-space",
  "fem-store",
- "fem-transport",
  "fem-units",
- "gix",
  "serde_json",
- "tempfile",
  "toml 1.2.3+spec-1.1.0",
- "tracing",
 ]
 
 [[package]]
@@ -1308,6 +1325,19 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "fem-tools"
+version = "0.0.0"
+dependencies = [
+ "fem-host",
+ "fem-ids",
+ "fem-pxf",
+ "fem-schema",
+ "gix",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

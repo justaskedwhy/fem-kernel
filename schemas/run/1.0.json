@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "fem://run/1.0",
   "title": "RunRecord",
-  "description": "run.json: the record of one run in its run folder runs/<timestamp>_<hash>/ (D-061, D-091). Written by fem-plan at the start of execution and rewritten at the end; `fem report` reads it. Enough to replay any call: module versions and hashes, parameters, input hashes (spec, Determinism).",
+  "description": "run.json: the record of one run in its run folder runs/<timestamp>_<hash>/ (D-061, D-091). Written by fem-exec at the start of execution and rewritten at the end; `fem report` reads it. Enough to replay any call: module versions and hashes, parameters, input hashes (spec, Determinism).",
   "type": "object",
   "required": ["run_version", "run_id", "kernel", "problem", "status"],
   "properties": {

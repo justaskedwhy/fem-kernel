@@ -15,7 +15,7 @@
 //!   pipes, spill and checkpoint files only (D-053).
 //!
 //! This crate is mechanism only: which task runs next is decided by
-//! fem-plan's scheduler (D-052). fem-runtime runs what it is handed within
+//! fem-exec's scheduler (D-052). fem-runtime runs what it is handed within
 //! the budget, and refuses a task when no core is free.
 //!
 //! ```
@@ -47,7 +47,7 @@ use std::sync::Arc;
 
 use fem_ids::{ErrorCode, codes};
 
-/// One per kernel process, created by fem-plan at startup.
+/// One per kernel process, created by fem-exec at startup.
 #[derive(Debug)]
 pub struct Runtime {
     cfg: RuntimeConfig,

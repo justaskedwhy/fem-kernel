@@ -26,9 +26,9 @@ use fem_schema::generated::problem::{BcOn, ProblemFile};
 use fem_space::{Constraints, DefaultSpace, Element, FunctionSpace, Lagrange};
 use fem_units::Unit;
 
-use crate::diag::Diags;
-use crate::lower::{FieldDef, Forms};
-use crate::units::{UnitCtx, Val};
+use fem_plan::diag::Diags;
+use fem_plan::lower::{FieldDef, Forms};
+use fem_plan::units::{UnitCtx, Val};
 
 type Res<T> = Result<T, ErrorObject>;
 
@@ -1119,7 +1119,7 @@ fn dirichlet(
             }
         };
         let u = values[0].unit();
-        if u != def.unit && ucx.check == crate::units::Check::Error {
+        if u != def.unit && ucx.check == fem_plan::units::Check::Error {
             d.error(
                 codes::UNITS_MISMATCH,
                 &format!("{p}.value"),

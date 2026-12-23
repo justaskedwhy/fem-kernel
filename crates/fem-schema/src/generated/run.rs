@@ -310,7 +310,7 @@ impl<'de> ::serde::Deserialize<'de> for OutputHash {
             })
     }
 }
-#[doc = "run.json: the record of one run in its run folder runs/<timestamp>_<hash>/ (D-061, D-091). Written by fem-plan at the start of execution and rewritten at the end; `fem report` reads it. Enough to replay any call: module versions and hashes, parameters, input hashes (spec, Determinism)."]
+#[doc = "run.json: the record of one run in its run folder runs/<timestamp>_<hash>/ (D-061, D-091). Written by fem-exec at the start of execution and rewritten at the end; `fem report` reads it. Enough to replay any call: module versions and hashes, parameters, input hashes (spec, Determinism)."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RunRecord {

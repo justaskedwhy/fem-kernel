@@ -23,7 +23,8 @@ doc = false
 fem-ids.workspace = true
 fem-schema.workspace = true
 fem-host.workspace = true
-fem-plan.workspace = true
+fem-exec.workspace = true
+fem-tools.workspace = true
 # Only for the test module binary (shared source with fem-host's).
 fem-pxf.workspace = true
 fem-shm.workspace = true

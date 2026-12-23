@@ -12,7 +12,7 @@
 //! make sure the slice cannot outlive the guard. This is where the
 //! single-writer rule (D-058) becomes something the compiler enforces.
 //! `try_read` and `try_write` never wait: when the answer is no they return
-//! `None`, and the lease arbiter in fem-host or fem-plan decides whether to
+//! `None`, and the lease arbiter in fem-host or fem-exec decides whether to
 //! queue the request (D-064, D-068).
 //!
 //! ```
@@ -34,7 +34,7 @@
 //!
 //! What this crate does not do: budgets, placement, ordering of waiting
 //! requests, or giving meaning to the bytes beyond "plain old data". Those
-//! belong to fem-store, fem-plan and the arbiters. Only fem-store calls the
+//! belong to fem-store, fem-exec and the arbiters. Only fem-store calls the
 //! [`Allocator`], so the budget sees every byte (C-3).
 //!
 //! This is one of the two crates allowed `unsafe` code (D-019). Every

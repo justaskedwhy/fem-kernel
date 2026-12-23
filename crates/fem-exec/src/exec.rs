@@ -10,27 +10,30 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use fem_host::{CallSpec, Host, HostConfig, ModulesLock, Registry, UnitsCheck, UpdatePolicy};
+use fem_host::{
+    CallSpec, Host, HostConfig, ModulesLock, Registry, SearchPath, UnitsCheck, UpdatePolicy,
+};
 use fem_ids::{ObjectId, codes, warnings};
 use fem_mesh::{Mesh, RefCellRegistry};
 use fem_pxf::PxfObject;
 use fem_runtime::{Determinism, Runtime, RuntimeConfig};
 use fem_schema::ErrorObject;
-use fem_schema::generated::problem::ProblemFile;
 use fem_store::{Owner, Store, StoreConfig};
 use fem_units::Unit;
 use serde_json::{Value, json};
 
-use crate::diag::Diags;
 use crate::engine::{Engine, LinalgSlot, Res, store_err};
-use crate::expect::{ExpectResult, Expectations, Level, Quantity, Vary};
-use crate::load::Problem;
-use crate::lower::{self, Forms};
-use crate::resolve::{self, Pipeline, SlotUse, Times};
-use crate::runfolder::{RunFolder, rfc3339};
+use crate::expect::{ExpectResult, Level};
 use crate::system::System;
-use crate::units::{UnitCtx, Val};
 use crate::{Outcome, OutputRecord, PlanOptions, Status};
+use fem_plan::Plan;
+use fem_plan::diag::Diags;
+use fem_plan::expect::{Expectations, Quantity, Vary};
+use fem_plan::load::Problem;
+use fem_plan::lower::{self, Forms};
+use fem_plan::resolve::{Pipeline, SlotUse, Times};
+use fem_plan::runfolder::{RunFolder, rfc3339};
+use fem_plan::units::{UnitCtx, Val};
 
 /// One output kept in the store until the report (D-079: it may spill).
 struct Kept {
@@ -79,35 +82,9 @@ struct Run {
     stats: BTreeMap<&'static str, Value>,
 }
 
-/// The dimensions the mesh may have, likeliest first. The mesh itself says it
-/// in the end; before that a named shape or the mesher's `dims` do.
-fn mesher_dims(pipe: &Pipeline, doc: &ProblemFile) -> Vec<u8> {
-    match doc.geometry.get("shape").and_then(|s| s.as_str()) {
-        Some("interval") => return vec![1],
-        Some("square" | "rectangle") => return vec![2],
-        Some("cube" | "box") => return vec![3],
-        _ => {}
-    }
-    let of = |m: &SlotUse| -> Vec<u64> {
-        m.record
-            .capability("dims")
-            .and_then(|v| Some(v.as_array()?.iter().filter_map(Value::as_u64).collect()))
-            .unwrap_or_default()
-    };
-    let known = pipe.mesher.as_ref().map(of).unwrap_or_default();
-    let mut dims: Vec<u8> = [2u8, 3, 1]
-        .into_iter()
-        .filter(|d| known.is_empty() || known.contains(&u64::from(*d)))
-        .collect();
-    if dims.is_empty() {
-        dims.push(2);
-    }
-    dims
-}
-
 /// Runs the phases after Load. `dry` = `fem check`.
 pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) -> Outcome {
-    let file = crate::load::display_name(&problem.path);
+    let file = fem_plan::load::display_name(&problem.path);
     let mut d = Diags::new(&file, &problem.text);
     let started = rfc3339();
     let clock = Instant::now();
@@ -152,7 +129,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     // standard places.
     let mut extra = opts.module_dirs.clone();
     extra.extend(s.search_path.iter().cloned());
-    let sp = crate::tools::search_path(&project, &extra, opts.isolated);
+    let sp = SearchPath::of_project(&project, &extra, opts.isolated);
     let registry = match Registry::scan(&sp) {
         Ok(r) => r,
         Err(errs) => {
@@ -183,9 +160,9 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     hc.threads = grant as u32;
     hc.cancel = opts.cancel.clone();
     hc.units_check = match ucx.check {
-        crate::units::Check::Error => UnitsCheck::Error,
-        crate::units::Check::Warn => UnitsCheck::Warn,
-        crate::units::Check::Off => UnitsCheck::Off,
+        fem_plan::units::Check::Error => UnitsCheck::Error,
+        fem_plan::units::Check::Warn => UnitsCheck::Warn,
+        fem_plan::units::Check::Off => UnitsCheck::Off,
     };
     // Rates and times in the run's time unit.
     if let Some(e) = problem.doc.time.as_ref().and_then(|t| t.end.as_ref()) {
@@ -199,8 +176,18 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         d.object(&e, "");
     }
 
-    // Phase 2 and 3: resolve and check.
-    let pipe = resolve::resolve(&problem.doc, &host, &mut d);
+    // Phases 2 to 6.
+    let Some(plan) = fem_plan::plan(&problem, &host, &ucx, grant, &mut d) else {
+        return finish_failed(opts, problem, folder, d, started, dry);
+    };
+    let Plan {
+        pipe,
+        forms,
+        names,
+        times,
+        expect,
+        json: plan,
+    } = plan;
     {
         let mut g = eng.linalg.lock().unwrap_or_else(|e| e.into_inner());
         for (n, u) in &pipe.linalg {
@@ -218,90 +205,6 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
             );
         }
     }
-    // Phase 4: lower (for the mesher's dimension; lowered again on the
-    // real mesh).
-    let coeffs = lower::coefficients(&problem.doc, &ucx, &mut d);
-    let ops = lower::module_ops(host.registry(), &ucx);
-    let mut macros: Vec<(String, String)> = problem
-        .doc
-        .macros
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    for u in pipe.uses() {
-        macros.extend(
-            u.record
-                .manifest
-                .macros
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone())),
-        );
-    }
-    macros.sort();
-    let names = lower::Names { ops, macros };
-    // Lowered for the mesh's likely dimension now and again on the real mesh:
-    // the first dimension in which the forms make sense; if there is none,
-    // the messages of the first one.
-    let lower_in = |dim: u8| {
-        let mut d = Diags::new(&d.file, &d.text);
-        let fields = lower::field_defs(&problem.doc, &ucx, dim, &mut d);
-        let doc = &problem.doc;
-        let forms = lower::lower(doc, &ucx, &fields, &coeffs, &names, dim, dim, &mut d);
-        (d, fields, forms)
-    };
-    let dims = mesher_dims(&pipe, &problem.doc);
-    let first = lower_in(dims[0]);
-    let (tried, fields, forms) = if first.0.has_errors() {
-        let mut others = dims[1..].iter().map(|n| lower_in(*n));
-        others.find(|t| !t.0.has_errors()).unwrap_or(first)
-    } else {
-        first
-    };
-    for x in tried.list.0 {
-        d.list.push(x);
-    }
-    let Some(forms) = forms else {
-        return finish_failed(opts, problem, folder, d, started, dry);
-    };
-    let stepped = forms.stepped();
-    let times = resolve::times(&problem.doc, &ucx, stepped, &mut d);
-    let bc_varies = problem.doc.bc.iter().any(|b| {
-        b.value
-            .as_ref()
-            .and_then(|v| ucx.values(v, UnitCtx::components(v)).ok())
-            .is_some_and(|v| v.iter().any(Val::depends_on_t))
-    });
-    resolve::check_forms(
-        &problem.doc,
-        &ucx,
-        &pipe,
-        &forms,
-        times.as_ref(),
-        bc_varies,
-        &mut d,
-    );
-
-    let unknowns: Vec<_> = fields
-        .iter()
-        .map(|f| (f.name.clone(), f.unit, f.ncomp))
-        .collect();
-    let modules: Vec<String> = pipe
-        .postprocessors
-        .iter()
-        .map(|u| u.short().to_string())
-        .collect();
-    let expect = Expectations::read(
-        &problem.doc,
-        &ucx,
-        &unknowns,
-        &modules,
-        times.as_ref(),
-        &mut d,
-    );
-
-    // Phase 5 and 6: graph and reserve.
-    let graph = crate::graph::build(&pipe, &forms, times.as_ref());
-    let plan = plan_json(&problem, &pipe, &forms, times.as_ref(), &graph, &eng, s);
     let _ = folder.write(
         "plan.json",
         serde_json::to_string_pretty(&plan)
@@ -309,7 +212,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
             .as_bytes(),
     );
     for w in host.warnings() {
-        d.warn(crate::diag::static_code(&w.code), "", w.message.clone());
+        d.warn(fem_plan::diag::static_code(&w.code), "", w.message.clone());
     }
     let mut run = Run {
         opts,
@@ -423,66 +326,6 @@ fn finish_failed(
         outputs: vec![],
         steps: 0,
     }
-}
-
-fn plan_json(
-    problem: &Problem,
-    pipe: &Pipeline,
-    forms: &Forms,
-    times: Option<&Times>,
-    graph: &crate::graph::TaskGraph,
-    eng: &Engine,
-    s: &crate::load::Settings,
-) -> Value {
-    let system = |ts: &fem_form::TimeSystem| {
-        let atoms: Vec<Value> = ts
-            .atoms
-            .iter()
-            .map(|a| json!({"order": a.order, "terms": a.terms, "form": a.form.text()}))
-            .collect();
-        json!({"atoms": atoms, "rhs": ts.rhs.as_ref().map(|r| r.text()), "densities": ts.densities.len()})
-    };
-    let equations: Vec<Value> = forms
-        .eqs
-        .iter()
-        .map(
-            |e| json!({"field": e.key, "weak_form": e.form.text(), "time_system": system(&e.time)}),
-        )
-        .collect();
-    let fields: Vec<Value> = forms
-        .fields
-        .iter()
-        .map(|f| json!({"name": f.name, "components": f.ncomp, "degree": f.degree, "units": f.unit.canonical()}))
-        .collect();
-    json!({
-        "plan_version": 1,
-        "problem": {"path": problem.path.display().to_string(), "hash": problem.hash.to_hex()},
-        "stages": pipe.stages.iter().map(|(s, by)| json!({"stage": s, "by": by})).collect::<Vec<_>>(),
-        "modules": pipe.uses().iter().map(|u| json!({
-            "slot": u.slot, "stage": u.stage, "module": u.record.label(),
-            "hash": u.record.hash.to_hex(), "params": u.params,
-        })).collect::<Vec<_>>(),
-        "fields": fields,
-        "forms": {
-            "weak_form": forms.text(),
-            "jacobian": lower::jacobian_text(forms),
-            "equations": equations,
-            "orders": forms.orders,
-            "classical": forms.classical(),
-            "nonlinear": forms.nonlinear,
-        },
-        "time": times.map(|t| json!({
-            "start": t.start, "end": t.end, "dt0": t.dt0, "max_rejects": t.max_rejects,
-            "outputs": t.outputs, "every_steps": t.every_steps,
-            "checkpoint_every": t.checkpoint_every, "checkpoint_steps": t.checkpoint_steps,
-        })),
-        "graph": crate::graph::to_json(graph),
-        "memory": {
-            "budget": s.budget,
-            "estimate": "sized after the mesh stage (mesh size is known only then): pattern, state, outputs and kernel scratch are reserved before the solve starts",
-        },
-        "grants": {"cores_per_kernel_task": eng.grant, "scheduler_threads": 1, "io_threads": s.io_threads},
-    })
 }
 
 impl Run {
@@ -602,14 +445,14 @@ impl Run {
         let mesh = Arc::new(mesh);
         self.stats.insert("cells", json!(mesh.num_cells()));
         if mesh.length_unit() != self.ucx.length_unit()
-            && self.ucx.check != crate::units::Check::Off
+            && self.ucx.check != fem_plan::units::Check::Off
         {
             let msg = format!(
                 "the mesh is in {} but the problem's length unit is {} (D-015)",
                 mesh.length_unit().canonical(),
                 self.ucx.length_unit().canonical()
             );
-            if self.ucx.check == crate::units::Check::Error {
+            if self.ucx.check == fem_plan::units::Check::Error {
                 return Err(ErrorObject::new(codes::UNITS_MISMATCH, msg).with_stage("mesh"));
             }
             self.host
@@ -774,7 +617,7 @@ impl Run {
             Quantity::EnergyDrift => self.stat("energy_drift"),
             Quantity::EigenValue(k) => self.eigenvalues.get(*k).copied().unwrap_or(f64::NAN),
             Quantity::ErrorEigen => {
-                let exact = &self.expect.exact[crate::expect::EIGEN];
+                let exact = &self.expect.exact[fem_plan::expect::EIGEN];
                 let errors = exact.iter().enumerate().map(|(k, v)| {
                     let (want, got) = (v.at(&[], 0.0), self.eigenvalues.get(k));
                     got.map_or(f64::INFINITY, |g| ((g - want) / want).abs())
@@ -814,7 +657,7 @@ impl Run {
                 }
             }
         }
-        self.expect_results = self.expect.check(&self.levels, &at);
+        self.expect_results = crate::expect::check(&self.expect, &self.levels, &at);
         if self.expect.study.is_some() {
             let rows: Vec<Value> = self
                 .levels

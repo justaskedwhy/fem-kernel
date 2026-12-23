@@ -163,7 +163,7 @@ fn e14_dg_poisson() {
 fn e06_heat_with_vtkhdf_files() {
     for (name, project) in example("E06_heat") {
         let run = project.path().join("runs/r");
-        let files = fem_plan::tools::view_files(&run).expect("files to view");
+        let files = fem_tools::view_files(&run).expect("files to view");
         assert_eq!(files.len(), 5, "{name}: {files:?}");
         for (k, f) in files.iter().enumerate() {
             let t = 0.025 * k as f64;

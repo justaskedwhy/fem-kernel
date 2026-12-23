@@ -356,7 +356,7 @@ impl std::task::Wake for ThreadWaker {
 
 /// Drives a future on the calling thread, with the I/O runtime's reactor
 /// and timers (D-053). The module's callbacks therefore run on the thread
-/// that made the call (the scheduler thread for fem-plan), and a callback
+/// that made the call (the scheduler thread for fem-exec), and a callback
 /// may itself call another module: each level blocks its own thread, so
 /// nesting works (D-098). The I/O threads keep polling sockets meanwhile.
 pub(crate) fn block_on_io<F: std::future::Future>(io: &IoHandle, fut: F) -> F::Output {

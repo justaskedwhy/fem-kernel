@@ -68,7 +68,7 @@ impl Registry {
 
 /// Who decides when a lease request is granted (D-068). fem-shm only holds
 /// the state word; the requesting crates implement this next to their
-/// requesters: fem-host's `ModuleArbiter` for module calls and fem-plan's
+/// requesters: fem-host's `ModuleArbiter` for module calls and fem-exec's
 /// `TaskArbiter` for kernel tasks. Both order waiting requests by graph
 /// order and use [`crate::Segment::try_read_as`] /
 /// [`crate::Segment::try_write_as`] to grant.

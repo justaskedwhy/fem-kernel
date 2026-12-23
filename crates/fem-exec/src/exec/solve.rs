@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use fem_store::StateSet;
 
 use super::*;
-use crate::resolve::INITIAL;
 use crate::system::At;
+use fem_plan::resolve::INITIAL;
 
 /// Newton settings of stationary problems: the problem file has no keys
 /// for them.

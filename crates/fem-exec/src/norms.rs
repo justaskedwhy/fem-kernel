@@ -11,7 +11,7 @@ use fem_runtime::TaskCtx;
 use fem_schema::ErrorObject;
 use fem_space::FunctionSpace;
 
-use crate::units::Val;
+use fem_plan::units::Val;
 
 /// Integrates |u_h - u|^2, or |grad u_h - grad u|^2, over each cell.
 /// Coefficient 0 is the field, coefficient 1 the exact values.

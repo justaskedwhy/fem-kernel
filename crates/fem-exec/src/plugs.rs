@@ -14,9 +14,9 @@ use fem_space::Element;
 use serde_json::{Value, json};
 
 use crate::engine::Res;
-use crate::lower::FieldDef;
-use crate::resolve::{SlotUse, SpaceSlots};
 use crate::system::SpaceModules;
+use fem_plan::lower::FieldDef;
+use fem_plan::resolve::{SlotUse, SpaceSlots};
 
 /// Quadrature rules from a quadrature/1 module, each asked for once.
 struct ModuleRules {

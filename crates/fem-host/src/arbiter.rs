@@ -89,7 +89,7 @@ impl LeaseArbiter for ModuleArbiter {
         segment: &Segment,
         mode: LeaseMode,
     ) -> Option<LeaseId> {
-        // Calls run one at a time per module and fem-plan issues them in
+        // Calls run one at a time per module and fem-exec issues them in
         // graph order (D-064), so arrival order is graph order here.
         if mode == LeaseMode::Write && segment.is_sealed() {
             return None;

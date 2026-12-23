@@ -1,6 +1,6 @@
 //! The service table (D-029, D-115) and what a service call sees.
 //!
-//! `core.*` providers are registered by fem-plan, `ext.<module id>.*` ones
+//! `core.*` providers are registered by fem-exec, `ext.<module id>.*` ones
 //! by provider modules ([`crate::Host::register_module_services`]). A
 //! provider is synchronous: it runs on the thread that made the module
 //! call (the scheduler thread), which keeps fem-store single-threaded (LLD
@@ -83,7 +83,7 @@ pub struct ServiceCtx<'a> {
     pub instance: crate::InstanceId,
     /// The stage the call belongs to.
     pub stage: Option<StageId>,
-    /// Nesting depth of this request (1 = asked by a module that fem-plan
+    /// Nesting depth of this request (1 = asked by a module that fem-exec
     /// called).
     pub depth: u32,
     /// The chain of calls above this request, outermost first, for

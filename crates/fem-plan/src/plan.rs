@@ -1,0 +1,214 @@
+//! Phases 2 to 6 in order: resolve, check, lower, graph, reserve. Runs no
+//! module (D-091): `fem check` is this and nothing more.
+
+use fem_host::Host;
+use fem_schema::generated::problem::ProblemFile;
+use serde_json::{Value, json};
+
+use crate::diag::Diags;
+use crate::expect::Expectations;
+use crate::graph;
+use crate::load::Problem;
+use crate::lower::{self, Forms};
+use crate::resolve::{self, Pipeline, SlotUse, Times};
+use crate::units::{UnitCtx, Val};
+
+/// Everything a run needs besides the loaded problem.
+#[derive(Debug)]
+pub struct Plan {
+    /// The modules of every slot.
+    pub pipe: Pipeline,
+    /// The lowered forms, for the mesh's likely dimension.
+    pub forms: Forms,
+    /// Module operators and macros, to lower again on the real mesh.
+    pub names: lower::Names,
+    /// The time axis.
+    pub times: Option<Times>,
+    /// The `[expect]` table.
+    pub expect: Expectations,
+    /// plan.json.
+    pub json: Value,
+}
+
+/// Plans a loaded problem with the modules of `host`; `grant` is the
+/// number of cores one kernel task gets. Problems go to `d`; `None` when
+/// the forms could not be lowered at all.
+pub fn plan(
+    problem: &Problem,
+    host: &Host,
+    ucx: &UnitCtx,
+    grant: usize,
+    d: &mut Diags,
+) -> Option<Plan> {
+    // Phase 2 and 3: resolve and check.
+    let pipe = resolve::resolve(&problem.doc, host, d);
+    // Phase 4: lower (for the mesher's dimension; lowered again on the
+    // real mesh).
+    let coeffs = lower::coefficients(&problem.doc, ucx, d);
+    let ops = lower::module_ops(host.registry(), ucx);
+    let mut macros: Vec<(String, String)> = problem
+        .doc
+        .macros
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    for u in pipe.uses() {
+        macros.extend(
+            u.record
+                .manifest
+                .macros
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
+    }
+    macros.sort();
+    let names = lower::Names { ops, macros };
+    // Lowered for the mesh's likely dimension now and again on the real mesh:
+    // the first dimension in which the forms make sense; if there is none,
+    // the messages of the first one.
+    let lower_in = |dim: u8| {
+        let mut d = Diags::new(&d.file, &d.text);
+        let fields = lower::field_defs(&problem.doc, ucx, dim, &mut d);
+        let doc = &problem.doc;
+        let forms = lower::lower(doc, ucx, &fields, &coeffs, &names, dim, dim, &mut d);
+        (d, fields, forms)
+    };
+    let dims = mesher_dims(&pipe, &problem.doc);
+    let first = lower_in(dims[0]);
+    let (tried, fields, forms) = if first.0.has_errors() {
+        let mut others = dims[1..].iter().map(|n| lower_in(*n));
+        others.find(|t| !t.0.has_errors()).unwrap_or(first)
+    } else {
+        first
+    };
+    for x in tried.list.0 {
+        d.list.push(x);
+    }
+    let forms = forms?;
+    let stepped = forms.stepped();
+    let times = resolve::times(&problem.doc, ucx, stepped, d);
+    let bc_varies = problem.doc.bc.iter().any(|b| {
+        b.value
+            .as_ref()
+            .and_then(|v| ucx.values(v, UnitCtx::components(v)).ok())
+            .is_some_and(|v| v.iter().any(Val::depends_on_t))
+    });
+    resolve::check_forms(
+        &problem.doc,
+        ucx,
+        &pipe,
+        &forms,
+        times.as_ref(),
+        bc_varies,
+        d,
+    );
+
+    let unknowns: Vec<_> = fields
+        .iter()
+        .map(|f| (f.name.clone(), f.unit, f.ncomp))
+        .collect();
+    let modules: Vec<String> = pipe
+        .postprocessors
+        .iter()
+        .map(|u| u.short().to_string())
+        .collect();
+    let expect = Expectations::read(&problem.doc, ucx, &unknowns, &modules, times.as_ref(), d);
+
+    // Phase 5 and 6: graph and reserve.
+    let graph = graph::build(&pipe, &forms, times.as_ref());
+    let json = plan_json(problem, &pipe, &forms, times.as_ref(), &graph, grant);
+    Some(Plan {
+        pipe,
+        forms,
+        names,
+        times,
+        expect,
+        json,
+    })
+}
+
+/// The dimensions the mesh may have, likeliest first. The mesh itself says it
+/// in the end; before that a named shape or the mesher's `dims` do.
+fn mesher_dims(pipe: &Pipeline, doc: &ProblemFile) -> Vec<u8> {
+    match doc.geometry.get("shape").and_then(|s| s.as_str()) {
+        Some("interval") => return vec![1],
+        Some("square" | "rectangle") => return vec![2],
+        Some("cube" | "box") => return vec![3],
+        _ => {}
+    }
+    let of = |m: &SlotUse| -> Vec<u64> {
+        m.record
+            .capability("dims")
+            .and_then(|v| Some(v.as_array()?.iter().filter_map(Value::as_u64).collect()))
+            .unwrap_or_default()
+    };
+    let known = pipe.mesher.as_ref().map(of).unwrap_or_default();
+    let mut dims: Vec<u8> = [2u8, 3, 1]
+        .into_iter()
+        .filter(|d| known.is_empty() || known.contains(&u64::from(*d)))
+        .collect();
+    if dims.is_empty() {
+        dims.push(2);
+    }
+    dims
+}
+
+fn plan_json(
+    problem: &Problem,
+    pipe: &Pipeline,
+    forms: &Forms,
+    times: Option<&Times>,
+    graph: &graph::TaskGraph,
+    grant: usize,
+) -> Value {
+    let s = &problem.settings;
+    let system = |ts: &fem_form::TimeSystem| {
+        let atoms: Vec<Value> = ts
+            .atoms
+            .iter()
+            .map(|a| json!({"order": a.order, "terms": a.terms, "form": a.form.text()}))
+            .collect();
+        json!({"atoms": atoms, "rhs": ts.rhs.as_ref().map(|r| r.text()), "densities": ts.densities.len()})
+    };
+    let equations: Vec<Value> = forms
+        .eqs
+        .iter()
+        .map(
+            |e| json!({"field": e.key, "weak_form": e.form.text(), "time_system": system(&e.time)}),
+        )
+        .collect();
+    let fields: Vec<Value> = forms
+        .fields
+        .iter()
+        .map(|f| json!({"name": f.name, "components": f.ncomp, "degree": f.degree, "units": f.unit.canonical()}))
+        .collect();
+    json!({
+        "plan_version": 1,
+        "problem": {"path": problem.path.display().to_string(), "hash": problem.hash.to_hex()},
+        "stages": pipe.stages.iter().map(|(s, by)| json!({"stage": s, "by": by})).collect::<Vec<_>>(),
+        "modules": pipe.uses().iter().map(|u| json!({
+            "slot": u.slot, "stage": u.stage, "module": u.record.label(),
+            "hash": u.record.hash.to_hex(), "params": u.params,
+        })).collect::<Vec<_>>(),
+        "fields": fields,
+        "forms": {
+            "weak_form": forms.text(),
+            "jacobian": lower::jacobian_text(forms),
+            "equations": equations,
+            "orders": forms.orders,
+            "classical": forms.classical(),
+            "nonlinear": forms.nonlinear,
+        },
+        "time": times.map(|t| json!({
+            "start": t.start, "end": t.end, "dt0": t.dt0, "max_rejects": t.max_rejects,
+            "outputs": t.outputs, "every_steps": t.every_steps,
+            "checkpoint_every": t.checkpoint_every, "checkpoint_steps": t.checkpoint_steps,
+        })),
+        "graph": graph::to_json(graph),
+        "memory": {
+            "budget": s.budget,
+            "estimate": "sized after the mesh stage (mesh size is known only then): pattern, state, outputs and kernel scratch are reserved before the solve starts",
+        },
+        "grants": {"cores_per_kernel_task": grant, "scheduler_threads": 1, "io_threads": s.io_threads},
+    })
+}

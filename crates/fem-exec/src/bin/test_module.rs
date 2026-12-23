@@ -1,4 +1,4 @@
-//! The fem-host test module, built again here so fem-plan's tests can
+//! The fem-host test module, built again here so fem-exec's tests can
 //! start it (Cargo gives integration tests only their own crate's
 //! binaries). Not shipped; see crates/fem-host/src/bin/test_module.rs.
 
