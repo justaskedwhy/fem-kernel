@@ -354,8 +354,8 @@ fn mesh(shape: &Shape, cells: [usize; 3], cell: CellTypeId, order: usize) -> Res
     names.dedup();
     let (mut fconn, mut ftags) = (Vec::new(), Vec::new());
     for d in 0..dim {
-        for side in 0..2 {
-            let Some(name) = &shape.sides[d][side] else {
+        for (side, name) in shape.sides[d].iter().enumerate() {
+            let Some(name) = name else {
                 continue;
             };
             let tag = names.iter().position(|x| *x == name).expect("listed") as i32 + 1;
