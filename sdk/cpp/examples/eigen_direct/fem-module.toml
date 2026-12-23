@@ -1,0 +1,37 @@
+manifest_version = 1
+
+[module]
+id = "example.eigen_direct"
+version = "0.1.0"
+type = "linalg"
+license = "Apache-2.0"
+language = "cpp"
+description = "Sparse LU or Cholesky of Eigen, as an example of a module in C++."
+
+[interface]
+implements = ["linalg/1"]
+
+# The kernel loads the library into its own process...
+[[entry.driver]]
+tier = "T2"
+library = "build/libeigen_direct.so"
+
+# ...or starts the program, which a crash cannot take down with it.
+[[entry.driver]]
+tier = "T1"
+command = ["build/eigen_direct_t1"]
+
+[capabilities]
+ops = ["solve"]
+matrix_kinds = ["general", "symmetric", "spd"]
+reuses_setup = true
+
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.method]
+description = "lu works for every matrix; ldlt is faster for symmetric ones"
+type = "string"
+enum = ["lu", "ldlt"]
+default = "lu"

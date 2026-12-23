@@ -1,0 +1,17 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+if(NOT TARGET FemSDK::units)
+  add_library(FemSDK::units STATIC IMPORTED)
+  set_target_properties(FemSDK::units PROPERTIES
+    IMPORTED_LOCATION "@PACKAGE_CMAKE_INSTALL_LIBDIR@/libfem_units.a")
+endif()
+if(NOT FEM_REFERENCE_LIBRARY)
+  # The kernel's own evaluator, for the tests of formulations.
+  set(FEM_REFERENCE_LIBRARY "@PACKAGE_CMAKE_INSTALL_LIBDIR@/libfem_reference${CMAKE_SHARED_LIBRARY_SUFFIX}")
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/FemSDKTargets.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/FemModule.cmake")
+check_required_components(FemSDK)

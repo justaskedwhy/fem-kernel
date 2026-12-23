@@ -1,0 +1,151 @@
+# The C++ SDK
+
+Write modules for the FEM kernel in C++20. A module is a class with a few functions;
+its inputs and outputs are views of the kernel's memory, so nothing is copied on the
+way. The same class builds as a library that the kernel loads (tier T2) or as a
+program that it starts (tier T1).
+
+Compilers: GCC 10.4, Clang 14 or Apple Clang 15, and newer. CMake 3.24.
+
+## A complete module
+
+Element matrices of `-div(k0 grad u)`:
+
+```cpp
+#include <fem/sdk.hpp>
+
+struct Diffusion : fem::Formulation {
+    double k0 = 1.0;
+
+    void configure(fem::Ctx&, const fem::Params& p) override { k0 = p.get<double>("k0", 1.0); }
+
+    // The kernel may call this from several threads at once, which is why it is const.
+    void eval_cells(fem::Ctx&, const fem::CellBatch& b, fem::LocalOut& out) const override {
+        const auto dphi = b.grad_basis();
+        const auto wdet = b.weights_detj();
+        auto K = out.matrices();
+        for (std::size_t c = 0; c < b.ncells(); ++c)
+            for (std::size_t q = 0; q < b.nqp(); ++q)
+                for (std::size_t i = 0; i < b.ndofs(); ++i)
+                    for (std::size_t j = 0; j < b.ndofs(); ++j) {
+                        double dot = 0.0;
+                        for (std::size_t d = 0; d < b.gdim(); ++d) dot += dphi(c, q, i, d) * dphi(c, q, j, d);
+                        K(c, i, j) += k0 * wdet(c, q) * dot;
+                    }
+    }
+};
+
+FEM_MODULE(Diffusion)
+```
+
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(diffusion LANGUAGES CXX)
+find_package(FemSDK 1.0 REQUIRED)
+fem_add_module(diffusion SOURCES src/diffusion.cpp TIER T2)
+
+enable_testing()
+fem_add_module_test(test_diffusion SOURCES test/test_diffusion.cpp MODULE diffusion)
+```
+
+`fem-module.toml` next to it gives the module its id, version, params and the path of
+the library. The whole folder is [`examples/diffusion`](examples/diffusion). For a new
+one, run `fem new --lang cpp <type> <publisher>.<name>`.
+
+## What a function gets
+
+| | |
+|---|---|
+| `in.<port>()`, `in.<param>()` | the inputs, such as `in.matrix()`, `in.t()`. Read-only, and valid until the call ends; `Array::copy()` keeps one longer |
+| `out.<port>()` | a vector port: zeroed kernel memory to fill in place |
+| `out.<port>(object)` | any other port, and a vector you already have |
+| `ctx.core().<object>.<verb>(...)` | the kernel's services, such as `ctx.core().linalg.solve(A, b)`. The manifest lists those the module uses in `[requires.services]` |
+| `ctx.batch(...)` | several services in one round trip; see below |
+| `ctx.alloc<double>({n, 3}, "K")` | memory shared with the kernel |
+| `ctx.scratch<double>(n)` | working memory that is reused from call to call |
+| `ctx.progress(0.5, "half way")`, `ctx.info(...)` | what the user sees |
+| `ctx.check_cancel()`, `ctx.stop_token()` | for long loops of your own: did the user stop the run? |
+
+Arrays are `std::mdspan`-style views: `x(c, q, d)`.
+
+Throw `fem::Error(code, message, details)` for what goes wrong. `fem::codes` has the
+standard codes; a code of your own starts with your module's id and names its category.
+Other exceptions are caught too, and reach the user as an unhandled exception.
+
+## Services in a batch
+
+Each call returns a `Pending`, which can be the argument of a later one:
+
+```cpp
+ctx.batch([&](fem::Batch& b) {
+    auto A = b.core().assemble.combination({{1.0 / dt, "M"}, {1.0, "K"}});
+    auto rhs = b.core().vector.combine({{1.0 / dt, b.core().assemble.action("M", u)},
+                                        {-1.0, b.core().assemble.rhs(t + dt)}});
+    b.core().linalg.solve(A, rhs, out.u_new());
+});
+```
+
+A `Pending` has a `value()` when the batch is over. For a result that a later call of
+the batch uses, ask for that with `b.keep(...)`.
+[`examples/backward_euler`](examples/backward_euler) is a complete time integrator.
+
+## Eigen and PETSc
+
+`#include <fem/eigen.hpp>` for Eigen 3.4:
+
+```cpp
+auto A = fem::eigen::to_sparse(in.matrix());       // by columns, for the direct solvers
+auto x = fem::eigen::map(out.solution());          // writes into the kernel's memory
+x = lu.solve(fem::eigen::map(in.rhs()));
+```
+
+`fem::eigen::map(in.matrix())` is a row-major sparse matrix over the kernel's memory;
+only its row starts are copied. `map(out.matrices(), c)` is the matrix of cell `c`.
+[`examples/eigen_direct`](examples/eigen_direct) is a complete solver.
+
+`#include <fem/petsc.hpp>` wraps the same memory as `Mat` and `Vec`, with a PETSc of
+real, double scalars, 3.17 or newer.
+
+## Tests without the kernel
+
+`FakeKernel` loads the built module as the kernel does, checks every message against
+the kernel's schemas and has small versions of the services:
+
+```cpp
+#include <fem/testing.hpp>
+using namespace fem::testing;
+
+FEM_TEST(agrees_with_the_weak_form) {
+    FakeKernel k(FEM_MODULE_FILE);
+    const auto batch = random_batch("triangle", 4, /*seed=*/1);
+    near(k.eval_cells(batch, {{"k0", 2.5}}), reference("2.5*inner(grad(u), grad(v))*dx", batch), 1e-13);
+}
+
+FEM_TEST_MAIN
+```
+
+`reference` asks the kernel's own evaluator for the element matrices of a weak form.
+For one operation there is `k.call("solve", {{"rhs", b}}).vector("solution")`; for a
+time integrator, set `k.system = systems::scalar_decay()` and use `k.integrate(...)`.
+The checks throw, so they also work inside GoogleTest or Catch2.
+
+## Installing
+
+It is not in any package manager yet. From a clone, with a Rust toolchain:
+
+```sh
+cmake -S sdk/cpp -B target/cpp -DCMAKE_INSTALL_PREFIX=$PWD/target/fem-sdk
+cmake --build target/cpp -j && ctest --test-dir target/cpp
+cmake --install target/cpp
+cmake -S my-module -B my-module/build -DCMAKE_PREFIX_PATH=$PWD/target/fem-sdk
+```
+
+A module contains the SDK. On Linux it also contains the C++ runtime, so it runs next
+to modules from other compilers; on macOS it uses the system's.
+
+## Working on the SDK
+
+The files in `include/fem/msg/`, `include/fem/interfaces/`, `src/gen/`, and
+`codes.hpp`, `pxf.hpp`, `services.hpp` and `interfaces.hpp` are generated from
+`schemas/` by `cargo xtask gen`. `third_party/` holds mdspan 0.6.0 (Apache-2.0 with
+LLVM exception) and nlohmann/json 3.12.0 (MIT).

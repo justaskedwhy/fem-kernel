@@ -26,6 +26,6 @@ pub fn generate(root: &Path) -> Result<BTreeMap<PathBuf, String>, String> {
         }
     };
     add("sdk/python/fem_sdk", py::files(&s)?);
-    add("sdk/cpp/include/fem", cpp::files(&s)?);
+    add("sdk/cpp", cpp::files(&s)?);
     Ok(out)
 }

@@ -1,0 +1,18 @@
+manifest_version = 1
+
+[module]
+id = "test.probe"
+version = "0.1.0"
+type = "linalg"
+license = "Apache-2.0"
+language = "cpp"
+
+[interface]
+implements = ["linalg/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libprobe_T2.so"
+
+[capabilities]
+ops = ["solve"]

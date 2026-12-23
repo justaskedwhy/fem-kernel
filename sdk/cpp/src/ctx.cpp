@@ -1,0 +1,165 @@
+#include <fem/codes.hpp>
+#include <fem/ctx.hpp>
+
+#include <deque>
+
+namespace fem {
+
+void Params::missing(const std::string& name) {
+    throw Error(codes::schema::invalid, "the param \"" + name + "\" is required");
+}
+
+void Params::wrong(const std::string& name, const std::string& why) {
+    throw Error(codes::schema::invalid, "the param \"" + name + "\" is of another type: " + why);
+}
+
+// ---------------------------------------------------------------- batch
+
+Request Batch::ext_request(const std::string& method, const std::map<std::string, Arg>& objects,
+                           const json& params) {
+    Request r(method);
+    r.params = params;
+    for (const auto& [k, a] : objects) r.add(k.c_str(), a);
+    return r;
+}
+
+std::size_t Batch::add(const Request& r) {
+    const auto earlier = [&](const EntryRef* e, const double* p) -> json {
+        std::size_t n = 0;
+        if (e != nullptr) {
+            if (e->batch != this) return nullptr;
+            n = e->entry;
+        } else {
+            // An array an earlier call writes is that call's result until the end.
+            const auto w = writers_.find(p);
+            if (w == writers_.end()) return nullptr;
+            n = w->second;
+        }
+        entries_[n].used = true;
+        return {{"$ref", "r" + std::to_string(n)}};
+    };
+    const std::size_t n = entries_.size();
+    json params = r.encode(wire_, earlier);
+    Entry e;
+    e.request = {{"id", "r" + std::to_string(n)}, {"method", r.method}, {"params", std::move(params)}};
+    e.out = r.out;
+    e.state = std::make_shared<detail::PendingState>();
+    entries_.push_back(std::move(e));
+    if (r.out.given()) {
+        const double* p = r.out.span().data();
+        if (const auto old = writers_.find(p); old != writers_.end()) entries_[old->second].out = {};
+        writers_[p] = n;
+    }
+    return n;
+}
+
+void Batch::keep(EntryRef e) {
+    if (e.batch != this) throw std::logic_error("keep: a result of another batch");
+    entries_[e.entry].request["keep"] = true;
+}
+
+void Batch::run() {
+    if (entries_.empty()) return;
+    json list = json::array();
+    for (Entry& e : entries_) {
+        if (e.out.given() && e.used) e.request["keep"] = true;
+        list.push_back(e.request);
+    }
+    const json answer = wire_.link.request("batch", {{"requests", std::move(list)}});
+    const json& results = answer.at("results");
+    for (std::size_t i = 0; i < results.size() && i < entries_.size(); ++i) {
+        const json& r = results[i];
+        const std::string status = r.value("status", "");
+        if (status == "error") service_failed(r.at("error"));
+        if (status != "ok") continue;
+        Entry& e = entries_[i];
+        e.state->answer = r.value("result", json(nullptr));
+        // Only the kernel's name of it comes back when later calls used it up.
+        const json& a = e.state->answer;
+        e.state->done = !(a.is_object() && a.contains("ref") && !a.contains("header"));
+    }
+    for (const Entry& e : entries_) {
+        if (!e.out.given()) continue;
+        const std::string method = e.request["method"].get<std::string>();
+        const auto o = wire_.answer(e.state->answer);
+        if (!o) bad_answer(method, "no vector for out");
+        copy_out(*o, e.out.span(), method);
+    }
+}
+
+// ------------------------------------------------------------------ ctx
+
+json Ctx::send(const Request& r) {
+    check_cancel();
+    try {
+        return link_.request(r.method, r.encode(wire_, nullptr));
+    } catch (const Cancelled&) {
+        link_.cancel();
+        throw;
+    }
+}
+
+void Ctx::run(Batch& b) {
+    try {
+        b.run();
+    } catch (const Cancelled&) {
+        link_.cancel();
+        throw;
+    }
+}
+
+void Ctx::check_cancel() {
+    if (stop_token().stop_requested()) throw Cancelled();
+}
+
+void Ctx::progress(double fraction, const std::string& message) {
+    json p = {{"fraction", std::clamp(fraction, 0.0, 1.0)}};
+    if (!message.empty()) p["message"] = message;
+    link_.notify("progress", p);
+}
+
+void Ctx::log(Level level, const std::string& message) {
+    static constexpr std::string_view names[] = {"error", "warn", "info", "debug", "trace"};
+    link_.notify("log", {{"level", names[static_cast<int>(level)]}, {"message", message}});
+}
+
+// -------------------------------------------------------------- scratch
+
+namespace {
+
+/// Blocks are never moved or freed while the thread lives, so spans stay valid
+/// until the reset.
+struct Arena {
+    struct Block {
+        std::unique_ptr<std::max_align_t[]> data;
+        std::size_t size;  // bytes
+    };
+    std::deque<Block> blocks;
+    std::size_t block = 0, used = 0;
+
+    void* get(std::size_t n) {
+        n = (n + alignof(std::max_align_t) - 1) / alignof(std::max_align_t) * alignof(std::max_align_t);
+        for (; block < blocks.size(); ++block, used = 0) {
+            if (blocks[block].size - used >= n) {
+                void* p = reinterpret_cast<std::byte*>(blocks[block].data.get()) + used;
+                used += n;
+                return p;
+            }
+        }
+        std::size_t size = std::max<std::size_t>(n, 1 << 16);
+        if (!blocks.empty()) size = std::max(size, 2 * blocks.back().size);
+        blocks.push_back({std::unique_ptr<std::max_align_t[]>(new std::max_align_t[size / sizeof(std::max_align_t) + 1]),
+                          size});
+        used = n;
+        return blocks.back().data.get();
+    }
+};
+
+thread_local Arena arena;
+
+}  // namespace
+
+void* Ctx::scratch_bytes(std::size_t n) { return arena.get(n); }
+void Ctx::reset_scratch() noexcept { arena.block = arena.used = 0; }
+
+}  // namespace fem
