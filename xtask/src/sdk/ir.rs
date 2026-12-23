@@ -208,6 +208,9 @@ pub struct Schemas {
     pub warnings: Vec<Code>,
 }
 
+/// The major version of every schema so far.
+const MAJOR: u32 = 1;
+
 /// Port types that are JSON values, as in fem-schema's `NON_PXF_TYPES`.
 const JSON_PORTS: &[&str] = &["Params", "StepResult", "FileList", "Scalars"];
 
@@ -380,7 +383,10 @@ impl Builder {
                 max: v["maximum"].as_f64(),
             },
             "string" => Ty::Str {
-                pattern: v["pattern"].as_str().map(str::to_string),
+                // A reader knows one major version: `fem.problem/2.0` is refused.
+                pattern: v["pattern"]
+                    .as_str()
+                    .map(|p| p.replace("/[0-9]+\\.[0-9]+$", &format!("/{MAJOR}\\.[0-9]+$"))),
             },
             "array" => match v["prefixItems"].as_array() {
                 Some(items) => Ty::Tuple(

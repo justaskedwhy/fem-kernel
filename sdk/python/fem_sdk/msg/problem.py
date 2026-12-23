@@ -185,7 +185,7 @@ class ProblemFile(Closed):
     output: Output | None = None
     postprocessor: list[Slot] | None = None
     runtime: Runtime | None = None
-    schema_: Annotated[str, _F(pattern="^fem\\.problem/[0-9]+\\.[0-9]+$")] = _F(alias="schema", description="Which problem schema the file follows, e.g. \"fem.problem/1.0\"")
+    schema_: Annotated[str, _F(pattern="^fem\\.problem/1\\.[0-9]+$")] = _F(alias="schema", description="Which problem schema the file follows, e.g. \"fem.problem/1.0\"")
     service_provider: list[Slot] | None = _F(default=None, description="Modules providing ext.* services (D-029)")
     span: list[Span] | None = None
     time: Time | None = None

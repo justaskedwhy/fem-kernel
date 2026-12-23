@@ -72,7 +72,7 @@ class _Group:
         self._call = call
 
 
-class Assemble(_Group):
+class AssembleServices(_Group):
     """core.assemble.* services."""
 
     def action(self, op: str | CsrMatrix, x: VectorLike, scale: float | None = None) -> Vector:
@@ -113,7 +113,7 @@ class Assemble(_Group):
         return self._call("core.assemble.term", {"term": term, "coefficients": coefficients, "out": out})
 
 
-class Cache(_Group):
+class CacheServices(_Group):
     """core.cache.* services."""
 
     def get(self, key: Any) -> PxfObject | None:
@@ -131,7 +131,7 @@ class Cache(_Group):
         return self._call("core.cache.put", {"key": key, "x": x})
 
 
-class Constraints(_Group):
+class ConstraintsServices(_Group):
     """core.constraints.* services."""
 
     def apply(self, x: VectorLike, t: float | None = None, *, derivative: int | None = None, homogeneous: bool | None = None, out: VectorLike | None = None) -> Vector:
@@ -143,7 +143,7 @@ class Constraints(_Group):
         return self._call("core.constraints.values", {"t": t, "derivative": derivative})
 
 
-class Form(_Group):
+class FormServices(_Group):
     """core.form.* services."""
 
     def eval(self, expr: str, at: Sequence[float] | None = None, *, of: str | None = None) -> np.ndarray:
@@ -151,7 +151,7 @@ class Form(_Group):
         return self._call("core.form.eval", {"expr": expr, "at": at, "of": of})
 
 
-class History(_Group):
+class HistoryServices(_Group):
     """core.history.* services."""
 
     def append(self, handle: str, x: VectorLike, *, step: int | None = None, t: float | None = None) -> None:
@@ -187,7 +187,7 @@ class History(_Group):
         return self._call("core.history.read", {"handle": handle, "k": k})
 
 
-class Linalg(_Group):
+class LinalgServices(_Group):
     """core.linalg.* services."""
 
     def eigen(self, a: CsrMatrix, nev: int, *, b: CsrMatrix | None = None, slot: str | None = None, target: float | None = None, which: Literal["smallest", "largest", "target"] | None = None) -> EigenResult:
@@ -216,7 +216,7 @@ class Linalg(_Group):
         return self._call("core.linalg.solve", {"a": a, "b": b, "handle": handle, "out": out, "slot": slot, "x0": x0})
 
 
-class Log(_Group):
+class LogServices(_Group):
     """core.log.* services."""
 
     def message(self, message: str, level: Literal["trace", "debug", "info", "warn", "error"] | None = None) -> None:
@@ -228,7 +228,7 @@ class Log(_Group):
         return self._call("core.log.progress", {"fraction": fraction, "message": message})
 
 
-class Memory(_Group):
+class MemoryServices(_Group):
     """core.memory.* services."""
 
     def alloc(self, bytes: int, *, dtype: Literal["f64", "f32", "i64", "i32", "u8", "c64", "c128"] | None = None, shape: Sequence[int] | None = None, tag: str | None = None) -> m.MemoryAllocResult:
@@ -236,7 +236,7 @@ class Memory(_Group):
         return self._call("core.memory.alloc", {"bytes": bytes, "dtype": dtype, "shape": shape, "tag": tag})
 
 
-class Nonlinear(_Group):
+class NonlinearServices(_Group):
     """core.nonlinear.* services."""
 
     def solve(self, u: VectorLike, t: float | None = None, *, atol: float | None = None, jacobian_every: int | None = None, line_search: bool | None = None, max_iters: int | None = None, out: VectorLike | None = None, rtol: float | None = None, slot: str | None = None) -> Vector:
@@ -247,7 +247,7 @@ class Nonlinear(_Group):
         return self._call("core.nonlinear.solve", {"u": u, "t": t, "atol": atol, "jacobian_every": jacobian_every, "line_search": line_search, "max_iters": max_iters, "out": out, "rtol": rtol, "slot": slot})
 
 
-class Output(_Group):
+class OutputServices(_Group):
     """core.output.* services."""
 
     def emit(self, t: float, u: VectorLike) -> None:
@@ -255,7 +255,7 @@ class Output(_Group):
         return self._call("core.output.emit", {"t": t, "u": u})
 
 
-class Vector(_Group):
+class VectorServices(_Group):
     """core.vector.* services."""
 
     def combine(self, terms: Sequence[tuple[float, Any]], *, out: VectorLike | None = None) -> Vector:
@@ -275,14 +275,14 @@ class Core:
     """Every core service, by object."""
 
     def __init__(self, call: Callable[[str, dict[str, Any]], Any]) -> None:
-        self.assemble = Assemble(call)
-        self.cache = Cache(call)
-        self.constraints = Constraints(call)
-        self.form = Form(call)
-        self.history = History(call)
-        self.linalg = Linalg(call)
-        self.log = Log(call)
-        self.memory = Memory(call)
-        self.nonlinear = Nonlinear(call)
-        self.output = Output(call)
-        self.vector = Vector(call)
+        self.assemble = AssembleServices(call)
+        self.cache = CacheServices(call)
+        self.constraints = ConstraintsServices(call)
+        self.form = FormServices(call)
+        self.history = HistoryServices(call)
+        self.linalg = LinalgServices(call)
+        self.log = LogServices(call)
+        self.memory = MemoryServices(call)
+        self.nonlinear = NonlinearServices(call)
+        self.output = OutputServices(call)
+        self.vector = VectorServices(call)

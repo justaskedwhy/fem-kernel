@@ -106,9 +106,7 @@ class Batch:
             raise RuntimeError("the batch has ended")
         out = target(method, args)
         # An array an earlier call writes is that call's result until the end.
-        args = {
-            k: self._latest(v) for k, v in args.items() if not (k == "out" and out is not None)
-        }
+        args = {k: self._latest(v) for k, v in args.items() if not (k == "out" and out is not None)}
         entry = f"r{len(self._entries)}"
         params = self._ctx.wire.params(method, args)
         self._entries.append({"id": entry, "method": method, "params": params})
@@ -134,7 +132,7 @@ class Batch:
     def __enter__(self) -> Batch:
         return self
 
-    def __exit__(self, kind: Any, error: Any, trace: Any) -> None:
+    def __exit__(self, kind: object, error: object, trace: object) -> None:
         self._open = False
         if kind is None and self._entries:
             self._run()

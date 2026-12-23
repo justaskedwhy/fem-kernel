@@ -401,28 +401,119 @@ def _dim(cell_type: str, gdim: int) -> int:
     return dims.get(base, gdim)
 
 
-def _other(name: str) -> type[PxfObject]:
-    return type(name, (PxfObject,), {"TYPE": name, "__doc__": TYPES[name].doc, "__module__": __name__})
+# Types without more than their arrays and meta (``o.points``, ``o.meta``).
 
 
-AuxDecl = _other("AuxDecl")
-BasisTable = _other("BasisTable")
-CellBatch = _other("CellBatch")
-CellMap = _other("CellMap")
-CompiledFormulation = _other("CompiledFormulation")
-Constraints = _other("Constraints")
-DofMap = _other("DofMap")
-EigenResult = _other("EigenResult")
-ElementSpec = _other("ElementSpec")
-FacetBatch = _other("FacetBatch")
-FieldSplit = _other("FieldSplit")
-LinalgReport = _other("LinalgReport")
-Operator = _other("Operator")
-QuadratureRule = _other("QuadratureRule")
-RefCell = _other("RefCell")
-SpaceParts = _other("SpaceParts")
-TimeSystem = _other("TimeSystem")
-WeakForm = _other("WeakForm")
+class AuxDecl(PxfObject):
+    """Storage a form_transform asks for: an auxiliary field or per-quadrature-point state (D-041)."""
+
+    TYPE = "AuxDecl"
+
+
+class BasisTable(PxfObject):
+    """Basis values and derivatives at reference points."""
+
+    TYPE = "BasisTable"
+
+
+class CellBatch(PxfObject):
+    """A block of cells for a formulation: basis, geometry and coefficients at quadrature points
+    (D-063, D-086)."""
+
+    TYPE = "CellBatch"
+
+
+class CellMap(PxfObject):
+    """Parent cell of every new cell after refining or coarsening (D-097)."""
+
+    TYPE = "CellMap"
+
+
+class CompiledFormulation(PxfObject):
+    """A T2 library with the kernels a form_compiler built (D-030)."""
+
+    TYPE = "CompiledFormulation"
+
+
+class Constraints(PxfObject):
+    """General linear constraints u_r = sum_j a_rj u_j + g_r in CSR form (D-022)."""
+
+    TYPE = "Constraints"
+
+
+class DofMap(PxfObject):
+    """Global dof numbers per cell (D-043, D-076, D-083)."""
+
+    TYPE = "DofMap"
+
+
+class EigenResult(PxfObject):
+    """Eigenpairs from linalg/1 eigen (D-117, D-118). Complex only here."""
+
+    TYPE = "EigenResult"
+
+
+class ElementSpec(PxfObject):
+    """A local element (element/1, D-043, D-060)."""
+
+    TYPE = "ElementSpec"
+
+
+class FacetBatch(PxfObject):
+    """A block of facets: as CellBatch, with normals and, on interior facets, the '-' side (D-020)."""
+
+    TYPE = "FacetBatch"
+
+
+class FieldSplit(PxfObject):
+    """The block structure of a mixed system, for block preconditioners (D-025)."""
+
+    TYPE = "FieldSplit"
+
+
+class LinalgReport(PxfObject):
+    """What a linear solve did."""
+
+    TYPE = "LinalgReport"
+
+
+class Operator(PxfObject):
+    """A linear operator without a matrix (D-089): modules apply it with core.linalg.matvec."""
+
+    TYPE = "Operator"
+
+
+class QuadratureRule(PxfObject):
+    """Quadrature points and weights on a reference cell."""
+
+    TYPE = "QuadratureRule"
+
+
+class RefCell(PxfObject):
+    """A reference cell descriptor registered by a module (D-042, D-024). Meta only."""
+
+    TYPE = "RefCell"
+
+
+class SpaceParts(PxfObject):
+    """What a function_space module builds: dof map, extraction, weights, implied constraints
+    (D-060, D-082, D-083)."""
+
+    TYPE = "SpaceParts"
+
+
+class TimeSystem(PxfObject):
+    """The time structure of the equations: sum of atoms and densities + rhs = 0 (D-033). Matrices
+    and vectors are assembled through core.assemble.*, by operator name."""
+
+    TYPE = "TimeSystem"
+
+
+class WeakForm(PxfObject):
+    """A weak form as a JSON tree (D-028). Meta only; fem-form checks the tree."""
+
+    TYPE = "WeakForm"
+
 
 #: type name = class
 BY_TYPE: dict[str, type[PxfObject]] = {
@@ -460,9 +551,7 @@ def coerce(type_name: str, value: Any) -> PxfObject:
         if cls is Array and a.dtype.kind in "iu":
             return cls({"indices": a})
         return cls(a, units="1")
-    raise FemError(
-        codes.host.port_type, f"expected a {type_name}, found {type(value).__name__}"
-    )
+    raise FemError(codes.host.port_type, f"expected a {type_name}, found {type(value).__name__}")
 
 
 def _own_meta(type_name: str) -> Mapping[str, Any]:

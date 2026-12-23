@@ -319,9 +319,9 @@ class Ctx:
     def batch(self) -> Batch:
         """Several service calls in one round trip (D-100)::
 
-            with ctx.batch() as b:
-                A = b.core.assemble.matrix("K")
-                b.core.linalg.solve(A, rhs, out=x)
+        with ctx.batch() as b:
+            A = b.core.assemble.matrix("K")
+            b.core.linalg.solve(A, rhs, out=x)
         """
         return Batch(self)
 
@@ -390,9 +390,7 @@ class Inputs:
         self._ports = {p.name: p for p in ports}
         self._given: Mapping[str, Any] = params.get("inputs") or {}
         # Ports that are no PXF objects, such as a geometry table, are params.
-        self._made: dict[str, Any] = {
-            p.name: params.get(p.name) for p in ports if not p.object
-        }
+        self._made: dict[str, Any] = {p.name: params.get(p.name) for p in ports if not p.object}
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):

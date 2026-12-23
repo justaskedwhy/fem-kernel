@@ -3,8 +3,9 @@
 import time
 
 import numpy as np
-from fem_sdk import FemError, Module, codes
 from scipy.sparse.linalg import splu
+
+from fem_sdk import FemError, Module, codes
 
 mod = Module.from_manifest(__file__)
 

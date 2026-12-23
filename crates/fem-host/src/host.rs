@@ -736,6 +736,11 @@ impl Host {
         let mut params = spec.params.clone();
         if let Some(op) = &spec.operation {
             params.insert("operation".into(), json!(op));
+            params.insert("call".into(), json!(call.0));
+            params.insert("cores".into(), json!(self.cfg.threads));
+            if let Some(s) = &spec.stage {
+                params.insert("stage".into(), json!(s.as_str()));
+            }
         }
         let mut chain = tree.chain.clone();
         chain.push(what.clone());

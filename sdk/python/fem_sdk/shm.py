@@ -18,7 +18,7 @@ from .errors import FemError
 log = logging.getLogger("fem_sdk.shm")
 
 #: PXF dtype = numpy dtype.
-DTYPES = {
+DTYPES: dict[str, np.dtype[Any]] = {
     "f64": np.dtype("<f8"),
     "f32": np.dtype("<f4"),
     "i64": np.dtype("<i8"),

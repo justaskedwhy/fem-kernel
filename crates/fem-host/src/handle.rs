@@ -495,12 +495,28 @@ impl ModuleHandle for T0Handle {
         params.insert("method".into(), json!(req.method));
         let mut env = self.env.clone();
         env.push(("FEM_STATE_DIR".into(), self.state_dir.display().to_string()));
+        // A module may leave out optional ports; JSON values (`scalars`, a step
+        // result) come in response.json.
+        let (mut outputs, mut optional) = (Vec::new(), Vec::new());
+        for (port, ty) in req.outputs {
+            let t = fem_schema::iface::PortType::parse(ty);
+            let object = t
+                .alternatives
+                .iter()
+                .any(|(n, _)| fem_pxf::spec_for(&format!("{n}/1.0")).is_some());
+            match object && !t.optional && !ty.contains("[]") {
+                true => outputs.push(port.clone()),
+                false if object => optional.push(port.clone()),
+                false => {}
+            }
+        }
         let call = T0Call {
             command: self.command.clone(),
             dir,
             params: Value::Object(params),
             inputs: req.inputs.to_vec(),
-            outputs: req.outputs.iter().map(|(p, _)| p.clone()).collect(),
+            outputs,
+            optional,
             env,
         };
         let out = block_on_io(self.rt.io(), fem_transport::t0::run(&call, &self.alloc))

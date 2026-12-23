@@ -94,6 +94,13 @@ class Cancelled(FemError):
         super().__init__(codes.runtime.cancelled, message)
 
 
+class UnknownMethod(FemError):
+    """A request with a method nobody answers: JSON-RPC has a number for it."""
+
+    def __init__(self, method: str) -> None:
+        super().__init__(codes.module.not_implemented, f"no method {method!r}")
+
+
 def _plain(v: Any) -> Any:
     """Numpy numbers and arrays as JSON values."""
     if hasattr(v, "tolist"):
@@ -105,10 +112,10 @@ def _plain(v: Any) -> Any:
     return v
 
 
-def rpc_error(obj: Mapping[str, Any]) -> dict[str, Any]:
+def rpc_error(obj: Mapping[str, Any], number: int | None = None) -> dict[str, Any]:
     """An error object as the ``error`` member of a JSON-RPC response."""
     return {
-        "code": codes.CATEGORIES.get(obj["category"], codes.CATEGORIES["internal"]),
+        "code": number or codes.CATEGORIES.get(obj["category"], codes.CATEGORIES["internal"]),
         "message": obj["message"],
         "data": dict(obj),
     }

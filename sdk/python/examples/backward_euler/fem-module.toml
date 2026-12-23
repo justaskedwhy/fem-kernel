@@ -1,0 +1,45 @@
+manifest_version = 1
+
+[module]
+id = "example.backward_euler"
+version = "0.1.0"
+type = "time_integrator"
+license = "Apache-2.0"
+language = "python"
+description = "Backward Euler with a step size chosen from an error estimate, as an example of a time integrator in Python."
+
+[interface]
+implements = ["time_integrator/1"]
+
+[[entry.driver]]
+tier = "T1"
+command = ["python3", "-m", "backward_euler"]
+
+[capabilities]
+accepts = { max_order = 1, densities = false, nonlinear_rhs = false, time_varying_constraints = true }
+adaptive_dt = true
+output = "exact"
+
+[requires.services]
+"core.assemble.combination" = "^1"
+"core.assemble.rhs" = "^1"
+"core.constraints.apply" = "^1"
+"core.linalg.solve" = "^1"
+"core.vector.combine" = "^1"
+"core.vector.norm" = "^1"
+
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.rtol]
+description = "Error allowed per step, relative to the solution"
+type = "number"
+exclusiveMinimum = 0
+default = 1e-4
+
+[parameters.properties.atol]
+description = "Error always allowed, in the unit of the solution"
+type = "number"
+minimum = 0
+default = 1e-8

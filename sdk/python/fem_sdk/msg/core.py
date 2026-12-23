@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import Field as _F
 
-from ._base import Closed, Open
+from ._base import Closed
 
 
 class AssembleActionParams(Closed):

@@ -19,7 +19,7 @@ from . import codes, logs, pxf
 from ._params import check_params
 from ._version import KERNEL_API, SDK_VERSION
 from .ctx import Call, Ctx, Link, Params
-from .errors import FemError
+from .errors import FemError, UnknownMethod
 from .interfaces import BY_TYPE
 from .interfaces._base import Operation, Port
 from .msg import manifest as manifest_types
@@ -208,7 +208,7 @@ class Session:
             return self.run(params)
         fn = getattr(self, f"_{method}", None) if method in (*_LIFECYCLE, "initialize") else None
         if fn is None:
-            raise FemError(codes.module.not_implemented, f"no method {method!r}")
+            raise UnknownMethod(method)
         return fn(params)
 
     def _initialize(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -344,6 +344,14 @@ class Session:
         status = step.get("status") if isinstance(step, Mapping) else None
         if status == "rejected":
             given = {"result": step}  # a rejected step has no new state
+        elif (
+            isinstance(step, Mapping)
+            and status == "stop"
+            and not any(k.startswith("state_new") for k in given)
+        ):
+            # Stopping without a new state ends the run at the present one.
+            step = {"dt_taken": 0.0, **step}
+            given = {"result": step, "state_new": call.inputs.state}
 
         outputs, result = {}, {}
         for name, v in given.items():
@@ -360,7 +368,7 @@ class Session:
         for p in op.outputs:
             if p.optional or p.name in outputs or p.name in result:
                 continue
-            if status in ("rejected", "stop") or (p.list and p.name != "state_new"):
+            if status == "rejected" or (p.list and p.name != "state_new"):
                 continue
             raise FemError(codes.host.port_type, f"{op.name} returned no {p.name}")
         result["outputs"] = outputs
@@ -432,7 +440,7 @@ def stop(reason: str | None = None) -> StepResult:
     return _step("stop", reason=reason)
 
 
-def _step(status: str, reason: str | None = None, **numbers: float | None) -> StepResult:
+def _step(status: Any, reason: str | None = None, **numbers: float | None) -> StepResult:
     given: dict[str, Any] = {k: float(v) for k, v in numbers.items() if v is not None}
     if reason is not None:
         given["reason"] = reason

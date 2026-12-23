@@ -8,10 +8,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import Field as _F
-
-from ._base import Open, StepResult
-from ._ports import ObjRef, OutputRef
+from ._base import Open
+from ._ports import OutputRef
 
 
 class MesherGenerateInputs(Open):

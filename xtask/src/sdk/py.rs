@@ -176,7 +176,34 @@ fn hint(t: &Ty) -> String {
     }
 }
 
-const MODEL_IMPORTS: &str = "from __future__ import annotations\n\nfrom typing import Annotated, Any, Literal, Union\n\nfrom pydantic import Field as _F\n\nfrom ._base import Closed, Open\n";
+/// The import lines of a model file: only the names that `body` uses.
+fn model_imports(body: &str) -> String {
+    let used = |name: &str| {
+        body.match_indices(name).any(|(i, _)| {
+            let word = |c: char| c.is_alphanumeric() || c == '_';
+            !body[..i].ends_with(word) && !body[i + name.len()..].starts_with(word)
+        })
+    };
+    let line = |module: &str, names: &[&str]| {
+        let names: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|n| used(n) && !body.contains(&format!("class {n}(")))
+            .collect();
+        match names.as_slice() {
+            [] => String::new(),
+            names => format!("\nfrom {module} import {}\n", names.join(", ")),
+        }
+    };
+    let mut s = String::from("from __future__ import annotations\n");
+    s += &line("typing", &["Annotated", "Any", "Literal", "Union"]);
+    if used("_F") {
+        s += "\nfrom pydantic import Field as _F\n";
+    }
+    s += &line("._base", &["Closed", "Open", "StepResult"]);
+    let ports = line("._ports", &["ObjRef", "OutputRef"]);
+    s + ports.trim_start_matches('\n')
+}
 
 fn model_field(out: &mut String, f: &Field) {
     let name = safe(&f.name);
@@ -235,8 +262,7 @@ fn refs(t: &Ty, f: &mut dyn FnMut(&str)) {
 
 /// Models first, then the aliases, each after the aliases it uses.
 fn models(m: &Module) -> Result<String, String> {
-    let mut s = header(&m.source, &m.doc);
-    s.push_str(MODEL_IMPORTS);
+    let mut s = String::new();
     let mut left: Vec<(&String, &String, &Ty)> = Vec::new();
     for (name, d) in &m.defs {
         match d {
@@ -264,7 +290,7 @@ fn models(m: &Module) -> Result<String, String> {
     if let Some(r) = &m.root {
         writeln!(s, "\n#: The whole document.\nDocument = {r}").unwrap();
     }
-    Ok(s)
+    Ok(header(&m.source, &m.doc) + &model_imports(&s) + &s)
 }
 
 // ---------------------------------------------------------------- codes
@@ -451,7 +477,7 @@ fn services(s: &Schemas) -> String {
     for g in &groups {
         writeln!(
             o,
-            "\n\nclass {}(_Group):\n    \"\"\"core.{g}.* services.\"\"\"",
+            "\n\nclass {}Services(_Group):\n    \"\"\"core.{g}.* services.\"\"\"",
             camel(g)
         )
         .unwrap();
@@ -461,7 +487,7 @@ fn services(s: &Schemas) -> String {
     }
     o.push_str("\n\nclass Core:\n    \"\"\"Every core service, by object.\"\"\"\n\n    def __init__(self, call: Callable[[str, dict[str, Any]], Any]) -> None:\n");
     for g in &groups {
-        writeln!(o, "        self.{g} = {}(call)", camel(g)).unwrap();
+        writeln!(o, "        self.{g} = {}Services(call)", camel(g)).unwrap();
     }
     o
 }
@@ -510,14 +536,7 @@ fn op_struct(o: &mut String, name: &str, doc: &str, lines: &[(String, String, bo
 
 /// Run params and results of one interface.
 fn run_models(i: &Interface) -> String {
-    let mut o = header(
-        &format!("iface/{}/1.toml", i.ty),
-        &format!(
-            "Run params and results of {} operations.\n\nA list port holds its second and later objects as `<port>[1]`, `<port>[2]`, ...\n",
-            i.id
-        ),
-    );
-    o.push_str("from __future__ import annotations\n\nfrom typing import Any, Literal\n\nfrom pydantic import Field as _F\n\nfrom ._base import Open, StepResult\nfrom ._ports import ObjRef, OutputRef\n");
+    let mut o = String::new();
     for op in &i.operations {
         let base = format!("{}{}", camel(&i.ty), camel(&op.name));
         let ports = |list: &[Port], r: &str, all_optional: bool| -> Vec<(String, String, bool)> {
@@ -602,7 +621,14 @@ fn run_models(i: &Interface) -> String {
         writeln!(o, "    {}: ({base}Params, {base}Result),", quoted(&op.name)).unwrap();
     }
     o.push_str("}\n");
-    o
+    let head = header(
+        &format!("iface/{}/1.toml", i.ty),
+        &format!(
+            "Run params and results of {} operations.\n\nA list port holds its second and later objects as `<port>[1]`, `<port>[2]`, ...\n",
+            i.id
+        ),
+    );
+    head + &model_imports(&o) + &o
 }
 
 fn ports_doc(list: &[Port]) -> String {
@@ -788,6 +814,14 @@ pub fn files(s: &Schemas) -> Result<Vec<(String, String)>, String> {
     );
     init.push_str("from ._base import Interface, Operation, Port\n");
     init.push_str(&names);
+    let mut all: Vec<String> = s.interfaces.iter().map(|i| camel(&i.ty)).collect();
+    all.extend(["Interface".into(), "Operation".into(), "Port".into()]);
+    all.sort();
+    init.push_str("\n__all__ = [\n    \"BY_TYPE\",\n");
+    for n in all {
+        writeln!(init, "    {},", quoted(&n)).unwrap();
+    }
+    init.push_str("]\n");
     init.push_str("\n#: module type = decorators\nBY_TYPE: dict[str, type[Interface]] = {\n");
     for i in &s.interfaces {
         writeln!(init, "    {}: {},", quoted(&i.ty), camel(&i.ty)).unwrap();

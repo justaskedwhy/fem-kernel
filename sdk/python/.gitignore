@@ -1,0 +1,4 @@
+# The compiled units, which `maturin develop` puts here.
+*.so
+*.dylib
+.pytest_cache/

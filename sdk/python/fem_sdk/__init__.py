@@ -8,7 +8,7 @@ objects modules exchange, :mod:`fem_sdk.helpers` for step-size control, and
 :mod:`fem_sdk.testing` for tests without the kernel.
 """
 
-from . import codes
+from . import codes, helpers
 from ._version import SDK_VERSION as __version__
 from .errors import Cancelled, FemError, ServiceError
 from .module import Module, accept, reject, stop
@@ -21,6 +21,7 @@ __all__ = [
     "__version__",
     "accept",
     "codes",
+    "helpers",
     "reject",
     "stop",
 ]

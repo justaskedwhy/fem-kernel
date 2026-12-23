@@ -21,12 +21,14 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from . import codes
-from .errors import Cancelled, FemError, ServiceError, rpc_error
+from .errors import Cancelled, FemError, ServiceError, UnknownMethod, rpc_error
 from .shm import Segment, SegmentTable
 
 log = logging.getLogger("fem_sdk.transport")
 
 MAX_FRAME = 16 * 1024 * 1024
+#: JSON-RPC's number for an unknown method
+METHOD_NOT_FOUND = -32601
 #: Seconds a call may go on after the kernel is gone.
 ORPHAN_GRACE = 5.0
 
@@ -160,7 +162,8 @@ class Connection:
                 frame = encode_frame(reply)
             except Exception as e:  # noqa: BLE001 - every failure is an answer
                 reply.pop("result", None)
-                reply["error"] = rpc_error(error_object(e))
+                number = METHOD_NOT_FOUND if isinstance(e, UnknownMethod) else None
+                reply["error"] = rpc_error(error_object(e), number)
                 frame = encode_frame(reply)
             with self._lock:
                 self._current = None
