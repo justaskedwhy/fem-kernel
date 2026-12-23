@@ -104,6 +104,7 @@ impl Run {
         let emitted = self.eng.take_emitted();
         let units = self.ucx.check == fem_plan::units::Check::Error;
         let end = self.times.as_ref().map_or(0.0, |t| t.end);
+        let store = self.eng.store.clone();
         Ok(Work::pool(
             move |ctx| {
                 let mesh = b.mesh.ok_or_else(|| not_yet("the mesh"))?;
@@ -116,7 +117,7 @@ impl Run {
                 }
                 let mut d = Diags::default();
                 let (held, ops) = (Conditions::default(), Operators::none());
-                let sys = System::new(ctx, mesh, fields, forms, held, ops, &mut d);
+                let sys = System::new(ctx, &store, mesh, fields, forms, held, ops, &mut d);
                 let sys = sys.ok_or_else(|| not_yet("the system"))?;
                 let t = solved.first().and_then(|o| o.meta()["time"].as_f64());
                 let t = t.unwrap_or(end);

@@ -253,13 +253,19 @@ fn neo_hooke(b: &Block<'_>, matrix: bool) -> Res<Vec<f64>> {
     }))
 }
 
-/// E6: dt(u) - laplace(u) = 0.
+/// E6: dt(u) - div(k grad(u)) = 0.
 fn heat(b: &Block<'_>, matrix: bool, dt: bool) -> Res<Vec<f64>> {
+    // A conductivity the module keeps at the quadrature points.
+    let k = match b.c.input("block")?.get("qp_state/k") {
+        Some(_) => b.c.numbers("block", "qp_state/k")?,
+        None => vec![1.0; b.dx.len()],
+    };
     if matrix {
-        return Ok(b.matrix(|_, u, v| if dt { u.v * v.v } else { dot(u.g, v.g) }));
+        let k = |p: usize, u: Fun, v: Fun| if dt { u.v * v.v } else { k[p] * dot(u.g, v.g) };
+        return Ok(b.matrix(k));
     }
     let g = b.coefficient("u", "grads")?;
-    Ok(b.vector(|p, v| dot([g[p * 2], g[p * 2 + 1]], v.g)))
+    Ok(b.vector(|p, v| k[p] * dot([g[p * 2], g[p * 2 + 1]], v.g)))
 }
 
 /// E4: velocity u and pressure p. The two pressure functions give 0.

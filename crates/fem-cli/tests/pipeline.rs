@@ -946,6 +946,10 @@ use = "fem.ref.vtkhdf@^1"
     d.unwrap()
         .write_raw(&[k.clone(), u.clone()].concat())
         .unwrap();
+    let mut hole = k.clone();
+    hole[3] = f64::NAN;
+    let d = data.new_dataset::<f64>().shape(k.len()).create("hole");
+    d.unwrap().write_raw(&hole).unwrap();
     data.close().unwrap();
     let from =
         |name: &str| format!("{{ file = \"data.h5\", dataset = \"/{name}\", units = \"1\" }}");
@@ -983,10 +987,25 @@ use = "fem.ref.vtkhdf@^1"
             "no gradient",
         ),
         ("unit", "k*inner", "nope*inner", "nope"),
+        (
+            "hole",
+            "\"/k\"",
+            "\"/hole\"",
+            "not all of its numbers are finite",
+        ),
     ] {
         let e = p.refused(what, &with(&t, old, new));
         assert!(e.contains(why), "{what}: {e}");
     }
+    // Planning looks at the header only.
+    let hole = p.path().join("hole.toml");
+    let o = Command::new(env!("CARGO_BIN_EXE_fem"))
+        .env("FEM_BUILTIN_MODULES", modules())
+        .args(["check", "--project"])
+        .args([p.path(), &hole])
+        .output()
+        .expect("fem runs");
+    assert!(o.status.success(), "{}", text(&o));
     let e = with(&e6, expr, &file.replace(" }", ", units = \"K\" }"));
     let e = p.refused("kelvin", &e);
     assert!(e.contains("the problem says K"), "{e}");
@@ -1032,6 +1051,14 @@ fn formulation_modules_take_the_place_of_the_weak_form() {
             "formulation",
             &caps("terms = [\"dt\", \"rest\"]\naction = true"),
         )
+        .module(
+            "test.heat_state",
+            "formulation",
+            &format!(
+                "{}[[storage]]\nname = \"k\"\nkind = \"qp_state\"\nunits = \"1\"\n",
+                caps("terms = [\"dt\", \"rest\"]")
+            ),
+        )
         .module("test.integrator", "time_integrator", &services);
 
     // The module's own tangent: Newton must also take as many steps.
@@ -1064,6 +1091,12 @@ fn formulation_modules_take_the_place_of_the_weak_form() {
     let kernel = p.run("e6", &e6);
     let own = formulated(&e6, "test.heat", "");
     same_errors(&kernel, &p.run("e6_own", &own), 1e-11);
+
+    // It reads what it keeps at the quadrature points.
+    let own = formulated(&e6, "test.heat_state", "") + "[initial.k]\nvalue = 1\n";
+    same_errors(&kernel, &p.run("state", &own), 1e-9);
+    let e = p.refused("state_2", &with(&own, "value = 1\n", "value = 2\n"));
+    assert!(e.contains("FAIL convergence"), "{e}");
 
     // `action`, through an integrator that never makes that matrix.
     let bdf = "use = \"fem.ref.bdf@^1\"\nparams = { order = 1 }";

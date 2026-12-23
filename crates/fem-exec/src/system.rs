@@ -539,8 +539,10 @@ impl Operators {
 impl System {
     /// Puts the parts together: the assembly plans and the pattern of
     /// every matrix. Errors are plan-time errors that needed the mesh.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         ctx: &TaskCtx,
+        store: &Mutex<fem_store::Store>,
         mesh: Arc<Mesh>,
         fields: Vec<FieldSpace>,
         forms: Forms,
@@ -598,7 +600,7 @@ impl System {
             sys.consts.extend(fill);
         }
         for (n, f) in &sys.forms.tables {
-            match Data::new(ctx, &sys.fields, f) {
+            match Data::new(ctx, store, &sys.fields, f) {
                 Ok(x) => {
                     sys.files.insert(n.clone(), x);
                 }

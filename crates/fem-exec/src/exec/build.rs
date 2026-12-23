@@ -479,6 +479,7 @@ impl Run {
     pub(super) fn plans(&mut self) -> Work<Run> {
         let fields = self.field_spaces();
         let b = std::mem::take(&mut self.build);
+        let store = self.eng.store.clone();
         Work::pool(
             move |ctx| {
                 let mesh = b.mesh.ok_or_else(|| not_yet("the mesh"))?;
@@ -486,7 +487,7 @@ impl Run {
                 let held = b.conditions.ok_or_else(|| not_yet("the constraints"))?;
                 let ops = b.operators.ok_or_else(|| not_yet("the kernels"))?;
                 let mut d = Diags::default();
-                let s = System::new(ctx, mesh.clone(), fields, forms, held, ops, &mut d);
+                let s = System::new(ctx, &store, mesh.clone(), fields, forms, held, ops, &mut d);
                 let s = s.map(|s| s.with_points(&mesh, &b.points, &mut d));
                 Ok((s, d))
             },

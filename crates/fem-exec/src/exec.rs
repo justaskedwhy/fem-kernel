@@ -219,7 +219,6 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     let mut eng = Engine::new(rt.clone(), store, grant);
     ucx.files = Some(FileSource {
         dir: problem.dir.clone(),
-        alloc: eng.alloc.clone(),
     });
     // Modules (D-087): --module-dir, [modules] search_path, then the
     // standard places.

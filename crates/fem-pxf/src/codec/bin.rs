@@ -12,13 +12,13 @@
 //! arrays out in place, without reading them into new memory.
 
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 
 use fem_shm::{ALIGN, Allocator};
 
 use crate::object::{ArrayPath, PxfArray};
-use crate::{PxfError, PxfObject, Result};
+use crate::{ArrayMeta, Header, PxfError, PxfObject, Result};
 
 /// The four bytes every bin file starts with.
 pub const MAGIC: &[u8; 4] = b"PXFB";
@@ -113,6 +113,47 @@ impl<W: Write> Write for HashingWriter<W> {
     }
 }
 
+/// The header and the arrays of a bin file, without their values. Only the
+/// header is read, so damage to the values shows in [`map`].
+pub fn head(path: &Path) -> Result<(Header, BTreeMap<String, ArrayMeta>)> {
+    let corrupt = |m: String| PxfError::BinCorrupt {
+        path: path.display().to_string(),
+        message: m,
+    };
+    let io = |e| PxfError::io(path, e);
+    let mut file = std::fs::File::open(path).map_err(io)?;
+    let len = file.metadata().map_err(io)?.len();
+    let mut start = [0; PREAMBLE];
+    if len < (PREAMBLE + TRAILER) as u64 {
+        return Err(corrupt("file is too short".into()));
+    }
+    file.read_exact(&mut start).map_err(io)?;
+    let hlen = header_len(&start, len as usize - TRAILER).map_err(corrupt)?;
+    let mut text = vec![0; hlen];
+    file.read_exact(&mut text).map_err(io)?;
+    let header =
+        serde_json::from_slice(&text).map_err(|e| corrupt(format!("header is not JSON: {e}")))?;
+    let (h, entries) = super::read_header(&header)?;
+    Ok((h, entries.into_iter().map(|e| (e.path, e.meta)).collect()))
+}
+
+/// Checks the first bytes; gives the length of the header, which must end
+/// before `body`.
+fn header_len(start: &[u8], body: usize) -> std::result::Result<usize, String> {
+    if &start[..4] != MAGIC {
+        return Err("not a bin file (bad magic)".into());
+    }
+    let version = u32::from_le_bytes(start[4..8].try_into().expect("4 bytes"));
+    if version != FORMAT_VERSION {
+        return Err(format!("unknown format version {version}"));
+    }
+    let hlen = u64::from_le_bytes(start[12..20].try_into().expect("8 bytes")) as usize;
+    match PREAMBLE.checked_add(hlen).is_none_or(|end| end > body) {
+        true => Err("header length runs past the end".into()),
+        false => Ok(hlen),
+    }
+}
+
 /// Maps a bin file back into memory, checks its hash and its schema, and
 /// returns the object. The arrays point straight into the mapping; the OS
 /// reads pages only when they are touched (after the hash check, all are).
@@ -130,21 +171,11 @@ pub fn map(path: &Path, alloc: &Allocator) -> Result<PxfObject> {
     let seg = alloc.map_file(path, false)?;
     let r = seg.try_read().ok_or_else(|| corrupt("mapping is busy"))?;
     let bytes = r.bytes();
-    if &bytes[..4] != MAGIC {
-        return Err(corrupt("not a bin file (bad magic)"));
-    }
-    let version = u32::from_le_bytes(bytes[4..8].try_into().expect("4 bytes"));
-    if version != FORMAT_VERSION {
-        return Err(corrupt(&format!("unknown format version {version}")));
-    }
     let body = len - TRAILER;
+    let hlen = header_len(bytes, body).map_err(|m| corrupt(&m))?;
     let hash = blake3::hash(&bytes[..body]);
     if hash.as_bytes() != &bytes[body..] {
         return Err(corrupt("hash mismatch"));
-    }
-    let hlen = u64::from_le_bytes(bytes[12..20].try_into().expect("8 bytes")) as usize;
-    if PREAMBLE.checked_add(hlen).is_none_or(|end| end > body) {
-        return Err(corrupt("header length runs past the end"));
     }
     let header: serde_json::Value = serde_json::from_slice(&bytes[PREAMBLE..PREAMBLE + hlen])
         .map_err(|e| corrupt(&format!("header is not JSON: {e}")))?;

@@ -1,13 +1,13 @@
 //! Values from files, `{ file, dataset, units }` (D-036, D-104): an object
 //! of a PXF or HDF5 file, e.g. an output of an earlier run, or a plain
-//! HDF5 dataset. One row belongs to one node, cell or dof.
+//! HDF5 dataset. One row belongs to one node, cell or dof. Planning reads
+//! what the file says about them; the run reads the numbers (D-134).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use fem_form::Shape;
-use fem_pxf::{PxfObject, bin, hdf5};
-use fem_shm::Allocator;
+use fem_pxf::{ArrayMeta, DType, Header, bin, hdf5};
 use fem_units::Unit;
 
 /// What a row of the values belongs to.
@@ -26,17 +26,30 @@ pub enum Place {
     ByCount,
 }
 
-/// The values of one file.
+/// Where in the file the numbers are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The array `values` of the object in a PXF binary file.
+    Bin,
+    /// A dataset of an HDF5 file.
+    Dataset(String),
+}
+
+/// The values of one file: everything but the numbers.
 #[derive(Clone, Debug)]
 pub struct FileValues {
     /// File and dataset, for messages.
     pub label: String,
+    /// The file.
+    pub path: PathBuf,
+    /// Where in it.
+    pub source: Source,
     /// What the rows belong to.
     pub place: Place,
     /// Numbers in a row; not known for [`Place::Dofs`].
     pub shape: Shape,
-    /// The rows, one after the other.
-    pub values: Arc<Vec<f64>>,
+    /// Numbers in all rows.
+    pub len: usize,
     /// Their unit.
     pub unit: Unit,
 }
@@ -44,23 +57,21 @@ pub struct FileValues {
 impl FileValues {
     /// Rows, when each has the entries of `shape`.
     pub fn rows(&self) -> usize {
-        self.values.len() / self.shape.size().max(1)
+        self.len / self.shape.size().max(1)
     }
 }
 
-/// Where relative paths start, and memory for objects.
+/// Where relative paths start.
 #[derive(Clone, Debug)]
 pub struct FileSource {
     /// The problem file's folder.
     pub dir: PathBuf,
-    /// For the objects.
-    pub alloc: Arc<Allocator>,
 }
 
 const HDF5: [u8; 8] = *b"\x89HDF\r\n\x1a\n";
 
 impl FileSource {
-    /// Reads a file; `units` are those the problem gives.
+    /// Reads the header of a file; `units` are those the problem gives.
     pub fn read(
         &self,
         file: &str,
@@ -79,11 +90,17 @@ impl FileSource {
         });
         let head = head.map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let e = |e: fem_pxf::PxfError| format!("{label}: {e}");
-        let (place, shape, values, unit) = if head == HDF5 {
+        let place_of = |h: &Header| place(h).map_err(|m| format!("{label}: {m}"));
+        let values_of = |mut a: BTreeMap<String, ArrayMeta>| {
+            let none = || format!("{label}: the object has no array values");
+            a.remove("values").ok_or_else(none)
+        };
+        let (place, source, meta) = if head == HDF5 {
             match object_name(&path, dataset).map_err(e)? {
                 Some(n) => {
-                    let o = hdf5::read_named(&path, Some(&n), &self.alloc).map_err(e)?;
-                    object(&o).map_err(|m| format!("{label}: {m}"))?
+                    let (h, a) = hdf5::head(&path, Some(&n)).map_err(e)?;
+                    let at = Source::Dataset(format!("objects/{n}/values"));
+                    (place_of(&h)?, at, values_of(a)?)
                 }
                 None => {
                     let Some(d) = dataset else {
@@ -91,14 +108,15 @@ impl FileSource {
                             "{label}: dataset = \"...\" must say which one to read"
                         ));
                     };
-                    let (shape, v, unit) = hdf5::read_dataset(&path, d).map_err(e)?;
-                    (Place::ByCount, shape, v, unit)
+                    let a = hdf5::head_dataset(&path, d).map_err(e)?;
+                    (Place::ByCount, Source::Dataset(d.into()), a)
                 }
             }
         } else {
-            let o = bin::map(&path, &self.alloc).map_err(e)?;
-            object(&o).map_err(|m| format!("{label}: {m}"))?
+            let (h, a) = bin::head(&path).map_err(e)?;
+            (place_of(&h)?, Source::Bin, values_of(a)?)
         };
+        let (len, unit) = (meta.len(), meta.unit);
         let unit = match (unit, units) {
             (Some(a), Some(b)) if a != b => {
                 return Err(format!(
@@ -109,12 +127,12 @@ impl FileSource {
             }
             (a, b) => a.or(b).unwrap_or(Unit::ONE),
         };
-        if values.is_empty() || values.iter().any(|v| !v.is_finite()) {
-            return Err(format!("{label} must hold numbers, all of them finite"));
+        if len == 0 || matches!(meta.dtype, DType::C64 | DType::C128) {
+            return Err(format!("{label} must hold real numbers"));
         }
         let side =
             |n: usize| u8::try_from(n).map_err(|_| format!("{label}: {n} columns; at most 255"));
-        let shape = match (&shape[..], place) {
+        let shape = match (&meta.shape[..], place) {
             (_, Place::Dofs) | ([_], _) => Shape::Scalar,
             (&[_, c], _) => {
                 side(c)?;
@@ -123,15 +141,18 @@ impl FileSource {
             (&[_, r, c], _) => Shape::Matrix(side(r)?, side(c)?),
             _ => {
                 return Err(format!(
-                    "{label} has shape {shape:?}; a row is a number, a vector or a matrix"
+                    "{label} has shape {:?}; a row is a number, a vector or a matrix",
+                    meta.shape
                 ));
             }
         };
         Ok(FileValues {
             label,
+            path,
+            source,
             place,
             shape,
-            values: Arc::new(values),
+            len,
             unit,
         })
     }
@@ -152,12 +173,11 @@ fn object_name(path: &Path, dataset: Option<&str>) -> fem_pxf::Result<Option<Str
     })
 }
 
-type Read = (Place, Vec<usize>, Vec<f64>, Option<Unit>);
-
-fn object(o: &PxfObject) -> Result<Read, String> {
-    let place = match o.object_type() {
+/// What the rows of an object's `values` belong to.
+fn place(h: &Header) -> Result<Place, String> {
+    Ok(match h.object_type.as_str() {
         "Solution" | "Vector" => Place::Dofs,
-        "Field" => match o.meta()["location"].as_str() {
+        "Field" => match h.meta["location"].as_str() {
             Some("node") => Place::Nodes,
             Some("cell") => Place::Cells,
             Some("dof") => Place::Dofs,
@@ -165,8 +185,5 @@ fn object(o: &PxfObject) -> Result<Read, String> {
         },
         "Array" => Place::ByCount,
         other => return Err(format!("a {other} has no values to use here")),
-    };
-    let a = o.array("values").map_err(|e| e.to_string())?;
-    let v = a.to_vec::<f64>().map_err(|e| e.to_string())?;
-    Ok((place, a.shape().to_vec(), v, a.unit()))
+    })
 }

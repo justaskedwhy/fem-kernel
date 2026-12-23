@@ -1,16 +1,19 @@
 //! Values from files on the mesh of the run (D-036, D-104).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use fem_assembly::CoeffSource;
 use fem_ids::codes;
 use fem_mesh::{CellBlock, Topology};
-use fem_plan::files::{FileValues, Place};
+use fem_plan::files::{FileValues, Place, Source};
+use fem_pxf::{bin, hdf5};
 use fem_runtime::TaskCtx;
 use fem_schema::ErrorObject;
 use fem_space::{Element, FunctionSpace, Lagrange};
+use fem_store::{Owner, Reservation, Store};
 use fem_units::Unit;
 
+use crate::engine::store_err;
 use crate::system::{FieldSpace, builder, frm_space};
 
 type Res<T> = Result<T, ErrorObject>;
@@ -18,9 +21,55 @@ type Res<T> = Result<T, ErrorObject>;
 /// The values of a file, laid out for the cells of the mesh.
 pub enum Data {
     /// A function of a space: a field's own, or the mesh nodes'.
-    Field(Arc<FunctionSpace>, Vec<f64>),
+    Field(Arc<FunctionSpace>, Numbers),
     /// The same numbers in all of a cell.
-    Cells(usize, Arc<Vec<f64>>),
+    Cells(usize, Numbers),
+}
+
+/// Numbers from a file, with their share of the memory budget (D-056).
+#[derive(Debug)]
+pub struct Numbers {
+    v: Vec<f64>,
+    _room: Reservation,
+}
+
+impl std::ops::Deref for Numbers {
+    type Target = [f64];
+    fn deref(&self) -> &[f64] {
+        &self.v
+    }
+}
+
+/// Room for `n` numbers in the store's budget.
+fn room(ctx: &TaskCtx, store: &Mutex<Store>, n: usize) -> Res<Reservation> {
+    let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
+    let bytes = 8 * n as u64;
+    st.make_room(ctx, bytes).map_err(store_err)?;
+    st.reserve(bytes, Owner::Kernel("value files"))
+        .map_err(store_err)
+}
+
+/// Reads the numbers planning left in the file.
+fn numbers(ctx: &TaskCtx, store: &Mutex<Store>, f: &FileValues) -> Res<Numbers> {
+    let room = room(ctx, store, f.len)?;
+    let read = || match &f.source {
+        Source::Dataset(d) => hdf5::read_dataset(&f.path, d),
+        // Mapped, so the file's pages are not in the budget.
+        Source::Bin => {
+            let alloc = store.lock().unwrap_or_else(|e| e.into_inner());
+            let alloc = alloc.allocator().clone();
+            bin::map(&f.path, &alloc)?.array("values")?.to_vec()
+        }
+    };
+    let bad = |m: String| ErrorObject::new(codes::PLAN_PROBLEM, format!("{}: {m}", f.label));
+    let v = read().map_err(|e| bad(e.to_string()))?;
+    if v.len() != f.len {
+        return Err(bad("the file changed while the problem was planned".into()));
+    }
+    if v.iter().any(|v| !v.is_finite()) {
+        return Err(bad("not all of its numbers are finite".into()));
+    }
+    Ok(Numbers { v, _room: room })
 }
 
 impl std::fmt::Debug for Data {
@@ -35,7 +84,12 @@ impl std::fmt::Debug for Data {
 impl Data {
     /// Matches the rows of `f` with dofs of one of `fields`, mesh nodes or
     /// cells.
-    pub fn new(ctx: &TaskCtx, fields: &[FieldSpace], f: &FileValues) -> Res<Data> {
+    pub fn new(
+        ctx: &TaskCtx,
+        store: &Mutex<Store>,
+        fields: &[FieldSpace],
+        f: &FileValues,
+    ) -> Res<Data> {
         let bad = |m: String| ErrorObject::new(codes::PLAN_PROBLEM, format!("{}: {m}", f.label));
         let Some(first) = fields.first() else {
             return Err(bad("there is no field to use it with".into()));
@@ -53,7 +107,7 @@ impl Data {
         };
         match place {
             Place::Dofs => {
-                let n = f.values.len();
+                let n = f.len;
                 let field = fields.iter().find(|x| x.space.num_dofs() == n);
                 let field = field.ok_or_else(|| {
                     let has = fields
@@ -62,14 +116,19 @@ impl Data {
                         .collect::<Vec<_>>();
                     bad(format!("{n} dof values, but {}", has.join(", ")))
                 })?;
-                Ok(Data::Field(field.space.clone(), f.values.to_vec()))
+                let v = numbers(ctx, store, f)?;
+                Ok(Data::Field(field.space.clone(), v))
             }
             Place::Nodes if rows == nodes => {
                 let space = nodal(ctx, first.space.topology(), f.shape.size())?;
-                let v = by_dof(&space, &f.values)?;
+                let room = room(ctx, store, space.num_dofs())?;
+                let v = by_dof(&space, &numbers(ctx, store, f)?)?;
+                let v = Numbers { v, _room: room };
                 Ok(Data::Field(Arc::new(space), v))
             }
-            Place::Cells if rows == cells => Ok(Data::Cells(f.shape.size(), f.values.clone())),
+            Place::Cells if rows == cells => {
+                Ok(Data::Cells(f.shape.size(), numbers(ctx, store, f)?))
+            }
             _ => Err(bad(format!(
                 "{rows} rows, but the mesh has {nodes} nodes and {cells} cells"
             ))),
@@ -96,7 +155,7 @@ impl Data {
     /// points; `None` when one of the two has no such values.
     pub fn at_dofs(&self, ctx: &TaskCtx, to: &FunctionSpace) -> Option<Vec<f64>> {
         match self {
-            Data::Field(from, v) if std::ptr::eq(&**from, to) => Some(v.clone()),
+            Data::Field(from, v) if std::ptr::eq(&**from, to) => Some(v.to_vec()),
             Data::Field(from, v) => to.transfer(ctx, from, v).ok(),
             Data::Cells(..) => None,
         }
@@ -157,4 +216,53 @@ pub(crate) fn node_dofs(space: &FunctionSpace, nc: usize) -> Res<Vec<usize>> {
         }
     }
     Ok(at)
+}
+
+#[cfg(test)]
+mod tests {
+    use fem_plan::files::FileSource;
+    use fem_runtime::{Runtime, RuntimeConfig};
+    use fem_store::StoreConfig;
+
+    use super::*;
+    use crate::engine::Engine;
+
+    #[test]
+    fn the_numbers_of_a_file_count_in_the_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = StoreConfig::new(dir.path().join("spill"), dir.path().join("cache"));
+        cfg.limit = 10_000;
+        let store = Store::new(cfg).unwrap();
+        let v: Vec<f64> = (0..1000).map(f64::from).collect();
+        let o = fem_host::plugs::vector(store.allocator(), &v).unwrap();
+        bin::write(&o, &dir.path().join("v.pxfb")).unwrap();
+        drop(o);
+        let v = [v.clone(), v].concat();
+        let o = fem_host::plugs::vector(store.allocator(), &v).unwrap();
+        let h5 = dir.path().join("v.h5");
+        hdf5::write(&o, &h5, &hdf5::H5Options::default()).unwrap();
+        drop(o);
+
+        let from = FileSource {
+            dir: dir.path().into(),
+        };
+        let small = from.read("v.pxfb", None, None).unwrap();
+        let big = from.read("v.h5", None, None).unwrap();
+        assert_eq!((small.len, big.len), (1000, 2000));
+        let rt = Runtime::new(RuntimeConfig::with_cores(1)).unwrap();
+        let eng = Engine::new(rt, store, 1);
+        let store = eng.store.clone();
+        eng.par("test", move |ctx| {
+            let budget = store.lock().unwrap().budget().clone();
+            let held = numbers(ctx, &store, &small)?;
+            assert_eq!((held.len(), held[999]), (1000, 999.0));
+            assert_eq!(budget.reserved(), 8000);
+            drop(held);
+            assert_eq!(budget.reserved(), 0);
+            let e = numbers(ctx, &store, &big).expect_err("too big");
+            assert_eq!(e.code.as_str(), codes::STORE_OVER_BUDGET.0);
+            Ok(())
+        })
+        .unwrap();
+    }
 }

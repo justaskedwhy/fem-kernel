@@ -11,6 +11,7 @@
 //! Complex arrays are stored as real datasets with a trailing axis of 2
 //! (re, im) and an attribute `pxf_dtype = "c64" | "c128"` (D-118).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use ::hdf5 as h5;
@@ -18,7 +19,7 @@ use fem_shm::Allocator;
 use fem_units::Unit;
 use h5::types::{FloatSize, IntSize, TypeDescriptor, VarLenUnicode};
 
-use crate::{DType, PxfBuilder, PxfError, PxfObject, Result};
+use crate::{ArrayMeta, DType, Header, PxfBuilder, PxfError, PxfObject, Result};
 
 /// How to write a file.
 #[derive(Clone, Debug)]
@@ -232,57 +233,18 @@ pub fn read(path: &Path, alloc: &Allocator) -> Result<PxfObject> {
 /// Reads the object `/objects/<name>`, or the first one if `name` is `None`.
 pub fn read_named(path: &Path, name: Option<&str>, alloc: &Allocator) -> Result<PxfObject> {
     let file = open(path, h5::file::OpenMode::Read).map_err(h5err)?;
-    let objects = file
-        .group("objects")
-        .map_err(|_| PxfError::Hdf5(format!("{}: no /objects group", path.display())))?;
-    let name = match name {
-        Some(n) => n.to_string(),
-        None => objects
-            .member_names()
-            .map_err(h5err)?
-            .into_iter()
-            .next()
-            .ok_or_else(|| PxfError::Hdf5(format!("{}: /objects is empty", path.display())))?,
-    };
-    let group = objects.group(&name).map_err(h5err)?;
-    let need = |k: &str| -> Result<String> {
-        get_attr(&group, k)?
-            .ok_or_else(|| PxfError::Hdf5(format!("/objects/{name} has no `{k}` attribute")))
-    };
-    let schema = need("schema")?;
-    let meta: serde_json::Value = serde_json::from_str(&need("meta")?)
-        .map_err(|e| PxfError::Hdf5(format!("meta is not JSON: {e}")))?;
-    let mut builder = PxfBuilder::new(alloc, &schema, meta);
-    if let Some(p) = get_attr(&file, "producer")? {
+    let (name, group) = object_in(path, &file, name)?;
+    let header = header_of(&file, &group, &name)?;
+    let schema = header.schema.as_str();
+    let mut builder = PxfBuilder::new(alloc, schema, header.meta);
+    if let Some(p) = header.producer {
         builder = builder.producer(p);
-    }
-    if let Some(v) = get_attr(&file, "pxf_version")?.filter(|v| v.split('.').next() != Some("1")) {
-        return Err(PxfError::Version {
-            found: v,
-            supported: "1.x",
-        });
     }
     let mut datasets = Vec::new();
     collect(&group, "", &mut datasets)?;
     let mut slots = Vec::new();
     for (path, ds) in &datasets {
-        let dtype = match get_attr(ds, "pxf_dtype")? {
-            Some(d) => DType::parse(&d)
-                .ok_or_else(|| PxfError::Hdf5(format!("{path}: unknown pxf_dtype {d}")))?,
-            None => dtype_of(ds, path)?,
-        };
-        let mut shape = ds.shape();
-        if matches!(dtype, DType::C64 | DType::C128) && shape.pop() != Some(2) {
-            return Err(PxfError::Hdf5(format!(
-                "{path}: complex data needs a last axis of 2"
-            )));
-        }
-        let unit = match get_attr(ds, "unit")? {
-            Some(u) => Some(Unit::parse(&u).map_err(|e| {
-                PxfError::schema(&schema, format!("array `{path}`: unit `{u}`: {e}"))
-            })?),
-            None => None,
-        };
+        let ArrayMeta { dtype, shape, unit } = meta_of(path, ds)?;
         slots.push((builder.array(path, dtype, &shape, unit)?, dtype));
     }
     for ((slot, dtype), (path, ds)) in slots.into_iter().zip(&datasets) {
@@ -311,13 +273,99 @@ pub fn read_named(path: &Path, name: Option<&str>, alloc: &Allocator) -> Result<
     builder.finish()
 }
 
-/// Any dataset of numbers in a file, by its path: shape, values and the
-/// `unit` attribute, when it has one.
-pub fn read_dataset(path: &Path, name: &str) -> Result<(Vec<usize>, Vec<f64>, Option<Unit>)> {
+/// The header and the arrays of the object [`read_named`] reads, without
+/// their values.
+pub fn head(path: &Path, name: Option<&str>) -> Result<(Header, BTreeMap<String, ArrayMeta>)> {
     let file = open(path, h5::file::OpenMode::Read).map_err(h5err)?;
-    let ds = file
-        .dataset(name)
-        .map_err(|_| PxfError::Hdf5(format!("there is no dataset {name}")))?;
+    let (name, group) = object_in(path, &file, name)?;
+    let mut datasets = Vec::new();
+    collect(&group, "", &mut datasets)?;
+    let arrays = datasets
+        .iter()
+        .map(|(p, ds)| Ok((p.clone(), meta_of(p, ds)?)));
+    let arrays = arrays.collect::<Result<_>>()?;
+    Ok((header_of(&file, &group, &name)?, arrays))
+}
+
+/// The object `/objects/<name>`, or the first one, with its name.
+fn object_in(path: &Path, file: &h5::File, name: Option<&str>) -> Result<(String, h5::Group)> {
+    let objects = file
+        .group("objects")
+        .map_err(|_| PxfError::Hdf5(format!("{}: no /objects group", path.display())))?;
+    let name = match name {
+        Some(n) => n.to_string(),
+        None => objects
+            .member_names()
+            .map_err(h5err)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| PxfError::Hdf5(format!("{}: /objects is empty", path.display())))?,
+    };
+    let group = objects.group(&name).map_err(h5err)?;
+    Ok((name, group))
+}
+
+fn header_of(file: &h5::File, group: &h5::Group, name: &str) -> Result<Header> {
+    let need = |k: &str| -> Result<String> {
+        get_attr(group, k)?
+            .ok_or_else(|| PxfError::Hdf5(format!("/objects/{name} has no `{k}` attribute")))
+    };
+    let schema = need("schema")?;
+    let meta: serde_json::Value = serde_json::from_str(&need("meta")?)
+        .map_err(|e| PxfError::Hdf5(format!("meta is not JSON: {e}")))?;
+    let mut h = Header::new(&schema, meta);
+    h.producer = get_attr(file, "producer")?;
+    if let Some(v) = get_attr(file, "pxf_version")?.filter(|v| v.split('.').next() != Some("1")) {
+        return Err(PxfError::Version {
+            found: v,
+            supported: "1.x",
+        });
+    }
+    Ok(h)
+}
+
+/// Type, shape and unit of a dataset.
+fn meta_of(path: &str, ds: &h5::Dataset) -> Result<ArrayMeta> {
+    let dtype = match get_attr(ds, "pxf_dtype")? {
+        Some(d) => DType::parse(&d)
+            .ok_or_else(|| PxfError::Hdf5(format!("{path}: unknown pxf_dtype {d}")))?,
+        None => dtype_of(ds, path)?,
+    };
+    let mut shape = ds.shape();
+    if matches!(dtype, DType::C64 | DType::C128) && shape.pop() != Some(2) {
+        return Err(PxfError::Hdf5(format!(
+            "{path}: complex data needs a last axis of 2"
+        )));
+    }
+    let unit = match get_attr(ds, "unit")? {
+        Some(u) => Some(
+            Unit::parse(&u)
+                .map_err(|e| PxfError::schema("PXF", format!("array `{path}`: unit `{u}`: {e}")))?,
+        ),
+        None => None,
+    };
+    Ok(ArrayMeta {
+        dtype,
+        shape: shape.into(),
+        unit,
+    })
+}
+
+/// Type, shape and unit of any dataset in a file, by its path.
+pub fn head_dataset(path: &Path, name: &str) -> Result<ArrayMeta> {
+    let file = open(path, h5::file::OpenMode::Read).map_err(h5err)?;
+    meta_of(name, &dataset_in(&file, name)?)
+}
+
+fn dataset_in(file: &h5::File, name: &str) -> Result<h5::Dataset> {
+    file.dataset(name)
+        .map_err(|_| PxfError::Hdf5(format!("there is no dataset {name}")))
+}
+
+/// The numbers of any dataset in a file, by its path.
+pub fn read_dataset(path: &Path, name: &str) -> Result<Vec<f64>> {
+    let file = open(path, h5::file::OpenMode::Read).map_err(h5err)?;
+    let ds = dataset_in(&file, name)?;
     macro_rules! get {
         ($t:ty) => {
             ds.read_raw::<$t>()
@@ -327,18 +375,14 @@ pub fn read_dataset(path: &Path, name: &str) -> Result<(Vec<usize>, Vec<f64>, Op
                 .collect()
         };
     }
-    let values = match dtype_of(&ds, name)? {
+    Ok(match dtype_of(&ds, name)? {
         DType::F64 => ds.read_raw::<f64>().map_err(h5err)?,
         DType::F32 => get!(f32),
         DType::I64 => get!(i64),
         DType::I32 => get!(i32),
         DType::U32 => get!(u32),
         _ => get!(u8),
-    };
-    let unit = get_attr(&ds, "unit")?;
-    let unit =
-        unit.map(|u| Unit::parse(&u).map_err(|e| PxfError::Hdf5(format!("unit `{u}`: {e}"))));
-    Ok((ds.shape(), values, unit.transpose()?))
+    })
 }
 
 fn collect(g: &h5::Group, prefix: &str, out: &mut Vec<(String, h5::Dataset)>) -> Result<()> {

@@ -85,7 +85,9 @@ impl Run {
                 let (s, f) = (sys.clone(), f.map_err(bad)?);
                 let i = sys.fields.iter().position(|x| x.def.name == field.name);
                 let i = i.unwrap_or_default();
-                let read = move |ctx: &_| Data::new(ctx, &s.fields[i..=i], &f).map(Arc::new);
+                let store = self.eng.store.clone();
+                let read =
+                    move |ctx: &_| Data::new(ctx, &store, &s.fields[i..=i], &f).map(Arc::new);
                 StartValues::File(self.eng.par("initial", read)?)
             }
         };

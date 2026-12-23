@@ -11,8 +11,8 @@ before the first release.
 
 | Message | Feature | Decision | Release |
 |---|---|---|---|
-| `[[constraint]] tables of kind {kind} are not supported yet: a bc module can give such rows` | `kind = "multipoint"` and `kind = "linear"`: the design names no keys for them | D-022 | v1.1 (proposal in the pull request) |
-| `rational (NURBS) weights of a function_space module are not supported yet` | weights in SpaceParts | D-083 | v1.1 (proposal in the pull request) |
+| `[[constraint]] tables of kind {kind} are not supported yet: a bc module can give such rows` | `kind = "multipoint"` and `kind = "linear"`; proposed keys: `terms = [{ field, at = [x, y], component, factor }]` and `value` | D-022 | v1.1 (D-134) |
+| `rational (NURBS) weights of a function_space module are not supported yet` | NURBS weights in SpaceParts: basis, derivatives and geometry become rational | D-083 | v1.1 (D-134) |
 | `resuming a convergence study is not supported yet: a checkpoint holds one of its levels` | `--resume` with `[expect.convergence]` | D-102 | v1.1 (D-133) |
 | `functionals (scalar output) are not supported yet by the reference evaluator` | scalar forms; no problem file asks for one, a caller of fem-form can | D-086 | v1.1 (D-133) |
 | `serendipity cells are not supported yet; use quad9 or hex27` | quad8 and hex20 meshes | D-017 | v1.1 (D-133) |
