@@ -22,8 +22,12 @@
 //!
 //! Quantities: `error.l2`, `error.h1` (the L2 norm of the error's
 //! gradient), `max`, `min`, each with `.<field>` when the problem has
-//! several, and `newton.iterations`. A time goes in `at`, or at the end of
-//! the name: `"max.T at 600 s"`.
+//! several, `newton.iterations` (the most any solve took), `energy.drift`
+//! (largest relative change of the energy u'Mu'/2 + uKu/2 over the run),
+//! `eigen.value[k]`, `error.eigen` (largest relative error of the
+//! eigenvalues listed in `[expect.exact] eigen`), and what postprocessors
+//! return, as `<module>.<scalar>`, e.g. `probe.T[0]`. A time goes in `at`,
+//! or at the end of the name: `"max.T at 600 s"`.
 
 use std::collections::BTreeMap;
 
@@ -35,6 +39,9 @@ use serde_json::{Value, json};
 use crate::diag::Diags;
 use crate::resolve::Times;
 use crate::units::{Check, UnitCtx, Val};
+
+/// Key of the exact eigenvalues in `[expect.exact]`.
+pub const EIGEN: &str = "eigen";
 
 /// What is measured.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -49,6 +56,14 @@ pub enum Quantity {
     Min(String),
     /// Iterations of the kernel's Newton loop.
     NewtonIterations,
+    /// Relative drift of the energy.
+    EnergyDrift,
+    /// The k-th eigenvalue.
+    EigenValue(usize),
+    /// Largest relative error of the eigenvalues.
+    ErrorEigen,
+    /// A scalar of a postprocessor, `<module>.<scalar>`.
+    Scalar(String),
 }
 
 impl Quantity {
@@ -58,11 +73,11 @@ impl Quantity {
             Quantity::ErrorL2(f) | Quantity::ErrorH1(f) | Quantity::Max(f) | Quantity::Min(f) => {
                 Some(f)
             }
-            Quantity::NewtonIterations => None,
+            _ => None,
         }
     }
 
-    fn parse(s: &str, fields: &[(String, Unit)]) -> Result<Quantity, String> {
+    fn parse(s: &str, fields: &[(String, Unit)], modules: &[String]) -> Result<Quantity, String> {
         type Make = fn(String) -> Quantity;
         let kinds: [(&str, Make); 4] = [
             ("error.l2", Quantity::ErrorL2),
@@ -70,8 +85,21 @@ impl Quantity {
             ("max", Quantity::Max),
             ("min", Quantity::Min),
         ];
-        if s == "newton.iterations" {
-            return Ok(Quantity::NewtonIterations);
+        match s {
+            "newton.iterations" => return Ok(Quantity::NewtonIterations),
+            "energy.drift" => return Ok(Quantity::EnergyDrift),
+            "error.eigen" => return Ok(Quantity::ErrorEigen),
+            _ => {}
+        }
+        if let Some(k) = s.strip_prefix("eigen.value[") {
+            return k
+                .strip_suffix(']')
+                .and_then(|k| k.parse().ok())
+                .map(Quantity::EigenValue)
+                .ok_or_else(|| format!("{s}: write eigen.value[k], k = 0, 1, ..."));
+        }
+        if modules.iter().any(|m| s.split('.').next() == Some(m)) {
+            return Ok(Quantity::Scalar(s.into()));
         }
         for (name, make) in kinds {
             let Some(rest) = s.strip_prefix(name) else {
@@ -91,7 +119,7 @@ impl Quantity {
             return Ok(make(field));
         }
         Err(format!(
-            "unknown quantity \"{s}\" (use error.l2, error.h1, max, min or newton.iterations)"
+            "unknown quantity \"{s}\" (use error.l2, error.h1, max, min, newton.iterations, energy.drift, eigen.value[k], error.eigen or a scalar of a postprocessor)"
         ))
     }
 }
@@ -104,6 +132,10 @@ impl std::fmt::Display for Quantity {
             Quantity::Max(n) => write!(f, "max.{n}"),
             Quantity::Min(n) => write!(f, "min.{n}"),
             Quantity::NewtonIterations => f.write_str("newton.iterations"),
+            Quantity::EnergyDrift => f.write_str("energy.drift"),
+            Quantity::EigenValue(k) => write!(f, "eigen.value[{k}]"),
+            Quantity::ErrorEigen => f.write_str("error.eigen"),
+            Quantity::Scalar(n) => f.write_str(n),
         }
     }
 }
@@ -148,7 +180,8 @@ pub struct Study {
 /// The whole table, resolved.
 #[derive(Clone, Debug, Default)]
 pub struct Expectations {
-    /// Exact solution per field, one value per component.
+    /// Exact solution per field, one value per component; the exact
+    /// eigenvalues under `eigen`.
     pub exact: BTreeMap<String, Vec<Val>>,
     /// Expected values.
     pub entries: Vec<Entry>,
@@ -233,11 +266,13 @@ pub struct Level {
 
 impl Expectations {
     /// Reads and checks the table; `fields` are the unknowns with their
-    /// units and component counts.
+    /// units and component counts, `modules` the names of the
+    /// postprocessors.
     pub fn read(
         doc: &ProblemFile,
         ucx: &UnitCtx,
         fields: &[(String, Unit, usize)],
+        modules: &[String],
         times: Option<&Times>,
         d: &mut Diags,
     ) -> Expectations {
@@ -254,6 +289,17 @@ impl Expectations {
         for (f, v) in exact {
             let p = format!("expect.exact.{f}");
             let Some((_, unit, ncomp)) = fields.iter().find(|x| x.0 == *f) else {
+                if f == EIGEN {
+                    match ucx.values(v, UnitCtx::components(v)) {
+                        Ok(v) => {
+                            out.exact.insert(f.clone(), v);
+                        }
+                        Err(e) => {
+                            d.error(codes::PLAN_PROBLEM, &p, e);
+                        }
+                    }
+                    continue;
+                }
                 d.error(
                     codes::PLAN_PROBLEM,
                     &p,
@@ -283,9 +329,14 @@ impl Expectations {
             }
         }
         let quantity = |s: &str, p: &str, exact: &BTreeMap<_, _>, d: &mut Diags| {
-            match Quantity::parse(s, &names) {
+            match Quantity::parse(s, &names, modules) {
                 Ok(q) => {
-                    if let Quantity::ErrorL2(f) | Quantity::ErrorH1(f) = &q {
+                    let needs = match &q {
+                        Quantity::ErrorL2(f) | Quantity::ErrorH1(f) => Some(f.as_str()),
+                        Quantity::ErrorEigen => Some(EIGEN),
+                        _ => None,
+                    };
+                    if let Some(f) = needs {
                         if !exact.contains_key(f) {
                             d.error(
                                 codes::PLAN_PROBLEM,
@@ -412,6 +463,12 @@ impl Expectations {
             });
         }
         out
+    }
+
+    /// True when some check needs `q`.
+    pub fn measures(&self, q: &Quantity) -> bool {
+        let study = self.study.iter().flat_map(|s| &s.checks);
+        self.entries.iter().any(|e| e.quantity == *q) || study.into_iter().any(|c| c.1 == *q)
     }
 
     /// Everything to measure at the end of a level.

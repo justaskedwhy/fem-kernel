@@ -22,11 +22,11 @@ struct D<'a> {
 }
 
 impl D<'_> {
-    /// The node itself in the new graph, the unknown read as its current value.
+    /// The node itself in the new graph, every unknown read as its current
+    /// value (the other fields of a coupled form too).
     fn base(&mut self, id: ExprId) -> Result<ExprId> {
-        let wrt = self.wrt;
         let f = |_: ExprId, n: &Node| match &n.kind {
-            NodeKind::Trial(u) if u == wrt => Rw::Leaf(NodeKind::Known(u.clone()), n.shape, n.unit),
+            NodeKind::Trial(u) => Rw::Leaf(NodeKind::Known(u.clone()), n.shape, n.unit),
             _ => Rw::Keep,
         };
         rewrite(self.src, &mut self.dst, id, &mut self.base_memo, &f)

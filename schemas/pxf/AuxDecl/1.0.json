@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/AuxDecl/1.0",
+  "title": "AuxDeclMeta",
+  "description": "Storage a form_transform asks for: an auxiliary field or per-quadrature-point state (D-041). The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "name",
+    "kind",
+    "units"
+  ],
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "aux",
+        "qp_state"
+      ]
+    },
+    "components": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "units": {
+      "type": "string"
+    },
+    "space": {
+      "type": "object",
+      "description": "Space of an aux field, as in [fields.<name>] space"
+    },
+    "initial": {
+      "type": "number"
+    }
+  },
+  "x-pxf": {
+    "type": "AuxDecl",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": []
+  }
+}

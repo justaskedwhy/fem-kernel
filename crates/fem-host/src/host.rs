@@ -891,7 +891,13 @@ impl Host {
         let module = inst.record.id.as_str();
         if let Some((ins, _)) = self.port_decl(inst, spec) {
             for (port, obj) in &spec.inputs {
-                let Some(decl) = ins.get(port) else {
+                // The second and later objects of a list port: state[1], ...
+                let (base, item) = match port.split_once('[') {
+                    Some((b, _)) => (b, true),
+                    None => (port.as_str(), false),
+                };
+                let decl = ins.get(base).filter(|d| !item || d.contains("[]"));
+                let Some(decl) = decl else {
                     return Err(ErrorObject::new(
                         codes::HOST_PORT_TYPE,
                         format!(

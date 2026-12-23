@@ -9,11 +9,11 @@
 //! - [`ModuleOperator`]: fem-form's `OpEval`, one batched call of the
 //!   operator's `eval_service` per batch (D-032, D-086, D-122).
 //!
-//! The SpaceBuilder and GeometryMap plugs wait for the `SpaceParts` and
-//! `Array` PXF schemas, which the design does not define yet (see the PR
-//! notes); fem-space's defaults are used until then.
+//! fem-space's own SpaceBuilder and GeometryMap are used until a
+//! function_space module exists that needs those plugs.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use fem_ids::codes;
 use fem_mesh::{RefCell, RefCellRegistry};
@@ -57,6 +57,11 @@ pub struct ModuleElement {
     ndofs: usize,
     entity: [Vec<Vec<u16>>; 4],
     flipped: Vec<Vec<u16>>,
+    functionals: Option<LocalFunctionals>,
+    block: usize,
+    /// Tables by (derivatives, points): assembly asks for the same few
+    /// point sets block after block.
+    tables: Mutex<HashMap<(u8, Vec<u64>), BasisTable>>,
 }
 
 impl std::fmt::Debug for ModuleElement {
@@ -78,11 +83,20 @@ fn map_kind(s: &str) -> MapKind {
 }
 
 impl ModuleElement {
-    /// Calls `describe` and lays out the local dofs.
-    pub fn new(host: Arc<Host>, instance: InstanceId) -> Result<ModuleElement, ErrorObject> {
+    /// Calls `describe` for one cell type and order, and lays out the
+    /// local dofs.
+    pub fn new(
+        host: Arc<Host>,
+        instance: InstanceId,
+        cell_type: &str,
+        order: u8,
+    ) -> Result<ModuleElement, ErrorObject> {
         let out = host.call(
             instance,
-            CallSpec::run("describe").output("spec", "ElementSpec"),
+            CallSpec::run("describe")
+                .param("cell_type", json!(cell_type))
+                .param("order", json!(order))
+                .output("spec", "ElementSpec"),
         )?;
         let obj = out
             .output("spec")
@@ -144,7 +158,37 @@ impl ModuleElement {
             .iter()
             .map(|v| v.iter().rev().copied().collect())
             .collect();
+        // Nodal elements give the point of each dof (spec ElementSpec).
+        let functionals = match obj.get("ref_dof_points") {
+            None => None,
+            Some(a) => {
+                let v: Vec<f64> = a
+                    .to_vec()
+                    .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
+                if v.len() != next as usize * dim {
+                    return Err(ErrorObject::new(
+                        codes::HOST_PORT_TYPE,
+                        format!(
+                            "describe: {} numbers for the points of {next} dofs",
+                            v.len()
+                        ),
+                    ));
+                }
+                let points = v
+                    .chunks_exact(dim.max(1))
+                    .map(|p| {
+                        let mut x = [0.0; 3];
+                        x[..dim].copy_from_slice(p);
+                        x
+                    })
+                    .collect();
+                Some(LocalFunctionals { points })
+            }
+        };
         Ok(ModuleElement {
+            functionals,
+            block: 1,
+            tables: Mutex::default(),
             host,
             instance,
             spec,
@@ -152,6 +196,70 @@ impl ModuleElement {
             ndofs: next as usize,
             entity,
             flipped,
+        })
+    }
+}
+
+impl ModuleElement {
+    /// The same element with `block` interleaved copies (a vector field
+    /// from a scalar basis, D-083).
+    pub fn blocked(mut self, block: usize) -> ModuleElement {
+        self.block = block.max(1);
+        self
+    }
+
+    fn call_tabulate(&self, pts: &[[f64; 3]], nderiv: u8) -> fem_space::Result<BasisTable> {
+        let dim = self.refcell.dim as usize;
+        let flat: Vec<f64> = pts.iter().flat_map(|p| p[..dim].iter().copied()).collect();
+        let points = array(self.host.allocator(), &[pts.len(), dim], &flat).map_err(space_err)?;
+        let spec = CallSpec::run("tabulate")
+            .param("cell_type", json!(self.spec.cell_type))
+            .param("order", json!(self.spec.order))
+            .param("nderiv", json!(nderiv))
+            .input("points", Arc::new(points))
+            .output("table", "BasisTable");
+        let res = self.host.call(self.instance, spec).map_err(space_err)?;
+        let t = res.output("table").ok_or_else(|| {
+            space_err(ErrorObject::new(
+                codes::HOST_PORT_TYPE,
+                "tabulate returned no table",
+            ))
+        })?;
+        let read = |a: &fem_pxf::PxfArray| -> fem_space::Result<Vec<f64>> {
+            a.to_vec()
+                .map_err(|e| space_err(ErrorObject::new(e.code(), e.to_string())))
+        };
+        let values = read(
+            t.array("values")
+                .map_err(|e| space_err(ErrorObject::new(e.code(), e.to_string())))?,
+        )?;
+        let derivs = match t.get("derivs") {
+            Some(a) if nderiv > 0 => read(a)?,
+            _ => vec![],
+        };
+        let ncomp = self.spec.value_shape.iter().product::<usize>().max(1);
+        let want = pts.len() * self.ndofs * ncomp;
+        if values.len() != want || (nderiv > 0 && derivs.len() != want * dim) {
+            return Err(space_err(ErrorObject::new(
+                codes::HOST_PORT_TYPE,
+                format!(
+                    "tabulate: {} values / {} derivatives for {} points x {} dofs",
+                    values.len(),
+                    derivs.len(),
+                    pts.len(),
+                    self.ndofs
+                ),
+            )));
+        }
+        Ok(BasisTable {
+            npts: pts.len(),
+            ndofs: self.ndofs,
+            dim,
+            ncomp,
+            nderiv: nderiv.min(1),
+            values,
+            derivs,
+            hess: vec![],
         })
     }
 }
@@ -167,6 +275,10 @@ impl Element for ModuleElement {
 
     fn ndofs(&self) -> usize {
         self.ndofs
+    }
+
+    fn block_size(&self) -> usize {
+        self.block
     }
 
     fn entity_dofs(&self, dim: u8, entity: usize) -> &[u16] {
@@ -192,56 +304,25 @@ impl Element for ModuleElement {
         nderiv: u8,
         out: &mut BasisTable,
     ) -> fem_space::Result<()> {
-        let points: Vec<Value> = pts.iter().map(|p| json!(p)).collect();
-        let spec = CallSpec::run("tabulate")
-            .param("points", json!(points))
-            .param("nderiv", json!(nderiv))
-            .output("table", "BasisTable");
-        let res = self.host.call(self.instance, spec).map_err(space_err)?;
-        let t = res.output("table").ok_or_else(|| {
-            space_err(ErrorObject::new(
-                codes::HOST_PORT_TYPE,
-                "tabulate returned no table",
-            ))
-        })?;
-        let dim = self.refcell.dim as usize;
-        let values: Vec<f64> = t
-            .array("values")
-            .and_then(|a| a.to_vec())
-            .map_err(|e| space_err(ErrorObject::new(e.code(), e.to_string())))?;
-        let derivs: Vec<f64> = match t.get("derivs") {
-            Some(a) => a
-                .to_vec()
-                .map_err(|e| space_err(ErrorObject::new(e.code(), e.to_string())))?,
-            None => vec![],
-        };
-        let ncomp = self.spec.value_shape.iter().product::<usize>().max(1);
-        let want = pts.len() * self.ndofs * ncomp;
-        if values.len() != want || (nderiv > 0 && derivs.len() != want * dim) {
-            return Err(space_err(ErrorObject::new(
-                codes::HOST_PORT_TYPE,
-                format!(
-                    "tabulate: {} values / {} derivatives for {} points x {} dofs",
-                    values.len(),
-                    derivs.len(),
-                    pts.len(),
-                    self.ndofs
-                ),
-            )));
+        let key = (
+            nderiv,
+            pts.iter()
+                .flatten()
+                .map(|x| x.to_bits())
+                .collect::<Vec<_>>(),
+        );
+        let mut tables = self.tables.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = tables.get(&key) {
+            out.clone_from(t);
+            return Ok(());
         }
-        out.npts = pts.len();
-        out.ndofs = self.ndofs;
-        out.dim = dim;
-        out.ncomp = ncomp;
-        out.nderiv = nderiv.min(1);
-        out.values = values;
-        out.derivs = if nderiv > 0 { derivs } else { vec![] };
-        out.hess = vec![];
+        *out = self.call_tabulate(pts, nderiv)?;
+        tables.insert(key, out.clone());
         Ok(())
     }
 
     fn functionals(&self) -> Option<&LocalFunctionals> {
-        None
+        self.functionals.as_ref()
     }
 }
 
@@ -445,6 +526,21 @@ impl ModuleOperator {
             format!("no installed module provides operator {name}"),
         ))
     }
+}
+
+/// A dimensionless `Array` of numbers.
+pub fn array(
+    alloc: &fem_shm::Allocator,
+    shape: &[usize],
+    values: &[f64],
+) -> Result<PxfObject, ErrorObject> {
+    let err = |e: fem_pxf::PxfError| ErrorObject::new(e.code(), e.to_string());
+    let mut b = PxfBuilder::of::<fem_pxf::types::Array>(alloc, json!({}));
+    let s = b
+        .array("values", DType::F64, shape, Some(fem_units::Unit::ONE))
+        .map_err(err)?;
+    b.fill_from(s, values).map_err(err)?;
+    b.finish().map_err(err)
 }
 
 /// A Vector of plain numbers.

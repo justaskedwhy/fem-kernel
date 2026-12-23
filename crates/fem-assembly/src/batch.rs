@@ -13,7 +13,6 @@ use fem_form::{
 use fem_space::{BasisTable, Element, FunctionSpace, GeomTable};
 
 use crate::plan::{Work, facet_vertices, refcell_of};
-use crate::quadrature::rule;
 use crate::{AssemblyError, Integral, Result};
 
 /// A coefficient given as a function `f(x, t, out)`.
@@ -128,11 +127,11 @@ struct FacetRef {
     weights: Vec<f64>,
 }
 
-fn facet_ref(rc: &fem_mesh::RefCell, f: u8, degree: u8) -> Result<FacetRef> {
+fn facet_ref(rc: &fem_mesh::RefCell, f: u8, degree: u8, by: &Integral<'_>) -> Result<FacetRef> {
     let fd = rc.dim.saturating_sub(1);
     let verts = facet_vertices(rc, f);
     let x: Vec<[f64; 3]> = verts.iter().map(|&v| rc.vertices[v as usize]).collect();
-    let r = rule(facet_name(fd, x.len()), degree).ok_or_else(|| mismatch("no facet quadrature"))?;
+    let r = by.rule(facet_name(fd, x.len()), degree)?;
     let mut pts = Vec::with_capacity(r.len());
     let mut tangents = Vec::with_capacity(r.len());
     for s in &r.points {
@@ -450,8 +449,7 @@ pub(crate) fn eval(
     // Reference points of both sides.
     let (plus, minus, weights, fref) = match work.measure {
         MeasureKind::Dx => {
-            let r = rule(&rc.name, degree)
-                .ok_or_else(|| mismatch(format!("no quadrature on {}", rc.name)))?;
+            let r = integral.rule(&rc.name, degree)?;
             let side = Side {
                 block: work.block,
                 cells: work.cells.clone(),
@@ -461,7 +459,7 @@ pub(crate) fn eval(
             (side, None, r.weights, None)
         }
         MeasureKind::Ds | MeasureKind::DS => {
-            let f = facet_ref(rc, work.facet, degree)?;
+            let f = facet_ref(rc, work.facet, degree, integral)?;
             let plus = Side {
                 block: work.block,
                 cells: work.cells.clone(),
@@ -691,12 +689,23 @@ pub(crate) fn eval(
         cols.clear();
         if needs.out != OutKind::Scalar {
             for &c in &cells {
-                rows.extend(test.dofmap().cell_dofs(c as usize));
+                rows.extend(
+                    test.dofmap()
+                        .cell_dofs(c as usize)
+                        .into_iter()
+                        .map(|d| d + integral.place.row),
+                );
             }
         }
         if needs.out == OutKind::Matrix {
             for &c in &cells {
-                cols.extend(trial.dofmap().cell_dofs(c as usize));
+                cols.extend(
+                    trial
+                        .dofmap()
+                        .cell_dofs(c as usize)
+                        .into_iter()
+                        .map(|d| d + integral.place.col),
+                );
             }
         }
         let mut sz_r = side_sizes(test, needs.test, &tp);

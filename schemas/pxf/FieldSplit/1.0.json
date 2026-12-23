@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/FieldSplit/1.0",
+  "title": "FieldSplitMeta",
+  "description": "The block structure of a mixed system, for block preconditioners (D-025). The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "fields"
+  ],
+  "properties": {
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "field",
+          "start",
+          "size"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "block_size": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "units": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "x-pxf": {
+    "type": "FieldSplit",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": []
+  }
+}

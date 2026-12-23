@@ -15,7 +15,9 @@ use fem_units::Unit;
 use serde_json::{Value, json};
 
 use crate::engine::{Engine, Handle, Res, store_err};
-use crate::system::{Op, System};
+use crate::expr::Expr;
+use crate::system::{At, Op, System};
+use crate::units::Val;
 
 /// The names registered here.
 pub const NAMES: &[&str] = &[
@@ -143,7 +145,7 @@ impl Engine {
         u: Option<Vec<f64>>,
     ) -> Res<Value> {
         let sys = self.system()?;
-        let unit = sys.forms.form.unit;
+        let unit = sys.forms.unit();
         let named: Vec<(f64, String)> = terms
             .iter()
             .filter_map(|(c, o)| match o {
@@ -169,7 +171,7 @@ impl Engine {
                 let mut y = self.par("assemble.action", move |ctx| {
                     let ops: Vec<(f64, &Op)> =
                         named.iter().map(|(c, n)| (*c, &s.named[n])).collect();
-                    s.action(ctx, &ops, &xx, t, u.as_deref())
+                    s.action(ctx, &ops, &xx, At::new(t, u.as_deref()))
                 })?;
                 for (c, m) in &mats {
                     let mx = fem_assembly::fold_vector(&sys.constraints(t, 0), &m.matvec(&x))
@@ -186,7 +188,7 @@ impl Engine {
                 let mut a = self.par("assemble.matrix", move |ctx| {
                     let ops: Vec<(f64, &Op)> =
                         named.iter().map(|(c, n)| (*c, &s.named[n])).collect();
-                    s.matrix(ctx, &ops, t, u.as_deref())
+                    s.matrix(ctx, &ops, At::new(t, u.as_deref()))
                 })?;
                 if !mats.is_empty() && only_objects {
                     // Only objects: start from zero.
@@ -248,14 +250,23 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
     add(
         "core.assemble.matrix",
         Box::new(|e, cx, a| {
-            if a["constraints"] == "none" {
-                return Err(bad(
-                    codes::FORM_UNSUPPORTED,
-                    "constraints = \"none\": this kernel assembles folded matrices only (D-090); fold is the default",
-                ));
-            }
             let op = op_ref(cx, &a["op"])?;
             let u = opt_values(cx, &a["u"])?;
+            if a["constraints"] == "none" {
+                let OpRef::Named(n) = op else {
+                    return Err(bad(
+                        codes::BATCH_TYPE_MISMATCH,
+                        "constraints = \"none\" needs an operator name: a matrix object is already assembled",
+                    ));
+                };
+                let sys = e.system()?;
+                sys.named(&n)?;
+                let (s, t) = (sys.clone(), t_of(&a));
+                let m = e.par("assemble.matrix", move |ctx| {
+                    s.raw_matrix(ctx, &[(1.0, &s.named[&n])], At::new(t, u.as_deref()))
+                })?;
+                return e.reply_mat(cx, &m, sys.forms.unit());
+            }
             e.combination(cx, &[(1.0, op)], None, t_of(&a), u)
         }),
     )?;
@@ -267,10 +278,10 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             let t = t_of(&a);
             let s = sys.clone();
             let y = e.par("assemble.rhs", move |ctx| match &s.rhs {
-                Some(op) => s.vector(ctx, op, t, u.as_deref()),
+                Some(op) => s.vector(ctx, op, At::new(t, u.as_deref())),
                 None => Ok(vec![0.0; s.n()]),
             })?;
-            e.reply_vec(cx, &y, sys.forms.form.unit)
+            e.reply_vec(cx, &y, sys.forms.unit())
         }),
     )?;
     add(
@@ -279,7 +290,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             let sys = e.system()?;
             let u = values(cx, &a["u"])?;
             let t = t_of(&a);
-            let unit = sys.forms.form.unit;
+            let unit = sys.forms.unit();
             let action = a["mode"] == "action";
             let v = opt_values(cx, &a["v"])?;
             let s = sys.clone();
@@ -287,14 +298,14 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
                 let v =
                     v.ok_or_else(|| bad(codes::BATCH_TYPE_MISMATCH, "mode = action needs v"))?;
                 let y = e.par("assemble.jacobian", move |ctx| match &s.rhs_jacobian {
-                    Some(j) => s.action(ctx, &[(1.0, j)], &v, t, Some(&u)),
+                    Some(j) => s.action(ctx, &[(1.0, j)], &v, At::state(t, &u)),
                     None => Ok(vec![0.0; s.n()]),
                 })?;
                 e.reply_vec(cx, &y, unit)
             } else {
                 let m = e.par("assemble.jacobian", move |ctx| {
                     let ops: Vec<(f64, &Op)> = s.rhs_jacobian.iter().map(|j| (1.0, j)).collect();
-                    s.matrix(ctx, &ops, t, Some(&u))
+                    s.matrix(ctx, &ops, At::state(t, &u))
                 })?;
                 e.reply_mat(cx, &m, unit)
             }
@@ -302,11 +313,40 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
     )?;
     add(
         "core.assemble.term",
-        Box::new(|_, _, _| {
-            Err(bad(
-                codes::FORM_UNSUPPORTED,
-                "core.assemble.term (terms with module-built coefficient fields) comes with the M4 reference modules",
-            ))
+        Box::new(|e, cx, a| {
+            let sys = e.system()?;
+            let mut given = std::collections::BTreeMap::new();
+            let mut sizes = std::collections::BTreeMap::new();
+            for (n, v) in a["coefficients"].as_object().into_iter().flatten() {
+                let x = values(cx, v)?;
+                let unit = cx
+                    .object(v)?
+                    .array("values")
+                    .ok()
+                    .and_then(|a| a.meta().unit);
+                sizes.insert(n.clone(), (x.len(), unit.unwrap_or(Unit::ONE)));
+                given.insert(n.clone(), x);
+            }
+            let text = a["term"].as_str().unwrap_or_default();
+            let vector = a["out"] == "vector";
+            let out = if vector {
+                fem_form::OutKind::Vector
+            } else {
+                fem_form::OutKind::Matrix
+            };
+            let op = sys.term(text, &sizes, None, out)?;
+            let (s, t) = (sys.clone(), t_of(&a));
+            if vector {
+                let y = e.par("assemble.term", move |ctx| {
+                    s.term_vector(ctx, &op, At::with(t, &given))
+                })?;
+                e.reply_vec(cx, &y, sys.forms.unit())
+            } else {
+                let m = e.par("assemble.term", move |ctx| {
+                    s.term_matrix(ctx, &op, At::with(t, &given))
+                })?;
+                e.reply_mat(cx, &m, sys.forms.unit())
+            }
         }),
     )?;
     add(
@@ -336,21 +376,29 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
     add(
         "core.assemble.lumped",
         Box::new(|e, cx, a| {
-            if a["method"] == "hrz" {
-                return Err(bad(
-                    codes::FORM_UNSUPPORTED,
-                    "HRZ lumping comes with M4; rowsum is available",
-                ));
-            }
             let op = op_ref(cx, &a["op"])?;
             let sys = e.system()?;
+            if a["method"] == "hrz" {
+                let OpRef::Named(n) = op else {
+                    return Err(bad(
+                        codes::BATCH_TYPE_MISMATCH,
+                        "HRZ lumping works cell by cell and needs an operator name, not a matrix",
+                    ));
+                };
+                sys.named(&n)?;
+                let s = sys.clone();
+                let d = e.par("assemble.lumped", move |ctx| {
+                    s.lumped(ctx, &s.named[&n], 0.0)
+                })?;
+                return e.reply_vec(cx, &d, sys.forms.unit());
+            }
             let m = match op {
                 OpRef::Matrix(m) => (*m).clone(),
                 OpRef::Named(n) => {
                     sys.named(&n)?;
                     let s = sys.clone();
                     e.par("assemble.lumped", move |ctx| {
-                        s.matrix(ctx, &[(1.0, &s.named[&n])], 0.0, None)
+                        s.matrix(ctx, &[(1.0, &s.named[&n])], At::time(0.0))
                     })?
                 }
             };
@@ -362,7 +410,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
                         .sum()
                 })
                 .collect();
-            e.reply_vec(cx, &d, sys.forms.form.unit)
+            e.reply_vec(cx, &d, sys.forms.unit())
         }),
     )?;
 
@@ -421,27 +469,12 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         Box::new(|e, cx, a| {
             let s = slot(&a);
             let am = cx.object(&a["a"])?;
-            let id = e.linalg_setup(cx.host, Some(cx), &s, &am)?;
-            let mut spec = fem_host::CallSpec::run("eigen").input("a", am);
-            if !a["b"].is_null() {
-                spec = spec.input("b", cx.object(&a["b"])?);
-            }
-            for k in ["nev", "which", "target"] {
-                if !a[k].is_null() {
-                    spec = spec.param(k, a[k].clone());
-                }
-            }
-            let out = cx.host.call_nested(cx, id, spec)?;
-            let r = out.output("result").cloned().ok_or_else(|| {
-                bad(
-                    codes::HOST_PORT_TYPE,
-                    format!("linalg.{s}: eigen returned no result"),
-                )
-            })?;
-            let report = out
-                .output("report")
-                .map(|r| r.meta().clone())
-                .unwrap_or(Value::Null);
+            let bm = match a["b"].is_null() {
+                true => None,
+                false => Some(cx.object(&a["b"])?),
+            };
+            let params = a.as_object().cloned().unwrap_or_default();
+            let (r, report) = e.linalg_eigen(cx.host, Some(cx), &s, am, bm, &params)?;
             Ok(json!({"ref": cx.put(r), "report": report}))
         }),
     )?;
@@ -449,7 +482,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         "core.nonlinear.solve",
         Box::new(|e, cx, a| {
             let sys = e.system()?;
-            if sys.forms.max_order > 0.0 {
+            if sys.forms.transient() {
                 return Err(bad(
                     codes::FORM_UNSUPPORTED,
                     "core.nonlinear.solve serves the stationary residual; time integrators build their Newton loop from core.assemble.* (M3)",
@@ -466,7 +499,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
                 a["rtol"].as_f64().unwrap_or(1e-10),
                 a["max_iters"].as_u64().unwrap_or(20) as u32,
             )?;
-            let r = cx.put(e.vector(&u, sys.forms.field.unit)?);
+            let r = cx.put(e.vector(&u, sys.forms.state_unit())?);
             Ok(json!({"ref": r, "converged": ok, "iterations": it, "residuals": res}))
         }),
     )?;
@@ -565,7 +598,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             rows.sort_by_key(|r| r.0);
             let vals: Vec<f64> = rows.iter().map(|r| r.1).collect();
             let dofs: Vec<f64> = rows.iter().map(|r| r.0 as f64).collect();
-            let v = cx.put(e.vector(&vals, sys.forms.field.unit)?);
+            let v = cx.put(e.vector(&vals, sys.forms.state_unit())?);
             let d = cx.put(e.vector(&dofs, Unit::ONE)?);
             Ok(json!({"ref": v, "dofs": d}))
         }),
@@ -583,7 +616,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
                 .array("values")
                 .ok()
                 .and_then(|a| a.meta().unit)
-                .unwrap_or(sys.forms.field.unit);
+                .unwrap_or(sys.forms.state_unit());
             e.reply_vec(cx, &y, unit)
         }),
     )?;
@@ -593,18 +626,23 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         "core.history.open",
         Box::new(|e, cx, a| {
             let sys = e.system()?;
+            let name = a["name"].as_str().unwrap_or_default();
+            if let Some(h) = e.named_history(cx.module.as_str(), name) {
+                return Ok(json!({"handle": e.handle(Handle::History(h))}));
+            }
             let len = a["len"].as_u64().map(|n| n as usize).unwrap_or(sys.n());
             let cap = a["capacity"].as_u64().map(|n| n as usize);
             let meta = ArrayMeta {
                 dtype: DType::F64,
                 shape: [len].into_iter().collect(),
-                unit: Some(sys.forms.field.unit),
+                unit: Some(sys.forms.state_unit()),
             };
             let owner = Owner::Module(cx.module.clone());
             let h = e
                 .store()
                 .history_open(meta, cap, owner)
                 .map_err(store_err)?;
+            e.name_history(cx.module.as_str(), name, h);
             Ok(json!({"handle": e.handle(Handle::History(h))}))
         }),
     )?;
@@ -695,6 +733,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         Box::new(|e, _, a| {
             let h = history(e, &a["handle"])?;
             e.store().history_close(h).map_err(store_err)?;
+            e.forget_history(h);
             Ok(json!({}))
         }),
     )?;
@@ -729,20 +768,41 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
     )?;
     add(
         "core.output.emit",
-        Box::new(|_, _, _| {
-            Err(bad(
-                codes::FORM_UNSUPPORTED,
-                "core.output.emit is for monolithic modules and spans, which come with M4",
-            ))
+        Box::new(|e, cx, a| {
+            let u = values(cx, &a["u"])?;
+            check_len(&*e.system()?, &u, "u")?;
+            e.emitted
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((t_of(&a), u));
+            Ok(json!({}))
         }),
     )?;
     add(
         "core.form.eval",
-        Box::new(|_, _, _| {
-            Err(bad(
-                codes::FORM_UNSUPPORTED,
-                "core.form.eval comes with the distributed-order integrator (M4)",
-            ))
+        Box::new(|e, _, a| {
+            let sys = e.system()?;
+            let mut names: Vec<(String, Expr)> = Vec::new();
+            if let Some(v) = a["of"].as_str() {
+                names.push((v.into(), Expr::X(0)));
+            }
+            for (n, v) in &sys.forms.coeffs {
+                if let [Val::Const(c, _)] = v[..] {
+                    names.push((n.clone(), Expr::Num(c)));
+                }
+            }
+            let text = a["expr"].as_str().unwrap_or_default();
+            let f = Expr::parse_with(text, &names)
+                .map_err(|e| bad(codes::FORM_PARSE, format!("\"{text}\": {e}")))?;
+            let at = a["at"].as_array().cloned().unwrap_or_default();
+            let out: Vec<f64> = if at.is_empty() {
+                vec![f.eval(&[0.0], 0.0)]
+            } else {
+                at.iter()
+                    .map(|x| f.eval(&[x.as_f64().unwrap_or(f64::NAN)], 0.0))
+                    .collect()
+            };
+            Ok(json!({"values": out}))
         }),
     )?;
     Ok(())

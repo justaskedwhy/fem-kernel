@@ -50,4 +50,26 @@ pxf_types!(
     EigenResult,
     /// A weak form as a JSON tree (D-028).
     WeakForm,
+    /// The time structure of the equations (D-033).
+    TimeSystem,
+    /// General linear constraints (D-022).
+    Constraints,
+    /// What a function_space module builds (D-060).
+    SpaceParts,
+    /// A plain array on a port.
+    Array,
+    /// A linear operator without a matrix (D-089).
+    Operator,
+    /// Block structure of a mixed system (D-025).
+    FieldSplit,
+    /// Storage a form_transform asks for (D-041).
+    AuxDecl,
+    /// A block of cells for a formulation (D-063).
+    CellBatch,
+    /// A block of facets for a formulation (D-020).
+    FacetBatch,
+    /// Compiled kernels (D-030).
+    CompiledFormulation,
+    /// An error estimate per cell.
+    ErrorIndicator,
 );

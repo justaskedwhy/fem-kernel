@@ -12,7 +12,7 @@ use smallvec::SmallVec;
 
 use crate::csr::Pattern;
 use crate::fold::ConstraintMap;
-use crate::{AssemblyError, Result};
+use crate::{AssemblyError, Block, Result};
 
 /// Default cells (or facets) per block of work.
 pub const DEFAULT_BLOCK: usize = 256;
@@ -346,15 +346,14 @@ fn colour(work: &[Work], rows_of: impl Fn(&Work, &mut Vec<i32>), n: usize) -> Ve
     colours
 }
 
-/// The sparsity of `test x trial` over `plans`, constraints folded in
+/// The sparsity of an `nr` x `nc` system over `blocks`, constraints folded in
 /// (D-090); built serially in work order, so deterministic.
 pub(crate) fn sparsity(
-    test: &FunctionSpace,
-    trial: &FunctionSpace,
-    plans: &[&AssemblyPlan],
+    nr: usize,
+    nc: usize,
+    blocks: &[Block<'_>],
     constraints: Option<&Constraints>,
 ) -> Result<Pattern> {
-    let (nr, nc) = (test.num_dofs(), trial.num_dofs());
     if constraints.is_some_and(|c| !c.is_empty()) && nr != nc {
         return Err(AssemblyError::SpaceMismatch(format!(
             "constraints on a {nr} x {nc} (non-square) system"
@@ -363,8 +362,8 @@ pub(crate) fn sparsity(
     let cmap = ConstraintMap::new(constraints, nr)?;
     let mut lists: Vec<Vec<i32>> = vec![Vec::new(); nr];
     let (mut rows, mut cols) = (Vec::new(), Vec::new());
-    for plan in plans {
-        for w in &plan.work {
+    for b in blocks {
+        for w in &b.plan.work {
             let sides: Vec<&[i32]> = match &w.minus {
                 Some(m) => vec![&w.cells, &m.cells],
                 None => vec![&w.cells],
@@ -373,11 +372,11 @@ pub(crate) fn sparsity(
                 rows.clear();
                 cols.clear();
                 for s in &sides {
-                    for d in test.dofmap().cell_dofs(s[k] as usize) {
-                        cmap.expand_rows(d, &mut rows);
+                    for d in b.test.dofmap().cell_dofs(s[k] as usize) {
+                        cmap.expand_rows(d + b.place.row, &mut rows);
                     }
-                    for d in trial.dofmap().cell_dofs(s[k] as usize) {
-                        cmap.expand_rows(d, &mut cols);
+                    for d in b.trial.dofmap().cell_dofs(s[k] as usize) {
+                        cmap.expand_rows(d + b.place.col, &mut cols);
                     }
                 }
                 rows.sort_unstable();

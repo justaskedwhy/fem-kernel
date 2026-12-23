@@ -135,12 +135,14 @@ fn lex(src: &str) -> Result<Vec<(usize, Tok)>, ExprError> {
     Ok(out)
 }
 
-struct P {
+struct P<'a> {
     toks: Vec<(usize, Tok)>,
     k: usize,
+    /// Names that stand for something else; they win over the built-in ones.
+    names: &'a [(String, Expr)],
 }
 
-impl P {
+impl P<'_> {
     fn peek(&self) -> &Tok {
         &self.toks[self.k].1
     }
@@ -204,6 +206,9 @@ impl P {
     }
 
     fn name(&mut self, n: &str) -> Result<Expr, ExprError> {
+        if let Some((_, e)) = self.names.iter().find(|(k, _)| k == n) {
+            return Ok(e.clone());
+        }
         match n {
             "t" => Ok(Expr::T),
             "pi" => Ok(Expr::Num(std::f64::consts::PI)),
@@ -247,9 +252,15 @@ impl P {
 impl Expr {
     /// Parses `src`.
     pub fn parse(src: &str) -> Result<Expr, ExprError> {
+        Expr::parse_with(src, &[])
+    }
+
+    /// Parses `src`, where each of `names` stands for its expression.
+    pub fn parse_with(src: &str, names: &[(String, Expr)]) -> Result<Expr, ExprError> {
         let mut p = P {
             toks: lex(src)?,
             k: 0,
+            names,
         };
         let e = p.expr(0)?;
         if *p.peek() != Tok::End {

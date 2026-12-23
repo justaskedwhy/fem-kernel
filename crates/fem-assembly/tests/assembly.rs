@@ -162,6 +162,8 @@ fn integral<'a>(
         scale,
         time: 0.0,
         degree: None,
+        place: Default::default(),
+        rules: None,
     }
 }
 
@@ -314,6 +316,8 @@ fn combination_action_and_scalar() {
                     scale: 1.0,
                     time: 0.0,
                     degree: None,
+                    place: Default::default(),
+                    rules: None,
                 },
             )],
         )

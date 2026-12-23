@@ -201,6 +201,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "plan.initial_extra"          = { from = "D-036", meaning = "More initial-data entries than the time order needs" }
 "plan.output_dt_mismatch"     = { from = "D-103", meaning = "Fixed dt of a grid integrator does not divide the output interval" }
 "output.snapped"              = { from = "D-103", meaning = "An output was written at the nearest step instead of the requested time" }
+"linalg.fallback"             = { from = "D-104", meaning = "A linalg module failed and its fallback took over" }
 "store.high_usage"            = { from = "D-066", meaning = "Memory use above the warning threshold, or growing like a leak" }
 "store.spilling"              = { from = "D-079", meaning = "Objects are being spilled to disk" }
 "host.lease_leak"             = { from = "D-107", meaning = "Leases still held at call end were ended by the kernel" }

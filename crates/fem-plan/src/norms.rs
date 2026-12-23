@@ -133,6 +133,8 @@ pub fn errors(
             scale: 1.0,
             time: t,
             degree: Some(2 * order + 4),
+            place: Default::default(),
+            rules: None,
         };
         *norm = assemble_scalar(ctx, &[(&plan, integral)])
             .map_err(bad)?

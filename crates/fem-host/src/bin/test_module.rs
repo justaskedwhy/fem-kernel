@@ -357,8 +357,10 @@ fn run(
         }
         ("describe", _) => (json!({}), vec![("spec".into(), element_spec(&a))]),
         ("tabulate", _) => {
-            let pts: Vec<Vec<f64>> =
-                serde_json::from_value(params["points"].clone()).unwrap_or_default();
+            let pts: Vec<Vec<f64>> = values(input("points")?, "values")
+                .chunks_exact(2)
+                .map(<[f64]>::to_vec)
+                .collect();
             (json!({}), vec![("table".into(), q1_table(&a, &pts))])
         }
         ("ask", _) => {

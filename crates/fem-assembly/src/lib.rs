@@ -126,6 +126,50 @@ pub struct Integral<'a> {
     /// Quadrature degree; `None` = test order + trial order + highest
     /// coefficient field order.
     pub degree: Option<u8>,
+    /// Where the block sits in a system of several fields.
+    pub place: Place,
+    /// Quadrature rules; `None` = the kernel's Gauss rules.
+    pub rules: Option<&'a dyn RuleSource>,
+}
+
+/// The position of an integral's block in a system of several fields, each
+/// with its own space: field dofs are numbered one field after the other.
+/// The default is a system of one field.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    /// First row of the test field.
+    pub row: i32,
+    /// First column of the trial field.
+    pub col: i32,
+    /// Dofs of the whole system; 0 = those of the test space.
+    pub total: usize,
+}
+
+/// Where quadrature rules come from: the kernel's own Gauss rules, or a
+/// quadrature module.
+pub trait RuleSource: Send + Sync {
+    /// The rule on reference cell `cell` exact to `degree`, or why there
+    /// is none.
+    fn rule(&self, cell: &str, degree: u8) -> std::result::Result<quadrature::Rule, String>;
+}
+
+impl Integral<'_> {
+    /// Rows of the system the integral writes into.
+    fn rows(&self) -> usize {
+        match self.place.total {
+            0 => self.test.num_dofs(),
+            n => n,
+        }
+    }
+
+    fn rule(&self, cell: &str, degree: u8) -> Result<quadrature::Rule> {
+        match self.rules {
+            Some(r) => r.rule(cell, degree).map_err(AssemblyError::SpaceMismatch),
+            None => quadrature::rule(cell, degree).ok_or_else(|| {
+                AssemblyError::SpaceMismatch(format!("no quadrature of degree {degree} on {cell}"))
+            }),
+        }
+    }
 }
 
 impl std::fmt::Debug for Integral<'_> {
@@ -138,6 +182,30 @@ impl std::fmt::Debug for Integral<'_> {
     }
 }
 
+/// One block of a system's sparsity: a plan's cells couple the rows of
+/// `test` with the columns of `trial`.
+#[derive(Copy, Clone, Debug)]
+pub struct Block<'a> {
+    /// The cells or facets.
+    pub plan: &'a AssemblyPlan,
+    /// Test space.
+    pub test: &'a FunctionSpace,
+    /// Trial space.
+    pub trial: &'a FunctionSpace,
+    /// Where the block sits.
+    pub place: Place,
+}
+
+/// The sparsity of a square system of `n` dofs made of `blocks`, with
+/// `constraints` (in system dofs) folded in.
+pub fn system_sparsity(
+    n: usize,
+    blocks: &[Block<'_>],
+    constraints: Option<&Constraints>,
+) -> Result<Pattern> {
+    plan::sparsity(n, n, blocks, constraints)
+}
+
 /// The sparsity of `test x trial` with `constraints` folded in (D-090):
 /// built in block order, so deterministic.
 pub fn sparsity(
@@ -146,7 +214,16 @@ pub fn sparsity(
     plans: &[&AssemblyPlan],
     constraints: Option<&Constraints>,
 ) -> Result<Pattern> {
-    plan::sparsity(test, trial, plans, constraints)
+    let blocks: Vec<Block<'_>> = plans
+        .iter()
+        .map(|plan| Block {
+            plan,
+            test,
+            trial,
+            place: Place::default(),
+        })
+        .collect();
+    plan::sparsity(test.num_dofs(), trial.num_dofs(), &blocks, constraints)
 }
 
 fn f64_atomic(n: usize) -> Vec<AtomicU64> {
@@ -252,7 +329,7 @@ fn assemble_inner(
     let n_rows = matrix
         .first()
         .or(rhs.first())
-        .map(|(_, i)| i.test.num_dofs())
+        .map(|(_, i)| i.rows())
         .unwrap_or(0);
     let cmap = ConstraintMap::new(constraints, n_rows)?;
     let data = pattern.map(|p| f64_atomic(p.nnz()));
@@ -311,10 +388,7 @@ pub fn apply_action(
     x: &[f64],
     constraints: Option<&Constraints>,
 ) -> Result<Vec<f64>> {
-    let n = integrals
-        .first()
-        .map(|(_, i)| i.test.num_dofs())
-        .unwrap_or(0);
+    let n = integrals.first().map(|(_, i)| i.rows()).unwrap_or(0);
     let cmap = ConstraintMap::new(constraints, n)?;
     let y = f64_atomic(n);
     for (plan, integral) in integrals {
@@ -329,6 +403,49 @@ pub fn apply_action(
     let mut y = unwrap_atomic(y);
     cmap.copy_constrained(x, &mut y);
     Ok(y)
+}
+
+/// The lumped diagonal of a matrix by the HRZ scheme (Hinton, Rock and
+/// Zienkiewicz): each cell's diagonal, scaled per component so that it
+/// carries the cell's whole mass. Constrained entries are 1.
+pub fn assemble_hrz(
+    ctx: &TaskCtx,
+    integrals: &[(&AssemblyPlan, Integral<'_>)],
+    constraints: Option<&Constraints>,
+) -> Result<Vec<f64>> {
+    let n = integrals.first().map(|(_, i)| i.rows()).unwrap_or(0);
+    let cmap = ConstraintMap::new(constraints, n)?;
+    let d = f64_atomic(n);
+    for (plan, integral) in integrals {
+        check_kind(integral, fem_form::OutKind::Matrix)?;
+        let bs = integral.test.dofmap().block_size();
+        run_plan(ctx, plan, &|_, w| {
+            batch::eval(w, integral, |rows, cols, local, scale| {
+                if rows != cols {
+                    return Err(AssemblyError::SpaceMismatch(
+                        "lumping needs a matrix that couples each field with itself only".into(),
+                    ));
+                }
+                let m = rows.len();
+                let mut lumped = vec![0.0; m];
+                for s in 0..bs {
+                    let of = || (s..m).step_by(bs);
+                    let total: f64 = of().flat_map(|i| of().map(move |j| local[i * m + j])).sum();
+                    let diagonal: f64 = of().map(|i| local[i * m + i]).sum();
+                    if diagonal != 0.0 {
+                        of().for_each(|i| lumped[i] = local[i * m + i] * total / diagonal);
+                    }
+                }
+                fold::scatter_vector(&cmap, &d, rows, &lumped, scale);
+                Ok(())
+            })
+        })?;
+    }
+    let mut d = unwrap_atomic(d);
+    for c in cmap.constrained() {
+        d[c as usize] = 1.0;
+    }
+    Ok(d)
 }
 
 /// A number: the sum over cells of a scalar kernel (energies, error

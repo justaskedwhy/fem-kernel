@@ -26,6 +26,8 @@ pub mod graph;
 pub mod load;
 pub mod lower;
 pub mod norms;
+pub mod output;
+pub mod plugs;
 pub mod resolve;
 pub mod runfolder;
 pub mod services;
@@ -74,6 +76,9 @@ pub struct PlanOptions {
     pub deny_warnings: bool,
     /// Ctrl-C: 1 = finish the step, checkpoint, stop; 2 = stop now.
     pub cancel: Option<Arc<AtomicU8>>,
+    /// `--resume`: go on from the last checkpoint of this run folder; an
+    /// empty path means the latest run of the same problem that has one.
+    pub resume: Option<PathBuf>,
     /// Do not search `~/.fem/modules` and `FEM_MODULE_PATH` (tests).
     pub isolated: bool,
 }

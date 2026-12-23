@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/TimeSystem/1.0",
+  "title": "TimeSystemMeta",
+  "description": "The time structure of the equations: sum of atoms and densities + rhs = 0 (D-033). Matrices and vectors are assembled through core.assemble.*, by operator name. The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "atoms",
+    "densities",
+    "classical",
+    "max_order"
+  ],
+  "properties": {
+    "atoms": {
+      "type": "array",
+      "description": "Point orders, highest first; order 0 is the linear stiffness",
+      "items": {
+        "type": "object",
+        "required": [
+          "order",
+          "matrix"
+        ],
+        "properties": {
+          "order": {
+            "type": "number",
+            "minimum": 0
+          },
+          "matrix": {
+            "type": "string",
+            "description": "Operator name for core.assemble.*: M, C, K or atom<i>"
+          },
+          "form": {
+            "type": "string",
+            "description": "Its bilinear form, as text"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "densities": {
+      "type": "array",
+      "description": "Order ranges with a weight",
+      "items": {
+        "type": "object",
+        "required": [
+          "range",
+          "form"
+        ],
+        "properties": {
+          "range": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "form": {
+            "enum": [
+              "separable",
+              "term"
+            ]
+          },
+          "matrix": {
+            "type": "string"
+          },
+          "term": {
+            "type": "string"
+          },
+          "weight": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "rhs": {
+      "type": "object",
+      "description": "Nonlinear, time-dependent and source terms; absent when there are none",
+      "required": [
+        "nonlinear"
+      ],
+      "properties": {
+        "nonlinear": {
+          "type": "boolean",
+          "description": "It depends on the unknowns, so core.assemble.jacobian is not zero"
+        },
+        "form": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "classical": {
+      "type": "boolean",
+      "description": "Only M, C and K: M u'' + C u' + K u + rhs = 0"
+    },
+    "max_order": {
+      "type": "number",
+      "minimum": 0
+    },
+    "initial": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many state vectors there are: u, u', ... up to ceil(max_order) - 1 (D-036)"
+    },
+    "field_split": {
+      "type": "array",
+      "description": "The fields of the state vector (D-025)",
+      "items": {
+        "type": "object",
+        "required": [
+          "field",
+          "start",
+          "size"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "block_size": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "units": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "constraints": {
+      "type": "object",
+      "required": [
+        "constrained",
+        "time_varying"
+      ],
+      "properties": {
+        "constrained": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many dofs are constrained"
+        },
+        "time_varying": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "x-pxf": {
+    "type": "TimeSystem",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": []
+  }
+}

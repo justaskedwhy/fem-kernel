@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/ErrorIndicator/1.0",
+  "title": "ErrorIndicatorMeta",
+  "description": "An error estimate per cell, for refinement. The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "properties": {
+    "estimator": {
+      "type": "string"
+    },
+    "total": {
+      "type": "number",
+      "description": "The estimate of the whole error"
+    }
+  },
+  "x-pxf": {
+    "type": "ErrorIndicator",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": [
+      {
+        "path": "values",
+        "dtype": "f64",
+        "shape": [
+          "C"
+        ],
+        "required": true,
+        "unit": "required"
+      }
+    ]
+  }
+}

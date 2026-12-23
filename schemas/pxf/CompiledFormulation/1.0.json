@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/CompiledFormulation/1.0",
+  "title": "CompiledFormulationMeta",
+  "description": "A T2 library with the kernels a form_compiler built (D-030). The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "library",
+    "hash",
+    "form",
+    "kernels"
+  ],
+  "properties": {
+    "library": {
+      "type": "string",
+      "description": "Path of the shared library"
+    },
+    "hash": {
+      "type": "string",
+      "description": "BLAKE3 of the file"
+    },
+    "form": {
+      "type": "string",
+      "description": "Hash of the WeakForm it was compiled from"
+    },
+    "target": {
+      "type": "string"
+    },
+    "kernels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "out",
+          "measure"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "out": {
+            "enum": [
+              "matrix",
+              "vector",
+              "scalar"
+            ]
+          },
+          "measure": {
+            "enum": [
+              "dx",
+              "ds",
+              "dS"
+            ]
+          },
+          "terms": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "x-pxf": {
+    "type": "CompiledFormulation",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": []
+  }
+}

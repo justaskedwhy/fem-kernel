@@ -364,3 +364,137 @@ fn plan_errors_say_what_is_wrong() {
         "",
     );
 }
+
+/// Two scalar fields and a vector field, each with its own space, solved
+/// as one system.
+const COUPLED: &str = r#"
+schema = "fem.problem/1.0"
+
+[geometry]
+nx = 4
+ny = 2
+
+[mesher]
+use = "test.mesher@^0.1"
+
+[fields.p]
+space = { degree = 1 }
+units = "1"
+
+[fields.w]
+space = { degree = 2, components = 2 }
+units = "1"
+
+[coefficients]
+f = "2 m^-2"
+g = { expr = ["0", "2"], units = "m^-2" }
+
+[equations.weak_form]
+p = "inner(grad(p), grad(v))*dx = f*v*dx"
+w = "inner(grad(w), grad(v))*dx = inner(g, v)*dx"
+
+[[bc]]
+field = "p"
+on = ["left", "right"]
+value = 0
+
+[[bc]]
+field = "w"
+on = ["left", "right"]
+value = { expr = ["x", "0"], units = "1" }
+
+[linalg.default]
+use = "test.direct@^0.1"
+
+[expect.exact]
+p = { expr = "x*(1 - x)", units = "1" }
+w = { expr = ["x", "x*(1 - x)"], units = "1" }
+
+[expect]
+"error.l2.w" = { value = 0, atol = 1e-10 }
+"error.h1.w" = { value = 0, atol = 1e-10 }
+"max.w" = { value = "1", atol = 1e-10 }
+"max.p" = { value = "0.25", atol = 1e-10 }
+"newton.iterations" = { value = 1, atol = 0 }
+"#;
+
+#[test]
+fn several_fields_make_one_system() {
+    let p = Project::new();
+    let f = p.problem("coupled.toml", COUPLED);
+    let out = fem_plan::run(p.opts(&f));
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    let r = results(out.run_dir.as_ref().unwrap());
+    let names: Vec<&str> = r.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(names, ["p_000000", "w_000000"]);
+    assert_eq!(r[1].1.len(), 2 * 9 * 5);
+}
+
+#[test]
+fn load_steps_follow_a_changing_boundary_value() {
+    let p = Project::new();
+    let text = POISSON.replace("value = 0\n", "value = { expr = \"t\", units = \"1\" }\n")
+        + "\n[time]\nend = \"1 s\"\ndt0 = \"0.25 s\"\n[output]\ntimes = { every = \"0.5 s\" }\n";
+    let f = p.problem("steps.toml", &text);
+    let out = fem_plan::run(p.opts(&f));
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    assert_eq!(out.steps, 4);
+    let r = results(out.run_dir.as_ref().unwrap());
+    assert_eq!(r.len(), 3);
+    assert!((r[2].1[2] - 1.125).abs() < 1e-12, "{}", r[2].1[2]);
+}
+
+#[test]
+fn an_interrupted_run_resumes_to_the_same_result() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    let p = Project::new();
+    let text = heat_many() + "\n[checkpoint]\nevery = { every_steps = 10 }\n";
+    let f = p.problem("heat.toml", &text);
+    let full = fem_plan::run(p.opts(&f));
+    assert_eq!(full.status, Status::Ok, "{}", full.render());
+
+    // Ctrl-C after the first checkpoint.
+    let mut o = p.opts(&f);
+    o.runs_dir = Some(p.root.join("cut"));
+    let cancel = std::sync::Arc::new(AtomicU8::new(0));
+    o.cancel = Some(cancel.clone());
+    let cut = std::thread::spawn(move || {
+        let s = fem_plan::Session::open(o).map_err(|e| e.render()).unwrap();
+        s.run()
+    });
+    let started = || -> Option<bool> {
+        let run = std::fs::read_dir(p.root.join("cut")).ok()?.next()?.ok()?;
+        let cp = std::fs::read_dir(run.path().join("checkpoints"))
+            .ok()?
+            .next();
+        Some(cp.is_some())
+    };
+    while !cut.is_finished() && started() != Some(true) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    cancel.store(1, Ordering::Relaxed);
+    let cut = cut.join().unwrap();
+    assert_eq!(cut.status, Status::Interrupted, "{}", cut.render());
+    assert!(
+        (10..100).contains(&cut.steps),
+        "stopped at step {}",
+        cut.steps
+    );
+
+    let mut o = p.opts(&f);
+    o.runs_dir = Some(p.root.join("cut"));
+    o.resume = Some(PathBuf::new());
+    let rest = fem_plan::run(o);
+    assert_eq!(rest.status, Status::Ok, "{}", rest.render());
+    assert_eq!(rest.steps, full.steps);
+    let want = results(full.run_dir.as_ref().unwrap());
+    let got = results(rest.run_dir.as_ref().unwrap());
+    assert_eq!(want.len(), got.len());
+    for ((n, a), (m, b)) in want.iter().zip(&got) {
+        assert_eq!(n, m);
+        assert!(
+            a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()),
+            "{n}"
+        );
+    }
+}

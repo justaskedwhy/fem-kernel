@@ -32,6 +32,18 @@ pub const STAGES: [&str; 10] = [
 /// transform of its own.
 const REFINE: &str = "fem.ref.refine@*";
 
+/// Writes the run's output when the problem names no writer (D-084).
+const WRITER: &str = "fem.ref.vtkhdf@*";
+
+/// A slot with no params.
+fn module_slot(module: &str) -> Slot {
+    Slot {
+        fallback: None,
+        params: Map::new(),
+        use_: module.parse().expect("a module reference"),
+    }
+}
+
 /// One filled slot.
 #[derive(Clone, Debug)]
 pub struct SlotUse {
@@ -45,6 +57,25 @@ pub struct SlotUse {
     pub module_ref: String,
     /// `params`.
     pub params: Map<String, Json>,
+    /// Modules to go on with if this one fails during the run.
+    pub fallback: Vec<String>,
+}
+
+impl SlotUse {
+    /// The last part of the module id, as quantities name it (`probe`).
+    pub fn short(&self) -> &str {
+        let id = self.record.id.as_str();
+        id.rsplit('.').next().unwrap_or(id)
+    }
+}
+
+/// The modules of one field's space; `None` = the kernel default.
+#[derive(Clone, Debug, Default)]
+pub struct SpaceSlots {
+    /// `space.element`.
+    pub element: Option<SlotUse>,
+    /// `space.quadrature`.
+    pub quadrature: Option<SlotUse>,
 }
 
 /// Who does each stage.
@@ -60,6 +91,12 @@ pub struct Pipeline {
     pub integrator: Option<SlotUse>,
     /// Named linalg slots (D-118).
     pub linalg: BTreeMap<String, SlotUse>,
+    /// Element and quadrature modules by field.
+    pub spaces: BTreeMap<String, SpaceSlots>,
+    /// Postprocessors, in order.
+    pub postprocessors: Vec<SlotUse>,
+    /// Writers, in order.
+    pub writers: Vec<SlotUse>,
     /// Stage -> what fills it, for plan.json.
     pub stages: Vec<(&'static str, String)>,
 }
@@ -72,6 +109,11 @@ impl Pipeline {
         v.extend(self.refine.iter());
         v.extend(self.integrator.iter());
         v.extend(self.linalg.values());
+        for s in self.spaces.values() {
+            v.extend(s.element.iter().chain(&s.quadrature));
+        }
+        v.extend(self.postprocessors.iter());
+        v.extend(self.writers.iter());
         v
     }
 }
@@ -110,7 +152,8 @@ fn slot(
     d: &mut Diags,
 ) -> Option<SlotUse> {
     let mut tried = Vec::new();
-    for r in std::iter::once(&s.use_).chain(s.fallback.iter()) {
+    let all: Vec<_> = std::iter::once(&s.use_).chain(s.fallback.iter()).collect();
+    for (k, r) in all.iter().enumerate() {
         tried.push(r.to_string());
         match host.registry().resolve(r.as_str()) {
             Ok(rec) => {
@@ -139,6 +182,7 @@ fn slot(
                     record: rec,
                     module_ref: r.to_string(),
                     params: s.params.clone(),
+                    fallback: all[k + 1..].iter().map(|r| r.to_string()).collect(),
                 });
             }
             Err(_) => continue,
@@ -160,7 +204,7 @@ fn slot(
 pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     // Sections whose stage needs modules that come with M4 (or later):
     // reported here rather than ignored.
-    let later: [(&str, bool, &str); 9] = [
+    let later: [(&str, bool, &str); 7] = [
         (
             "form_transform",
             !doc.form_transform.is_empty(),
@@ -184,16 +228,6 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             "[[constraint]] tables (periodic, ...)",
         ),
         (
-            "postprocessor",
-            !doc.postprocessor.is_empty(),
-            "postprocessor modules",
-        ),
-        (
-            "writer",
-            !doc.writer.is_empty(),
-            "writer modules (the kernel writes results.h5 itself)",
-        ),
-        (
             "service_provider",
             !doc.service_provider.is_empty(),
             "service_provider modules",
@@ -204,7 +238,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             d.error(
                 codes::PLAN_PROBLEM,
                 key,
-                format!("{what} are not run by this kernel build yet (M4)"),
+                format!("{what} are not run by this kernel build"),
             );
         }
     }
@@ -215,7 +249,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             d.error(
                 codes::PLAN_PROBLEM,
                 "mesher",
-                "the problem needs a [mesher] (reading mesh files comes with the M4 Gmsh reader)",
+                "the problem needs a [mesher] (fem.ref.gmsh reads mesh files)",
             );
             None
         }
@@ -241,14 +275,14 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
                     slot: name.into(),
                     ..t.clone()
                 }),
-                None => {
-                    let s = Slot {
-                        fallback: None,
-                        params: Map::new(),
-                        use_: REFINE.parse().expect("a module reference"),
-                    };
-                    slot(host, &s, name, "mesh_transform", "mesh_transform", d)
-                }
+                None => slot(
+                    host,
+                    &module_slot(REFINE),
+                    name,
+                    "mesh_transform",
+                    "mesh_transform",
+                    d,
+                ),
             }
         });
     let integrator = doc
@@ -271,6 +305,44 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             "the problem needs a [linalg.default] slot (the kernel has no built-in linear solver)",
         );
     }
+    let mut spaces = BTreeMap::new();
+    for (f, def) in &doc.fields {
+        let mut one = |r: &Option<fem_schema::generated::problem::ModuleRef>, ty: &'static str| {
+            let s = module_slot(r.as_ref()?.as_str());
+            slot(
+                host,
+                &s,
+                &format!("fields.{f}.space.{ty}"),
+                "function_space",
+                ty,
+                d,
+            )
+        };
+        let builtin = |r: &fem_schema::generated::problem::ModuleRef| {
+            r.as_str().split('@').next() == Some(crate::lower::LAGRANGE)
+        };
+        let element = def.space.element.clone().filter(|r| !builtin(r));
+        let s = SpaceSlots {
+            element: one(&element, "element"),
+            quadrature: one(&def.space.quadrature, "quadrature"),
+        };
+        spaces.insert(f.clone(), s);
+    }
+    let mut each = |list: &[Slot], stage: &'static str, ty: &str| -> Vec<SlotUse> {
+        let named = |(k, s): (usize, &Slot)| slot(host, s, &format!("{ty}[{k}]"), stage, ty, d);
+        list.iter().enumerate().filter_map(named).collect()
+    };
+    let postprocessors = each(&doc.postprocessor, "postprocess", "postprocessor");
+    let mut writers = each(&doc.writer, "write", "writer");
+    if doc.writer.is_empty() && host.registry().resolve(WRITER).is_ok() {
+        writers = each(&[module_slot(WRITER)], "write", "writer");
+    }
+    let list = |v: &[SlotUse]| {
+        v.iter()
+            .map(|u| u.record.label())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let who = |s: &Option<SlotUse>| s.as_ref().map(|u| u.record.label());
     for st in STAGES {
         let by = match st {
@@ -281,7 +353,16 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
                 let l: Vec<String> = transforms.iter().map(|t| t.record.label()).collect();
                 l.join(", ")
             }
-            "function_space" => "kernel default (fem.ref.lagrange built in)".into(),
+            "function_space" => {
+                let own: Vec<SlotUse> = spaces
+                    .values()
+                    .flat_map(|s: &SpaceSlots| s.element.iter().chain(&s.quadrature).cloned())
+                    .collect();
+                match own.is_empty() {
+                    true => "kernel default (fem.ref.lagrange built in)".into(),
+                    false => format!("kernel, with {}", list(&own)),
+                }
+            }
             "local_forms" => "kernel reference evaluator (D-030)".into(),
             "assemble" => "kernel (fem-assembly)".into(),
             "bc" => "kernel default (Dirichlet values)".into(),
@@ -295,8 +376,10 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
                     None => format!("kernel Newton loop (D-101); {}", la.join(", ")),
                 }
             }
-            "postprocess" => "none".into(),
-            _ => "kernel (results.h5)".into(),
+            "postprocess" if postprocessors.is_empty() => "none".into(),
+            "postprocess" => list(&postprocessors),
+            _ if writers.is_empty() => "kernel (results.h5)".into(),
+            _ => format!("kernel (results.h5), {}", list(&writers)),
         };
         stages.push((st, by));
     }
@@ -306,11 +389,16 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         refine,
         integrator,
         linalg,
+        spaces,
+        postprocessors,
+        writers,
         stages,
     }
 }
 
-/// The run's time settings, and the checks on them.
+/// The run's time settings, and the checks on them. A problem without time
+/// derivatives has them too when `[time]` gives `end` and `dt0`: it is then
+/// solved step after step, each from the last (load stepping).
 pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -> Option<Times> {
     let mut t_unit = None;
     let mut time = |q: Option<&fem_schema::generated::problem::Quantity>,
@@ -348,7 +436,7 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
     let end = time(tt.and_then(|t| t.end.as_ref()), "time.end", d);
     let start = time(tt.and_then(|t| t.start.as_ref()), "time.start", d).unwrap_or(0.0);
     let dt0 = time(tt.and_then(|t| t.dt0.as_ref()), "time.dt0", d);
-    if !transient {
+    if !transient && (end.is_none() || dt0.is_none()) {
         return None;
     }
     let (Some(end), Some(dt0)) = (end, dt0) else {
@@ -404,7 +492,7 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
     let cp = doc.checkpoint.as_ref();
     if let Some(e) = cp.and_then(|c| c.every.as_ref()) {
         let v = serde_json::to_value(e).unwrap_or(Json::Null);
-        if let Some(n) = v.as_u64() {
+        if let Some(n) = v["every_steps"].as_u64() {
             checkpoint_steps = Some(n.max(1));
         } else if let Ok(q) = serde_json::from_value::<fem_schema::generated::problem::Quantity>(v)
         {
@@ -473,9 +561,9 @@ pub fn check_forms(
     bc_varies: bool,
     d: &mut Diags,
 ) {
-    let ts = &forms.time;
-    let transient = forms.max_order > 0.0 || !ts.densities.is_empty();
-    let fractional = !ts.densities.is_empty() || ts.atoms.iter().any(|a| a.order.fract() != 0.0);
+    let transient = forms.transient();
+    let eigen = is_eigen(doc, forms);
+    let fractional = forms.has_densities() || forms.orders.iter().any(|o| o.fract() != 0.0);
     if fractional && ucx.time_scale.is_none() && !ucx.nondimensional {
         d.error(
             codes::PLAN_TIME_SYSTEM,
@@ -484,10 +572,14 @@ pub fn check_forms(
         );
     }
     // Coefficients that change with t may only appear in the rhs part.
-    for a in &ts.atoms {
+    for a in forms.eqs.iter().flat_map(|e| &e.time.atoms) {
         for n in a.form.graph.nodes() {
             if let fem_form::NodeKind::Coef(c) = &n.kind {
-                if forms.coeffs.get(c).is_some_and(|v| v.depends_on_t()) {
+                if forms
+                    .coeffs
+                    .get(c)
+                    .is_some_and(|v| v.iter().any(|v| v.depends_on_t()))
+                {
                     d.error(
                         codes::PLAN_TIME_SYSTEM,
                         &format!("coefficients.{c}"),
@@ -498,11 +590,12 @@ pub fn check_forms(
         }
     }
     match (&pipe.integrator, transient) {
+        (None, true) if eigen => check_eigen(forms, d),
         (None, true) => {
             d.error(
                 codes::PLAN_TIME_SYSTEM,
                 "time_integrator",
-                "the weak form has time derivatives: add a [time_integrator]",
+                "the weak form has time derivatives: add a [time_integrator], or a [linalg.eigen] slot for its eigenvalues",
             );
         }
         (Some(_), false) => {
@@ -525,11 +618,7 @@ pub fn check_forms(
                     ),
                 );
             }
-            if fractional
-                && !a.densities
-                && (ts.atoms.iter().any(|x| x.order.fract() != 0.0) || !ts.densities.is_empty())
-                && a.max_order.fract() == 0.0
-            {
+            if fractional && !a.densities && a.max_order.fract() == 0.0 {
                 d.error(
                     codes::PLAN_TIME_SYSTEM,
                     "time_integrator.use",
@@ -579,55 +668,50 @@ pub fn check_forms(
         (None, false) => {}
     }
     // Initial conditions (D-036).
-    let name = &forms.field.name;
-    let keys: Vec<String> = ["value", "rate", "d2", "d3"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
     let need = forms.max_order.ceil() as usize;
-    let given = doc.initial.get(name);
-    for n in doc.initial.keys() {
-        if n != name {
-            d.error(
-                codes::PLAN_INITIAL_CONDITIONS,
-                &format!("initial.{n}"),
-                format!("{n} is not an unknown field"),
-            );
-        }
+    let known = |n: &String| forms.fields.iter().any(|f| f.name == *n);
+    for n in doc.initial.keys().filter(|n| !known(n)) {
+        d.error(
+            codes::PLAN_INITIAL_CONDITIONS,
+            &format!("initial.{n}"),
+            format!("{n} is not an unknown field"),
+        );
     }
-    if transient {
-        for k in keys.iter().take(need.min(keys.len())) {
-            if !given.is_some_and(|g| g.extra.contains_key(k)) {
+    for f in &forms.fields {
+        let name = &f.name;
+        let given = doc.initial.get(name);
+        let own = forms.time_order(name).ceil() as usize;
+        if transient && !eigen {
+            let has = |k: &str| given.is_some_and(|g| g.extra.contains_key(k));
+            if INITIAL.iter().take(own).any(|k| !has(k)) {
                 d.error(
                     codes::PLAN_INITIAL_CONDITIONS,
                     &format!("initial.{name}"),
                     format!(
                         "time derivatives up to order {} need [initial.{name}] {} (D-036)",
-                        forms.max_order,
-                        keys[..need.min(keys.len())].join(", ")
+                        forms.time_order(name),
+                        INITIAL[..own.min(INITIAL.len())].join(", ")
                     ),
                 );
-                break;
             }
         }
-    }
-    if let Some(g) = given {
-        let mut ks: Vec<&String> = g.extra.keys().collect();
-        ks.sort();
-        for k in ks {
-            let pos = keys.iter().position(|x| x == k);
-            match pos {
+        let Some(g) = given else { continue };
+        let mut keys: Vec<&String> = g.extra.keys().collect();
+        keys.sort();
+        for k in keys {
+            let at = format!("initial.{name}.{k}");
+            match INITIAL.iter().position(|x| x == k) {
                 None => {
                     d.error(
                         codes::PLAN_INITIAL_CONDITIONS,
-                        &format!("initial.{name}.{k}"),
-                        format!("unknown entry {k}; use value, rate, d2, d3"),
+                        &at,
+                        format!("unknown entry {k}; use {}", INITIAL.join(", ")),
                     );
                 }
                 Some(p) if p >= need.max(1) => {
                     d.warn(
                         warnings::PLAN_INITIAL_EXTRA,
-                        &format!("initial.{name}.{k}"),
+                        &at,
                         format!(
                             "{k} is not needed for time derivatives of order {} and is ignored",
                             forms.max_order
@@ -635,19 +719,34 @@ pub fn check_forms(
                     );
                 }
                 _ => {
-                    if let Err(e) = ucx.value(&g.extra[k]) {
-                        d.error(
-                            codes::PLAN_INITIAL_CONDITIONS,
-                            &format!("initial.{name}.{k}"),
-                            e,
-                        );
+                    if let Err(e) = ucx.values(&g.extra[k], f.ncomp) {
+                        d.error(codes::PLAN_INITIAL_CONDITIONS, &at, e);
                     }
                 }
             }
         }
-        if g.method.is_some() && serde_json::to_value(g.method).ok() != Some(json!("interpolate")) {
-            // project is the default and what fem-plan does.
-        }
     }
-    let _ = &pipe.stages;
+}
+
+/// Entries of `[initial.<field>]`: the field and its time derivatives.
+pub const INITIAL: [&str; 4] = ["value", "rate", "d2", "d3"];
+
+/// True for an eigenvalue problem: time derivatives, but neither `[time]`
+/// nor a time integrator, and a `[linalg.eigen]` slot. Its solutions
+/// `u = phi e^(-lambda t)` (or `phi cos(omega t)`, `lambda = omega^2`)
+/// give `K phi = lambda M phi`.
+pub fn is_eigen(doc: &ProblemFile, forms: &Forms) -> bool {
+    let time = doc.time.as_ref().is_some_and(|t| t.end.is_some());
+    forms.transient() && !time && doc.time_integrator.is_none() && doc.linalg.contains_key("eigen")
+}
+
+fn check_eigen(forms: &Forms, d: &mut Diags) {
+    let two = forms.classical() && forms.orders.len() == 2 && forms.orders[1] == 0.0;
+    if !two || forms.eqs.iter().any(|e| e.time.rhs.is_some()) {
+        d.error(
+            codes::PLAN_TIME_SYSTEM,
+            "equations.weak_form",
+            "an eigenvalue problem needs one time derivative term (its mass matrix), terms linear in the unknown, and nothing else",
+        );
+    }
 }

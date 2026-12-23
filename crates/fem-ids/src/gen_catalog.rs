@@ -1211,6 +1211,8 @@ pub mod warnings {
     pub const HOST_LEASE_LEAK: ErrorCode = ErrorCode("host.lease_leak");
     /// Service nesting reached three quarters of the limit
     pub const HOST_NESTING_DEEP: ErrorCode = ErrorCode("host.nesting_deep");
+    /// A linalg module failed and its fallback took over
+    pub const LINALG_FALLBACK: ErrorCode = ErrorCode("linalg.fallback");
     /// Topology not declared, built during the run
     pub const MESH_TOPOLOGY_JIT: ErrorCode = ErrorCode("mesh.topology_jit");
     /// An output was written at the nearest step instead of the requested time
@@ -1260,6 +1262,12 @@ pub const WARNINGS: &[CatalogEntry] = &[
         category: None,
         meaning: "Service nesting reached three quarters of the limit",
         from: "D-098",
+    },
+    CatalogEntry {
+        code: warnings::LINALG_FALLBACK,
+        category: None,
+        meaning: "A linalg module failed and its fallback took over",
+        from: "D-104",
     },
     CatalogEntry {
         code: warnings::MESH_TOPOLOGY_JIT,

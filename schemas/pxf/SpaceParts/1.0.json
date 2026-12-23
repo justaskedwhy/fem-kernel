@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/SpaceParts/1.0",
+  "title": "SpacePartsMeta",
+  "description": "What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083). The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "num_dofs",
+    "block_size"
+  ],
+  "properties": {
+    "num_dofs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "block_size": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 255
+    },
+    "extraction": {
+      "enum": [
+        "none",
+        "tensor",
+        "table",
+        "module"
+      ]
+    },
+    "provides_geometry": {
+      "type": "boolean"
+    },
+    "units": {
+      "type": "string"
+    }
+  },
+  "x-pxf": {
+    "type": "SpaceParts",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": [
+      {
+        "path": "cell_dofs",
+        "dtype": "i32",
+        "shape": [
+          "C",
+          "L"
+        ],
+        "required": false,
+        "unit": "index",
+        "index_of": "N"
+      },
+      {
+        "path": "offsets",
+        "dtype": "i64",
+        "shape": [
+          "C+1"
+        ],
+        "required": false,
+        "unit": "index",
+        "offsets_into": "dofs"
+      },
+      {
+        "path": "dofs",
+        "dtype": "i32",
+        "shape": [
+          "K"
+        ],
+        "required": false,
+        "unit": "index",
+        "index_of": "N"
+      },
+      {
+        "path": "dof_coords",
+        "dtype": "f64",
+        "shape": [
+          "N",
+          3
+        ],
+        "required": false,
+        "unit": "required"
+      },
+      {
+        "path": "extraction/matrices",
+        "dtype": "f64",
+        "shape": [
+          "E",
+          "L",
+          "B"
+        ],
+        "required": false,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "extraction/cell",
+        "dtype": "i32",
+        "shape": [
+          "C"
+        ],
+        "required": false,
+        "unit": "index",
+        "index_of": "E"
+      },
+      {
+        "path": "weights",
+        "dtype": "f64",
+        "shape": [
+          "N"
+        ],
+        "required": false,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "constraints/rows",
+        "dtype": "i32",
+        "shape": [
+          "R"
+        ],
+        "required": false,
+        "unit": "index"
+      },
+      {
+        "path": "constraints/offsets",
+        "dtype": "i64",
+        "shape": [
+          "R+1"
+        ],
+        "required": false,
+        "unit": "index",
+        "offsets_into": "constraints/cols"
+      },
+      {
+        "path": "constraints/cols",
+        "dtype": "i32",
+        "shape": [
+          "M"
+        ],
+        "required": false,
+        "unit": "index"
+      },
+      {
+        "path": "constraints/vals",
+        "dtype": "f64",
+        "shape": [
+          "M"
+        ],
+        "required": false,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "constraints/rhs",
+        "dtype": "f64",
+        "shape": [
+          "R"
+        ],
+        "required": false,
+        "unit": "required"
+      }
+    ]
+  }
+}
