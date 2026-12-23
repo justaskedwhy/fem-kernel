@@ -364,7 +364,7 @@ fn install_ctrl_c(cancel: Arc<AtomicU8>) {
                 1 => eprintln!(
                     "\ninterrupt: finishing the current step, then stopping (Ctrl-C again to stop now)"
                 ),
-                2 => eprintln!("\ninterrupt: stopping after the current call"),
+                2 => eprintln!("\ninterrupt: stopping the running call"),
                 _ => std::process::exit(130),
             }
             cancel.store(n.min(2), Ordering::SeqCst);

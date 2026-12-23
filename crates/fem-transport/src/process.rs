@@ -261,8 +261,9 @@ impl ModuleProcess {
         self.close_unused().await?;
         let id = self.next_id;
         self.next_id += 1;
-        self.send(&Message::request(id, method, params)).await?;
+        // Before sending, so that a caller who gives up can still cancel it.
         self.pending = Some(id);
+        self.send(&Message::request(id, method, params)).await?;
         let wait = self.wait_response(Id::Num(id), handler);
         let out = match deadline {
             None => wait.await,
@@ -280,7 +281,7 @@ impl ModuleProcess {
         out
     }
 
-    /// After a call's deadline passed: sends `$/cancel` for it and waits up
+    /// After a call's deadline passed, or after its future was dropped: sends `$/cancel` for it and waits up
     /// to `grace` for the module's answer (D-098, default 2 s). `Ok(true)`
     /// when it answered in time, so the process can be used again;
     /// `Ok(false)` when it did not, and the caller should kill it.

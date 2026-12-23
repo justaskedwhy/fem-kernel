@@ -11,7 +11,7 @@ use std::cell::UnsafeCell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::AtomicU8;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -23,7 +23,8 @@ use fem_transport::TransportError;
 use serde_json::{Value, json};
 
 use crate::handle::{
-    Callbacks, ModuleHandle, Request, Response, Tier, port_params, shm_objref, transport_error,
+    Callbacks, CtrlC, ModuleHandle, Request, Response, Tier, interrupted, interrupted_error,
+    port_params, shm_objref, transport_error,
 };
 
 /// The ABI version this kernel speaks.
@@ -123,18 +124,12 @@ struct Owned {
 /// When a call should stop: its deadline, or the user's second Ctrl-C.
 struct Stop {
     deadline: Option<Instant>,
-    cancel: Option<Arc<AtomicU8>>,
+    ctrl_c: CtrlC,
 }
 
 impl Stop {
     fn timed_out(&self) -> bool {
         self.deadline.is_some_and(|d| Instant::now() >= d)
-    }
-
-    fn interrupted(&self) -> bool {
-        self.cancel
-            .as_ref()
-            .is_some_and(|c| c.load(Ordering::Relaxed) >= 2)
     }
 }
 
@@ -177,8 +172,7 @@ pub enum RawData<'a> {
 pub struct T2Handle {
     module: ModuleId,
     table: Mutex<FemModuleV1>,
-    /// See `HostConfig::cancel`.
-    cancel: Option<Arc<AtomicU8>>,
+    ctrl_c: CtrlC,
     // Keeps the code mapped; dropped last.
     _lib: libloading::Library,
 }
@@ -254,14 +248,14 @@ impl T2Handle {
         Ok(T2Handle {
             module,
             table: Mutex::new(table),
-            cancel: None,
+            ctrl_c: None,
             _lib: lib,
         })
     }
 
     /// Lets the user's Ctrl-C reach running calls (`HostConfig::cancel`).
-    pub fn with_cancel(mut self, cancel: Option<Arc<AtomicU8>>) -> T2Handle {
-        self.cancel = cancel;
+    pub fn with_cancel(mut self, ctrl_c: Option<Arc<AtomicU8>>) -> T2Handle {
+        self.ctrl_c = ctrl_c;
         self
     }
 
@@ -283,7 +277,7 @@ impl T2Handle {
         let cx = CallCx {
             stop: Stop {
                 deadline: deadline.map(|d| Instant::now() + d),
-                cancel: self.cancel.clone(),
+                ctrl_c: self.ctrl_c.clone(),
             },
             frame: UnsafeCell::new(Frame {
                 cb,
@@ -363,12 +357,8 @@ impl T2Handle {
                     };
                     return Err(transport_error(&self.module, &e));
                 }
-                if stop.interrupted() {
-                    return Err(err(
-                        &self.module,
-                        codes::RUNTIME_CANCELLED,
-                        format!("the user stopped the run during {method}"),
-                    ));
+                if interrupted(&stop.ctrl_c) {
+                    return Err(interrupted_error(&self.module, method));
                 }
             }
             return Err(ErrorObject::new(
@@ -640,7 +630,7 @@ unsafe extern "C" fn host_is_cancelled(cx: *mut c_void) -> i32 {
         // SAFETY: as in host_service, except that it may be another thread.
         // It makes a shared reference to `stop` alone, which nothing writes.
         let stop = unsafe { &(*cx.cast::<CallCx<'_>>()).stop };
-        i32::from(stop.timed_out() || stop.interrupted())
+        i32::from(stop.timed_out() || interrupted(&stop.ctrl_c))
     })
 }
 

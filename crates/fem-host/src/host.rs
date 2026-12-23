@@ -68,8 +68,9 @@ pub struct HostConfig {
     pub batch_max_entries: usize,
     /// `$/cancel` grace (D-098); per module `[capabilities] cancel_grace_s`.
     pub cancel_grace: Duration,
-    /// The user's Ctrl-C, as in fem-plan's options: from 2 on, a running T2
-    /// call sees `is_cancelled`.
+    /// The user's Ctrl-C, as in fem-plan's options: from 2 on, running calls
+    /// are stopped. T1 gets `$/cancel` and is killed after `cancel_grace`, T0
+    /// is killed at once, T2 sees `is_cancelled`.
     pub cancel: Option<Arc<AtomicU8>>,
     /// Shutdown grace; per module `[capabilities] shutdown_grace_s`.
     pub shutdown_grace: Duration,
@@ -512,7 +513,7 @@ impl Host {
                     if tier == Tier::T1 {
                         let grace =
                             cap_secs(rec, "cancel_grace_s").unwrap_or(self.cfg.cancel_grace);
-                        return Ok(Box::new(T1Handle::spawn(
+                        let t1 = T1Handle::spawn(
                             self.rt.clone(),
                             rec.id.clone(),
                             command,
@@ -520,16 +521,18 @@ impl Host {
                             self.cfg.threads,
                             env,
                             grace,
-                        )?));
+                        )?;
+                        return Ok(Box::new(t1.with_cancel(self.cfg.cancel.clone())));
                     }
-                    return Ok(Box::new(T0Handle::new(
+                    let t0 = T0Handle::new(
                         self.rt.clone(),
                         rec.id.clone(),
                         command,
                         calls_dir,
                         env,
                         self.alloc.clone(),
-                    )));
+                    );
+                    return Ok(Box::new(t0.with_cancel(self.cfg.cancel.clone())));
                 }
             }
         }

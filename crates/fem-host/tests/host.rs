@@ -578,6 +578,58 @@ fn a_t2_module_without_service_calls_stops_at_its_deadline_and_when_the_user_say
     second.join().unwrap();
 }
 
+/// D-092, D-098: the second Ctrl-C cancels a running process, and ends one
+/// that does not answer.
+#[test]
+fn the_second_ctrl_c_stops_running_processes() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    let env = Env::new();
+    write_module(&env.modules(), &Mod::default(), None);
+    let t0_module = Mod {
+        id: "test.t0",
+        tier: "T0",
+        ..Mod::default()
+    };
+    let dir = write_module(&env.modules(), &t0_module, None);
+    let path = dir.join(MANIFEST_FILE);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let line = text.lines().find(|l| l.starts_with("command")).unwrap();
+    std::fs::write(&path, text.replace(line, "command = [\"sleep\", \"30\"]")).unwrap();
+
+    // Ctrl-C twice, 100 ms after the call began.
+    let stop = |grace_ms: u64, module: &str, sleep_ms: u64| {
+        let ctrl_c = Arc::new(AtomicU8::new(0));
+        let host = env.host(false, |c| {
+            c.cancel = Some(ctrl_c.clone());
+            c.cancel_grace = Duration::from_millis(grace_ms);
+        });
+        let id = host
+            .start(module, "m", json!({"step_sleep_ms": sleep_ms}))
+            .unwrap();
+        let user = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            ctrl_c.store(2, Ordering::Relaxed);
+        });
+        let t = Instant::now();
+        let e = host.call(id, CallSpec::run("step")).unwrap_err();
+        user.join().unwrap();
+        assert_eq!(e.code.as_str(), "runtime.cancelled", "{e:?}");
+        let again = host.call(id, CallSpec::run("step")).unwrap_err();
+        (t.elapsed(), again.code.to_string())
+    };
+    // It answers within the grace time and lives on.
+    let (t, again) = stop(10_000, "test.a@0.1", 400);
+    assert!(t < Duration::from_secs(5), "{t:?}");
+    assert_eq!(again, "runtime.cancelled");
+    // It does not answer.
+    let (t, again) = stop(200, "test.a@0.1", 30_000);
+    assert!(t < Duration::from_secs(5), "{t:?}");
+    assert_eq!(again, "transport.closed");
+    // Nobody can ask a T0 program.
+    let (t, _) = stop(200, "test.t0@0.1", 0);
+    assert!(t < Duration::from_secs(5), "{t:?}");
+}
+
 #[test]
 fn a_hash_mismatch_blocks_the_run_and_dev_mode_runs_it_with_a_warning() {
     let env = Env::new();

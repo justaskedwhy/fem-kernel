@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use fem_ids::{ModuleId, codes};
@@ -222,6 +223,48 @@ pub(crate) fn decode_outputs(
     Ok(v)
 }
 
+// ---------------------------------------------------------- Ctrl-C
+
+/// The user's Ctrl-C count, shared with whoever counts it
+/// (`HostConfig::cancel`).
+pub(crate) type CtrlC = Option<Arc<AtomicU8>>;
+
+/// The first Ctrl-C lets the step finish; the second one stops the running
+/// call (D-092).
+pub(crate) fn interrupted(ctrl_c: &CtrlC) -> bool {
+    ctrl_c
+        .as_ref()
+        .is_some_and(|c| c.load(Ordering::Relaxed) >= 2)
+}
+
+/// The error of a call that the user stopped.
+pub(crate) fn interrupted_error(module: &ModuleId, method: &str) -> ErrorObject {
+    ErrorObject::new(
+        codes::RUNTIME_CANCELLED,
+        format!("the user stopped the run during {method}"),
+    )
+    .with_module(module.as_str())
+}
+
+/// Drives `fut` to its end, or gives `None` when the user stops the run
+/// first; `fut` is dropped then.
+async fn unless_interrupted<F: std::future::Future>(ctrl_c: &CtrlC, fut: F) -> Option<F::Output> {
+    // A signal handler only sets the count, so somebody has to look.
+    const LOOK: Duration = Duration::from_millis(50);
+    if ctrl_c.is_none() {
+        return Some(fut.await);
+    }
+    let mut fut = std::pin::pin!(fut);
+    loop {
+        if let Ok(v) = tokio::time::timeout(LOOK, &mut fut).await {
+            return Some(v);
+        }
+        if interrupted(ctrl_c) {
+            return None;
+        }
+    }
+}
+
 // ---------------------------------------------------------------- T1
 
 /// A T1 module: one process, one socket, one call at a time (D-087).
@@ -231,6 +274,7 @@ pub struct T1Handle {
     rt: Arc<Runtime>,
     proc: std::sync::Mutex<Option<ModuleProcess>>,
     cancel_grace: Duration,
+    ctrl_c: CtrlC,
 }
 
 struct T1Bridge<'a> {
@@ -278,7 +322,14 @@ impl T1Handle {
             rt,
             proc: std::sync::Mutex::new(Some(p)),
             cancel_grace,
+            ctrl_c: None,
         })
+    }
+
+    /// Lets the user's Ctrl-C reach running calls (`HostConfig::cancel`).
+    pub fn with_cancel(mut self, ctrl_c: Option<Arc<AtomicU8>>) -> T1Handle {
+        self.ctrl_c = ctrl_c;
+        self
     }
 
     /// The OS process id, while it runs.
@@ -372,21 +423,19 @@ impl ModuleHandle for T1Handle {
                 }
             }
             let mut bridge = T1Bridge { cb: &mut *cb };
-            match p
-                .call(req.method, Value::Object(params), req.deadline, &mut bridge)
-                .await
-            {
-                Ok(Ok(v)) => (Ok(v), true),
-                Ok(Err(e)) => (Err(module_error(module, &e)), true),
-                Err(e @ TransportError::Timeout { .. }) => {
-                    let alive = p.cancel_pending(grace, &mut bridge).await.unwrap_or(false);
-                    if !alive {
-                        p.kill().await;
-                    }
-                    (Err(transport_error(module, &e)), alive)
-                }
-                Err(e) => (Err(transport_error(module, &e)), false),
+            let call = p.call(req.method, Value::Object(params), req.deadline, &mut bridge);
+            let stopped = match unless_interrupted(&self.ctrl_c, call).await {
+                Some(Ok(Ok(v))) => return (Ok(v), true),
+                Some(Ok(Err(e))) => return (Err(module_error(module, &e)), true),
+                Some(Err(e @ TransportError::Timeout { .. })) => transport_error(module, &e),
+                Some(Err(e)) => return (Err(transport_error(module, &e)), false),
+                None => interrupted_error(module, req.method),
+            };
+            let alive = p.cancel_pending(grace, &mut bridge).await.unwrap_or(false);
+            if !alive {
+                p.kill().await;
             }
+            (Err(stopped), alive)
         });
         if !alive {
             if let Some(mut p) = guard.take() {
@@ -433,6 +482,7 @@ pub struct T0Handle {
     env: Vec<(String, String)>,
     alloc: Arc<Allocator>,
     counter: std::sync::atomic::AtomicU64,
+    ctrl_c: CtrlC,
 }
 
 impl T0Handle {
@@ -455,7 +505,14 @@ impl T0Handle {
             env,
             alloc,
             counter: std::sync::atomic::AtomicU64::new(0),
+            ctrl_c: None,
         }
+    }
+
+    /// Lets the user's Ctrl-C end running calls (`HostConfig::cancel`).
+    pub fn with_cancel(mut self, ctrl_c: Option<Arc<AtomicU8>>) -> T0Handle {
+        self.ctrl_c = ctrl_c;
+        self
     }
 }
 
@@ -519,7 +576,10 @@ impl ModuleHandle for T0Handle {
             optional,
             env,
         };
-        let out = block_on_io(self.rt.io(), fem_transport::t0::run(&call, &self.alloc))
+        // Dropping the call ends its process: there is no way to ask it.
+        let run = unless_interrupted(&self.ctrl_c, fem_transport::t0::run(&call, &self.alloc));
+        let out = block_on_io(self.rt.io(), run)
+            .ok_or_else(|| interrupted_error(&self.module, req.method))?
             .map_err(|e| transport_error(&self.module, &e))?;
         let result = out.response.unwrap_or_else(|| json!({}));
         Ok(Response {
