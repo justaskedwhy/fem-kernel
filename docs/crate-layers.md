@@ -31,7 +31,8 @@ scratch bytes one block needs, and fem-plan reserves them.
 Outside the layers sit the reference modules in `modules/` and the crate they
 share, `fem-module-rt` (depends on fem-ids and fem-schema only). They are
 loaded through the C ABI like any other module, so no kernel crate depends on
-them. A module may use fem-units, fem-mesh and fem-space as plain libraries.
+them. A module may use fem-units, fem-mesh, fem-space and
+fem-assembly (only `fem.ref.gauss`, for its rules) as plain libraries.
 
 `unsafe` code is denied workspace-wide and allowed only in fem-shm,
 fem-transport, fem-host's `abi` module (the T2 loader, D-019, D-088) and

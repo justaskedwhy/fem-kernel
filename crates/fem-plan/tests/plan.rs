@@ -14,6 +14,9 @@ const BE_SERVICES: &[&str] = &[
     "core.assemble.rhs",
     "core.vector.combine",
     "core.linalg.solve",
+    "core.assemble.term",
+    "core.output.emit",
+    "core.form.eval",
 ];
 
 fn module(root: &Path, id: &str, ty: &str, tier: &str, requires: &[&str], extra: &str) {
@@ -264,6 +267,28 @@ fn heat_many() -> String {
 
 fn record(dir: &Path) -> serde_json::Value {
     serde_json::from_slice(&std::fs::read(dir.join("run.json")).unwrap()).unwrap()
+}
+
+/// A term given as text, an output the integrator hands over itself and an
+/// expression evaluated by the kernel.
+#[test]
+fn an_integrator_may_use_terms_outputs_and_expressions() {
+    let p = Project::new();
+    let plain = fem_plan::run(p.opts(&p.problem("a.toml", HEAT)));
+    let more = HEAT.replace(
+        "use = \"test.be@^0.1\"",
+        "use = \"test.be@^0.1\"\nparams = { more_services = true }",
+    );
+    let more = fem_plan::run(p.opts(&p.problem("b.toml", &more)));
+    assert_eq!(more.status, Status::Ok, "{}", more.render());
+    let (a, b) = (
+        results(plain.run_dir.as_ref().unwrap()),
+        results(more.run_dir.as_ref().unwrap()),
+    );
+    // One more output in each of the 4 steps.
+    assert_eq!(b.len(), a.len() + 4);
+    let (x, y) = (&a.last().unwrap().1, &b.last().unwrap().1);
+    assert!(x.iter().zip(y).all(|(x, y)| (x - y).abs() < 1e-13));
 }
 
 #[test]

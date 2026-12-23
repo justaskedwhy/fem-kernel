@@ -184,6 +184,59 @@ fn check_vtkhdf(file: &Path, time: f64, top: f64) -> hdf5::Result<()> {
     Ok(())
 }
 
+/// A quadrature module named in the problem file replaces the kernel's rules.
+#[test]
+fn e01_with_the_gauss_module() {
+    let f = root().join("examples/E01_poisson/problem.toml");
+    let args = [
+        "--set",
+        "fields.u.space.quadrature=fem.ref.gauss@^1",
+        "--set",
+        "expect.convergence.levels=4",
+        "--out",
+        "r",
+    ];
+    let (o, p) = fem(&f, &args);
+    assert!(o.status.success(), "{}", text(&o));
+    let rec = std::fs::read_to_string(p.path().join("runs/r/run.json")).expect("run.json");
+    assert!(rec.contains("fem.ref.gauss@"), "the module was not called");
+}
+
+/// A run goes on from the checkpoint of an earlier one and ends with the
+/// same answer, in a folder of its own.
+#[test]
+fn resume_goes_on_from_the_last_checkpoint() {
+    let f = root().join("examples/E07_elastic_wave/central_difference.toml");
+    let every = ["--set", "checkpoint.every.every_steps=100"];
+    let (o, p) = fem(&f, &[&every[..], &["--out", "a"]].concat());
+    assert!(o.status.success(), "{}", text(&o));
+    let project = p.path().to_str().expect("UTF-8");
+    for (out, resume) in [("b", vec!["--resume", "a"]), ("c", vec!["--resume"])] {
+        let args = [&every[..], &["--out", out], &resume].concat();
+        let o = Command::new(env!("CARGO_BIN_EXE_fem"))
+            .env("FEM_BUILTIN_MODULES", modules())
+            .arg("run")
+            .arg(&f)
+            .args(["--project", project])
+            .args(args)
+            .output()
+            .expect("fem runs");
+        assert!(o.status.success(), "{}", text(&o));
+        let rec = |r: &str| -> serde_json::Value {
+            let f = p.path().join("runs").join(r).join("run.json");
+            serde_json::from_slice(&std::fs::read(f).expect("run.json")).expect("JSON")
+        };
+        assert_eq!(rec(out)["steps"], rec("a")["steps"]);
+        assert_eq!(rec(out)["expect"], rec("a")["expect"]);
+        // Only the 50 steps after step 200 were computed.
+        let steps = |r: &serde_json::Value| {
+            let calls = r["calls"].as_array().expect("calls").iter();
+            calls.filter(|c| c["method"] == "run:step").count()
+        };
+        assert_eq!((steps(&rec("a")), steps(&rec(out))), (250, 50));
+    }
+}
+
 #[test]
 fn a_failed_expectation_has_its_own_exit_code() {
     let f = root().join("examples/E01_poisson/problem.toml");

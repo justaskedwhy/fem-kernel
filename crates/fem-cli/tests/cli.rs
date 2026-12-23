@@ -375,6 +375,52 @@ fn modules_lock_verify_and_add() {
     assert!(lock.contains("test.extra"), "{lock}");
 }
 
+/// A repository on disk stands in for a server; what `git+https` adds is
+/// the transport.
+#[test]
+fn modules_add_from_git_pins_the_commit() {
+    let p = Project::new();
+    let repo = p.root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::rename(p.root.join("modules/test.direct0"), repo.join("m")).unwrap();
+    for e in std::fs::read_dir(repo.join("m")).unwrap() {
+        let e = e.unwrap();
+        std::fs::rename(e.path(), repo.join(e.file_name())).unwrap();
+    }
+    std::fs::remove_dir(repo.join("m")).unwrap();
+    let git = |args: &[&str]| {
+        let o = Command::new("git")
+            .current_dir(&repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+            .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(o.status.success(), "git {args:?}: {}", text(&o));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "one"]);
+    git(&["tag", "v1"]);
+    let tagged = git(&["rev-parse", "HEAD"]);
+    std::fs::write(repo.join("later.txt"), "later").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "two"]);
+
+    let url = format!("file://{}", repo.canonicalize().unwrap().display());
+    let o = p.fem(&["modules", "add", &format!("git+{url}@v1")]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let dir = p.root.join("modules/test.direct0");
+    assert!(dir.join(fem_host::MANIFEST_FILE).exists());
+    assert!(!dir.join("later.txt").exists() && !dir.join(".git").exists());
+    let lock = std::fs::read_to_string(p.root.join("modules.lock")).unwrap();
+    assert!(lock.contains(&tagged) && lock.contains(&url), "{lock}");
+
+    let o = p.fem(&["modules", "add", &format!("git+{url}@v9")]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+}
+
 #[test]
 fn schema_version_and_help() {
     let p = Project::new();

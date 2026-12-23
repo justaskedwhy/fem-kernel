@@ -1231,6 +1231,8 @@ pub mod warnings {
     pub const SCHEMA_NEWER_MINOR: ErrorCode = ErrorCode("schema.newer_minor");
     /// Memory use above the warning threshold, or growing like a leak
     pub const STORE_HIGH_USAGE: ErrorCode = ErrorCode("store.high_usage");
+    /// The run resumed from has no results.h5; its earlier outputs are missing in the new run
+    pub const STORE_RESUME_OUTPUTS: ErrorCode = ErrorCode("store.resume_outputs");
     /// Objects are being spilled to disk
     pub const STORE_SPILLING: ErrorCode = ErrorCode("store.spilling");
     /// Same check as the error, when [units] check = "warn"
@@ -1322,6 +1324,12 @@ pub const WARNINGS: &[CatalogEntry] = &[
         category: None,
         meaning: "Memory use above the warning threshold, or growing like a leak",
         from: "D-066",
+    },
+    CatalogEntry {
+        code: warnings::STORE_RESUME_OUTPUTS,
+        category: None,
+        meaning: "The run resumed from has no results.h5; its earlier outputs are missing in the new run",
+        from: "D-102",
     },
     CatalogEntry {
         code: warnings::STORE_SPILLING,

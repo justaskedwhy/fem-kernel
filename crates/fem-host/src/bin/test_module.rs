@@ -248,6 +248,8 @@ trait Env {
 
 struct State {
     matrix: Option<(usize, Vec<f64>)>,
+    /// The time step also uses the less common services.
+    more_services: bool,
 }
 
 fn run(
@@ -329,6 +331,21 @@ fn run(
                 {"id": "x", "method": "core.vector.combine", "params": {"terms": [[1.0, r("x0")], [1.0, r("d")]]}},
                 {"id": "u1", "method": "core.constraints.apply", "params": {"x": r("x"), "t": t1}, "keep": true}
             ]});
+            if st.more_services {
+                // The same step, with M u from the text of its term.
+                let l = batch["requests"].as_array_mut().expect("a list");
+                l[2] = json!({"id": "r2", "method": "core.assemble.term",
+                    "params": {"term": "w*v*dx", "out": "vector", "coefficients": {"w": "$input:state"}}});
+                let emit = json!({"id": "e", "method": "core.output.emit", "params": {"t": t1, "u": "$input:state"}});
+                l.insert(0, emit);
+                let y = env.service(
+                    "core.form.eval",
+                    json!({"expr": "kappa + 2*a^2", "of": "a", "at": [1.0, 3.0]}),
+                )?;
+                if y["values"] != json!([3.0, 19.0]) {
+                    return Err(fail(format!("core.form.eval gave {y}")));
+                }
+            }
             substitute(&mut batch, params);
             let ans = env.service("batch", batch)?;
             let last = ans["results"]
@@ -606,7 +623,10 @@ fn t1() {
         segs: HashMap::new(),
         input_names: BTreeMap::new(),
     };
-    let mut st = State { matrix: None };
+    let mut st = State {
+        matrix: None,
+        more_services: false,
+    };
     // Test knobs from the slot's params: crash_on = "<operation>" exits
     // the process in that call; step_sleep_ms slows each step down.
     let mut crash_on = String::new();
@@ -624,6 +644,7 @@ fn t1() {
                     "configure" => {
                         crash_on = params["crash_on"].as_str().unwrap_or_default().into();
                         step_sleep_ms = params["step_sleep_ms"].as_u64().unwrap_or(0);
+                        st.more_services = params["more_services"] == true;
                         Ok(json!({}))
                     }
                     "shutdown" => {
@@ -741,7 +762,10 @@ fn t0(dir: &Path) -> i32 {
     let mut env = T0 {
         state: std::env::var_os("FEM_STATE_DIR").map(PathBuf::from),
     };
-    let mut st = State { matrix: None };
+    let mut st = State {
+        matrix: None,
+        more_services: false,
+    };
     match run(&mut env, &mut st, &params, &inputs) {
         Ok((res, outs)) => {
             let out = dir.join("out");

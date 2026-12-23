@@ -22,6 +22,7 @@ pub mod engine;
 pub mod exec;
 pub mod expect;
 pub mod expr;
+mod git;
 pub mod graph;
 pub mod load;
 pub mod lower;

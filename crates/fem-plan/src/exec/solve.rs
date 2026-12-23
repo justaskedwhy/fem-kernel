@@ -838,8 +838,8 @@ impl Run {
             let dirs = dirs.flatten().map(|e| e.path());
             dirs.filter(|p| p.join("manifest.json").exists()).max()
         };
+        let runs = self.folder.root.parent().unwrap_or(Path::new("."));
         if run.as_os_str().is_empty() {
-            let runs = self.folder.root.parent().unwrap_or(Path::new("."));
             let dirs = std::fs::read_dir(runs).map_err(io_err)?;
             let mut dirs: Vec<PathBuf> = dirs.flatten().map(|e| e.path()).collect();
             dirs.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
@@ -855,6 +855,9 @@ impl Run {
                     ))
                 });
         }
+        // A name under runs/ will do.
+        let named = runs.join(run);
+        let run = if run.exists() { run } else { &named };
         if !same(run) {
             return Err(none(format!(
                 "{} is not a run of this problem as it is now",
@@ -922,7 +925,7 @@ impl Run {
     fn copy_outputs(&mut self, sys: &Arc<System>, file: &Path, step: u64) -> Res<()> {
         if !file.exists() {
             self.host.warn(ErrorObject::new(
-                warnings::OUTPUT_SNAPPED,
+                warnings::STORE_RESUME_OUTPUTS,
                 "the run resumed from ended without results.h5; its earlier outputs are missing here",
             ));
             return Ok(());

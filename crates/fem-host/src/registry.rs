@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use fem_ids::{Hash256, ModuleId, codes};
-use fem_schema::generated::lock::{LockedModule, LockedModuleConformance};
+use fem_schema::generated::lock::{LockedModule, LockedModuleConformance, LockedModuleSource};
 use fem_schema::generated::manifest::Driver;
 use fem_schema::{ErrorObject, Lock, Manifest};
 use semver::{Version, VersionReq};
@@ -507,11 +507,13 @@ impl ModulesLock {
     /// Pins a module as installed now; keeps an existing conformance
     /// record when the hash did not change.
     pub fn pin(&mut self, rec: &ModuleRecord) {
+        // The same content keeps its conformance result and its source.
         let keep = self
             .entries
             .get(rec.id.as_str())
             .filter(|m| m.hash.as_str() == rec.hash.to_hex())
-            .and_then(|m| m.conformance.clone());
+            .map(|m| (m.conformance.clone(), m.source.clone()))
+            .unwrap_or_default();
         let v = serde_json::json!({
             "id": rec.id.as_str(),
             "version": rec.version.to_string(),
@@ -525,8 +527,18 @@ impl ModulesLock {
         if rec.license.is_empty() {
             m.license = None;
         }
-        m.conformance = keep;
+        (m.conformance, m.source) = keep;
         self.entries.insert(rec.id.to_string(), m);
+    }
+
+    /// Records where a pinned module was fetched from (D-105).
+    pub fn set_source(&mut self, id: &ModuleId, git: &str, commit: &str) {
+        if let Some(m) = self.entries.get_mut(id.as_str()) {
+            m.source = Some(LockedModuleSource {
+                git: git.to_string(),
+                commit: commit.to_string(),
+            });
+        }
     }
 
     /// Records a conformance result (written by `fem conform`, M6).

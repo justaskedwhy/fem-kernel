@@ -76,6 +76,13 @@ crossbeam-channel = "0.5"
 faer = { version = "0.24", default-features = false, features = ["std", "rayon", "sparse", "sparse-linalg", "linalg"] }
 json-serde = "1"
 jsonschema = { version = "0.64", default-features = false }
+# Fetches modules from git repositories (D-105). The newest release that
+# builds with our MSRV.
+gix = { version = "0.87.1", default-features = false, features = [
+    "sha1",
+    "worktree-mutation",
+    "blocking-http-transport-reqwest-rust-tls",
+] }
 hdf5 = { package = "hdf5-metno", version = "0.15" }
 libc = "0.2"
 # T2 module libraries (LLD 11, fem-host abi).

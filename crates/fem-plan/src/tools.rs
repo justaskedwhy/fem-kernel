@@ -156,26 +156,32 @@ pub fn modules_lock(scope: &ModulesScope, ids: &[String]) -> Result<Vec<String>,
     Ok(pinned)
 }
 
-/// `fem modules add <path>`: checks the module's manifest, copies the folder
-/// to `<project>/modules/<id>` and pins it. Fetching from git
-/// (`git+https://...`, D-105) is not built yet.
+/// `fem modules add <path>` or `git+https://host/repo[@tag]`: checks the
+/// module's manifest, copies the folder to `<project>/modules/<id>` and pins
+/// it. A module from git (D-105) is pinned with its repository and commit.
 pub fn modules_add(scope: &ModulesScope, src: &str) -> Res<String> {
-    if src.starts_with("git+") {
-        return Err(ErrorObject::new(
-            codes::PLAN_PROBLEM,
-            format!("{src}: fetching modules from git is not built yet"),
-        )
-        .with_hint("clone it yourself and run `fem modules add <folder>`"));
+    if let Some(url) = src.strip_prefix("git+") {
+        let got = crate::git::fetch(url)?;
+        return install(scope, got.dir.path(), Some((&got.url, &got.commit)));
     }
-    let from = PathBuf::from(src);
-    let rec = fem_host::load_module(&from, Origin::Extra)?;
+    install(scope, Path::new(src), None)
+}
+
+fn install(scope: &ModulesScope, from: &Path, git: Option<(&str, &str)>) -> Res<String> {
+    let pin = |rec: &fem_host::ModuleRecord| -> Res<()> {
+        let mut lock = scope.lock()?;
+        lock.pin(rec);
+        if let Some((url, commit)) = git {
+            lock.set_source(&rec.id, url, commit);
+        }
+        lock.save(&scope.lock_path())
+    };
+    let rec = fem_host::load_module(from, Origin::Extra)?;
     let dest = scope.project.join("modules").join(rec.id.as_str());
     if dest.exists() {
         let old = fem_host::load_module(&dest, Origin::Project)?;
         if old.hash == rec.hash {
-            let mut lock = scope.lock()?;
-            lock.pin(&old);
-            lock.save(&scope.lock_path())?;
+            pin(&old)?;
             return Ok(old.label());
         }
         return Err(ErrorObject::new(
@@ -188,11 +194,9 @@ pub fn modules_add(scope: &ModulesScope, src: &str) -> Res<String> {
         )
         .with_hint("remove that folder first, or bump the module's version"));
     }
-    copy_dir(&from, &dest)?;
+    copy_dir(from, &dest)?;
     let installed = fem_host::load_module(&dest, Origin::Project)?;
-    let mut lock = scope.lock()?;
-    lock.pin(&installed);
-    lock.save(&scope.lock_path())?;
+    pin(&installed)?;
     Ok(installed.label())
 }
 
