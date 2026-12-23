@@ -88,8 +88,8 @@ impl Precond {
     }
 
     /// Multigrid for symmetric positive definite matrices.
-    pub fn amg(a: &Csr, strength: f64, stop: Stop<'_>) -> Res<Precond> {
-        Amg::new(a, strength, stop).map(Precond::Amg)
+    pub fn amg(a: &Csr, near: Near, strength: f64, stop: Stop<'_>) -> Res<Precond> {
+        Amg::new(a, near, strength, stop).map(Precond::Amg)
     }
 
     /// Name for the report.
@@ -230,9 +230,168 @@ struct Level {
     r: Rect,
 }
 
-/// The hierarchy (Vanek, Mandel, Brezina: smoothed aggregation), with the
-/// constant vector as the near-nullspace and symmetric Gauss-Seidel
-/// smoothing.
+/// What multigrid must leave alone on coarse levels: the vectors that the
+/// matrix almost maps to zero (rigid-body modes in elasticity), and which
+/// dofs sit at one node.
+#[derive(Debug, Clone)]
+pub struct Near {
+    /// Vectors.
+    k: usize,
+    /// `(n, k)`, one row per dof.
+    modes: Vec<f64>,
+    /// The first dof of every node, and the number of dofs.
+    nodes: Vec<usize>,
+}
+
+impl Near {
+    /// Without any knowledge: the constant vector, every dof a node.
+    pub fn constant(n: usize) -> Near {
+        Near {
+            k: 1,
+            modes: vec![1.0; n],
+            nodes: (0..=n).collect(),
+        }
+    }
+
+    /// The kernel's `near_nullspace` `(n, k)`.
+    pub fn with_modes(mut self, k: usize, modes: &[f64]) -> Near {
+        self.k = k;
+        self.modes = modes.to_vec();
+        self
+    }
+
+    /// Blocks of `(start, size, block size)`; dofs in none are single.
+    pub fn with_blocks(mut self, blocks: &[(usize, usize, usize)]) -> Near {
+        let n = *self.nodes.last().unwrap_or(&0);
+        let mut first = vec![true; n + 1];
+        for &(start, size, b) in blocks {
+            for d in start..(start + size).min(n) {
+                first[d] = (d - start) % b.max(1) == 0;
+            }
+        }
+        self.nodes = (0..=n).filter(|&d| first[d]).collect();
+        self
+    }
+
+    fn count(&self) -> usize {
+        self.nodes.len() - 1
+    }
+
+    /// The matrix between nodes: the size (Frobenius norm) of every block.
+    /// Rows that hold nothing but their diagonal, as those of fixed dofs,
+    /// lose their modes: the smoother solves them exactly.
+    fn condense(&mut self, a: &Csr, stop: Stop<'_>) -> Res<Csr> {
+        let n = self.count();
+        let mut node_of = vec![0; a.n];
+        for i in 0..n {
+            node_of[self.nodes[i]..self.nodes[i + 1]].fill(i);
+        }
+        let mut out = Csr {
+            n,
+            indptr: vec![0],
+            ..Csr::default()
+        };
+        let mut sum = vec![0.0; n];
+        let mut seen = vec![false; n];
+        let mut row: Vec<usize> = Vec::new();
+        for i in 0..n {
+            stop.at(i)?;
+            for r in self.nodes[i]..self.nodes[i + 1] {
+                let mut alone = true;
+                for k in a.indptr[r]..a.indptr[r + 1] {
+                    let (c, v) = (a.indices[k], a.data[k]);
+                    alone &= c == r || v == 0.0;
+                    let j = node_of[c];
+                    if !seen[j] {
+                        seen[j] = true;
+                        row.push(j);
+                    }
+                    sum[j] += v * v;
+                }
+                if alone {
+                    self.modes[r * self.k..(r + 1) * self.k].fill(0.0);
+                }
+            }
+            row.sort_unstable();
+            for j in row.drain(..) {
+                out.indices.push(j);
+                out.data.push(f64::sqrt(sum[j]));
+                sum[j] = 0.0;
+                seen[j] = false;
+            }
+            out.indptr.push(out.indices.len());
+        }
+        Ok(out)
+    }
+
+    /// The tentative prolongation and the coarse modes: in every aggregate
+    /// an orthonormal basis `Q` of the modes there, with `modes = Q R`.
+    /// `R` is what the modes are on the coarse level.
+    fn tentative(&self, of: &[usize], count: usize) -> (Rect, Near) {
+        let (k, n) = (self.k, *self.nodes.last().unwrap_or(&0));
+        let mut dofs = vec![Vec::new(); count];
+        for (i, &c) in of.iter().enumerate().filter(|(_, c)| **c != NONE) {
+            dofs[c].extend(self.nodes[i]..self.nodes[i + 1]);
+        }
+        let mut coarse = Near {
+            k,
+            modes: Vec::new(),
+            nodes: vec![0],
+        };
+        // Column and values of every row.
+        let mut rows: Vec<(usize, Vec<f64>)> = vec![(0, vec![]); n];
+        for dofs in &dofs {
+            let first = coarse.nodes[coarse.nodes.len() - 1];
+            let mut q: Vec<Vec<f64>> = Vec::new();
+            let mut r: Vec<Vec<f64>> = Vec::new();
+            for m in 0..k {
+                let mut v: Vec<f64> = dofs.iter().map(|d| self.modes[d * k + m]).collect();
+                let size = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+                // Twice is enough.
+                for _ in 0..2 {
+                    for (q, r) in q.iter().zip(&mut r) {
+                        let dot: f64 = q.iter().zip(&v).map(|(q, v)| q * v).sum();
+                        r[m] += dot;
+                        for (v, q) in v.iter_mut().zip(q) {
+                            *v -= dot * q;
+                        }
+                    }
+                }
+                let left = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+                // A mode the others already make up here, such as the
+                // rotation of a single node.
+                if left <= 1e-8 * size {
+                    continue;
+                }
+                q.push(v.iter().map(|x| x / left).collect());
+                let mut row = vec![0.0; k];
+                row[m] = left;
+                r.push(row);
+            }
+            for (i, &d) in dofs.iter().enumerate() {
+                rows[d] = (first, q.iter().map(|q| q[i]).collect());
+            }
+            coarse.nodes.push(first + q.len());
+            coarse.modes.extend(r.into_iter().flatten());
+        }
+        let mut t = Rect {
+            cols: coarse.nodes[count],
+            indptr: vec![0],
+            ..Rect::default()
+        };
+        for (first, row) in rows {
+            for (j, v) in row.into_iter().enumerate().filter(|(_, v)| *v != 0.0) {
+                t.indices.push(first + j);
+                t.data.push(v);
+            }
+            t.indptr.push(t.indices.len());
+        }
+        (t, coarse)
+    }
+}
+
+/// The hierarchy (Vanek, Mandel, Brezina: smoothed aggregation) over nodes,
+/// with symmetric Gauss-Seidel smoothing.
 #[derive(Debug)]
 pub struct Amg {
     levels: Vec<Level>,
@@ -352,7 +511,7 @@ fn spectral_radius(a: &Csr, diag: &[f64]) -> f64 {
 }
 
 impl Amg {
-    fn new(a: &Csr, strength: f64, stop: Stop<'_>) -> Res<Amg> {
+    fn new(a: &Csr, mut near: Near, strength: f64, stop: Stop<'_>) -> Res<Amg> {
         let mut levels = Vec::new();
         let mut a = a.clone();
         let mut theta = strength;
@@ -366,28 +525,15 @@ impl Amg {
                     "AMG needs a positive diagonal; use ilu0 or the direct solver",
                 ));
             }
-            let (of, count) = aggregate(&a, &diag, theta, stop)?;
+            let between = near.condense(&a, stop)?;
+            let size = diagonal(&between)?;
+            let (of, count) = aggregate(&between, &size, theta, stop)?;
+            let (t, next) = near.tentative(&of, count);
             // Nothing left to coarsen: the smoother handles the rest.
-            if count == 0 || count * 10 > a.n * 9 {
+            if t.cols == 0 || t.cols * 10 > a.n * 9 {
                 break;
             }
-            let mut size = vec![0usize; count];
-            for &c in of.iter().filter(|c| **c != NONE) {
-                size[c] += 1;
-            }
-            // The tentative prolongation: normalized constants.
-            let mut t = Rect {
-                cols: count,
-                indptr: vec![0],
-                ..Rect::default()
-            };
-            for &c in &of {
-                if c != NONE {
-                    t.indices.push(c);
-                    t.data.push(1.0 / (size[c] as f64).sqrt());
-                }
-                t.indptr.push(t.indices.len());
-            }
+            near = next;
             // One damped Jacobi step on it: P = (I - w D^-1 A) T.
             let w = 4.0 / (3.0 * spectral_radius(&a, &diag));
             let mut s = Rect::of(&a);
@@ -403,7 +549,7 @@ impl Amg {
             let r = p.transpose();
             let c = r.times(&Rect::of(&a), stop)?.times(&p, stop)?;
             let next = Csr {
-                n: count,
+                n: t.cols,
                 indptr: c.indptr,
                 indices: c.indices,
                 data: c.data,

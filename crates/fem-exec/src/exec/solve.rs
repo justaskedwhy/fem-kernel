@@ -740,14 +740,7 @@ impl Run {
                 json!({"range": [d.range.0, d.range.1], "form": kind, "term": d.form.text()})
             })
             .collect();
-        let split: Vec<Value> = sys
-            .fields
-            .iter()
-            .map(|x| {
-                json!({"field": x.def.name, "start": x.start, "size": x.space.num_dofs(),
-                       "block_size": x.def.ncomp, "units": x.def.unit.canonical()})
-            })
-            .collect();
+        let split = crate::aux_inputs::split(sys);
         let mut meta = json!({
             "atoms": atoms,
             "densities": densities,

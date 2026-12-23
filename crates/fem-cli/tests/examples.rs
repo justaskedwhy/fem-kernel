@@ -95,6 +95,65 @@ fn e03_cooks_membrane() {
     example("E03_cooks_membrane");
 }
 
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let to = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &to);
+        } else {
+            std::fs::copy(e.path(), to).unwrap();
+        }
+    }
+}
+
+/// E3 with CG and multigrid: the kernel tells the module the rigid-body
+/// modes (D-025), and a copy of the module that does not ask for them
+/// needs many more iterations.
+#[test]
+fn e03_with_rigid_body_modes_in_multigrid() {
+    let dir = tempfile::tempdir().unwrap();
+    copy_dir(&root().join("examples/E03_cooks_membrane"), dir.path());
+    let f = dir.path().join("cg.toml");
+    let slot = "schema = \"fem.problem/1.0\"\ninclude = [\"problem.toml\"]\n[linalg.default]\n\
+                use = \"fem.ref.cg_amg@^1\"\nparams = { method = \"cg\", preconditioner = \"amg\" }\n";
+    std::fs::write(&f, slot).unwrap();
+    let plain = dir.path().join("modules");
+    copy_dir(modules(), &plain);
+    let ports = "aux_ports = [\"near_nullspace\", \"field_split\"]\n";
+    let mut cut = 0;
+    for e in std::fs::read_dir(&plain).unwrap().map(Result::unwrap) {
+        let m = e.path().join("fem-module.toml");
+        let old = std::fs::read_to_string(&m).unwrap();
+        if old.contains(ports) {
+            std::fs::write(&m, old.replace(ports, "")).unwrap();
+            cut += 1;
+        }
+    }
+    assert_eq!(cut, 1);
+    let iterations = |modules: &Path| {
+        let project = tempfile::tempdir().unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_fem"))
+            .env("FEM_BUILTIN_MODULES", modules)
+            .arg("run")
+            .arg(&f)
+            .args(["--out", "r", "--project"])
+            .arg(project.path())
+            .output()
+            .expect("fem runs");
+        assert!(o.status.success(), "{}", text(&o));
+        let r = std::fs::read(project.path().join("runs/r/report.json")).unwrap();
+        let r: serde_json::Value = serde_json::from_slice(&r).unwrap();
+        r["linalg"]["default"]["iterations"].as_u64().unwrap()
+    };
+    let (told, not) = (iterations(modules()), iterations(&plain));
+    println!("CG iterations: {told} with the modes, {not} without");
+    assert!(
+        told > 0 && 2 * told < not,
+        "{told} with the modes, {not} without"
+    );
+}
+
 #[test]
 fn e04_stokes() {
     example("E04_stokes");

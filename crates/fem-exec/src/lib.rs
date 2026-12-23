@@ -17,6 +17,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod arbiter;
+mod aux_inputs;
 pub mod engine;
 pub mod exec;
 pub mod expect;

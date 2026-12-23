@@ -289,6 +289,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
                     setup: None,
                     setups: 0,
                     solves: 0,
+                    iterations: 0,
                 },
             );
         }
@@ -803,7 +804,12 @@ impl Run {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .map(|(k, s)| (k.clone(), json!({"setups": s.setups, "solves": s.solves})))
+            .map(|(k, s)| {
+                (
+                    k.clone(),
+                    json!({"setups": s.setups, "solves": s.solves, "iterations": s.iterations}),
+                )
+            })
             .collect::<serde_json::Map<_, _>>()
             .into();
         // The writers' files with their checksums (writer/1).

@@ -23,6 +23,7 @@ library = "libfem_ref_cg_amg.dylib"
 ops = ["solve"]
 matrix_kinds = ["general", "symmetric", "spd"]
 reuses_setup = true
+aux_ports = ["near_nullspace", "field_split"]
 
 [parameters]
 type = "object"

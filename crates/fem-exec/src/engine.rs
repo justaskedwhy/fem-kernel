@@ -43,6 +43,8 @@ pub struct LinalgSlot {
     pub setups: u64,
     /// Solves done.
     pub solves: u64,
+    /// Iterations of all solves together, as the module reports them.
+    pub iterations: u64,
 }
 
 /// What a `h:<n>` names.
@@ -63,6 +65,8 @@ pub struct Engine {
     pub alloc: Arc<Allocator>,
     /// The store.
     pub store: Arc<Mutex<Store>>,
+    /// Auxiliary solver inputs of the system, by port (D-025).
+    aux: Mutex<BTreeMap<String, Option<Arc<PxfObject>>>>,
     /// The system, once meshed.
     pub sys: RwLock<Option<Arc<System>>>,
     /// Linalg slots by name.
@@ -100,6 +104,7 @@ impl Engine {
             alloc,
             store: Arc::new(Mutex::new(store)),
             sys: RwLock::new(None),
+            aux: Mutex::new(BTreeMap::new()),
             linalg: Mutex::new(BTreeMap::new()),
             handles: Mutex::new(BTreeMap::new()),
             next_handle: Mutex::new(1),
@@ -315,6 +320,45 @@ impl Engine {
         }
     }
 
+    /// The auxiliary inputs the module declares (`aux_ports`, D-025), for a
+    /// matrix over all dofs of the system. Any other matrix comes alone.
+    fn aux_inputs(
+        &self,
+        host: &Host,
+        id: InstanceId,
+        a: &PxfObject,
+    ) -> Res<Vec<(String, Arc<PxfObject>)>> {
+        let want = host.capability_list(id, "aux_ports");
+        if want.is_empty() {
+            return Ok(vec![]);
+        }
+        let Ok(sys) = self.system() else {
+            return Ok(vec![]);
+        };
+        if a.meta()["shape"][0].as_u64() != Some(sys.n() as u64) {
+            return Ok(vec![]);
+        }
+        let mut g = self.aux.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = Vec::new();
+        for port in want {
+            let made = match g.get(&port) {
+                Some(o) => o.clone(),
+                None => {
+                    let o = crate::aux_inputs::build(&sys, &self.alloc, &port)?;
+                    g.insert(port.clone(), o.clone());
+                    o
+                }
+            };
+            out.extend(made.map(|o| (port, o)));
+        }
+        Ok(out)
+    }
+
+    /// A new system: its auxiliary inputs are made when asked for.
+    pub(crate) fn forget_aux(&self) {
+        self.aux.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
     fn setup_once(
         &self,
         host: &Host,
@@ -331,7 +375,10 @@ impl Engine {
             .get(slot)
             .is_some_and(|s| s.setup == Some(h));
         if !same {
-            let spec = staged(CallSpec::run("setup").input("matrix", a.clone()));
+            let mut spec = staged(CallSpec::run("setup").input("matrix", a.clone()));
+            for (port, o) in self.aux_inputs(host, id, a)? {
+                spec = spec.input(&port, o);
+            }
             self.call(host, cx, id, spec)?;
             let mut g = self.linalg.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(s) = g.get_mut(slot) {
@@ -395,6 +442,7 @@ impl Engine {
         let mut g = self.linalg.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(s) = g.get_mut(slot) {
             s.solves += 1;
+            s.iterations += report["iterations"].as_u64().unwrap_or(0);
         }
         Ok((x, report))
     }

@@ -376,6 +376,7 @@ impl Run {
                 }
             }
         }
+        self.eng.forget_aux();
         *self.eng.sys.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(sys));
         Ok(Flow::Next)
     }

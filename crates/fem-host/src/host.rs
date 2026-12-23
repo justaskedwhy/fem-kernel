@@ -323,6 +323,14 @@ impl Host {
         &self.arbiter
     }
 
+    /// A list capability of a started module: the names in it.
+    pub fn capability_list(&self, id: InstanceId, key: &str) -> Vec<String> {
+        let inst = self.instance(id);
+        let list = inst.as_ref().and_then(|i| i.record.capability(key));
+        let names = list.and_then(Value::as_array).into_iter().flatten();
+        names.filter_map(Value::as_str).map(String::from).collect()
+    }
+
     fn read_instances(&self) -> std::sync::RwLockReadGuard<'_, Vec<Arc<Instance>>> {
         self.instances.read().unwrap_or_else(|e| e.into_inner())
     }

@@ -302,6 +302,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     for n in names {
         let key = format!("linalg.{n}");
         if let Some(u) = slot(host, &doc.linalg[n], &key, "solve", "linalg", d) {
+            check_aux_ports(&u, &key, d);
             linalg.insert(n.clone(), u);
         }
     }
@@ -739,6 +740,34 @@ pub fn check_forms(
 
 /// Entries of `[initial.<field>]`: the field and its time derivatives.
 pub const INITIAL: [&str; 4] = ["value", "rate", "d2", "d3"];
+
+/// A linear solver can only ask for inputs that `setup` has (D-025).
+fn check_aux_ports(u: &SlotUse, slot: &str, d: &mut Diags) {
+    let iface = fem_schema::iface::descriptor("linalg");
+    let setup = iface.and_then(|i| i.operation.iter().find(|o| o.name.as_str() == "setup"));
+    let mut known: Vec<&str> = setup
+        .into_iter()
+        .filter_map(|o| o.inputs.as_ref())
+        .flat_map(|p| p.iter())
+        .filter(|(_, ty)| ty.ends_with('?'))
+        .map(|(port, _)| port.as_str())
+        .collect();
+    known.sort_unstable();
+    let list = u.record.capability("aux_ports").and_then(Json::as_array);
+    for p in list.into_iter().flatten().filter_map(Json::as_str) {
+        if !known.contains(&p) {
+            d.error(
+                codes::PLAN_PORT_MISMATCH,
+                &format!("{slot}.use"),
+                format!(
+                    "{} asks for the input {p}, which the kernel does not have; aux_ports can name {}",
+                    u.record.label(),
+                    known.join(", ")
+                ),
+            );
+        }
+    }
+}
 
 /// The rules of `[eigen]` (D-126).
 fn check_eigen(
