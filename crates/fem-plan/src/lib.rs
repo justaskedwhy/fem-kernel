@@ -11,6 +11,7 @@
 pub mod diag;
 pub mod expect;
 pub mod expr;
+pub mod files;
 pub mod graph;
 pub mod load;
 pub mod lower;

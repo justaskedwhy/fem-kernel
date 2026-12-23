@@ -31,6 +31,7 @@ use fem_plan::lower::{FieldDef, Forms};
 use fem_plan::units::Val;
 
 use crate::conditions::Conditions;
+use crate::files::Data;
 use crate::points::Held;
 
 type Res<T> = Result<T, ErrorObject>;
@@ -40,6 +41,10 @@ type SendFn = dyn Fn(&[f64], f64, &mut [f64]) + Send + Sync;
 
 pub(crate) fn asm(e: fem_assembly::AssemblyError) -> ErrorObject {
     ErrorObject::new(e.code(), e.to_string()).with_stage("assemble")
+}
+
+pub(crate) fn frm_space(e: fem_space::SpaceError) -> ErrorObject {
+    ErrorObject::new(e.code(), e.to_string())
 }
 
 pub(crate) fn frm(e: fem_form::FormError) -> ErrorObject {
@@ -157,6 +162,8 @@ pub struct System {
     /// Coefficient values: constants and functions.
     consts: BTreeMap<String, Vec<f64>>,
     funcs: BTreeMap<String, (usize, Box<SendFn>)>,
+    /// Coefficients from files.
+    files: BTreeMap<String, Data>,
     unfolded: OnceLock<Unfolded>,
     /// Named matrices whose action was asked for, constraints not applied.
     kept: Mutex<BTreeMap<String, Arc<CsrMatrix>>>,
@@ -334,7 +341,7 @@ pub fn join_spaces(
 }
 
 /// The kernel's own space builder.
-fn builder() -> DefaultSpace {
+pub(crate) fn builder() -> DefaultSpace {
     DefaultSpace { renumber: false }
 }
 
@@ -497,6 +504,7 @@ impl System {
             rhs_jacobian: ops.rhs_jacobian,
             consts: BTreeMap::new(),
             funcs: BTreeMap::new(),
+            files: BTreeMap::new(),
             unfolded: OnceLock::new(),
             kept: Mutex::default(),
             keep_named: true,
@@ -520,6 +528,17 @@ impl System {
                     sys.funcs.insert(n.clone(), (v.len(), point_fn(v)));
                 }
             }
+        }
+        for (n, f) in &sys.forms.tables {
+            match Data::new(ctx, &sys.fields, f) {
+                Ok(x) => {
+                    sys.files.insert(n.clone(), x);
+                }
+                Err(e) => d.object(&e, &format!("coefficients.{n}")),
+            }
+        }
+        if sys.files.len() < sys.forms.tables.len() {
+            return None;
         }
         match sys.make_plans(ctx, true) {
             Ok(u) => {
@@ -730,6 +749,8 @@ impl System {
                     size: *size,
                     f: f.as_ref() as &PointFn,
                 }
+            } else if let Some(f) = self.files.get(&c.name) {
+                f.source()
             } else {
                 return Err(ErrorObject::new(
                     codes::FORM_UNKNOWN_SYMBOL,
@@ -1020,7 +1041,7 @@ impl System {
         &self,
         ctx: &TaskCtx,
         i: usize,
-        v: &[Val],
+        v: &StartValues,
         t: f64,
         deriv: u8,
     ) -> Res<(CsrMatrix, Vec<f64>)> {
@@ -1028,9 +1049,10 @@ impl System {
         let space = &*field.space;
         let mut sym = fem_form::Symbols::new(self.mesh.dim, self.mesh.gdim);
         sym.length_unit = self.mesh.length_unit();
-        sym.trial("u", v.len(), Unit::ONE)
+        let nc = field.def.ncomp;
+        sym.trial("u", nc, Unit::ONE)
             .test("w", "u")
-            .coefficient("g", v.len(), Unit::ONE);
+            .coefficient("g", nc, Unit::ONE);
         let mf = fem_form::parse_form("inner(u, w)*dx", &sym).map_err(frm)?;
         let lf = fem_form::parse_form("inner(g, w)*dx", &sym).map_err(frm)?;
         let mk = RefKernel::new(&mf, &[0], OutKind::Matrix).map_err(frm)?;
@@ -1040,10 +1062,16 @@ impl System {
             AssemblyPlan::new(ctx, space, MeasureKind::Dx, &[], Some(&cons), 0).map_err(asm)?;
         let pattern =
             Arc::new(fem_assembly::sparsity(space, space, &[&plan], Some(&cons)).map_err(asm)?);
-        let f = point_fn(v);
-        let g = [CoeffSource::Function {
-            size: v.len(),
-            f: f.as_ref() as &PointFn,
+        let f;
+        let g = [match v {
+            StartValues::File(v) => v.source(),
+            StartValues::Values(v) => {
+                f = point_fn(v);
+                CoeffSource::Function {
+                    size: v.len(),
+                    f: f.as_ref() as &PointFn,
+                }
+            }
         }];
         let integral = |kernel, trial, coeffs| Integral {
             kernel,
@@ -1149,6 +1177,15 @@ impl<'a> At<'a> {
             coefficients: None,
         }
     }
+}
+
+/// What a field starts from.
+#[derive(Clone, Debug)]
+pub enum StartValues {
+    /// A value per component.
+    Values(Vec<Val>),
+    /// The values of a file.
+    File(Arc<Data>),
 }
 
 pub(crate) fn point_fn(v: &[Val]) -> Box<SendFn> {

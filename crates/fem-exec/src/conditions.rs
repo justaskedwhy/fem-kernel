@@ -105,7 +105,7 @@ impl std::fmt::Debug for Conditions {
     }
 }
 
-/// The value given for (field, component) at a point, if there is one.
+/// The value given for (field, dof of it) at a point, if there is one.
 pub type Given<'a> = dyn Fn(usize, usize, &[f64; 3]) -> Option<f64> + 'a;
 
 /// Takes a dof, its masters, its value, and whether two such rows may differ.
@@ -249,13 +249,9 @@ impl Conditions {
     /// differ from the prescribed ones at `t`.
     pub fn mismatch(&self, given: &Given<'_>, t: f64) -> Res<Option<Mismatch>> {
         for v in &self.values {
-            let bs = match &v.values {
-                Values::Given(v) => v.len(),
-                Values::Module(m) => m.ncomp,
-            };
             let wanted = v.at(t, 0)?;
             for ((dof, x), b) in v.dofs.iter().zip(&v.points).zip(wanted) {
-                let Some(a) = given(v.field, *dof as usize % bs, x) else {
+                let Some(a) = given(v.field, *dof as usize, x) else {
                     continue;
                 };
                 if (a - b).abs() > 1e-9 * (1.0 + a.abs().max(b.abs())) {

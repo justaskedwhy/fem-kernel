@@ -864,3 +864,130 @@ u = 1
     );
     assert!(e.contains("gama"), "{e}");
 }
+
+/// A dataset of a run's results.h5.
+fn result(p: &Project, run: &str, name: &str) -> Vec<f64> {
+    let f = p.path().join("runs").join(run).join("results.h5");
+    let f = hdf5::File::open(f).expect("results.h5");
+    let d = f.dataset(name).unwrap_or_else(|e| panic!("{name}: {e}"));
+    d.read_raw::<f64>().expect("numbers")
+}
+
+#[test]
+fn values_come_from_files() {
+    let p = Project::new();
+    // E6 goes on from the initial values of its first run.
+    let e6 = example("E06_heat/problem.toml");
+    let kernel = p.run("kernel", &e6);
+    let expr = "value = { expr = \"sin(pi*x)*sin(pi*y)\" }";
+    let file = "value = { file = \"runs/kernel/results.h5\", dataset = \"/objects/u_000000\" }";
+    let r = p.run("start", &with(&e6, expr, file));
+    same_errors(&kernel, &r, 1e-9);
+
+    // Coefficients at the nodes and in the cells of the mesh. `k` has a
+    // gradient; the initial values are at the nodes of a coarser element.
+    let problem = r#"
+schema = "fem.problem/1.0"
+[units]
+system = "nondimensional"
+[geometry]
+shape = "square"
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 4, cell = "quad" }
+[fields.u]
+space = { degree = 2 }
+units = "1"
+[coefficients]
+k = { expr = "1 + x + 2*y" }
+q = { expr = "2 + (x - 0.5)/abs(x - 0.5)" }
+g = [1, 2]
+[equations]
+weak_form = "dt(u)*v*dx + k*inner(grad(u), grad(v))*dx + dot(g, grad(v))*dx = q*v*dx + k*v*ds"
+[initial.u]
+value = { expr = "x - y" }
+[time]
+end = 0.2
+dt0 = 0.1
+[time_integrator]
+use = "fem.ref.bdf@^1"
+params = { order = 1 }
+[linalg.default]
+use = "fem.ref.direct@^1"
+[[writer]]
+use = "fem.ref.vtkhdf@^1"
+"#;
+    p.run("expr", problem);
+    let points = result(&p, "expr", "/objects/mesh_vtk/points");
+    let points: Vec<&[f64]> = points.chunks(3).collect();
+    let cells = 16;
+    let k: Vec<f64> = points.iter().map(|x| 1.0 + x[0] + 2.0 * x[1]).collect();
+    let u: Vec<f64> = points.iter().map(|x| x[0] - x[1]).collect();
+    let f = hdf5::File::open(p.path().join("runs/expr/results.h5")).unwrap();
+    let conn = f
+        .dataset("/objects/mesh_vtk/blocks/0/connectivity")
+        .unwrap();
+    let conn = conn.read_raw::<i32>().unwrap();
+    let right = |c: &[i32]| c.iter().map(|&n| points[n as usize][0]).sum::<f64>() > 2.0;
+    let q: Vec<f64> = conn
+        .chunks(4)
+        .map(|c| if right(c) { 3.0 } else { 1.0 })
+        .collect();
+    assert_eq!(q.len(), cells);
+    let data = hdf5::File::create(p.path().join("data.h5")).unwrap();
+    for (name, v) in [("k", &k), ("u", &u), ("q", &q)] {
+        let d = data.new_dataset::<f64>().shape(v.len()).create(name);
+        d.unwrap().write_raw(&v[..]).unwrap();
+    }
+    let d = data
+        .new_dataset::<f64>()
+        .shape((points.len(), 2))
+        .create("w");
+    d.unwrap()
+        .write_raw(&[k.clone(), u.clone()].concat())
+        .unwrap();
+    data.close().unwrap();
+    let from =
+        |name: &str| format!("{{ file = \"data.h5\", dataset = \"/{name}\", units = \"1\" }}");
+    let t = with(problem, "{ expr = \"1 + x + 2*y\" }", &from("k"));
+    let t = with(&t, "{ expr = \"2 + (x - 0.5)/abs(x - 0.5)\" }", &from("q"));
+    let t = with(&t, "{ expr = \"x - y\" }", &from("u"));
+    let t = with(&with(&t, "g = [1, 2]\n", ""), "dot(g,", "dot(grad(k),");
+    p.run("files", &t);
+    let at = "value = { file";
+    let by_node = with(&t, at, &format!("method = \"interpolate\"\n{at}"));
+    p.run("by_node", &by_node);
+    // The values of a run at the nodes say themselves where they belong.
+    let pxf = "\"runs/expr/results.h5\", dataset = \"u_nodes_000000\"";
+    p.run("nodes", &with(&t, "\"data.h5\", dataset = \"/u\"", pxf));
+    for run in ["files", "by_node", "nodes"] {
+        for step in ["u_000000", "u_000001"] {
+            let name = format!("/objects/{step}/values");
+            let (a, b) = (result(&p, "expr", &name), result(&p, run, &name));
+            assert_eq!(a.len(), b.len());
+            for (a, b) in a.iter().zip(&b) {
+                assert!((a - b).abs() < 1e-10, "{run} {step}: {a} and {b}");
+            }
+        }
+    }
+
+    for (what, old, new, why) in [
+        ("missing", "data.h5", "nothing.h5", "cannot read"),
+        ("name", "\"/k\"", "\"/nope\"", "there is no dataset /nope"),
+        ("mesh", "cells = 4", "cells = 5", "25 cells"),
+        ("shape", "\"/u\"", "\"/w\"", "2 number(s) in a row"),
+        (
+            "gradient",
+            "k*inner(grad(u)",
+            "dot(grad(q), grad(v))*dx + k*inner(grad(u)",
+            "no gradient",
+        ),
+        ("unit", "k*inner", "nope*inner", "nope"),
+    ] {
+        let e = p.refused(what, &with(&t, old, new));
+        assert!(e.contains(why), "{what}: {e}");
+    }
+    let e = with(&e6, expr, &file.replace(" }", ", units = \"K\" }"));
+    let e = p.refused("kelvin", &e);
+    assert!(e.contains("the problem says K"), "{e}");
+}

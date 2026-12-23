@@ -14,8 +14,9 @@ use fem_schema::generated::problem::{
 use serde_json::{Map, Value as Json, json};
 
 use crate::diag::Diags;
+use crate::files::Place;
 use crate::lower::Forms;
-use crate::units::UnitCtx;
+use crate::units::{Check, UnitCtx};
 
 /// The stages of a pipeline, in order (spec "Pipeline").
 pub const STAGES: [&str; 10] = [
@@ -982,7 +983,7 @@ pub fn check_forms(
         };
         for (k, v) in &g.extra {
             let e = match k.as_str() {
-                "value" => ucx.values(v, f.ncomp).err(),
+                "value" => wrong_value(ucx, v, f.ncomp, Some(f.unit), true),
                 _ => Some("a qp_state field has only a value".into()),
             };
             if let Some(e) = e {
@@ -1043,13 +1044,45 @@ pub fn check_forms(
                     );
                 }
                 _ => {
-                    if let Err(e) = ucx.values(&g.extra[k], f.ncomp) {
+                    // Rates carry a unit of their own.
+                    let unit = (k == "value").then_some(f.unit);
+                    if let Some(e) = wrong_value(ucx, &g.extra[k], f.ncomp, unit, false) {
                         d.error(codes::PLAN_INITIAL_CONDITIONS, &at, e);
                     }
                 }
             }
         }
     }
+}
+
+/// What is wrong with an initial value of `n` components. The unit of a file
+/// must be `unit`; `points`: the values are at quadrature points.
+fn wrong_value(
+    ucx: &UnitCtx,
+    v: &fem_schema::generated::problem::Value,
+    n: usize,
+    unit: Option<fem_units::Unit>,
+    points: bool,
+) -> Option<String> {
+    let f = match ucx.file(v) {
+        None => return ucx.values(v, n).err(),
+        Some(Err(e)) => return Some(e),
+        Some(Ok(f)) => f,
+    };
+    let label = &f.label;
+    if points != (f.place == Place::Points) {
+        let at = "values at quadrature points are for qp_state fields, and those take no others";
+        return Some(format!("{label}: {at}"));
+    }
+    let row = f.shape.size();
+    if f.place != Place::Dofs && row != n {
+        return Some(format!(
+            "{label} has {row} number(s) in a row, the field {n} component(s)"
+        ));
+    }
+    let unit = unit.filter(|u| *u != f.unit && ucx.check == Check::Error)?;
+    let (a, b) = (f.unit.canonical(), unit.canonical());
+    Some(format!("{label} is in {a}, the field in {b}"))
 }
 
 /// Entries of `[initial.<field>]`: the field and its time derivatives.

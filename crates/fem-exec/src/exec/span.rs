@@ -4,6 +4,7 @@
 use super::build::{mesh_output, not_yet};
 use super::*;
 use crate::conditions::Conditions;
+use crate::files::node_dofs;
 use crate::sched::Work;
 use crate::system::{FieldSpace, Operators};
 use fem_mesh::CellBlock;
@@ -13,33 +14,6 @@ fn blame(s: &SpanUse, code: fem_ids::ErrorCode, m: String) -> ErrorObject {
     ErrorObject::new(code, m)
         .with_stage(s.slot.stage)
         .with_module(s.slot.record.id.as_str())
-}
-
-/// The dof of every component at every mesh node, for a field that
-/// interpolates between the mesh nodes; `usize::MAX` where no cell is.
-fn node_dofs(f: &FieldSpace) -> Res<Vec<usize>> {
-    let mesh = f.space.mesh();
-    let nc = f.def.ncomp;
-    let mut at = vec![usize::MAX; mesh.num_points() * nc];
-    let starts = mesh.block_starts();
-    for (b, blk) in mesh.blocks().iter().enumerate() {
-        let CellBlock::Fixed { conn, .. } = blk else {
-            continue;
-        };
-        let conn: Vec<i32> = conn.to_vec().map_err(pxf_err)?;
-        let width = conn.len() / (starts[b + 1] - starts[b]).max(1);
-        for (c, nodes) in conn.chunks(width.max(1)).enumerate() {
-            // Element functions and mesh nodes are in the same order
-            // (D-017).
-            let dofs = f.space.dofmap().cell_dofs(starts[b] + c);
-            for (i, &p) in nodes.iter().enumerate() {
-                for s in 0..nc {
-                    at[p as usize * nc + s] = f.start + dofs[i * nc + s] as usize;
-                }
-            }
-        }
-    }
-    Ok(at)
 }
 
 /// The values of one field from the module's object, checked.
@@ -136,7 +110,8 @@ impl Run {
                 let forms = b.forms.ok_or_else(|| not_yet("the form"))?;
                 let (mut to, mut u) = (Vec::new(), Vec::new());
                 for (f, o) in fields.iter().zip(&solved) {
-                    to.extend(node_dofs(f)?);
+                    let dofs = node_dofs(&f.space, f.def.ncomp)?;
+                    to.extend(dofs.into_iter().map(|d| d.saturating_add(f.start)));
                     u.extend(nodal(&s, f, o, units)?);
                 }
                 let mut d = Diags::default();

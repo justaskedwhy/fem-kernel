@@ -8,6 +8,7 @@ use fem_schema::generated::problem::{ExprText, Quantity, Units, UnitsSystem, Val
 use fem_units::{Unit, UnitTable};
 
 use crate::expr::Expr;
+use crate::files::{FileSource, FileValues};
 
 /// How unit mismatches are reported (`[units] check`, D-015).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -111,6 +112,8 @@ pub struct UnitCtx {
     pub time_scale: Option<(f64, Unit)>,
     /// `[units] check`.
     pub check: Check,
+    /// Reads the files values come from.
+    pub files: Option<FileSource>,
 }
 
 impl UnitCtx {
@@ -138,6 +141,7 @@ impl UnitCtx {
             nondimensional: units.and_then(|u| u.system) == Some(UnitsSystem::Nondimensional),
             time_scale: None,
             check,
+            files: None,
         };
         if let Some(ts) = units.and_then(|u| u.time_scale.as_ref()) {
             let (v, u) = cx.quantity(ts)?;
@@ -199,7 +203,24 @@ impl UnitCtx {
         Ok((v, u))
     }
 
-    /// A value: number, quantity, expression (files are M4).
+    /// The values of a file, when `v` names one.
+    pub fn file(&self, v: &Value) -> Option<Result<FileValues, String>> {
+        let Value::Variant4 {
+            file,
+            dataset,
+            units,
+        } = v
+        else {
+            return None;
+        };
+        let unit = units.as_ref().map(|u| self.unit(u)).transpose();
+        let Some(from) = &self.files else {
+            return Some(Err(format!("{file} cannot be read here")));
+        };
+        Some(unit.and_then(|u| from.read(file, dataset.as_deref(), u)))
+    }
+
+    /// A value: number, quantity, expression.
     pub fn value(&self, v: &Value) -> Result<Val, String> {
         match v {
             Value::Variant0(x) => Ok(Val::Const(*x, Unit::ONE)),
@@ -219,7 +240,7 @@ impl UnitCtx {
                 Err("a list is a vector or a matrix; one value is needed here".into())
             }
             Value::Variant4 { file, .. } => Err(format!(
-                "values from files ({file}) are not run by this kernel build"
+                "a file ({file}) can give a [coefficients] entry or an [initial] value, not this one"
             )),
         }
     }

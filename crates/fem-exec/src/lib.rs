@@ -23,6 +23,7 @@ pub mod conditions;
 pub mod engine;
 pub mod exec;
 pub mod expect;
+pub mod files;
 pub mod norms;
 pub mod output;
 pub mod plugs;

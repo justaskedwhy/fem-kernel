@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 fem-ids.workspace = true
 fem-units.workspace = true
+fem-shm.workspace = true
 fem-schema.workspace = true
 fem-pxf.workspace = true
 fem-form.workspace = true

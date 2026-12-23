@@ -53,7 +53,7 @@ pub fn plan(
     let pipe = resolve::resolve(&problem.doc, host, d);
     // Phase 4: lower (for the mesher's dimension; lowered again on the
     // real mesh).
-    let coeffs = lower::coefficients(&problem.doc, ucx, d);
+    let (coeffs, tables) = lower::coefficients(&problem.doc, ucx, d);
     let ops = lower::module_ops(host.registry(), ucx);
     let mut macros: Vec<(String, String)> = problem
         .doc
@@ -75,6 +75,7 @@ pub fn plan(
     let names = lower::Names {
         ops,
         macros,
+        tables,
         rewriter: rewriter.map(Arc::new),
     };
     // Lowered for the mesh's likely dimension now and again on the real mesh:

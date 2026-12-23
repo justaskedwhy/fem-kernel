@@ -8,8 +8,9 @@ use fem_store::{StateSet, StepStage};
 
 use super::*;
 use crate::engine::{Newton, NewtonStep};
+use crate::files::Data;
 use crate::sched::{Flow, Work};
-use crate::system::At;
+use crate::system::{At, StartValues};
 
 /// The time loop between two of its nodes.
 pub(super) struct TimeLoop {
@@ -65,15 +66,31 @@ impl Run {
 
     /// The `k`-th entry of `[initial.<field>]` (0 = value, 1 = rate, ...)
     /// per component, and whether to interpolate it; `None` when not given.
-    fn initial_data(&self, field: &lower::FieldDef, k: usize) -> Option<(Vec<Val>, bool)> {
+    fn initial_data(
+        &self,
+        sys: &Arc<System>,
+        field: &lower::FieldDef,
+        k: usize,
+    ) -> Res<Option<(StartValues, bool)>> {
         let ini = self.problem.doc.initial.get(&field.name);
         let Some((ini, v)) = ini.and_then(|i| Some((i, i.extra.get(INITIAL[k])?))) else {
             let v = Val::Const(field.initial, field.unit);
-            return (k == 0 && field.initial != 0.0).then(|| (vec![v; field.ncomp], false));
+            let start = k == 0 && field.initial != 0.0;
+            return Ok(start.then(|| (StartValues::Values(vec![v; field.ncomp]), false)));
         };
-        let v = self.ucx.values(v, field.ncomp).ok()?;
+        let bad = |e: String| ErrorObject::new(codes::PLAN_INITIAL_CONDITIONS, e);
+        let v = match self.ucx.file(v) {
+            None => StartValues::Values(self.ucx.values(v, field.ncomp).map_err(bad)?),
+            Some(f) => {
+                let (s, f) = (sys.clone(), f.map_err(bad)?);
+                let i = sys.fields.iter().position(|x| x.def.name == field.name);
+                let i = i.unwrap_or_default();
+                let read = move |ctx: &_| Data::new(ctx, &s.fields[i..=i], &f).map(Arc::new);
+                StartValues::File(self.eng.par("initial", read)?)
+            }
+        };
         let interp = serde_json::to_value(ini.method).ok() == Some(json!("interpolate"));
-        Some((v, interp))
+        Ok(Some((v, interp)))
     }
 
     /// Initial data of every field: projected (default) or interpolated,
@@ -81,26 +98,39 @@ impl Run {
     fn initial_state(&self, sys: &Arc<System>, k: usize, t: f64, project: bool) -> Res<Vec<f64>> {
         let mut u = vec![0.0; sys.n()];
         for (i, f) in sys.fields.iter().enumerate() {
-            let Some((v, interp)) = self.initial_data(&f.def, k) else {
+            let Some((v, interp)) = self.initial_data(sys, &f.def, k)? else {
                 continue;
             };
             // Without points or an interpolation of its own, a space gets
             // the projection (D-043).
             let direct = f.space.interpolates()
                 || f.space.dofmap().dof_coords().is_some() && f.space.extraction().is_none();
-            let x = if (interp || !project) && direct {
-                let s = sys.clone();
-                self.eng
-                    .par("interpolate", move |ctx| s.interpolate(ctx, i, &v, t))?
-            } else {
-                self.project(sys, i, v, t, k as u8)?
+            let direct = (interp || !project) && direct;
+            let s = sys.clone();
+            let x = match &v {
+                StartValues::Values(v) if direct => {
+                    let v = v.clone();
+                    let at = move |ctx: &_| s.interpolate(ctx, i, &v, t).map(Some);
+                    self.eng.par("interpolate", at)?
+                }
+                // Dof values of the field itself are taken as they are.
+                StartValues::File(f) if direct || f.is_of(&s.fields[i].space) => {
+                    let f = f.clone();
+                    let at = move |ctx: &_| Ok(f.at_dofs(ctx, &s.fields[i].space));
+                    self.eng.par("interpolate", at)?
+                }
+                _ => None,
+            };
+            let x = match x {
+                Some(x) => x,
+                None => self.project(sys, i, v, t, k as u8)?,
             };
             u[f.range()].copy_from_slice(&x);
         }
         sys.apply_constraints(&u, t, k as u8, false)
     }
 
-    fn project(&self, sys: &Arc<System>, i: usize, v: Vec<Val>, t: f64, k: u8) -> Res<Vec<f64>> {
+    fn project(&self, sys: &Arc<System>, i: usize, v: StartValues, t: f64, k: u8) -> Res<Vec<f64>> {
         let s = sys.clone();
         let (a, b) = self
             .eng
@@ -117,13 +147,24 @@ impl Run {
 
     /// Initial values that contradict the boundary values are an error
     /// (D-036).
-    fn check_initial(&self, sys: &System, t0: f64) -> Res<()> {
-        let given: Vec<Option<Vec<Val>>> = sys
-            .fields
-            .iter()
-            .map(|f| self.initial_data(&f.def, 0).map(|v| v.0))
-            .collect();
-        let at = |f: usize, c: usize, x: &[f64; 3]| given[f].as_ref().map(|v| v[c].at(x, t0));
+    fn check_initial(&self, sys: &Arc<System>, t0: f64) -> Res<()> {
+        let mut given = Vec::new();
+        for (i, f) in sys.fields.iter().enumerate() {
+            let v = self.initial_data(sys, &f.def, 0)?.map(|v| v.0);
+            let dofs = match &v {
+                Some(StartValues::File(d)) => {
+                    let (s, d) = (sys.clone(), d.clone());
+                    let at = move |ctx: &_| Ok(d.at_dofs(ctx, &s.fields[i].space));
+                    self.eng.par("initial", at)?
+                }
+                _ => None,
+            };
+            given.push((v, dofs));
+        }
+        let at = |f: usize, dof: usize, x: &[f64; 3]| match &given[f] {
+            (Some(StartValues::Values(v)), _) => Some(v[dof % v.len()].at(x, t0)),
+            (_, dofs) => dofs.as_ref().map(|v| v[dof]),
+        };
         match sys.conditions.mismatch(&at, t0)? {
             None => Ok(()),
             Some((i, x, a, b)) => Err(ErrorObject::new(

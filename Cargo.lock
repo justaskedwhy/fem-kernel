@@ -1085,6 +1085,7 @@ dependencies = [
  "fem-mesh",
  "fem-pxf",
  "fem-schema",
+ "fem-shm",
  "fem-units",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",

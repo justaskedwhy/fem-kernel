@@ -42,6 +42,7 @@ use crate::{Outcome, OutputRecord, PlanOptions, Status};
 use fem_plan::Plan;
 use fem_plan::diag::Diags;
 use fem_plan::expect::{Expectations, Quantity};
+use fem_plan::files::FileSource;
 use fem_plan::graph::{NodeId, TaskGraph};
 use fem_plan::load::{MemLimit, Problem, Settings};
 use fem_plan::lower::{self, Forms};
@@ -189,7 +190,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     let clock = Instant::now();
     let _ = folder.write("problem.toml", problem.text.as_bytes());
     let s = &problem.settings;
-    let ucx = match UnitCtx::new(problem.doc.units.as_ref()) {
+    let mut ucx = match UnitCtx::new(problem.doc.units.as_ref()) {
         Ok(u) => u,
         Err(e) => {
             d.error(codes::UNITS_SYNTAX, "units", e);
@@ -216,6 +217,10 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     };
     let grant = rt.budget_cores();
     let mut eng = Engine::new(rt.clone(), store, grant);
+    ucx.files = Some(FileSource {
+        dir: problem.dir.clone(),
+        alloc: eng.alloc.clone(),
+    });
     // Modules (D-087): --module-dir, [modules] search_path, then the
     // standard places.
     let mut extra = opts.module_dirs.clone();

@@ -20,6 +20,7 @@ use fem_units::Unit;
 use serde_json::{Value as Json, json};
 
 use crate::diag::Diags;
+use crate::files::{FileValues, Place};
 use crate::resolve::SlotUse;
 use crate::rewrite::Rewriter;
 use crate::units::{UnitCtx, Val};
@@ -209,6 +210,8 @@ pub struct Forms {
     pub nonlinear: bool,
     /// Coefficient values by name, one per component.
     pub coeffs: Coeffs,
+    /// Coefficients from files.
+    pub tables: Tables,
     /// True for an eigenvalue problem `K x = lambda M x` (D-126). Its one
     /// equation holds K and M as the atoms of order 0 and 1, so that they
     /// are assembled under the names they have in a time problem.
@@ -535,14 +538,31 @@ pub fn module_ops(reg: &Registry, ucx: &UnitCtx) -> Vec<OpSig> {
 /// Coefficients by name: the shape and the entries, row after row.
 pub type Coeffs = BTreeMap<String, (Shape, Vec<Val>)>;
 
+/// Coefficients whose values come from a file.
+pub type Tables = BTreeMap<String, FileValues>;
+
 /// Coefficient values from `[coefficients]`.
-pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> Coeffs {
+pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> (Coeffs, Tables) {
     let mut out = BTreeMap::new();
+    let mut tables = BTreeMap::new();
     let mut names: Vec<&String> = doc.coefficients.keys().collect();
     names.sort();
     for n in names {
         let p = format!("coefficients.{n}");
         match &doc.coefficients[n] {
+            ProblemFileCoefficientsValue::Value(v) if ucx.file(v).is_some() => match ucx.file(v) {
+                Some(Ok(f)) if f.place == Place::Points => {
+                    let m = format!("{} has values at quadrature points", f.label);
+                    d.error(codes::PLAN_PROBLEM, &p, m);
+                }
+                Some(Ok(f)) => {
+                    tables.insert(n.clone(), f);
+                }
+                Some(Err(e)) => {
+                    d.error(codes::PLAN_PROBLEM, &p, e);
+                }
+                None => {}
+            },
             ProblemFileCoefficientsValue::Value(v) => match ucx.shaped(v) {
                 Ok(v) => {
                     out.insert(n.clone(), v);
@@ -564,7 +584,7 @@ pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> Coeffs {
             }
         }
     }
-    out
+    (out, tables)
 }
 
 /// What a weak form may name besides the fields and coefficients.
@@ -574,6 +594,8 @@ pub struct Names {
     pub ops: Vec<OpSig>,
     /// Macros of the problem file and the modules.
     pub macros: Vec<(String, String)>,
+    /// The coefficients that come from files.
+    pub tables: Tables,
     /// The form_transform modules (D-028).
     pub rewriter: Option<Arc<Rewriter>>,
 }
@@ -661,6 +683,16 @@ pub fn lower(
     given.declare(&mut base);
     for (n, (shape, v)) in coeffs {
         base.coefficient_shape(n, *shape, v[0].unit());
+    }
+    let same = |f: &&FieldDef| fields.iter().all(|g| g.ncomp == f.ncomp);
+    let ncomp = fields.first().filter(same).map_or(1, |f| f.ncomp);
+    for (n, f) in &names.tables {
+        let shape = match f.place {
+            // Values of a field like the unknowns.
+            Place::Dofs => Shape::of_components(ncomp),
+            _ => f.shape,
+        };
+        base.coefficient_shape(n, shape, f.unit);
     }
     let mut weights: Vec<String> = Vec::new();
     for (n, v) in &doc.coefficients {
@@ -819,6 +851,7 @@ pub fn lower(
         orders,
         nonlinear,
         coeffs: coeffs.clone(),
+        tables: names.tables.clone(),
         eigen: doc.eigen.is_some(),
     })
 }

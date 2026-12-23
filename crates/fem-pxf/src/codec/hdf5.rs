@@ -311,6 +311,36 @@ pub fn read_named(path: &Path, name: Option<&str>, alloc: &Allocator) -> Result<
     builder.finish()
 }
 
+/// Any dataset of numbers in a file, by its path: shape, values and the
+/// `unit` attribute, when it has one.
+pub fn read_dataset(path: &Path, name: &str) -> Result<(Vec<usize>, Vec<f64>, Option<Unit>)> {
+    let file = open(path, h5::file::OpenMode::Read).map_err(h5err)?;
+    let ds = file
+        .dataset(name)
+        .map_err(|_| PxfError::Hdf5(format!("there is no dataset {name}")))?;
+    macro_rules! get {
+        ($t:ty) => {
+            ds.read_raw::<$t>()
+                .map_err(h5err)?
+                .into_iter()
+                .map(|x| x as f64)
+                .collect()
+        };
+    }
+    let values = match dtype_of(&ds, name)? {
+        DType::F64 => ds.read_raw::<f64>().map_err(h5err)?,
+        DType::F32 => get!(f32),
+        DType::I64 => get!(i64),
+        DType::I32 => get!(i32),
+        DType::U32 => get!(u32),
+        _ => get!(u8),
+    };
+    let unit = get_attr(&ds, "unit")?;
+    let unit =
+        unit.map(|u| Unit::parse(&u).map_err(|e| PxfError::Hdf5(format!("unit `{u}`: {e}"))));
+    Ok((ds.shape(), values, unit.transpose()?))
+}
+
 fn collect(g: &h5::Group, prefix: &str, out: &mut Vec<(String, h5::Dataset)>) -> Result<()> {
     let mut names = g.member_names().map_err(h5err)?;
     names.sort();

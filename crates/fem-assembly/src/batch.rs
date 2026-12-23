@@ -38,6 +38,13 @@ pub enum CoeffSource<'a> {
         /// The function.
         f: &'a PointFn,
     },
+    /// The same value in all of a cell (no gradient).
+    Cells {
+        /// Numbers per cell.
+        size: usize,
+        /// `[cell * size + s]`.
+        values: &'a [f64],
+    },
     /// Numbers kept at the quadrature points of the cells (qp_state,
     /// D-041). The integral must use the rule they belong to.
     Points(Points<'a>),
@@ -80,6 +87,7 @@ impl std::fmt::Debug for CoeffSource<'_> {
             CoeffSource::Function { size, .. } => {
                 f.debug_struct("Function").field("size", size).finish()
             }
+            CoeffSource::Cells { size, .. } => f.debug_struct("Cells").field("size", size).finish(),
             CoeffSource::Points(p) => f.debug_struct("Points").field("size", &p.size).finish(),
         }
     }
@@ -95,7 +103,7 @@ impl CoeffSource<'_> {
                 space.elements().get(block).map_or(0, |e| e.spec().order)
             }
             CoeffSource::Function { .. } => test + 1,
-            CoeffSource::Constant(_) | CoeffSource::Points(_) => 0,
+            CoeffSource::Constant(_) | CoeffSource::Cells { .. } | CoeffSource::Points(_) => 0,
         }
     }
 }
@@ -305,6 +313,22 @@ fn coef_values(
             }
             for (p, out) in vals.chunks_exact_mut(size).enumerate() {
                 f(&g.x[p * gd..(p + 1) * gd], time, out);
+            }
+        }
+        CoeffSource::Cells { size: s, values } => {
+            if *s != size || need.grad {
+                return Err(mismatch(format!(
+                    "{} is {s} numbers in each cell: it has no gradient and no other shape",
+                    need.name
+                )));
+            }
+            for (&cell, out) in side.cells.iter().zip(vals.chunks_exact_mut(nq * size)) {
+                let at = cell as usize * size;
+                let v = values.get(at..at + size).ok_or_else(|| {
+                    mismatch(format!("{} has no value for cell {cell}", need.name))
+                })?;
+                out.chunks_exact_mut(size)
+                    .for_each(|p| p.copy_from_slice(v));
             }
         }
         CoeffSource::Points(p) => {
