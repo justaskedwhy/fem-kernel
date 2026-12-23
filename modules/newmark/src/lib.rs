@@ -103,6 +103,7 @@ impl Newmark {
             };
             let mut done = false;
             for _ in 0..self.newton.max {
+                cx.stop().check()?;
                 let (v1, a1) = rates(&x);
                 let sys = &self.system;
                 let r = sys.residual(cx, t1, [Some(&x), Some(&v1), Some(&a1)])?;
@@ -287,5 +288,19 @@ mod tests {
     fn beta_zero_points_to_the_explicit_method() {
         let e = Loaded::<Newmark>::new(json!({"beta": 0.0})).unwrap_err();
         assert!(e.message.contains("central_difference"));
+    }
+
+    #[test]
+    fn a_cancelled_call_ends() {
+        let mut m = Loaded::<Newmark>::new(json!({})).unwrap();
+        let mut s = springs(0.0);
+        let system = vec![("system", s.time_system())];
+        m.run("init", json!({"t0": 0.0, "t_end": 1.0}), system)
+            .unwrap();
+        m.cancelled = true;
+        let states = [vec![1.0, 0.0], vec![0.0, 0.0]];
+        let p = json!({"t": 0.0, "dt": 0.1, "t_next_output": 1.0, "t_end": 1.0});
+        let e = s.step(&mut m, p, &states);
+        assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
     }
 }

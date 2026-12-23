@@ -2,7 +2,7 @@
 //! flexible) Krylov methods apply; Jacobi and AMG are symmetric positive
 //! definite for such matrices, as CG needs.
 
-use fem_module_rt::{Res, codes, fail};
+use fem_module_rt::{Res, Stop, codes, fail};
 
 use crate::csr::Csr;
 
@@ -49,12 +49,13 @@ impl Precond {
     }
 
     /// Incomplete LU on the pattern of `a`.
-    pub fn ilu0(a: &Csr) -> Res<Precond> {
+    pub fn ilu0(a: &Csr, stop: Stop<'_>) -> Res<Precond> {
         diagonal(a)?;
         let mut lu = a.clone();
         let mut diag = vec![0; a.n];
         let mut at = vec![NONE; a.n];
         for r in 0..a.n {
+            stop.at(r)?;
             let row = lu.indptr[r]..lu.indptr[r + 1];
             for k in row.clone() {
                 at[lu.indices[k]] = k;
@@ -87,8 +88,8 @@ impl Precond {
     }
 
     /// Multigrid for symmetric positive definite matrices.
-    pub fn amg(a: &Csr, strength: f64) -> Res<Precond> {
-        Amg::new(a, strength).map(Precond::Amg)
+    pub fn amg(a: &Csr, strength: f64, stop: Stop<'_>) -> Res<Precond> {
+        Amg::new(a, strength, stop).map(Precond::Amg)
     }
 
     /// Name for the report.
@@ -177,7 +178,7 @@ impl Rect {
     }
 
     /// `self * b`, rows sorted.
-    fn times(&self, b: &Rect) -> Rect {
+    fn times(&self, b: &Rect, stop: Stop<'_>) -> Res<Rect> {
         let mut out = Rect {
             cols: b.cols,
             indptr: vec![0],
@@ -187,6 +188,7 @@ impl Rect {
         let mut seen = vec![false; b.cols];
         let mut row: Vec<usize> = Vec::new();
         for r in 0..self.rows() {
+            stop.at(r)?;
             for k in self.indptr[r]..self.indptr[r + 1] {
                 let (c, v) = (self.indices[k], self.data[k]);
                 for m in b.indptr[c]..b.indptr[c + 1] {
@@ -207,7 +209,7 @@ impl Rect {
             }
             out.indptr.push(out.indices.len());
         }
-        out
+        Ok(out)
     }
 
     /// `y += self * x`.
@@ -267,7 +269,7 @@ fn cholesky(a: &Csr) -> Vec<f64> {
 
 /// Aggregates of strongly connected rows; `NONE` for rows with no strong
 /// neighbour (they are left to the smoother).
-fn aggregate(a: &Csr, diag: &[f64], theta: f64) -> (Vec<usize>, usize) {
+fn aggregate(a: &Csr, diag: &[f64], theta: f64, stop: Stop<'_>) -> Res<(Vec<usize>, usize)> {
     let strong = |r: usize| {
         (a.indptr[r]..a.indptr[r + 1])
             .filter(move |&k| {
@@ -280,6 +282,7 @@ fn aggregate(a: &Csr, diag: &[f64], theta: f64) -> (Vec<usize>, usize) {
     let mut count = 0;
     // 1: a row and its neighbours, where none is taken yet.
     for r in 0..a.n {
+        stop.at(r)?;
         if of[r] != NONE || strong(r).next().is_none() || strong(r).any(|(c, _)| of[c] != NONE) {
             continue;
         }
@@ -292,6 +295,7 @@ fn aggregate(a: &Csr, diag: &[f64], theta: f64) -> (Vec<usize>, usize) {
     // 2: the rest join the aggregate they are tied to most.
     let first = of.clone();
     for (r, of) in of.iter_mut().enumerate().filter(|(_, c)| **c == NONE) {
+        stop.at(r)?;
         let near = strong(r).filter(|(c, _)| first[*c] != NONE);
         if let Some((c, _)) = near.max_by(|x, y| x.1.total_cmp(&y.1)) {
             *of = first[c];
@@ -299,6 +303,7 @@ fn aggregate(a: &Csr, diag: &[f64], theta: f64) -> (Vec<usize>, usize) {
     }
     // 3: what is still left forms its own aggregates.
     for r in 0..a.n {
+        stop.at(r)?;
         if of[r] != NONE || strong(r).next().is_none() {
             continue;
         }
@@ -310,7 +315,7 @@ fn aggregate(a: &Csr, diag: &[f64], theta: f64) -> (Vec<usize>, usize) {
         }
         count += 1;
     }
-    (of, count)
+    Ok((of, count))
 }
 
 /// Largest eigenvalue of `D^-1 A`, from above for practical purposes: a
@@ -347,12 +352,13 @@ fn spectral_radius(a: &Csr, diag: &[f64]) -> f64 {
 }
 
 impl Amg {
-    fn new(a: &Csr, strength: f64) -> Res<Amg> {
+    fn new(a: &Csr, strength: f64, stop: Stop<'_>) -> Res<Amg> {
         let mut levels = Vec::new();
         let mut a = a.clone();
         let mut theta = strength;
         let n = a.n;
         while a.n > COARSEST && levels.len() + 1 < MAX_LEVELS {
+            stop.check()?;
             let diag = diagonal(&a)?;
             if diag.iter().any(|d| *d <= 0.0) {
                 return Err(fail(
@@ -360,7 +366,7 @@ impl Amg {
                     "AMG needs a positive diagonal; use ilu0 or the direct solver",
                 ));
             }
-            let (of, count) = aggregate(&a, &diag, theta);
+            let (of, count) = aggregate(&a, &diag, theta, stop)?;
             // Nothing left to coarsen: the smoother handles the rest.
             if count == 0 || count * 10 > a.n * 9 {
                 break;
@@ -393,9 +399,9 @@ impl Amg {
                     }
                 }
             }
-            let p = s.times(&t);
+            let p = s.times(&t, stop)?;
             let r = p.transpose();
-            let c = r.times(&Rect::of(&a)).times(&p);
+            let c = r.times(&Rect::of(&a), stop)?.times(&p, stop)?;
             let next = Csr {
                 n: count,
                 indptr: c.indptr,

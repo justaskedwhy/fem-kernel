@@ -21,7 +21,7 @@ use std::time::Instant;
 use csr::Csr;
 use factor::{Factor, Method};
 use faer::{Mat, Side};
-use fem_module_rt::{Cx, Module, Out, Reply, Res, bad_param, codes, fail};
+use fem_module_rt::{Cx, Module, Out, Reply, Res, Stop, bad_param, codes, fail};
 use serde_json::{Value, json};
 
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -93,7 +93,7 @@ fn shifted(a: &Csr, b: &Csr, s: f64) -> Csr {
 }
 
 /// Largest `|a_ij - a_ji|` relative to the largest entry.
-fn asymmetry(a: &Csr) -> f64 {
+fn asymmetry(a: &Csr, stop: Stop<'_>) -> Res<f64> {
     let at = |r: usize, c: usize| {
         let row = a.indptr[r]..a.indptr[r + 1];
         match a.indices[row.clone()].binary_search(&c) {
@@ -103,12 +103,13 @@ fn asymmetry(a: &Csr) -> f64 {
     };
     let (mut worst, mut largest) = (0.0f64, 0.0f64);
     for r in 0..a.n {
+        stop.at(r)?;
         for k in a.indptr[r]..a.indptr[r + 1] {
             worst = worst.max((a.data[k] - at(a.indices[k], r)).abs());
             largest = largest.max(a.data[k].abs());
         }
     }
-    if largest > 0.0 { worst / largest } else { 0.0 }
+    Ok(if largest > 0.0 { worst / largest } else { 0.0 })
 }
 
 /// Reproducible start vectors.
@@ -133,21 +134,23 @@ struct Pair {
 }
 
 /// The operator of the Krylov space: `(A - s B)^-1 B`, or `B^-1 A`.
-struct Problem {
+struct Problem<'s> {
+    stop: Stop<'s>,
     a: Csr,
     b: Csr,
     factor: Factor,
     shift: Option<f64>,
 }
 
-impl Problem {
+impl<'s> Problem<'s> {
     /// Chooses the shift. For the smallest eigenvalues it lies below all
     /// of them, which holds exactly when `A - s B` has a Cholesky factor.
-    fn new(a: Csr, b: Csr, which: Which) -> Res<Problem> {
+    fn new(a: Csr, b: Csr, which: Which, stop: Stop<'s>) -> Res<Problem<'s>> {
         let shift = match which {
             Which::Largest => {
-                let factor = Factor::new(b.clone(), Method::Cholesky, None)?;
+                let factor = Factor::new(b.clone(), Method::Cholesky, None, stop)?;
                 return Ok(Problem {
+                    stop,
                     a,
                     b,
                     factor,
@@ -160,8 +163,12 @@ impl Problem {
                 let step = (1e-3 * size(&a) / size(&b)).max(f64::MIN_POSITIVE);
                 let mut s = 0.0;
                 for k in 0..40 {
-                    if let Ok(factor) = Factor::new(shifted(&a, &b, s), Method::Cholesky, None) {
+                    let m = shifted(&a, &b, s);
+                    let factor = Factor::new(m, Method::Cholesky, None, stop);
+                    stop.check()?;
+                    if let Ok(factor) = factor {
                         return Ok(Problem {
+                            stop,
                             a,
                             b,
                             factor,
@@ -176,9 +183,10 @@ impl Problem {
                 ));
             }
         };
-        let factor = Factor::new(shifted(&a, &b, shift), Method::Lu, None)
+        let factor = Factor::new(shifted(&a, &b, shift), Method::Lu, None, stop)
             .map_err(|e| e.with_hint("the target is an eigenvalue: move it a little"))?;
         Ok(Problem {
+            stop,
             a,
             b,
             factor,
@@ -262,6 +270,7 @@ impl Problem {
         let mut w = self.apply(&s, &product(&self.b, &s));
         clean(&mut w, &[], &[]);
         loop {
+            self.stop.check()?;
             let bw = product(&self.b, &w);
             let len = dot(&w, &bw).max(0.0).sqrt();
             let scale = alpha.iter().fold(0.0f64, |m, a| m.max(a.abs()));
@@ -424,7 +433,7 @@ impl Module for Eigen {
             return Err(fail(codes::HOST_PORT_TYPE, "the matrix is empty"));
         }
         for (m, name) in [(&a, "a"), (&b, "b")] {
-            let s = asymmetry(m);
+            let s = asymmetry(m, cx.stop())?;
             if s > 1e-9 {
                 return Err(fail(
                     codes::HOST_PORT_TYPE,
@@ -435,7 +444,7 @@ impl Module for Eigen {
             }
         }
         let n = a.n;
-        let (pairs, steps) = Problem::new(a, b, which)?.solve(nev, which, rtol, max)?;
+        let (pairs, steps) = Problem::new(a, b, which, cx.stop())?.solve(nev, which, rtol, max)?;
         let k = pairs.len();
         let values = pairs.iter().map(|p| [p.value, 0.0]).collect();
         let mut vectors = vec![[0.0; 2]; n * k];
@@ -630,5 +639,17 @@ mod tests {
             .run("eigen", p, vec![("a", port(&band(300, 2.0, -1.0)))])
             .unwrap_err();
         assert_eq!(e.code.as_str(), codes::LINALG_EIGEN_NOT_CONVERGED.0);
+    }
+
+    #[test]
+    fn a_cancelled_call_ends() {
+        let mut m = Loaded::<Eigen>::new(json!({})).unwrap();
+        m.cancelled = true;
+        let e = m.run(
+            "eigen",
+            json!({"nev": 2}),
+            vec![("a", port(&band(20, 2.0, -1.0)))],
+        );
+        assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
     }
 }

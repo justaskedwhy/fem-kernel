@@ -6,7 +6,7 @@
 #![allow(clippy::result_large_err)]
 
 use fem_mesh::RefCellRegistry;
-use fem_module_rt::{Cx, Module, Out, Reply, Res, bad_param, codes, fail};
+use fem_module_rt::{Cx, Module, Out, Reply, Res, Stop, bad_param, codes, fail};
 use fem_space::{BasisTable, Element, Lagrange};
 use serde_json::json;
 
@@ -84,15 +84,21 @@ impl Dg {
         )
     }
 
-    fn tabulate(&self, pts: &[[f64; 3]], nderiv: u8) -> Res<Out> {
+    fn tabulate(&self, pts: &[[f64; 3]], nderiv: u8, stop: Stop<'_>) -> Res<Out> {
         let (q, n) = (pts.len(), self.points.len());
         let (values, derivs) = match &self.basis {
             None => (vec![1.0; q], vec![0.0; q * self.dim]),
             Some(l) => {
+                let (mut values, mut derivs) = (Vec::new(), Vec::new());
                 let mut t = BasisTable::default();
-                l.tabulate(pts, nderiv, &mut t)
-                    .map_err(|e| fail(codes::HOST_MODULE_ERROR, e.to_string()))?;
-                (t.values, t.derivs)
+                for some in pts.chunks(4096) {
+                    stop.check()?;
+                    l.tabulate(some, nderiv, &mut t)
+                        .map_err(|e| fail(codes::HOST_MODULE_ERROR, e.to_string()))?;
+                    values.extend_from_slice(&t.values);
+                    derivs.extend_from_slice(&t.derivs);
+                }
+                (values, derivs)
             }
         };
         let id = format!("dg.{}.{}", self.cell, self.order);
@@ -130,7 +136,7 @@ impl Module for LagrangeDg {
                         x
                     })
                     .collect();
-                Ok(Reply::new().output("table", e.tabulate(&pts, nderiv as u8)?))
+                Ok(Reply::new().output("table", e.tabulate(&pts, nderiv as u8, cx.stop())?))
             }
             _ => Err(fem_module_rt::no_operation(operation)),
         }
@@ -194,5 +200,14 @@ mod tests {
         ] {
             assert!(m.run("describe", p, vec![]).is_err());
         }
+    }
+
+    #[test]
+    fn a_cancelled_call_ends() {
+        let mut m = Loaded::<LagrangeDg>::new(json!({})).unwrap();
+        m.cancelled = true;
+        let p = json!({"cell_type": "quad", "order": 1, "nderiv": 1});
+        let e = m.run("tabulate", p, vec![("points", points(vec![0.5; 2], 2))]);
+        assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
     }
 }

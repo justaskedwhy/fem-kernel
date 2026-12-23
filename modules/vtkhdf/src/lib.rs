@@ -12,7 +12,7 @@
 use std::path::Path;
 
 use fem_mesh::{OrderingTable, RefCellRegistry};
-use fem_module_rt::{Cx, ErrorObject, Module, Obj, Reply, Res, codes, fail};
+use fem_module_rt::{Cx, ErrorObject, Module, Obj, Reply, Res, Stop, codes, fail};
 use hdf5::types::FixedAscii;
 use serde_json::{Value, json};
 
@@ -38,7 +38,7 @@ struct Cells {
 }
 
 impl Cells {
-    fn read(mesh: &Obj<'_>) -> Res<Cells> {
+    fn read(mesh: &Obj<'_>, stop: Stop<'_>) -> Res<Cells> {
         let vtk = OrderingTable::vtk();
         let reg = RefCellRegistry::builtin();
         let mut out = Cells {
@@ -68,7 +68,8 @@ impl Cells {
                     format!("VTK has no cell for {key}"),
                 )
             })?;
-            for cell in mesh.i32(&path)?.chunks_exact(width) {
+            for (i, cell) in mesh.i32(&path)?.chunks_exact(width).enumerate() {
+                stop.at(i)?;
                 out.connectivity.extend(cell.iter().map(|&n| i64::from(n)));
                 out.offsets.push(out.connectivity.len() as i64);
                 out.types.push(*ty as u8);
@@ -165,7 +166,7 @@ impl VtkHdf {
                 *count
             }
             _ => {
-                let c = Cells::read(mesh)?;
+                let c = Cells::read(mesh, cx.stop())?;
                 array(&g, "Connectivity", &c.connectivity)?;
                 array(&g, "Offsets", &c.offsets)?;
                 array(&g, "Types", &c.types)?;
@@ -183,6 +184,7 @@ impl VtkHdf {
         place(&g, "Points", mesh, "points", linked(mesh_port, "points"))?;
         let data = g.create_group("PointData").map_err(h5)?;
         for (port, f) in fields {
+            cx.stop().check()?;
             let name = f.meta()["name"].as_str().unwrap_or(port);
             if f.meta()["location"] != "node" {
                 return Err(fail(
@@ -310,5 +312,15 @@ mod tests {
         let mut w = Loaded::<VtkHdf>::new(json!({})).unwrap();
         let p = json!({"step": 0, "t": 0.0, "out_dir": dir.path()});
         assert!(w.run("write", p, vec![("objects", m)]).is_err());
+    }
+
+    #[test]
+    fn a_cancelled_call_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut m = Loaded::<VtkHdf>::new(json!({})).unwrap();
+        m.cancelled = true;
+        let p = json!({"step": 0, "index": 0, "t": 0.0, "out_dir": dir.path()});
+        let e = m.run("write", p, vec![("objects", mesh())]);
+        assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
     }
 }

@@ -21,7 +21,7 @@ mod msh;
 use std::collections::{BTreeMap, HashMap};
 
 use fem_mesh::{OrderingTable, RefCellRegistry};
-use fem_module_rt::{Cx, ErrorObject, Module, Out, Reply, Res, codes, fail};
+use fem_module_rt::{Cx, ErrorObject, Module, Out, Reply, Res, Stop, codes, fail};
 use fem_units::Unit;
 use msh::Msh;
 use serde_json::{Value, json};
@@ -53,7 +53,7 @@ struct Block {
 }
 
 /// Turns the file into a `Mesh`; `warn` hears about what was simplified.
-fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String)) -> Res<Out> {
+fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> Res<Out> {
     let types = types();
     let dim = m.blocks.iter().map(|b| b.dim).max().unwrap_or(0);
     if dim < 1 {
@@ -86,7 +86,8 @@ fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String)) -> Res<Out> {
     // Only the nodes of cells: files also hold construction points.
     let mut used = vec![false; m.nodes.len()];
     for b in m.blocks.iter().filter(|b| b.dim == dim) {
-        for n in &b.nodes {
+        for (i, n) in b.nodes.iter().enumerate() {
+            stop.at(i)?;
             let i = file_index.get(n).ok_or_else(|| {
                 geometry(format!("a cell uses node {n}, which is not in the file"))
             })?;
@@ -122,7 +123,8 @@ fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String)) -> Res<Out> {
         let tag = groups.first().map_or(0, |g| ids[&(b.dim, *g)]);
         let to = blocks[(dim - b.dim) as usize].entry(b.ty).or_default();
         let mut conn = Vec::with_capacity(b.nodes.len());
-        for n in &b.nodes {
+        for (i, n) in b.nodes.iter().enumerate() {
+            stop.at(i)?;
             match file_index.get(n).map(|&i| new[i]) {
                 Some(i) if i >= 0 => conn.push(i),
                 _ => {
@@ -186,8 +188,12 @@ impl Module for Gmsh {
         let wrong = |e: String| geometry(format!("{file}: {e}"));
         let data = std::fs::read(file).map_err(|e| wrong(e.to_string()))?;
         let types = types();
-        let m = msh::parse(&data, &|t| types.get(&t).map(|t| t.2)).map_err(wrong)?;
-        let out = build(&m, unit, &mut |w| cx.warn(&w))?;
+        let stop = cx.stop();
+        let nodes_of = |t| types.get(&t).map(|t| t.2);
+        let m = msh::parse(&data, &nodes_of, &|| stop.check().is_err());
+        stop.check()?;
+        let m = m.map_err(wrong)?;
+        let out = build(&m, unit, &mut |w| cx.warn(&w), stop)?;
         Ok(Reply::new().output("mesh", out))
     }
 }
@@ -280,13 +286,18 @@ $EndElements
     }
 
     fn read(data: &[u8], geometry: Value) -> Res<Answer> {
+        read_with(data, geometry, false)
+    }
+
+    fn read_with(data: &[u8], geometry: Value, cancelled: bool) -> Res<Answer> {
         let dir = std::env::temp_dir().join(format!("fem-gmsh-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join(format!("{:p}.msh", data));
+        let file = dir.join(format!("{:p}-{cancelled}.msh", data));
         std::fs::write(&file, data).unwrap();
         let mut g = geometry;
         g["files"] = json!([file]);
         let mut m = Loaded::<Gmsh>::new(json!({})).unwrap();
+        m.cancelled = cancelled;
         let r = m.run("generate", json!({ "geometry": g }), vec![]);
         std::fs::remove_file(&file).unwrap();
         r
@@ -333,5 +344,11 @@ $EndElements
             assert!(e.message.contains(why), "{}", e.message);
         }
         assert!(read(SQUARE.as_bytes(), json!({"units": "m"})).is_err());
+    }
+
+    #[test]
+    fn a_cancelled_call_ends() {
+        let e = read_with(SQUARE.as_bytes(), json!({}), true);
+        assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
     }
 }

@@ -44,6 +44,7 @@ struct Kernel<'s> {
     segments: Vec<Segment>,
     results: Vec<(CString, Vec<FemBuffer>)>,
     services: Services<'s>,
+    cancelled: bool,
 }
 
 impl Kernel<'_> {
@@ -117,6 +118,9 @@ impl HostCalls for Store {
         Ok(name)
     }
     fn log(&self, _: i32, _: &str) {}
+    fn is_cancelled(&self) -> bool {
+        false
+    }
 }
 
 /// # Safety
@@ -178,6 +182,11 @@ unsafe extern "C" fn log(_: *mut c_void, _: i32, msg: *const c_char) {
 
 unsafe extern "C" fn free(_: *mut c_void, _: *mut FemResult) {}
 
+unsafe extern "C" fn is_cancelled(cx: *mut c_void) -> i32 {
+    // SAFETY: as in `service`.
+    i32::from(unsafe { kernel(cx) }.cancelled)
+}
+
 /// An object a tested module gave back.
 #[derive(Debug, Clone)]
 pub struct Answer {
@@ -201,6 +210,8 @@ impl Answer {
 /// One loaded module.
 pub struct Loaded<M: Module> {
     table: FemModuleV1,
+    /// Every later call finds itself cancelled.
+    pub cancelled: bool,
     _m: std::marker::PhantomData<M>,
 }
 
@@ -224,6 +235,7 @@ impl<M: Module> Loaded<M> {
         assert_eq!(unsafe { open::<M>(&mut table) }, 0);
         let mut m = Loaded {
             table,
+            cancelled: false,
             _m: std::marker::PhantomData,
         };
         m.call("configure", params, vec![], &mut |n, _| {
@@ -277,6 +289,7 @@ impl<M: Module> Loaded<M> {
             segments: Vec::new(),
             results: Vec::new(),
             services,
+            cancelled: self.cancelled,
         };
         let api = FemHostApi {
             abi_version: 1,
@@ -286,6 +299,7 @@ impl<M: Module> Loaded<M> {
             alloc,
             log,
             free_result: free,
+            is_cancelled,
         };
         let (method, params) = (
             CString::new(method).expect("no NUL"),

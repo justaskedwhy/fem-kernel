@@ -48,8 +48,7 @@ impl FemResult {
     }
 }
 
-/// `fem_host_api`, without `is_cancelled` at its end, which no reference
-/// module asks yet.
+/// `fem_host_api`.
 #[repr(C)]
 #[derive(Debug)]
 pub struct FemHostApi {
@@ -61,6 +60,7 @@ pub struct FemHostApi {
     pub(crate) alloc: unsafe extern "C" fn(*mut c_void, usize, *mut FemBuffer) -> i32,
     pub(crate) log: unsafe extern "C" fn(*mut c_void, i32, *const c_char),
     pub(crate) free_result: unsafe extern "C" fn(*mut c_void, *mut FemResult),
+    pub(crate) is_cancelled: unsafe extern "C" fn(*mut c_void) -> i32,
 }
 
 pub(crate) type CallFn = unsafe extern "C" fn(
@@ -96,6 +96,8 @@ pub trait HostCalls {
     fn alloc(&self, bytes: usize, fill: &mut dyn FnMut(&mut [u8])) -> Res<String>;
     /// A log line, 0 = error to 4 = trace.
     fn log(&self, level: i32, msg: &str);
+    /// Whether the kernel wants the call to end (D-098, D-127).
+    fn is_cancelled(&self) -> bool;
 }
 
 /// The kernel behind a `fem_host_api`.
@@ -237,6 +239,11 @@ impl HostCalls for Host<'_> {
         // SAFETY: the string outlives the call.
         unsafe { (self.api.log)(self.api.cx, level, m.as_ptr()) }
     }
+
+    fn is_cancelled(&self) -> bool {
+        // SAFETY: the api is valid for the whole call.
+        unsafe { (self.api.is_cancelled)(self.api.cx) != 0 }
+    }
 }
 
 fn dispatch<M: Module>(
@@ -275,6 +282,8 @@ fn dispatch<M: Module>(
             };
             m.run(&op, &mut cx)?.write(host)
         }
+        "checkpoint" => m.checkpoint(),
+        "restore" => m.restore(&params).map(|()| Value::Object(Map::new())),
         _ => Ok(Value::Object(Map::new())),
     }
 }

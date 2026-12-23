@@ -13,7 +13,7 @@ mod precond;
 use std::time::Instant;
 
 use csr::Csr;
-use fem_module_rt::{Cx, Module, Out, Reply, Res, bad_param, codes, fail};
+use fem_module_rt::{Cx, Module, Out, Reply, Res, Stop, bad_param, codes, fail};
 use precond::Precond;
 use serde_json::{Value, json};
 
@@ -69,7 +69,15 @@ fn residual(a: &Csr, b: &[f64], x: &[f64]) -> Vec<f64> {
 
 /// Preconditioned CG from `x`, until the residual norm is `goal`; gives
 /// the residual norms.
-fn cg(a: &Csr, m: &Precond, b: &[f64], x: &mut [f64], goal: f64, max: usize) -> Res<Vec<f64>> {
+fn cg(
+    a: &Csr,
+    m: &Precond,
+    b: &[f64],
+    x: &mut [f64],
+    goal: f64,
+    max: usize,
+    stop: Stop<'_>,
+) -> Res<Vec<f64>> {
     let n = b.len();
     let mut history = vec![norm(&residual(a, b, x))];
     let (mut z, mut ap) = (vec![0.0; n], vec![0.0; n]);
@@ -82,6 +90,7 @@ fn cg(a: &Csr, m: &Precond, b: &[f64], x: &mut [f64], goal: f64, max: usize) -> 
         let mut rz = dot(&r, &z);
         let before = history[history.len() - 1];
         while history.len() <= max {
+            stop.check()?;
             a.mul(&p, &mut ap);
             let pap = dot(&p, &ap);
             if pap.is_nan() || pap <= 0.0 || rz <= 0.0 {
@@ -119,6 +128,7 @@ fn cg(a: &Csr, m: &Precond, b: &[f64], x: &mut [f64], goal: f64, max: usize) -> 
 }
 
 /// GMRES with right preconditioning, restarted every `restart` steps.
+#[allow(clippy::too_many_arguments)]
 fn gmres(
     a: &Csr,
     m: &Precond,
@@ -127,7 +137,8 @@ fn gmres(
     goal: f64,
     max: usize,
     restart: usize,
-) -> Vec<f64> {
+    stop: Stop<'_>,
+) -> Res<Vec<f64>> {
     let n = b.len();
     let mut r = residual(a, b, x);
     let mut history = vec![norm(&r)];
@@ -140,6 +151,7 @@ fn gmres(
         let mut g = vec![beta];
         let mut z = vec![0.0; n];
         while h.len() < restart && history.len() <= max {
+            stop.check()?;
             let k = h.len();
             m.apply(&v[k], &mut z);
             let mut w = vec![0.0; n];
@@ -203,7 +215,7 @@ fn gmres(
             break;
         }
     }
-    history
+    Ok(history)
 }
 
 impl Module for CgAmg {
@@ -241,8 +253,8 @@ impl Module for CgAmg {
                     m => m == "cg",
                 };
                 let m = match (self.set.precond.as_str(), cg) {
-                    ("amg", _) | ("auto", true) => Precond::amg(&a, self.set.strength)?,
-                    ("ilu0", _) | ("auto", false) => Precond::ilu0(&a)?,
+                    ("amg", _) | ("auto", true) => Precond::amg(&a, self.set.strength, cx.stop())?,
+                    ("ilu0", _) | ("auto", false) => Precond::ilu0(&a, cx.stop())?,
                     ("jacobi", _) => Precond::jacobi(&a)?,
                     _ => Precond::None,
                 };
@@ -278,9 +290,18 @@ impl Module for CgAmg {
                     x.fill(0.0);
                     vec![0.0]
                 } else if *use_cg {
-                    cg(a, m, b, &mut x, goal, s.max_iterations)?
+                    cg(a, m, b, &mut x, goal, s.max_iterations, cx.stop())?
                 } else {
-                    gmres(a, m, b, &mut x, goal, s.max_iterations, s.restart)
+                    gmres(
+                        a,
+                        m,
+                        b,
+                        &mut x,
+                        goal,
+                        s.max_iterations,
+                        s.restart,
+                        cx.stop(),
+                    )?
                 };
                 let last = history[history.len() - 1];
                 let method = if *use_cg {
@@ -451,5 +472,23 @@ mod tests {
         let p = json!({"method": "cg", "preconditioner": "none"});
         let e = solve(&a, p).unwrap_err();
         assert_eq!(e.code.as_str(), codes::LINALG_BREAKDOWN.0);
+    }
+
+    #[test]
+    fn a_cancelled_call_ends() {
+        for (wind, method) in [(0.0, "cg"), (1.0, "gmres")] {
+            let a = grid(32, [1.0, 1.0], wind);
+            let mut m = Loaded::<CgAmg>::new(json!({ "method": method })).unwrap();
+            m.cancelled = true;
+            let e = m.run("setup", json!({}), vec![("matrix", port(&a))]);
+            assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
+            m.cancelled = false;
+            m.run("setup", json!({}), vec![("matrix", port(&a))])
+                .unwrap();
+            m.cancelled = true;
+            let b = Out::vector(vec![1.0; a.n]);
+            let e = m.run("solve", json!({}), vec![("rhs", b)]);
+            assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
+        }
     }
 }
