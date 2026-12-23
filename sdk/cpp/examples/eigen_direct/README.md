@@ -2,7 +2,7 @@
 
 A linear solver module in C++: Eigen's sparse LU and Cholesky behind the `linalg`
 interface. It builds in both tiers, and the kernel takes the first `[[entry.driver]]`
-of the manifest that it can use. It needs Eigen 3.4 (`libeigen3-dev` on Ubuntu,
+of the manifest that it can use. It needs Eigen 3.4 or 5 (`libeigen3-dev` on Ubuntu,
 `brew install eigen@3` on macOS).
 
 With the SDK installed as in `../../README.md`, from this folder:

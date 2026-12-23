@@ -69,6 +69,7 @@ jobs:
         include:
           - { os: ubuntu-latest, python: "3.10" }
           - { os: ubuntu-latest, python: "3.13" }
+          - { os: ubuntu-24.04-arm, python: "3.13" }
           - { os: macos-latest, python: "3.13" }
     runs-on: ${{ matrix.os }}
     steps:
@@ -91,6 +92,11 @@ jobs:
           python3 -m pip install "maturin>=1.9,<2"
           maturin build --release --locked --manifest-path sdk/python/Cargo.toml --out dist
           python3 -m pip install "$(ls dist/*.whl)[test,lint]"
+      - name: build the wheel for Intel Macs
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin
+          maturin build --release --locked --manifest-path sdk/python/Cargo.toml --target x86_64-apple-darwin --out dist-x86_64
       - name: test
         working-directory: sdk/python
         run: pytest
@@ -119,6 +125,7 @@ jobs:
       matrix:
         include:
           - { name: GCC, os: ubuntu-latest, cxx: g++ }
+          - { name: GCC 10, os: ubuntu-latest, cxx: g++-10 }
           - { name: Clang, os: ubuntu-latest, cxx: clang++ }
           - { name: Apple Clang, os: macos-latest, cxx: c++ }
     runs-on: ${{ matrix.os }}
@@ -135,7 +142,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libhdf5-dev libeigen3-dev libpetsc-real-dev libopenmpi-dev
+          sudo apt-get install -y libhdf5-dev libeigen3-dev libpetsc-real-dev libopenmpi-dev g++-10
       - name: install libraries (macOS)
         if: runner.os == 'macOS'
         run: |

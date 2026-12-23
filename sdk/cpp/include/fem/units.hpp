@@ -1,6 +1,7 @@
 #pragma once
 /// Units, by the kernel's own rules (D-109). A unit is a label that must match,
 /// never a conversion (D-015): nothing rescales a value.
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -41,6 +42,9 @@ private:
 class UnitTable {
 public:
     explicit UnitTable(const std::vector<std::pair<std::string, std::string>>& aliases = {});
+    /// The same from a list in braces, which GCC 10 finds ambiguous without this.
+    explicit UnitTable(std::initializer_list<std::pair<std::string, std::string>> aliases)
+        : UnitTable(std::vector(aliases)) {}
     Unit parse(std::string_view text) const;
 
 private:

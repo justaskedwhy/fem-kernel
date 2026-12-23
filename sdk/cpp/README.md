@@ -100,7 +100,7 @@ the batch uses, ask for that with `b.keep(...)`.
 
 ## Eigen and PETSc
 
-`#include <fem/eigen.hpp>` for Eigen 3.4:
+`#include <fem/eigen.hpp>` for Eigen 3.4 or 5:
 
 ```cpp
 auto A = fem::eigen::to_sparse(in.matrix());       // by columns, for the direct solvers

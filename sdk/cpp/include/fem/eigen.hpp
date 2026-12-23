@@ -1,5 +1,5 @@
 #pragma once
-/// Eigen on kernel memory. This header needs Eigen 3.4 on the include path; nothing
+/// Eigen on kernel memory. This header needs Eigen 3.4 or 5 on the include path; nothing
 /// else in the SDK does.
 ///
 ///     auto x = fem::eigen::map(out.solution());      // writes into the kernel's memory

@@ -1,6 +1,6 @@
 # The SDK's own tests, and those of the examples in both tiers.
 find_package(Python3 3.11 COMPONENTS Interpreter)
-find_package(Eigen3 3.4...5 NO_MODULE)
+find_package(Eigen3 NO_MODULE)  # 3.4 or 5; no version covers both
 
 fem_add_module_test(test_base SOURCES test_base.cpp)
 fem_add_module_test(test_transport SOURCES test_transport.cpp)
@@ -39,7 +39,7 @@ if(Eigen3_FOUND)
   add_both(eigen_direct ../examples/eigen_direct Eigen3::Eigen)
   fem_add_module_test(test_eigen SOURCES test_eigen.cpp LIBRARIES Eigen3::Eigen)
 else()
-  message(STATUS "Eigen 3.4 not found: its adapter is not tested")
+  message(STATUS "Eigen not found: its adapter is not tested")
 endif()
 
 find_package(PkgConfig)
