@@ -214,7 +214,7 @@ public:
     std::span<const double> residual_history() const { return at("residual_history").span<double>(); }
 };
 
-/// One dense matrix per cell.
+/// One dense matrix per cell: rows are the test field's dofs, columns the trial field's.
 class LocalMatrices : public Object {
 public:
     LocalMatrices() : Object("LocalMatrices") {}
@@ -222,7 +222,7 @@ public:
     /// One with this meta and no arrays yet.
     static LocalMatrices with_meta(json meta) { return LocalMatrices(Object("LocalMatrices", std::move(meta))); }
 
-    /// `values` (C, L, L).
+    /// `values` (C, L, M).
     view<const double, 3> values() const { return at("values").view<double, 3>(); }
 };
 

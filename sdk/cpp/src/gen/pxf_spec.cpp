@@ -88,9 +88,12 @@ const TypeSpec* type_spec(std::string_view type) {
              {"normal", DType::f64, {"C", "Q", "gdim"}, true, "dimensionless", ""},
              {"h", DType::f64, {"C"}, false, "required", ""},
              {"minus/cells", DType::i32, {"C"}, false, "index", ""},
+             {"minus/h", DType::f64, {"C"}, false, "required", ""},
              {"minus/jinv", DType::f64, {"C", "Q", "dim", "gdim"}, false, "required", ""},
              {"minus/basis/*/values", DType::f64, {"Q", "L*"}, false, "dimensionless", ""},
              {"minus/basis/*/derivs", DType::f64, {"Q", "L*", "dim"}, false, "dimensionless", ""},
+             {"minus/coefficients/*/values", DType::f64, {"C", "Q", "..."}, false, "required", ""},
+             {"minus/coefficients/*/grads", DType::f64, {"C", "Q", "..."}, false, "required", ""},
          }},
         {"Field", "1.0", {},
          {
@@ -105,7 +108,7 @@ const TypeSpec* type_spec(std::string_view type) {
          }},
         {"LocalMatrices", "1.0", {},
          {
-             {"values", DType::f64, {"C", "L", "L"}, true, "required", ""},
+             {"values", DType::f64, {"C", "L", "M"}, true, "required", ""},
          }},
         {"LocalVectors", "1.0", {},
          {

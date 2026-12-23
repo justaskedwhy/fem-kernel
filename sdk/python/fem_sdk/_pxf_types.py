@@ -165,9 +165,12 @@ TYPES: dict[str, TypeSpec] = {
             ArraySpec("normal", "f64", ("C", "Q", "gdim",), True, "dimensionless", None),
             ArraySpec("h", "f64", ("C",), False, "required", None),
             ArraySpec("minus/cells", "i32", ("C",), False, "index", None),
+            ArraySpec("minus/h", "f64", ("C",), False, "required", None),
             ArraySpec("minus/jinv", "f64", ("C", "Q", "dim", "gdim",), False, "required", None),
             ArraySpec("minus/basis/*/values", "f64", ("Q", "L*",), False, "dimensionless", None),
             ArraySpec("minus/basis/*/derivs", "f64", ("Q", "L*", "dim",), False, "dimensionless", None),
+            ArraySpec("minus/coefficients/*/values", "f64", ("C", "Q", "...",), False, "required", None),
+            ArraySpec("minus/coefficients/*/grads", "f64", ("C", "Q", "...",), False, "required", None),
         ),
     ),
     "Field": TypeSpec(
@@ -195,10 +198,10 @@ TYPES: dict[str, TypeSpec] = {
     ),
     "LocalMatrices": TypeSpec(
         "1.0",
-        "One dense matrix per cell.",
+        "One dense matrix per cell: rows are the test field's dofs, columns the trial field's.",
         {},
         (
-            ArraySpec("values", "f64", ("C", "L", "L",), True, "required", None),
+            ArraySpec("values", "f64", ("C", "L", "M",), True, "required", None),
         ),
     ),
     "LocalVectors": TypeSpec(

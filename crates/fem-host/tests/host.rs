@@ -705,6 +705,7 @@ fn a_t2_kernel_that_disagrees_with_the_reference_evaluator_is_rejected() {
     };
     let bases = vec![basis; reference.needs().fields.len()];
     let batch = CellBatch {
+        items: Default::default(),
         n_cells: 1,
         n_qp: 4,
         qweights: &w,

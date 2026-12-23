@@ -103,6 +103,8 @@ pub struct Pipeline {
     pub refine: Option<SlotUse>,
     /// Weak-form rewrites, in order (D-028).
     pub form_transforms: Vec<SlotUse>,
+    /// Computes the integrals in place of a weak form (D-134).
+    pub formulation: Option<SlotUse>,
     /// Compiles the kernels (D-030).
     pub form_compiler: Option<SlotUse>,
     /// The time integrator (transient problems).
@@ -164,6 +166,7 @@ impl Pipeline {
         v.extend(self.transforms.iter());
         v.extend(self.refine.iter());
         v.extend(self.form_transforms.iter());
+        v.extend(self.formulation.iter());
         v.extend(self.form_compiler.iter());
         v.extend(self.integrator.iter());
         v.extend(self.linalg.values());
@@ -320,6 +323,18 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
                 ),
             }
         });
+    let own = doc.equations.as_ref().filter(|_| kept("local_forms"));
+    let formulation = own.and_then(|e| {
+        let s = Slot {
+            params: e.params.clone(),
+            ..module_slot(e.use_.as_ref()?.as_str())
+        };
+        if doc.form_compiler.is_some() || !doc.form_transform.is_empty() {
+            let m = "form_transform and form_compiler modules work on a weak form, and the formulation module has none";
+            d.error(codes::PLAN_PROBLEM, "equations.use", m);
+        }
+        slot(host, &s, "equations", "local_forms", "formulation", d)
+    });
     let form_compiler = doc
         .form_compiler
         .as_ref()
@@ -447,6 +462,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
                     false => format!("kernel, with {}", list(&own)),
                 }
             }
+            "local_forms" if formulation.is_some() => who(&formulation).unwrap_or_default(),
             "local_forms" => match who(&form_compiler) {
                 Some(c) => format!("{c}, checked against the kernel's reference evaluator"),
                 None => "kernel reference evaluator (D-030)".into(),
@@ -476,6 +492,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         transforms,
         refine,
         form_transforms,
+        formulation,
         form_compiler,
         integrator,
         linalg,

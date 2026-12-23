@@ -83,8 +83,12 @@ pub(crate) fn expand(t: &mut Table, sources: &[&str], d: &mut Diags) -> bool {
     let fields = t.get_mut("fields").and_then(Value::as_table_mut);
     let fields = fields.expect("seen above");
     fields.remove(&name);
-    for (n, part) in names.iter().zip(parts) {
+    for (n, mut part) in names.iter().zip(parts) {
         let mut one = field.as_table().cloned().unwrap_or_default();
+        // A part may have a unit of its own (D-134).
+        if let Some(u) = part.as_table_mut().and_then(|p| p.remove("units")) {
+            one.insert("units".into(), u);
+        }
         one.insert("space".into(), part);
         fields.insert(n.clone(), Value::Table(one));
     }

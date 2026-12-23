@@ -15,11 +15,13 @@ use fem_assembly::{
     apply_action, assemble_matrix, assemble_vector, facet_needs, fold_vector, system_sparsity,
 };
 use fem_form::{
-    CoefSource, ExprId, Graph, LocalKernel, MeasureKind, NodeKind, OutKind, RefKernel, WeakForm,
-    derivative,
+    CoefSource, ExprId, GeomNeeds, Graph, LocalKernel, MeasureKind, NodeKind, OutKind, RefKernel,
+    WeakForm, derivative,
 };
+use fem_host::formulation::{FormulationInfo, ModuleKernel};
 use fem_ids::codes;
 use fem_mesh::{Mesh, Topology, TopologyNeeds};
+use fem_plan::formulation::ModuleForm;
 use fem_runtime::TaskCtx;
 use fem_schema::ErrorObject;
 use fem_schema::generated::problem::ProblemFile;
@@ -459,6 +461,68 @@ impl Operators {
 }
 
 impl Operators {
+    /// Has the formulation module compute every integral (D-134).
+    pub fn use_module(
+        &mut self,
+        host: &Arc<fem_host::Host>,
+        id: fem_host::host::InstanceId,
+        mesh: &Mesh,
+        forms: &Forms,
+        m: &ModuleForm,
+    ) {
+        let units = forms.fields.iter().map(|f| (f.name.clone(), f.unit));
+        let units = units.chain(forms.points.iter().map(|p| (p.name.clone(), p.unit)));
+        let coeffs = forms.coeffs.iter();
+        let units = units.chain(coeffs.map(|(n, (_, v))| (n.clone(), v[0].unit())));
+        let files = forms.tables.iter().map(|(n, f)| (n.clone(), f.unit));
+        let hidden = ModuleForm::fillers(&forms.fields, mesh.gdim.into());
+        let hidden = hidden.into_iter().map(|(n, _)| n).collect();
+        let info = Arc::new(FormulationInfo {
+            units: units.chain(files).collect(),
+            points: forms.points.iter().map(|p| p.name.clone()).collect(),
+            hidden,
+            length: mesh.length_unit(),
+            action: m.action,
+            symmetric: m.symmetric,
+            turn: Mutex::default(),
+        });
+        let set = |op: &mut Op, term: &str| {
+            for p in &mut op.parts {
+                let facets = p.kernel.needs().measure != MeasureKind::Dx;
+                p.kernel.need_geometry(GeomNeeds {
+                    x: true,
+                    normal: facets,
+                    h: facets,
+                });
+                let cells = mesh.blocks().iter().enumerate();
+                let of = |(b, c): (usize, &fem_mesh::CellBlock)| {
+                    let at = (b, c.refcell()?.name.clone());
+                    let needs = p.kernel.needs().clone();
+                    let (host, info) = (host.clone(), info.clone());
+                    let label = m.label.clone();
+                    let k = ModuleKernel::new(host, id, label, info, needs, term.into(), at);
+                    Some(Arc::new(k) as Arc<dyn LocalKernel>)
+                };
+                p.compiled = cells.map(of).collect();
+            }
+        };
+        for &order in &forms.orders {
+            let term = match order {
+                2.0 => "dt2",
+                1.0 => "dt",
+                _ => "linear",
+            };
+            if let Some(op) = self.named.get_mut(&forms.op_name(order)) {
+                set(op, term);
+            }
+        }
+        let rest = [&mut self.residual, &mut self.jacobian].into_iter();
+        let rest = rest.chain(self.rhs.iter_mut());
+        for op in rest.chain(self.rhs_jacobian.iter_mut()) {
+            set(op, "rest");
+        }
+    }
+
     /// For a system that a module solved: nothing to assemble.
     pub fn none() -> Operators {
         let empty = |out| Op { parts: vec![], out };
@@ -529,6 +593,10 @@ impl System {
                 }
             }
         }
+        if sys.forms.module.is_some() {
+            let fill = ModuleForm::fillers(&sys.forms.fields, sys.mesh.gdim.into());
+            sys.consts.extend(fill);
+        }
         for (n, f) in &sys.forms.tables {
             match Data::new(ctx, &sys.fields, f) {
                 Ok(x) => {
@@ -568,6 +636,7 @@ impl System {
             })
             .collect::<Res<Vec<Constraints>>>()?;
         let mut plans = BTreeMap::new();
+        let size = self.forms.module.as_ref().map_or(0, |m| m.block);
         for p in self.ops().flat_map(|o| &o.parts) {
             if plans.contains_key(&p.key) {
                 continue;
@@ -575,7 +644,7 @@ impl System {
             let (f, kind, tags) = &p.key;
             let space = &self.fields[*f].space;
             let plan =
-                AssemblyPlan::new(ctx, space, *kind, tags, Some(&local[*f]), 0).map_err(asm)?;
+                AssemblyPlan::new(ctx, space, *kind, tags, Some(&local[*f]), size).map_err(asm)?;
             plans.insert(p.key.clone(), plan);
         }
         let mut blocks: BTreeMap<(&PlanKey, usize), Block<'_>> = BTreeMap::new();

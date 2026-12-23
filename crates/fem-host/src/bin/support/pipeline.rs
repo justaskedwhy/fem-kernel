@@ -11,9 +11,9 @@ use fem_shm::Allocator;
 use fem_units::Unit;
 use serde_json::{Value, json};
 
-use super::{Res, fail};
+use super::{Res, fail, formulation};
 
-type Outs = Vec<(String, PxfObject)>;
+pub type Outs = Vec<(String, PxfObject)>;
 
 /// What a call gets.
 pub struct Call<'a> {
@@ -24,12 +24,12 @@ pub struct Call<'a> {
 }
 
 impl Call<'_> {
-    fn input(&self, port: &str) -> Res<&PxfObject> {
+    pub fn input(&self, port: &str) -> Res<&PxfObject> {
         let o = self.inputs.get(port);
         o.ok_or_else(|| fail(format!("no input {port}")))
     }
 
-    fn numbers(&self, port: &str, path: &str) -> Res<Vec<f64>> {
+    pub fn numbers(&self, port: &str, path: &str) -> Res<Vec<f64>> {
         let a = self.input(port)?.array(path);
         a.and_then(|a| a.to_vec()).map_err(|e| fail(e.to_string()))
     }
@@ -99,10 +99,10 @@ pub fn distributed_step(densities: &[Value], c: &Value) -> Res<Value> {
 }
 
 /// Collects the arrays of an object.
-struct Make<'a>(PxfBuilder<'a>, Vec<(String, Vec<usize>, Data)>);
+pub struct Make<'a>(PxfBuilder<'a>, Vec<(String, Vec<usize>, Data)>);
 
 impl<'a> Make<'a> {
-    fn new<T: PxfType>(a: &'a Allocator, meta: Value) -> Make<'a> {
+    pub fn new<T: PxfType>(a: &'a Allocator, meta: Value) -> Make<'a> {
         Make(PxfBuilder::of::<T>(a, meta), vec![])
     }
 
@@ -111,7 +111,7 @@ impl<'a> Make<'a> {
         self
     }
 
-    fn f64(self, path: &str, shape: &[usize], unit: Unit, v: &[f64]) -> Make<'a> {
+    pub fn f64(self, path: &str, shape: &[usize], unit: Unit, v: &[f64]) -> Make<'a> {
         self.with(path, shape, Data::F64(unit, v.to_vec()))
     }
 
@@ -123,7 +123,7 @@ impl<'a> Make<'a> {
         self.with(path, shape, Data::I64(v.to_vec()))
     }
 
-    fn done(self) -> PxfObject {
+    pub fn done(self) -> PxfObject {
         let Make(mut b, list) = self;
         let mut slots = Vec::new();
         for (path, shape, d) in &list {
@@ -156,6 +156,7 @@ pub fn run(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Option<Res<(Value, Ou
         "values" => one("values", bc_values(a, c)),
         "constraints" => one("constraints", bc_rows(a, c)),
         "compile" => one("library", compile(a, c)),
+        "local" | "local_facets" | "action" => Some(formulation::run(a, c)),
         "run" if c.module.starts_with("test.whole") => Some(whole(a, m, c)),
         "apply" if c.module.starts_with("test.cells") => one("mesh", own_cells(a, c)),
         "describe" | "tabulate" | "rule" if c.module.starts_with("test.big") => big(a, c),

@@ -447,22 +447,32 @@ impl Run {
     }
 
     /// The operators as kernels.
-    pub(super) fn kernels(&mut self) -> Work<Run> {
+    pub(super) fn kernels(&mut self) -> Res<Work<Run>> {
+        let module = self.pipe.formulation.as_ref();
+        let module = module
+            .map(|u| {
+                let params = Value::Object(u.params.clone());
+                self.host.start(&u.module_ref, &u.slot, params)
+            })
+            .transpose()?;
         let (mesh, fields) = (self.build.mesh.clone(), self.field_spaces());
         let (forms, host) = (self.build.forms.clone(), self.host.clone());
-        Work::pool(
+        Ok(Work::pool(
             move |_| {
                 let mesh = mesh.ok_or_else(|| not_yet("the mesh"))?;
                 let forms = forms.ok_or_else(|| not_yet("the form"))?;
                 let mut d = Diags::default();
-                let ops = Operators::new(&mesh, &fields, &forms, Some(&host), &mut d);
+                let mut ops = Operators::new(&mesh, &fields, &forms, Some(&host), &mut d);
+                if let (Some(o), Some(id), Some(m)) = (&mut ops, module, &forms.module) {
+                    o.use_module(&host, id, &mesh, &forms, m);
+                }
                 Ok((ops, d))
             },
             |r: &mut Run, (ops, d)| {
                 r.build.operators = ops;
                 Ok(r.note(d))
             },
-        )
+        ))
     }
 
     /// The assembly plans, the pattern, and room for the solve.

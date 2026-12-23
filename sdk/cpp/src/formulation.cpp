@@ -174,31 +174,35 @@ json Formulation::dispatch(Ctx& ctx, const std::string& operation, const json& p
     if (op == nullptr) return Module::dispatch(ctx, operation, params);
     const In in(ctx, params);
     Out out(ctx, in, *op);
-    const auto finish = [&](const CellBatch& b, auto&& eval) {
-        LocalOut local(b.ncells(), b.nrows(), b.ncols());
+    const auto finish = [&](const CellBatch& b, std::size_t sides, auto&& eval) {
+        using Kind = LocalOut::Kind;
+        const std::string want = operation == "action" ? "vector" : b.meta().value("out", "");
+        const Kind kind = want == "matrix" ? Kind::matrix : want == "vector" ? Kind::vector : Kind::any;
+        LocalOut local(b.ncells(), sides * b.nrows(), sides * b.ncols(), kind);
         local.allocate = [&](std::size_t n, const std::string& unit) { return ctx.alloc<double>({n}, unit).span(); };
         eval(local);
+        const json at = {{"cell_block", b.meta().value("cell_block", 0)}};
         if (const Array* a = local.matrix_array()) {
-            Object o("LocalMatrices");
+            Object o("LocalMatrices", at);
             o.set("values", *a);
             out.set("matrices", std::move(o));
         }
         if (const Array* a = local.vector_array()) {
-            Object o("LocalVectors");
+            Object o("LocalVectors", at);
             o.set("values", *a);
             out.set("vectors", std::move(o));
         }
     };
     if (operation == "local_facets") {
         const FacetBatch b(in.object("block"));
-        finish(b, [&](LocalOut& l) { eval_facets(ctx, b, l); });
+        finish(b, b.interior() ? 2 : 1, [&](LocalOut& l) { eval_facets(ctx, b, l); });
     } else {
         const CellBatch b(in.object("block"));
         if (operation == "action") {
             const Object u = in.object("u");
-            finish(b, [&](LocalOut& l) { eval_action(ctx, b, u.at("values").span<double>(), l); });
+            finish(b, 1, [&](LocalOut& l) { eval_action(ctx, b, u.at("values").span<double>(), l); });
         } else {
-            finish(b, [&](LocalOut& l) { eval_cells(ctx, b, l); });
+            finish(b, 1, [&](LocalOut& l) { eval_cells(ctx, b, l); });
         }
     }
     return out.finish();

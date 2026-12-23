@@ -21,6 +21,7 @@ use serde_json::{Value as Json, json};
 
 use crate::diag::Diags;
 use crate::files::{FileValues, Place};
+use crate::formulation::ModuleForm;
 use crate::resolve::SlotUse;
 use crate::rewrite::Rewriter;
 use crate::units::{UnitCtx, Val};
@@ -168,6 +169,17 @@ impl Fields {
         }
     }
 
+    /// Shape of the values of a file at a point.
+    pub(crate) fn table_shape(&self, f: &FileValues) -> Shape {
+        let all = &self.unknowns;
+        let same = |f: &&FieldDef| all.iter().all(|g| g.ncomp == f.ncomp);
+        match f.place {
+            // Values of a field like the unknowns.
+            Place::Dofs => Shape::of_components(all.first().filter(same).map_or(1, |f| f.ncomp)),
+            _ => f.shape,
+        }
+    }
+
     /// Without a degree of its own, a qp_state field lives at the points
     /// that integrate the square of the highest unknown exactly.
     fn set_degrees(&mut self, highest: Option<u8>) {
@@ -219,6 +231,9 @@ pub struct Forms {
     /// Names for terms modules write (`core.assemble.term`): the test
     /// function of a field is `v_<field>`, and `v` when there is one field.
     pub symbols: Symbols,
+    /// The module that computes the integrals in place of the forms, which
+    /// then only have the structure of its equation (D-134).
+    pub module: Option<ModuleForm>,
 }
 
 impl Forms {
@@ -321,6 +336,9 @@ impl Forms {
 
     /// The equations as text.
     pub fn text(&self) -> String {
+        if let Some(m) = &self.module {
+            return format!("{}: {}", m.label, m.terms.join(" + "));
+        }
         if let (true, [e]) = (self.eigen, &self.eqs[..]) {
             let of = |i: usize| e.time.atoms[i].form.text();
             return format!("a: {}; b: {}", of(1), of(0));
@@ -596,6 +614,8 @@ pub struct Names {
     pub macros: Vec<(String, String)>,
     /// The coefficients that come from files.
     pub tables: Tables,
+    /// The module in the place of the weak form (D-134).
+    pub formulation: Option<ModuleForm>,
     /// The form_transform modules (D-028).
     pub rewriter: Option<Arc<Rewriter>>,
 }
@@ -663,6 +683,22 @@ pub fn lower(
             );
             return None;
         }
+        (Some(e), None) if e.use_.is_some() == e.weak_form.is_some() => {
+            d.error(
+                codes::PLAN_PROBLEM,
+                "equations",
+                "[equations] needs either a weak_form or a formulation module in `use`",
+            );
+            return None;
+        }
+        (Some(e), None) if e.use_.is_some() && !e.define.is_empty() => {
+            d.error(
+                codes::PLAN_PROBLEM,
+                "equations.define",
+                "definitions belong to a weak_form; a formulation module does not see them",
+            );
+            return None;
+        }
         (Some(_), Some(_)) => {
             d.error(
                 codes::PLAN_PROBLEM,
@@ -684,15 +720,8 @@ pub fn lower(
     for (n, (shape, v)) in coeffs {
         base.coefficient_shape(n, *shape, v[0].unit());
     }
-    let same = |f: &&FieldDef| fields.iter().all(|g| g.ncomp == f.ncomp);
-    let ncomp = fields.first().filter(same).map_or(1, |f| f.ncomp);
     for (n, f) in &names.tables {
-        let shape = match f.place {
-            // Values of a field like the unknowns.
-            Place::Dofs => Shape::of_components(ncomp),
-            _ => f.shape,
-        };
-        base.coefficient_shape(n, shape, f.unit);
+        base.coefficient_shape(n, given.table_shape(f), f.unit);
     }
     let mut weights: Vec<String> = Vec::new();
     for (n, v) in &doc.coefficients {
@@ -733,7 +762,7 @@ pub fn lower(
         }
     };
     let mut rows: Vec<Row> = Vec::new();
-    match doc.equations.as_ref().map(|e| &e.weak_form) {
+    match doc.equations.as_ref().and_then(|e| e.weak_form.as_ref()) {
         None => {}
         Some(EquationsWeakForm::String(s)) => {
             rows.push((String::new(), s.clone(), all_tests()));
@@ -772,6 +801,21 @@ pub fn lower(
         }
     }
     let mut eqs = Vec::new();
+    let uses = doc.equations.as_ref().is_some_and(|e| e.use_.is_some());
+    let module = names.formulation.as_ref().filter(|_| uses);
+    if let Some(m) = module {
+        let form = m.form(given, coeffs, &names.tables, (dim, gdim));
+        match form.and_then(|f| split_time(&f).map(|t| (f, t))) {
+            Ok((form, time)) => eqs.push(Equation {
+                key: String::new(),
+                form,
+                time,
+            }),
+            Err(e) => {
+                d.error(e.code(), "equations.use", e.to_string());
+            }
+        }
+    }
     for (key, text, tests) in rows {
         let at = if key.is_empty() {
             "equations.weak_form".to_string()
@@ -853,6 +897,7 @@ pub fn lower(
         coeffs: coeffs.clone(),
         tables: names.tables.clone(),
         eigen: doc.eigen.is_some(),
+        module: module.cloned(),
     })
 }
 
@@ -914,6 +959,9 @@ fn eigen_forms(forms: (Option<WeakForm>, Option<WeakForm>), d: &mut Diags) -> Op
 /// The equations' derivative along each field, as text (plan.json).
 pub fn jacobian_text(forms: &Forms) -> Vec<String> {
     let mut out = Vec::new();
+    if forms.module.is_some() {
+        return out;
+    }
     for e in &forms.eqs {
         for f in &forms.fields {
             if let Ok(j) = derivative(&e.form, &f.name) {

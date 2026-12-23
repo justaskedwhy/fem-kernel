@@ -59,6 +59,24 @@
       "items": {
         "type": "string"
       }
+    },
+    "term": {
+      "type": "string",
+      "enum": [
+        "dt2",
+        "dt",
+        "linear",
+        "rest"
+      ],
+      "description": "Which term of the equation the kernel wants (D-134)"
+    },
+    "out": {
+      "type": "string",
+      "enum": [
+        "matrix",
+        "vector"
+      ],
+      "description": "What the kernel wants of it; both when absent"
     }
   },
   "x-pxf": {

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "fem://pxf/LocalMatrices/1.0",
   "title": "LocalMatricesMeta",
-  "description": "One dense matrix per cell. The schema checks the header's meta; x-pxf lists the arrays.",
+  "description": "One dense matrix per cell: rows are the test field's dofs, columns the trial field's. The schema checks the header's meta; x-pxf lists the arrays.",
   "type": "object",
   "required": [
     "cell_block"
@@ -28,7 +28,7 @@
         "shape": [
           "C",
           "L",
-          "L"
+          "M"
         ],
         "required": true,
         "unit": "required"

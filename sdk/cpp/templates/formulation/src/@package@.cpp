@@ -1,20 +1,33 @@
-// TODO: the equation. For now: element matrices of -div(k grad u).
+// TODO: the equation. For now: -div(k grad u) = 0 for one unknown. It takes the place of the
+// weak form in a problem file: [equations] use = "<module id>@^0.1", params = { k = 2.0 }.
 #include <fem/sdk.hpp>
 
 class @class@ : public fem::Formulation {
 public:
     void configure(fem::Ctx&, const fem::Params& p) override { k_ = p.get("k", 1.0); }
 
-    // Element matrices and vectors of a batch of cells.
+    // Element matrices and vectors of a batch of cells, for one test and one trial field. The
+    // vector is the residual at the state u, everything on the left side of ... = 0; the
+    // matrix is its derivative.
     //
     // The batch has everything at the quadrature points; see fem/formulation.hpp. Write to
-    // out.matrices(), out.vectors() or both.
+    // out.matrices() or out.vectors(), whichever the kernel wants.
     // The kernel may call this from several threads at once, which is why it is const.
     void eval_cells(fem::Ctx&, const fem::CellBatch& b, fem::LocalOut& out) const override {
         const auto grad = b.grad_basis();  // [cell][point][dof][x, y, z]
         const auto w = b.weights_detj();   // [cell][point]
-        auto K = out.matrices();           // [cell][test dof][trial dof]
         // TODO: your integrals.
+        if (!out.wants_matrices()) {
+            const auto du = b.grad_coefficient(b.test_field());  // [cell][point][component][x, y, z]
+            auto R = out.vectors();                              // [cell][test dof]
+            for (std::size_t c = 0; c < b.ncells(); ++c)
+                for (std::size_t q = 0; q < b.nqp(); ++q)
+                    for (std::size_t i = 0; i < b.ndofs(); ++i)
+                        for (std::size_t d = 0; d < b.gdim(); ++d)
+                            R(c, i) += k_ * w(c, q) * grad(c, q, i, d) * du(c, q, 0, d);
+            return;
+        }
+        auto K = out.matrices();  // [cell][test dof][trial dof]
         for (std::size_t c = 0; c < b.ncells(); ++c)
             for (std::size_t q = 0; q < b.nqp(); ++q)
                 for (std::size_t i = 0; i < b.ndofs(); ++i)
@@ -24,7 +37,8 @@ public:
     }
 
     // Optional: eval_facets for integrals over facets, and eval_action, which applies the
-    // element matrices to a vector without making them.
+    // element matrices to a vector without making them. The capabilities `facets` and
+    // `action` in the manifest switch them on; terms = ["dt", "rest"] adds a time derivative.
 
 private:
     double k_ = 1.0;

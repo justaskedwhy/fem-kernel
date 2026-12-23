@@ -432,9 +432,48 @@
         "mixed": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Space"
+            "$ref": "#/$defs/MixedPart"
           },
           "description": "Sub-spaces of a mixed space, e.g. Taylor-Hood"
+        }
+      },
+      "additionalProperties": false
+    },
+    "MixedPart": {
+      "type": "object",
+      "description": "One part of a mixed space: the space and unit of one unknown (D-134)",
+      "properties": {
+        "element": {
+          "$ref": "#/$defs/ModuleRef"
+        },
+        "degree": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "quadrature": {
+          "$ref": "#/$defs/ModuleRef"
+        },
+        "function_space": {
+          "$ref": "#/$defs/ModuleRef"
+        },
+        "components": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "string",
+              "enum": [
+                "vector",
+                "scalar"
+              ]
+            }
+          ]
+        },
+        "units": {
+          "type": "string",
+          "description": "Unit of this part; default: the field's `units`"
         }
       },
       "additionalProperties": false
@@ -939,10 +978,7 @@
     },
     "Equations": {
       "type": "object",
-      "description": "What is solved",
-      "required": [
-        "weak_form"
-      ],
+      "description": "What is solved: a weak form, or a formulation module in its place (`use`, D-134)",
       "properties": {
         "weak_form": {
           "description": "Weak form; one per field for mixed problems (D-028)",
@@ -957,6 +993,13 @@
               }
             }
           ]
+        },
+        "use": {
+          "$ref": "#/$defs/ModuleRef"
+        },
+        "params": {
+          "type": "object",
+          "description": "Module parameters; checked against the module's own schema at plan time"
         },
         "define": {
           "type": "array",

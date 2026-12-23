@@ -210,11 +210,25 @@ pub struct CellBatch<'a> {
     pub coeffs: &'a [CoefView<'a>],
     /// Current time.
     pub time: f64,
+    /// Which cells or facets these are.
+    pub items: Items<'a>,
     /// The '-' side of interior facets (dS only).
     pub minus: Option<SideView<'a>>,
     /// The qp_state field the kernel writes: the step's trial copy (D-041,
     /// LLD 7 step staging), `[(c * Q + q) * size + s]`.
     pub qp_state: Option<QpStateView<'a>>,
+}
+
+/// The cells or facets of a batch in the mesh. A kernel that computes from
+/// the other arrays alone does not need them, so they may be empty.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct Items<'a> {
+    /// Cells; on facets those of the '+' side.
+    pub cells: &'a [i32],
+    /// The facet's number in its '+' cell.
+    pub facet: u8,
+    /// Cells of the '-' side.
+    pub minus: &'a [i32],
 }
 
 /// What differs on the '-' side of an interior facet. Points, weights,
@@ -274,6 +288,20 @@ pub trait LocalKernel: Send + Sync {
     fn needs(&self) -> &KernelNeeds;
     /// Evaluates one batch.
     fn eval(&self, batch: &CellBatch, out: LocalOut) -> Result<()>;
+    /// True when [`LocalKernel::eval_action`] works (D-089).
+    fn has_action(&self) -> bool {
+        false
+    }
+    /// The matrices times `u`, one vector per cell, without making them.
+    /// `u` holds the local dofs of the trial field cell after cell, `out`
+    /// those of the test field.
+    fn eval_action(&self, _batch: &CellBatch, _u: &[f64], _out: &mut [f64]) -> Result<()> {
+        Err(FormError::Unsupported("the kernel has no action".into()))
+    }
+    /// It also takes interior facets between cells of different types.
+    fn any_sides(&self) -> bool {
+        false
+    }
 }
 
 /// The evaluation of a module operator for the reference evaluator
@@ -799,6 +827,14 @@ impl RefKernel {
             update: Some(slot),
             ops: self.ops,
         })
+    }
+
+    /// Asks for geometry the form itself does not read, for a kernel that
+    /// takes this one's place.
+    pub fn need_geometry(&mut self, geom: GeomNeeds) {
+        self.needs.geom.x |= geom.x;
+        self.needs.geom.normal |= geom.normal;
+        self.needs.geom.h |= geom.h;
     }
 
     /// The same kernel with the evaluation of module operator `name`

@@ -432,6 +432,14 @@ pub fn apply_action(
     for (plan, integral) in integrals {
         check_kind(integral, fem_form::OutKind::Matrix)?;
         run_plan(ctx, plan, &|_, w| {
+            let at = |c: i32| cmap.expand(c).map(|(cc, w)| w * x[cc as usize]).sum();
+            let own = batch::eval_action(w, integral, &at, |rows, _, local, scale| {
+                fold::scatter_vector(&cmap, &y, rows, local, scale);
+                Ok(())
+            })?;
+            if own {
+                return Ok(());
+            }
             batch::eval(w, integral, |rows, cols, local, scale| {
                 fold::scatter_action(&cmap, &y, x, rows, cols, local, scale);
                 Ok(())

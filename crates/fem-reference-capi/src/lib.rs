@@ -177,6 +177,7 @@ fn eval_compiled(r: &Compiled) -> Result<Vec<f64>, String> {
     let (basis, coeffs) = side("")?;
     let (other_basis, other_coeffs) = side("minus.")?;
     let batch = CellBatch {
+        items: Default::default(),
         n_cells: p.n_cells,
         n_qp: p.n_qp,
         qweights: buffer("qweights".into()),
@@ -266,6 +267,7 @@ fn eval(text: &str) -> Result<Vec<f64>, String> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     let batch = CellBatch {
+        items: Default::default(),
         n_cells: r.n_cells,
         n_qp: r.n_qp,
         qweights: &r.weights,

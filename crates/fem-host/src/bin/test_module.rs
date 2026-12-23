@@ -38,6 +38,8 @@ use fem_transport::frame::{self, MAX_FRAME};
 use fem_transport::{Id, Message, RpcError, fdpass};
 use serde_json::{Value, json};
 
+#[path = "support/formulation.rs"]
+mod formulation;
 #[path = "support/pipeline.rs"]
 mod pipeline;
 
@@ -388,6 +390,20 @@ fn run(
                 {"id": "x", "method": "core.vector.combine", "params": {"terms": [[1.0, r("x0")], [1.0, r("d")]]}},
                 {"id": "u1", "method": "core.constraints.apply", "params": {"x": r("x"), "t": t1}, "keep": true}
             ]});
+            if st.config["jacobian"] == true {
+                // Everything but M is in the rhs, linear in u with F(0) = 0.
+                let l = batch["requests"].as_array_mut().expect("a list");
+                l[1] = json!({"id": "r1", "method": "core.assemble.action",
+                    "params": {"op": "M", "x": r("x0")}});
+                l[3] = json!({"id": "f", "method": "core.assemble.jacobian",
+                    "params": {"mode": "action", "t": t1, "u": r("x0"), "v": r("x0")}});
+                l[5]["params"]["terms"] = json!([[1.0, "M"], [dt, r("j")]]);
+                l.insert(
+                    5,
+                    json!({"id": "j", "method": "core.assemble.jacobian",
+                    "params": {"t": t1, "u": r("x0")}}),
+                );
+            }
             if st.more_services {
                 // The same step, with M u from the text of its term.
                 let l = batch["requests"].as_array_mut().expect("a list");

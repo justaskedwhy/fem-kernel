@@ -104,6 +104,10 @@ struct CellBatchMeta {
     std::optional<std::vector<std::string>> coefficients{};
     std::int64_t dim{};
     std::int64_t gdim{};
+    /// What the kernel wants of it; both when absent
+    std::optional<std::string> out{};
+    /// Which term of the equation the kernel wants (D-134)
+    std::optional<std::string> term{};
     std::optional<double> time{};
     /// Fields this version does not know.
     json unknown = json::object();
@@ -261,6 +265,10 @@ struct FacetBatchMeta {
     std::int64_t dim{};
     std::int64_t gdim{};
     bool interior{};
+    /// What the kernel wants of it; both when absent
+    std::optional<std::string> out{};
+    /// Which term of the equation the kernel wants (D-134)
+    std::optional<std::string> term{};
     std::optional<double> time{};
     /// Fields this version does not know.
     json unknown = json::object();
@@ -320,7 +328,7 @@ struct LinalgReportMeta {
     json to_json() const;
 };
 
-/// One dense matrix per cell. The schema checks the header's meta; x-pxf lists the arrays.
+/// One dense matrix per cell: rows are the test field's dofs, columns the trial field's. The schema checks the header's meta; x-pxf lists the arrays.
 struct LocalMatricesMeta {
     std::int64_t cell_block{};
     std::optional<bool> symmetric{};

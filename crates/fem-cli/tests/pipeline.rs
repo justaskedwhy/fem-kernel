@@ -991,3 +991,186 @@ use = "fem.ref.vtkhdf@^1"
     let e = p.refused("kelvin", &e);
     assert!(e.contains("the problem says K"), "{e}");
 }
+
+/// An example with its weak form replaced by a module.
+fn formulated(text: &str, module: &str, params: &str) -> String {
+    let start = text.find("[equations").expect("equations");
+    let end = start
+        + text[start..]
+            .find("\n[[")
+            .or(text[start..].find("\n[linalg"))
+            .unwrap();
+    let own = format!("[equations]\nuse = \"{module}@^0.1\"\nparams = {{ {params} }}\n");
+    format!("{}{own}{}", &text[..start], &text[end..])
+}
+
+#[test]
+fn formulation_modules_take_the_place_of_the_weak_form() {
+    let caps = |c: &str| format!("[capabilities]\n{c}\n");
+    let heat = "terms = [\"dt\", \"linear\"]\nsymmetric = true\nmax_cells = 5";
+    let services = [
+        "constraints.apply",
+        "assemble.action",
+        "assemble.jacobian",
+        "assemble.combination",
+        "vector.combine",
+        "linalg.solve",
+    ];
+    let services = services.map(|s| format!("\"core.{s}\" = \"^1\"\n"));
+    let services = format!("[requires.services]\n{}", services.concat());
+    let p = Project::new()
+        .module("test.neo_hooke", "formulation", "")
+        .module("test.stokes", "formulation", &caps("facets = true"))
+        .module(
+            "test.dg",
+            "formulation",
+            &caps("facets = true\nneeds = [\"interior_facets\"]"),
+        )
+        .module("test.heat", "formulation", &caps(heat))
+        .module(
+            "test.heat_rest",
+            "formulation",
+            &caps("terms = [\"dt\", \"rest\"]\naction = true"),
+        )
+        .module("test.integrator", "time_integrator", &services);
+
+    // The module's own tangent: Newton must also take as many steps.
+    let e10 = example("E10_neo_hookean/problem.toml");
+    let e10 = with(&e10, "levels = 4", "levels = 3");
+    let e10 = with(&e10, "tol = 0.1", "tol = 0.3");
+    let own = formulated(&e10, "test.neo_hooke", "");
+    let (a, b) = (p.run("e10", &e10), p.run("e10_own", &own));
+    same_errors(&a, &b, 1e-11);
+
+    // Two fields, boundary facets.
+    let e4 = example("E04_stokes/problem.toml");
+    let e4 = with(&e4, "levels = 4", "levels = 3");
+    let e4 = with(&e4, "tol = 0.1", "tol = 0.3");
+    let own = formulated(&e4, "test.stokes", "");
+    same_errors(&p.run("e4", &e4), &p.run("e4_own", &own), 1e-11);
+
+    // Facets between cells.
+    let e14 = example("E14_dg_poisson/problem.toml");
+    let e14 = with(&e14, "levels = 4", "levels = 3");
+    let e14 = with(&e14, "tol = 0.1", "tol = 0.3");
+    let own = formulated(&e14, "test.dg", "");
+    same_errors(&p.run("e14", &e14), &p.run("e14_own", &own), 1e-9);
+
+    // Matrices of the time system, in blocks of 5 cells.
+    let e6 = example("E06_heat/problem.toml");
+    let e6 = with(&e6, "degree = 4", "degree = 2");
+    let e6 = with(&e6, "levels = 4", "levels = 2");
+    let e6 = with(&e6, "tol = 0.1", "tol = 0.3");
+    let kernel = p.run("e6", &e6);
+    let own = formulated(&e6, "test.heat", "");
+    same_errors(&kernel, &p.run("e6_own", &own), 1e-11);
+
+    // `action`, through an integrator that never makes that matrix.
+    let bdf = "use = \"fem.ref.bdf@^1\"\nparams = { order = 1 }";
+    let by = "use = \"test.integrator@^0.1\"\nparams = { jacobian = true }";
+    let act = |s: &str| with(&formulated(&e6, "test.heat_rest", s), bdf, by);
+    same_errors(&kernel, &p.run("action", &act("")), 1e-9);
+    let e = p.refused("half", &act("action = 0.5"));
+    assert!(e.contains("FAIL convergence"), "{e}");
+}
+
+#[test]
+fn formulation_modules_are_checked() {
+    let p = Project::new()
+        .module(
+            "test.heat",
+            "formulation",
+            "[capabilities]\nterms = [\"dt\", \"linear\"]\nsymmetric = true\n",
+        )
+        .module(
+            "test.heat_what",
+            "formulation",
+            "[capabilities]\nterms = [\"mass\"]\n",
+        );
+    let e6 = example("E06_heat/problem.toml");
+    let e6 = with(&e6, "degree = 4", "degree = 1");
+    let bad = |what: &str| {
+        let s = format!("bad = \"{what}\"");
+        p.refused("bad", &formulated(&e6, "test.heat", &s))
+    };
+    for (what, says) in [
+        ("no_matrix", "returned no matrices for the term"),
+        ("nan", "not finite"),
+        ("not_symmetric", "declares symmetric matrices"),
+        ("size", "the block needs"),
+    ] {
+        let e = bad(what);
+        assert!(e.contains(says), "{what}: {e}");
+    }
+    let e = p.refused("what", &formulated(&e6, "test.heat_what", ""));
+    assert!(e.contains("mass is not a term"), "{e}");
+    let both = "[equations]\nuse = \"test.heat@^0.1\"\n";
+    let e = p.refused("both", &with(&e6, "[equations]\n", both));
+    assert!(
+        e.contains("either a weak_form or a formulation module"),
+        "{e}"
+    );
+    let own = formulated(&e6, "test.heat", "");
+    let none = with(&own, "use = \"test.heat@^0.1\"\nparams = {  }\n", "");
+    let e = p.refused("none", &none);
+    assert!(
+        e.contains("either a weak_form or a formulation module"),
+        "{e}"
+    );
+}
+
+/// Flow through a channel 1 m high and long, in SI units. The velocity and
+/// the pressure are in the spaces.
+const CHANNEL: &str = r#"
+schema = "fem.problem/1.0"
+[units]
+system = "si"
+[geometry]
+shape = "square"
+size = "1 m"
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 2, cell = "tri" }
+FIELDS
+[coefficients]
+mu = { value = 1e-3, units = "Pa*s" }
+[equations.weak_form]
+u = "mu*inner(grad(u), grad(v))*dx - p*div(v)*dx = 0"
+p = "q*div(u)*dx = 0"
+[[bc]]
+field = "u"
+on = ["left", "bottom", "top"]
+value = { expr = ["y*(1 - y)", "0"], units = "m/s" }
+[linalg.default]
+use = "fem.ref.direct@^1"
+[expect.exact]
+u = { expr = ["y*(1 - y)", "0"], units = "m/s" }
+p = { expr = "2e-3*(1 - x)", units = "Pa" }
+[expect.u]
+quantity = "error.l2.u"
+value = 0
+atol = 1e-12
+[expect.p]
+quantity = "error.l2.p"
+value = 0
+atol = 1e-12
+"#;
+
+#[test]
+fn the_parts_of_a_mixed_space_have_their_own_units() {
+    let p = Project::new();
+    let two = "[fields.u]\nspace = { degree = 2, components = 2 }\nunits = \"m/s\"\n\
+               [fields.p]\nspace = { degree = 1 }\nunits = \"Pa\"\n";
+    let mixed = |u: &str, p: &str, all: &str| {
+        let parts = format!("{{ degree = 2, components = 2{u} }}, {{ degree = 1{p} }}");
+        format!("[fields.up]\nspace = {{ mixed = [{parts}] }}\n{all}")
+    };
+    let (u, pa) = (", units = \"m/s\"", ", units = \"Pa\"");
+    let with_fields = |f: &str| with(CHANNEL, "FIELDS", f);
+    p.run("two", &with_fields(two));
+    p.run("mixed", &with_fields(&mixed(u, pa, "")));
+    // The field's unit is the one of the parts that have none.
+    p.run("short", &with_fields(&mixed("", pa, "units = \"m/s\"\n")));
+    let e = p.refused("same", &with_fields(&mixed("", "", "units = \"m/s\"\n")));
+    assert!(e.contains("units"), "{e}");
+}

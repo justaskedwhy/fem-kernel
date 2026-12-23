@@ -60,7 +60,7 @@ impl Stages for Run {
             "relower" => Work::here(Run::relower),
             "topology" => return self.topology(),
             "constraints" => self.constraints(),
-            "kernels" => self.kernels(),
+            "kernels" => return self.kernels(),
             "plans" => self.plans(),
             "halve_dt" => Work::here(Run::halve_dt),
             "initial" => Work::here(Run::initial),

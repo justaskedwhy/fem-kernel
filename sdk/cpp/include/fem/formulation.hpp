@@ -34,6 +34,8 @@ public:
     std::size_t dim() const noexcept { return dim_; }
     std::size_t gdim() const noexcept { return gdim_; }
     double time() const { return meta().value("time", 0.0); }
+    /// The term of the equation the kernel wants: `dt2`, `dt`, `linear` or `rest`.
+    std::string term() const { return meta().value("term", "rest"); }
     std::string cell_type() const { return meta().value("cell_type", ""); }
     /// Names of the test and trial fields; the test field again when there is no
     /// trial field.
@@ -83,6 +85,8 @@ private:
 };
 
 /// A batch of facets. The arrays of `CellBatch` belong to the cell on the '+' side.
+/// Between two cells, the rows and columns of `LocalOut` are the dofs of the '+' cell
+/// and then those of the '-' cell.
 class FacetBatch : public CellBatch {
 public:
     explicit FacetBatch(Object o);
@@ -94,6 +98,7 @@ public:
     view<const double, 3> normal() const { return at("normal").view<double, 3>(); }
     /// Size of each facet's cell.
     std::span<const double> h() const { return at("h").span<double>(); }
+    std::span<const double> minus_h() const { return at("minus/h").span<double>(); }
 
     view<const double, 2> minus_basis() const { return minus_basis(test_field()); }
     view<const double, 2> minus_basis(const std::string& field) const;

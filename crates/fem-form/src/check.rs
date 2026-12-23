@@ -238,6 +238,7 @@ impl<'a> Sample<'a> {
             h: &s.h,
         });
         f(&CellBatch {
+            items: Default::default(),
             n_cells: CELLS,
             n_qp: self.qweights.len(),
             qweights: self.qweights,

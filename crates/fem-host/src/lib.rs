@@ -28,6 +28,7 @@
 pub mod abi;
 pub mod arbiter;
 pub mod batch;
+pub mod formulation;
 pub mod handle;
 pub mod host;
 pub mod plugs;

@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::diag::Diags;
 use crate::expect::Expectations;
+use crate::formulation::ModuleForm;
 use crate::graph::{self, TaskGraph};
 use crate::load::{MemLimit, Problem};
 use crate::lower::{self, Forms};
@@ -72,7 +73,19 @@ pub fn plan(
     }
     macros.sort();
     let rewriter = Rewriter::start(host, &pipe.form_transforms, d);
+    let formulation = pipe.formulation.as_ref().and_then(|u| {
+        let m = ModuleForm::new(&u.record);
+        m.map_err(|e| {
+            d.error(
+                codes::PLAN_PROBLEM,
+                "equations.use",
+                format!("{}: {e}", u.record.label()),
+            )
+        })
+        .ok()
+    });
     let names = lower::Names {
+        formulation,
         ops,
         macros,
         tables,
@@ -218,6 +231,7 @@ fn plan_json(
         .map(
             |e| json!({"field": e.key, "weak_form": e.form.text(), "time_system": system(&e.time)}),
         )
+        .filter(|_| forms.module.is_none())
         .collect();
     let fields: Vec<Value> = forms
         .fields

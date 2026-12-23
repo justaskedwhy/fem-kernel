@@ -63,6 +63,24 @@
     },
     "interior": {
       "type": "boolean"
+    },
+    "term": {
+      "type": "string",
+      "enum": [
+        "dt2",
+        "dt",
+        "linear",
+        "rest"
+      ],
+      "description": "Which term of the equation the kernel wants (D-134)"
+    },
+    "out": {
+      "type": "string",
+      "enum": [
+        "matrix",
+        "vector"
+      ],
+      "description": "What the kernel wants of it; both when absent"
     }
   },
   "x-pxf": {
@@ -206,6 +224,15 @@
         "unit": "index"
       },
       {
+        "path": "minus/h",
+        "dtype": "f64",
+        "shape": [
+          "C"
+        ],
+        "required": false,
+        "unit": "required"
+      },
+      {
         "path": "minus/jinv",
         "dtype": "f64",
         "shape": [
@@ -237,6 +264,28 @@
         ],
         "required": false,
         "unit": "dimensionless"
+      },
+      {
+        "path": "minus/coefficients/*/values",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q",
+          "..."
+        ],
+        "required": false,
+        "unit": "required"
+      },
+      {
+        "path": "minus/coefficients/*/grads",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q",
+          "..."
+        ],
+        "required": false,
+        "unit": "required"
       }
     ]
   }

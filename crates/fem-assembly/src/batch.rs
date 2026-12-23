@@ -8,8 +8,8 @@
 //! physical points.
 
 use fem_form::{
-    BasisView, CellBatch, CoefSource, CoefView, GeomView, LocalOut, MeasureKind, OutKind,
-    QpStateView, SideView,
+    BasisView, CellBatch, CoefSource, CoefView, GeomView, Items, LocalKernel, LocalOut,
+    MeasureKind, OutKind, QpStateView, SideView,
 };
 use fem_space::{BasisTable, Element, Extractor, FunctionSpace, GeomTable};
 
@@ -457,7 +457,34 @@ pub(crate) fn eval(
     integral: &Integral<'_>,
     sink: impl FnMut(&[i32], &[i32], &[f64], f64) -> Result<()>,
 ) -> Result<()> {
-    eval_with(work, integral, None, sink)
+    eval_with(work, integral, None, None, sink)
+}
+
+/// As [`eval`], but hands on each item's matrix times its local `x`, and no
+/// columns. False when the kernel has no action of its own (D-089).
+pub(crate) fn eval_action(
+    work: &Work,
+    integral: &Integral<'_>,
+    x: &dyn Fn(i32) -> f64,
+    sink: impl FnMut(&[i32], &[i32], &[f64], f64) -> Result<()>,
+) -> Result<bool> {
+    let trial = integral.trial.unwrap_or(integral.test);
+    if trial.extraction().is_some() || !kernel_of(work, integral).has_action() {
+        return Ok(false);
+    }
+    eval_with(work, integral, None, Some(x), sink)?;
+    Ok(true)
+}
+
+/// The kernel that runs a block of work.
+fn kernel_of<'a>(work: &Work, integral: &'a Integral<'_>) -> &'a dyn LocalKernel {
+    let compiled = integral.compiled.get(work.block as usize);
+    // A compiled kernel is checked with one cell type on both sides.
+    let same = work.minus.as_ref().is_none_or(|m| m.block == work.block);
+    match compiled.and_then(Option::as_ref) {
+        Some(k) if same || k.any_sides() => k.as_ref(),
+        _ => integral.kernel,
+    }
 }
 
 /// The new values of the qp_state field the kernel writes, for the cells
@@ -468,7 +495,9 @@ pub(crate) fn new_points(
     old: Points<'_>,
 ) -> Result<Vec<(usize, Vec<f64>)>> {
     let mut out = Vec::new();
-    eval_with(work, integral, Some((old, &mut out)), |_, _, _, _| Ok(()))?;
+    eval_with(work, integral, Some((old, &mut out)), None, |_, _, _, _| {
+        Ok(())
+    })?;
     Ok(out)
 }
 
@@ -478,6 +507,7 @@ fn eval_with(
     work: &Work,
     integral: &Integral<'_>,
     points: Option<NewPoints<'_>>,
+    action: Option<&dyn Fn(i32) -> f64>,
     mut sink: impl FnMut(&[i32], &[i32], &[f64], f64) -> Result<()>,
 ) -> Result<()> {
     let needs = integral.kernel.needs();
@@ -703,6 +733,11 @@ fn eval_with(
         },
         coeffs: &cvp,
         time: integral.time,
+        items: Items {
+            cells: &work.cells,
+            facet: work.facet,
+            minus: work.minus.as_ref().map_or(&[], |m| &m.cells),
+        },
         minus: match (&bm, &gm, &cvm) {
             (Some(b), Some(gmv), Some(c)) => Some(SideView {
                 basis: b,
@@ -723,13 +758,44 @@ fn eval_with(
         OutKind::Vector => LocalOut::Vector(&mut out),
         OutKind::Scalar => LocalOut::Scalar(&mut out),
     };
-    let compiled = integral.compiled.get(b).and_then(Option::as_ref);
-    // A compiled kernel is checked with one cell type on both sides.
-    let same = work.minus.as_ref().is_none_or(|m| m.block == work.block);
-    let kernel = match compiled.filter(|_| same) {
-        Some(k) => k.as_ref(),
-        None => integral.kernel,
-    };
+    let kernel = kernel_of(work, integral);
+    if let Some(x) = action {
+        let trial_of = |cells: &[i32], k: usize| trial.dofmap().cell_dofs(cells[k] as usize);
+        let sides = || [Some(&plus), minus.as_ref()].into_iter().flatten();
+        let mut u = Vec::new();
+        for k in 0..nc {
+            for s in sides() {
+                let dofs = trial_of(&s.cells, k).into_iter();
+                u.extend(dofs.map(|d| x(d + integral.place.col)));
+            }
+        }
+        let size = |t: &[(BasisTable, usize)]| needs.test.map_or(1, |i| t[i].0.ndofs * t[i].1);
+        let sizes: Vec<usize> = std::iter::once(&tp).chain(&tm).map(|t| size(t)).collect();
+        let per = sizes.iter().sum::<usize>();
+        let mut v = vec![0.0; nc * per];
+        kernel
+            .eval_action(&batch, &u, &mut v)
+            .map_err(|e| kernel_err(&work.cells, e))?;
+        if let Some(i) = v.iter().position(|x| !x.is_finite()) {
+            return Err(AssemblyError::NonFinite {
+                cell: work.cells[i / per],
+            });
+        }
+        let mut ex: Vec<_> = sides().map(|s| test.extractor(s.block, &s.cells)).collect();
+        for (k, v) in v.chunks(per).enumerate() {
+            let rows = sides().flat_map(|s| test.dofmap().cell_dofs(s.cells[k] as usize));
+            let rows: Vec<i32> = rows.map(|d| d + integral.place.row).collect();
+            match side_extraction(&mut ex, k, test.dofmap().block_size(), &sizes)? {
+                None => sink(&rows, &[], v, integral.scale)?,
+                Some((c, rn, rm)) => {
+                    let row = |i: usize| (0..rm).map(|j| c[i * rm + j] * v[j]).sum();
+                    let v: Vec<f64> = (0..rn).map(row).collect();
+                    sink(&rows, &[], &v, integral.scale)?;
+                }
+            }
+        }
+        return Ok(());
+    }
     kernel
         .eval(&batch, lo)
         .map_err(|e| kernel_err(&work.cells, e))?;

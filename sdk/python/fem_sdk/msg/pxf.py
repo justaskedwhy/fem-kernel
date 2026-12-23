@@ -43,6 +43,8 @@ class CellBatchMeta(Open):
     coefficients: list[str] | None = None
     dim: Annotated[int, _F(ge=0)]
     gdim: Annotated[int, _F(ge=0)]
+    out: Literal["matrix", "vector"] | None = _F(default=None, description="What the kernel wants of it; both when absent")
+    term: Literal["dt2", "dt", "linear", "rest"] | None = _F(default=None, description="Which term of the equation the kernel wants (D-134)")
     time: float | None = None
 
 
@@ -142,6 +144,8 @@ class FacetBatchMeta(Open):
     dim: Annotated[int, _F(ge=0)]
     gdim: Annotated[int, _F(ge=0)]
     interior: bool
+    out: Literal["matrix", "vector"] | None = _F(default=None, description="What the kernel wants of it; both when absent")
+    term: Literal["dt2", "dt", "linear", "rest"] | None = _F(default=None, description="Which term of the equation the kernel wants (D-134)")
     time: float | None = None
 
 
@@ -183,7 +187,7 @@ class LinalgReportMeta(Open):
 
 
 class LocalMatricesMeta(Open):
-    """One dense matrix per cell. The schema checks the header's meta; x-pxf lists the arrays."""
+    """One dense matrix per cell: rows are the test field's dofs, columns the trial field's. The schema checks the header's meta; x-pxf lists the arrays."""
 
     cell_block: Annotated[int, _F(ge=0)]
     symmetric: bool | None = None

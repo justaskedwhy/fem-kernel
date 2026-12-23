@@ -100,8 +100,9 @@ impl ObjectSpec {
         if errs.is_empty() { Ok(()) } else { Err(errs) }
     }
 
-    /// The spec whose pattern matches `path`, and the `*` instance number.
-    pub fn match_path(&self, path: &str) -> Option<(&ArraySpec, Option<u32>)> {
+    /// The spec whose pattern matches `path`, and the `*` instance: a number,
+    /// or the name of a field or coefficient.
+    pub fn match_path<'p>(&self, path: &'p str) -> Option<(&ArraySpec, Option<&'p str>)> {
         self.arrays
             .iter()
             .find_map(|a| match_pattern(&a.path, path).map(|inst| (a, inst)))
@@ -109,8 +110,8 @@ impl ObjectSpec {
 }
 
 /// Matches `blocks/*/connectivity` against `blocks/3/connectivity`.
-/// Returns `Some(None)` for an exact match, `Some(Some(3))` for a `*` match.
-pub(crate) fn match_pattern(pattern: &str, path: &str) -> Option<Option<u32>> {
+/// Returns `Some(None)` for an exact match, `Some(Some("3"))` for a `*` match.
+pub(crate) fn match_pattern<'p>(pattern: &str, path: &'p str) -> Option<Option<&'p str>> {
     let mut inst = None;
     let mut pp = pattern.split('/');
     let mut ap = path.split('/');
@@ -118,13 +119,11 @@ pub(crate) fn match_pattern(pattern: &str, path: &str) -> Option<Option<u32>> {
         match (pp.next(), ap.next()) {
             (None, None) => return Some(inst),
             (Some("*"), Some(a)) => {
-                if a.is_empty() || !a.bytes().all(|b| b.is_ascii_digit()) {
+                let number = a.starts_with(|c: char| c.is_ascii_digit());
+                if a.is_empty() || number && a.parse::<u32>().ok()?.to_string() != a {
                     return None;
                 }
-                if a.len() > 1 && a.starts_with('0') {
-                    return None;
-                }
-                inst = Some(a.parse().ok()?);
+                inst = Some(a);
             }
             (Some(p), Some(a)) if p == a => {}
             _ => return None,
@@ -132,10 +131,10 @@ pub(crate) fn match_pattern(pattern: &str, path: &str) -> Option<Option<u32>> {
     }
 }
 
-/// Replaces the `*` in a pattern with an instance number.
-pub(crate) fn instantiate(pattern: &str, inst: Option<u32>) -> String {
+/// Replaces the `*` in a pattern with an instance.
+pub(crate) fn instantiate(pattern: &str, inst: Option<&str>) -> String {
     match inst {
-        Some(i) => pattern.replacen('*', &i.to_string(), 1),
+        Some(i) => pattern.replacen('*', i, 1),
         None => pattern.to_string(),
     }
 }
