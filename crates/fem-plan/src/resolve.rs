@@ -99,6 +99,8 @@ pub struct Pipeline {
     pub transforms: Vec<SlotUse>,
     /// Refines the mesh from level to level of a convergence study.
     pub refine: Option<SlotUse>,
+    /// Weak-form rewrites, in order (D-028).
+    pub form_transforms: Vec<SlotUse>,
     /// The time integrator (transient problems).
     pub integrator: Option<SlotUse>,
     /// Named linalg slots (D-118).
@@ -121,6 +123,7 @@ impl Pipeline {
         let mut v: Vec<&SlotUse> = self.mesher.iter().collect();
         v.extend(self.transforms.iter());
         v.extend(self.refine.iter());
+        v.extend(self.form_transforms.iter());
         v.extend(self.integrator.iter());
         v.extend(self.linalg.values());
         for s in self.spaces.values() {
@@ -219,12 +222,7 @@ fn slot(
 pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     // Sections this build does not run yet are reported, not ignored
     // (docs/deferred.md).
-    let later: [(&str, bool, &str); 6] = [
-        (
-            "form_transform",
-            !doc.form_transform.is_empty(),
-            "form_transform modules",
-        ),
+    let later: [(&str, bool, &str); 5] = [
         (
             "form_compiler",
             doc.form_compiler.is_some(),
@@ -381,6 +379,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         let named = |(k, s): (usize, &Slot)| slot(host, s, &format!("{ty}[{k}]"), stage, ty, d);
         list.iter().enumerate().filter_map(named).collect()
     };
+    let form_transforms = each(&doc.form_transform, "problem", "form_transform");
     let postprocessors = each(&doc.postprocessor, "postprocess", "postprocessor");
     let mut writers = each(&doc.writer, "write", "writer");
     if doc.writer.is_empty() && host.registry().resolve(WRITER).is_ok() {
@@ -395,7 +394,8 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     let who = |s: &Option<SlotUse>| s.as_ref().map(|u| u.record.label());
     for st in STAGES {
         let by = match st {
-            "problem" => "kernel (load, check, lower)".to_string(),
+            "problem" if form_transforms.is_empty() => "kernel (load, check, lower)".into(),
+            "problem" => format!("kernel, with {}", list(&form_transforms)),
             "mesh" => who(&mesher).unwrap_or_else(|| "missing".into()),
             "mesh_transform" if transforms.is_empty() => "none".into(),
             "mesh_transform" => {
@@ -437,6 +437,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         mesher,
         transforms,
         refine,
+        form_transforms,
         integrator,
         linalg,
         spaces,

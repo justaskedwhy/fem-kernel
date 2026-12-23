@@ -3,6 +3,7 @@
 //! initial-condition rules (D-036).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use fem_form::{
     DepSet, OpSig, Shape, Symbols, TimeAtom, TimeSystem, WeakForm, derivative, parse_form,
@@ -17,6 +18,7 @@ use fem_schema::generated::problem::{
 use fem_units::Unit;
 
 use crate::diag::Diags;
+use crate::rewrite::Rewriter;
 use crate::units::{UnitCtx, Val};
 
 /// Names a weak form may use for the test function of its field: `v`, then
@@ -347,6 +349,29 @@ pub struct Names {
     pub ops: Vec<OpSig>,
     /// Macros of the problem file and the modules.
     pub macros: Vec<(String, String)>,
+    /// The form_transform modules (D-028).
+    pub rewriter: Option<Arc<Rewriter>>,
+}
+
+impl Names {
+    /// The form after the form_transform modules.
+    fn rewrite(&self, f: WeakForm, sym: &Symbols, at: &str, d: &mut Diags) -> Option<WeakForm> {
+        let Some(r) = &self.rewriter else {
+            return Some(f);
+        };
+        match r.apply(f, sym) {
+            Ok(f) => Some(f),
+            Err((slot, e)) => {
+                d.object(&e, &slot);
+                d.error(
+                    codes::PLAN_PROBLEM,
+                    at,
+                    format!("{slot} could not rewrite this"),
+                );
+                None
+            }
+        }
+    }
 }
 
 /// One equation as written: its key, its text, and the test functions'
@@ -480,6 +505,9 @@ pub fn lower(
                 continue;
             }
         };
+        let Some(form) = names.rewrite(form, &sym, &at, d) else {
+            continue;
+        };
         match split_time(&form) {
             Ok(time) => eqs.push(Equation { key, form, time }),
             Err(e) => {
@@ -492,7 +520,7 @@ pub fn lower(
         for (t, f) in all_tests() {
             sym.test(&t, &f);
         }
-        eqs.extend(eigen_forms(e, &sym, d));
+        eqs.extend(eigen_forms(e, &sym, names, d));
     }
     if eqs.is_empty() || d.has_errors() {
         return None;
@@ -527,10 +555,17 @@ pub fn lower(
 }
 
 /// The two forms of `[eigen]` as one equation, see [`Forms::eigen`].
-fn eigen_forms(e: &Eigen, sym: &Symbols, d: &mut Diags) -> Option<Equation> {
+fn eigen_forms(e: &Eigen, sym: &Symbols, names: &Names, d: &mut Diags) -> Option<Equation> {
     let mut one = |key: &str, text: &str| -> Option<(WeakForm, TimeAtom)> {
         let at = format!("eigen.{key}");
-        let split = parse_form(text, sym).and_then(|f| Ok((split_time(&f)?, f)));
+        let form = match parse_form(text, sym) {
+            Ok(f) => names.rewrite(f, sym, &at, d)?,
+            Err(e) => {
+                d.error(e.code(), &at, e.to_string());
+                return None;
+            }
+        };
+        let split = split_time(&form).map(|t| (t, form));
         let (time, form) = match split {
             Ok(x) => x,
             Err(e) => {

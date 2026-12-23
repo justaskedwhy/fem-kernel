@@ -11,7 +11,7 @@ before the first release.
 
 | Message | Feature | Decision | Release |
 |---|---|---|---|
-| `{what} are not run by this kernel build` | `[[form_transform]]`, `[form_compiler]`, `[monolithic]`, `[[span]]`, `[[cell_type]]`, `[[service_provider]]` | D-028, D-030, D-014, D-042, D-029 | v1 (fix-up 2: A4 to A8) |
+| `{what} are not run by this kernel build` | `[form_compiler]`, `[monolithic]`, `[[span]]`, `[[cell_type]]`, `[[service_provider]]` | D-030, D-014, D-042, D-029 | v1 (fix-up 2: A5 to A8) |
 | `aux and qp_state fields are not run by this kernel build` | `kind = "aux"` and `kind = "qp_state"` fields | D-041 | v1 (fix-up 2: A9) |
 | `mixed spaces are not run by this kernel build: give each unknown its own [fields.<name>] table (the spaces of the fields may differ, e.g. degree 2 and 1 for Taylor-Hood)` | `space = { mixed = [...] }` | D-104 | v1 (fix-up 2: A10) |
 | `order-weight coefficients (of = "{of}") are not run by this kernel build` | distributed order | D-031, D-033 | v1 (fix-up 2: A11) |

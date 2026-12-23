@@ -275,3 +275,29 @@ fn constraints_that_disagree_are_refused() {
     );
     assert!(said.contains("kind linear"), "{said}");
 }
+
+#[test]
+fn form_transforms_rewrite_the_form() {
+    let p = Project::new().module("test.scale", "form_transform", "");
+    let e1 = example("E01_poisson/problem.toml");
+    let slot = |params: &str| {
+        format!("[[form_transform]]\nuse = \"test.scale@^0.1\"\nparams = {{ {params} }}\n")
+    };
+    // Half the load, doubled by the module, is E1.
+    let half = with(&e1, "\"2*pi^2*", "\"pi^2*");
+    let r = p.run("scaled", &(half + &slot("term = 1, factor = 2.0")));
+    same_errors(&p.run("e1", &e1), &r, 1e-12);
+
+    // What comes back is checked like the user's text.
+    let bad = "term = 1, expr = { coef = \"f\" }";
+    let said = p.refused("no_test", &(e1.clone() + &slot(bad)));
+    assert!(said.contains("form.not_linear_in_test"), "{said}");
+    let bad = "term = 1, expr = { op = \"mul\", args = [{ coef = \"g\" }, { test = \"v\" }] }";
+    let said = p.refused("unknown", &(e1.clone() + &slot(bad)));
+    assert!(said.contains("unknown coefficient 'g'"), "{said}");
+    let m = with(&e1, "system = \"nondimensional\"", "system = \"si\"");
+    let m = with(&m, "f = {", "f = { units = \"m^-2\",");
+    let bad = "term = 1, expr = { test = \"v\" }";
+    let said = p.refused("units", &(m + &slot(bad)));
+    assert!(said.contains("form.units"), "{said}");
+}

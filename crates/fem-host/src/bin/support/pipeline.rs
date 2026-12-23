@@ -1,5 +1,5 @@
-//! Pipeline roles of the test module: function spaces and boundary
-//! conditions. The module id picks the variant.
+//! Pipeline roles of the test module: function spaces, boundary
+//! conditions, form transforms. The module id picks the variant.
 
 use std::collections::BTreeMap;
 
@@ -109,6 +109,7 @@ pub fn run(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Option<Res<(Value, Ou
         "extract" => one("local", extract(a, c)),
         "values" => one("values", bc_values(a, c)),
         "constraints" => one("constraints", bc_rows(a, c)),
+        "transform" => one("form", scaled_term(a, c)),
         _ => None,
     }
 }
@@ -209,6 +210,22 @@ fn geometry(a: &Allocator, m: &Memory, c: &Call<'_>) -> Res<PxfObject> {
     }
     let o = Make::new::<types::Array>(a, json!({}));
     Ok(o.f64("values", &[out.len() / 6, 6], Unit::ONE, &out).done())
+}
+
+// ------------------------------------------------------------ forms
+
+/// The form with term `term` multiplied by `factor`; or, with `expr`, that
+/// term replaced by an expression.
+fn scaled_term(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
+    let conf = &c.params["config"];
+    let mut form = c.input("form")?.meta().clone();
+    let k = conf["term"].as_u64().unwrap_or(0) as usize;
+    let term = &mut form["terms"][k]["expr"];
+    *term = match conf.get("expr") {
+        Some(e) => e.clone(),
+        None => json!({"op": "mul", "args": [{"const": conf["factor"]}, term.clone()]}),
+    };
+    Ok(Make::new::<types::WeakForm>(a, form).done())
 }
 
 // ------------------------------------------------------------ conditions

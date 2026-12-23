@@ -1,5 +1,8 @@
 //! Phases 2 to 6 in order: resolve, check, lower, graph, reserve. Runs no
-//! module (D-091): `fem check` is this and nothing more.
+//! module (D-091) but the form_transform ones, whose result the rest
+//! follows from: `fem check` is this and nothing more.
+
+use std::sync::Arc;
 
 use fem_host::Host;
 use fem_schema::generated::problem::ProblemFile;
@@ -11,6 +14,7 @@ use crate::graph::{self, TaskGraph};
 use crate::load::{MemLimit, Problem};
 use crate::lower::{self, Forms};
 use crate::resolve::{self, NewtonSettings, Pipeline, SlotUse, Times};
+use crate::rewrite::Rewriter;
 use crate::units::{UnitCtx, Val};
 
 /// Everything a run needs besides the loaded problem.
@@ -39,7 +43,7 @@ pub struct Plan {
 /// lowered at all.
 pub fn plan(
     problem: &Problem,
-    host: &Host,
+    host: &Arc<Host>,
     ucx: &UnitCtx,
     cores: usize,
     d: &mut Diags,
@@ -66,7 +70,12 @@ pub fn plan(
         );
     }
     macros.sort();
-    let names = lower::Names { ops, macros };
+    let rewriter = Rewriter::start(host, &pipe.form_transforms, d);
+    let names = lower::Names {
+        ops,
+        macros,
+        rewriter: rewriter.map(Arc::new),
+    };
     // Lowered for the mesh's likely dimension now and again on the real mesh:
     // the first dimension in which the forms make sense; if there is none,
     // the messages of the first one.
