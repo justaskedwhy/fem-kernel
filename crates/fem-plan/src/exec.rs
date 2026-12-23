@@ -660,7 +660,7 @@ impl Run {
                 let mut d2 = Diags::default();
                 let s = System::build(ctx, mesh, f, modules, Some(&host), &doc, &ucx, &mut d2);
                 let _ = tx.send(d2);
-                Ok(s.map(Arc::new))
+                Ok(s)
             });
             if let Ok(d2) = rx.recv() {
                 for x in d2.list.0 {
@@ -670,7 +670,7 @@ impl Run {
             r.ok().flatten()
         });
         self.d = d;
-        let Some(sys) = sys else {
+        let Some(mut sys) = sys else {
             return Ok(None);
         };
         if self.d.has_errors() {
@@ -691,9 +691,21 @@ impl Run {
             .map(|p| p.scratch as u64)
             .max()
             .unwrap_or(0);
-        let need = sys.pattern.nnz() as u64 * 8 * 2 + sys.n() as u64 * 8 * 8 + kept + scratch;
+        let need = sys.pattern.nnz() as u64 * 8 * 2 + sys.n() as u64 * 8 * 8 + scratch;
         {
             let mut st = self.eng.store();
+            // Without room for the stored matrices they are applied
+            // matrix-free (D-089): slower, but the run goes on.
+            sys.keep_named = st.reserve(need + kept, Owner::Kernel("solve")).is_ok();
+            if sys.forms.transient() {
+                self.stats.insert("stored_matrices", json!(sys.keep_named));
+            }
+            if !sys.keep_named && kept > 0 {
+                tracing::warn!(
+                    target: "plan", bytes = kept,
+                    "the matrices of the time problem do not fit the memory budget; they are integrated again in every step, which is slower (raise --mem or [memory] budget)"
+                );
+            }
             match st.reserve(need, Owner::Kernel("solve")) {
                 Ok(r) => drop(r),
                 Err(e) => {
@@ -707,6 +719,7 @@ impl Run {
                 }
             }
         }
+        let sys = Arc::new(sys);
         *self.eng.sys.write().unwrap_or_else(|e| e.into_inner()) = Some(sys.clone());
         Ok(Some(sys))
     }

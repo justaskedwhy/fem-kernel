@@ -157,6 +157,8 @@ pub struct System {
     unfolded: OnceLock<Unfolded>,
     /// Named matrices whose action was asked for, constraints not applied.
     kept: Mutex<BTreeMap<String, Arc<CsrMatrix>>>,
+    /// Whether [`System::named_action`] stores the matrices it applies.
+    pub keep_named: bool,
     /// The last sum of named matrices, with its terms.
     last_sum: Mutex<Option<(Terms, CsrMatrix)>>,
 }
@@ -398,6 +400,7 @@ impl System {
             funcs: BTreeMap::new(),
             unfolded: OnceLock::new(),
             kept: Mutex::default(),
+            keep_named: true,
             last_sum: Mutex::default(),
         };
         for (n, (_, v)) in &sys.forms.coeffs {
@@ -849,7 +852,8 @@ impl System {
     /// which change neither with t nor with u. A time loop applies them in
     /// every step, so each is integrated once, stored and multiplied. That
     /// starts with the first use: a resumed run must round as the
-    /// uninterrupted one did.
+    /// uninterrupted one did. Without `keep_named` (the matrices do not fit
+    /// the memory budget) it is the matrix-free action of D-089.
     pub fn named_action(
         &self,
         ctx: &TaskCtx,
@@ -857,6 +861,13 @@ impl System {
         x: &[f64],
         t: f64,
     ) -> Res<Vec<f64>> {
+        if !self.keep_named {
+            let ops = terms
+                .iter()
+                .map(|&(c, n)| Ok((c, self.named(n)?)))
+                .collect::<Res<Vec<_>>>()?;
+            return self.action(ctx, &ops, x, At::time(t));
+        }
         let mut y = vec![0.0; self.n()];
         for &(c, name) in terms {
             let op = self.named(name)?;

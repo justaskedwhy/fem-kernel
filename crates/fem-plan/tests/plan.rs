@@ -331,6 +331,45 @@ fn tiny_budget_spills_and_gives_identical_results() {
     assert!(want.last().unwrap().1.iter().any(|v| *v > 0.01));
 }
 
+/// Too small a budget for the stored matrices of a time problem: they are
+/// applied matrix-free instead (D-089), with the same result.
+#[test]
+fn matrices_that_do_not_fit_the_budget_are_applied_matrix_free() {
+    let p = Project::new();
+    let f = p.problem("heat.toml", &heat_many());
+    let full = fem_plan::run(p.opts(&f));
+    assert_eq!(full.status, Status::Ok, "{}", full.render());
+    let stats_of = |out: &fem_plan::Outcome| -> serde_json::Value {
+        let report = out.run_dir.as_ref().unwrap().join("report.json");
+        let r: serde_json::Value = serde_json::from_slice(&std::fs::read(report).unwrap()).unwrap();
+        r["stats"].clone()
+    };
+    let stats = stats_of(&full);
+    assert_eq!(stats["stored_matrices"], true);
+    // What the solve reserves without the scratch of its kernels: just too
+    // little for everything, enough without M and K.
+    let (n, nnz) = (
+        stats["dofs"].as_u64().unwrap(),
+        stats["nnz"].as_u64().unwrap(),
+    );
+    let mut o = p.opts(&f);
+    o.mem = Some(nnz * 8 * 2 + n * 8 * 8 + 2 * nnz * 12);
+    let small = fem_plan::run(o);
+    assert_eq!(small.status, Status::Ok, "{}", small.render());
+    let dir = small.run_dir.as_ref().unwrap();
+    assert_eq!(stats_of(&small)["stored_matrices"], false);
+    let (want, got) = (results(full.run_dir.as_ref().unwrap()), results(dir));
+    assert_eq!(want.len(), got.len());
+    for ((n1, a), (n2, b)) in want.iter().zip(&got) {
+        assert_eq!(n1, n2);
+        assert!(
+            a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-12),
+            "{n1} differs"
+        );
+    }
+    assert!(want.last().unwrap().1.iter().any(|v| *v > 0.01));
+}
+
 #[test]
 fn one_and_four_threads_agree_bit_for_bit() {
     let p = Project::new();
