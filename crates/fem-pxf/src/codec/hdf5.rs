@@ -71,9 +71,19 @@ fn get_attr(loc: &h5::Location, name: &str) -> Result<Option<String>> {
     Ok(Some(v.as_str().to_string()))
 }
 
+/// Opens a file without HDF5's file lock. The lock belongs to the open file,
+/// which a module process started at that moment inherits: it would keep the
+/// file locked after we closed it. A run has one writer, so the lock guards
+/// nothing. (Needs HDF5 1.10.7 or newer.)
+fn open(path: &Path, mode: h5::file::OpenMode) -> h5::Result<h5::File> {
+    h5::FileBuilder::new()
+        .with_fapl(|p| p.file_locking(false))
+        .open_as(path, mode)
+}
+
 /// Writes one object to a new file (replacing any file at `path`).
 pub fn write(obj: &PxfObject, path: &Path, opts: &H5Options) -> Result<()> {
-    let file = h5::File::create(path).map_err(h5err)?;
+    let file = open(path, h5::file::OpenMode::Create).map_err(h5err)?;
     put_attr(&file, "pxf_version", &obj.header().pxf_version)?;
     if let Some(p) = &obj.header().producer {
         put_attr(&file, "producer", p)?;
@@ -93,14 +103,13 @@ pub fn append(obj: &PxfObject, path: &Path, opts: &H5Options) -> Result<()> {
 
 /// Adds several objects in one open of the file (each with its own
 /// options, e.g. its group name), creating the file when needed. Every
-/// HDF5 handle is dropped before the file closes, so the file lock is
-/// released at once (macOS enforces it strictly).
+/// HDF5 handle is dropped before the file closes, so it closes at once.
 pub fn append_all(items: &[(&PxfObject, H5Options)], path: &Path) -> Result<()> {
     let fresh = !path.exists();
     let file = if fresh {
-        h5::File::create(path)
+        open(path, h5::file::OpenMode::Create)
     } else {
-        h5::File::append(path)
+        open(path, h5::file::OpenMode::Append)
     }
     .map_err(h5err)?;
     if let (true, Some((first, _))) = (fresh, items.first()) {
@@ -126,7 +135,7 @@ pub fn append_all(items: &[(&PxfObject, H5Options)], path: &Path) -> Result<()> 
 
 /// Names of the objects in a file, in the file's order.
 pub fn names(path: &Path) -> Result<Vec<String>> {
-    let file = h5::File::open(path).map_err(h5err)?;
+    let file = open(path, h5::file::OpenMode::Read).map_err(h5err)?;
     let g = file.group("objects").map_err(h5err)?;
     g.member_names().map_err(h5err)
 }
@@ -205,7 +214,7 @@ pub fn read(path: &Path, alloc: &Allocator) -> Result<PxfObject> {
 
 /// Reads the object `/objects/<name>`, or the first one if `name` is `None`.
 pub fn read_named(path: &Path, name: Option<&str>, alloc: &Allocator) -> Result<PxfObject> {
-    let file = h5::File::open(path).map_err(h5err)?;
+    let file = open(path, h5::file::OpenMode::Read).map_err(h5err)?;
     let objects = file
         .group("objects")
         .map_err(|_| PxfError::Hdf5(format!("{}: no /objects group", path.display())))?;

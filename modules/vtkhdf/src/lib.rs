@@ -138,7 +138,11 @@ impl VtkHdf {
         let (mesh_port, mesh) =
             mesh.ok_or_else(|| fail(codes::HOST_PORT_TYPE, "no mesh among the objects"))?;
 
-        let file = hdf5::File::create(Path::new(&dir).join(&name)).map_err(h5)?;
+        // No file lock: a process started meanwhile would inherit and keep it.
+        let file = hdf5::FileBuilder::new()
+            .with_fapl(|p| p.file_locking(false))
+            .create(Path::new(&dir).join(&name))
+            .map_err(h5)?;
         let g = file.create_group("VTKHDF").map_err(h5)?;
         g.new_attr::<i64>()
             .shape(2)

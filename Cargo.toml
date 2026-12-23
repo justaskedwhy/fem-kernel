@@ -125,8 +125,14 @@ debug = "line-tables-only"
 # Numerical code is unusably slow without optimization, so `cargo test` and
 # plain `cargo build` optimize the dependencies and the hot kernel crates.
 # Debug assertions and overflow checks stay on.
+# Full debug information fills tens of gigabytes; line tables are enough for
+# backtraces.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
 
 [profile.dev.package.fem-pxf]
 opt-level = 2
