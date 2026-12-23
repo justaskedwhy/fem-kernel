@@ -1,0 +1,35 @@
+# time_integrator/1: one step call per step, work through services (D-099,
+# D-101, D-103).
+interface = "time_integrator/1.0"
+type      = "time_integrator"
+summary   = "Owns the scheme and dt; the kernel owns the loop, the state and the output"
+stateful  = true
+
+checks = [
+  "accepts covers the TimeSystem at plan time (D-033)",
+  "services used are declared in [requires.services] (D-029)",
+  "never steps past t_end (D-103)",
+]
+
+[[operation]]
+name     = "init"
+required = true
+params   = { t0 = "number", t_end = "number" }
+inputs   = { system = "TimeSystem" }
+outputs  = {}
+
+[[operation]]
+name     = "step"
+required = true
+summary  = "Returns status accepted, rejected or stop, dt_next and optionally dt_taken"
+params   = { t = "number", dt = "number", t_next_output = "number", t_end = "number" }
+inputs   = { state = "Vector[]" }
+outputs  = { state_new = "Vector[]", result = "StepResult" }
+services = ["core.assemble.matrix", "core.assemble.rhs", "core.assemble.combination", "core.assemble.jacobian", "core.nonlinear.solve", "core.linalg.solve", "core.history.combine", "core.constraints.apply"]
+
+[capabilities]
+deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
+max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
+accepts     = { type = "table", default = "classical", description = "{ max_order, densities, nonlinear_rhs, time_varying_constraints } or \"classical\" (D-033)" }
+adaptive_dt = { type = "bool", default = false }
+output      = { type = "enum", values = ["exact", "grid"], default = "grid", description = "D-103" }

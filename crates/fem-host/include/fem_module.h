@@ -1,0 +1,70 @@
+/* fem_module.h: the T2 C ABI, kernel_api 1.x (D-088, LLD 11).
+ *
+ * A T2 module is a shared library loaded into the kernel process. It
+ * exports one function, named by `symbol` in its manifest (default
+ * fem_module_open_v1), which fills a fem_module_v1 table. Every request
+ * carries the same method and JSON params as a T1 frame; objects use the
+ * same header JSON, with `shm://<segment>/<offset>` references whose
+ * segment names match the `name` of a fem_buffer.
+ *
+ * Return codes: 0 = ok; anything else = error, with `out->json` holding
+ * an ErrorObject (or NULL).
+ *
+ * Memory: a fem_result filled by the module belongs to the module until the
+ * kernel hands it back with free_result. A fem_result filled by the kernel
+ * (service, batch) is valid until the module calls host->free_result or
+ * the module call ends.
+ */
+#ifndef FEM_MODULE_H
+#define FEM_MODULE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define FEM_ABI_VERSION 1u
+
+typedef struct fem_buffer {
+    const char *name;   /* segment name, as in shm:// references */
+    uint8_t    *ptr;
+    size_t      len;
+    int32_t     writable; /* 0: an input; never write through it */
+} fem_buffer;
+
+typedef struct fem_result {
+    const char       *json;
+    const fem_buffer *bufs;   /* segments the JSON refers to */
+    size_t            nbufs;
+    void             *owner;  /* for whoever filled it */
+} fem_result;
+
+typedef struct fem_host_api {
+    uint32_t abi_version;
+    void    *cx;              /* pass back unchanged */
+    int  (*service)(void *cx, const char *name, const char *args_json, fem_result *out);
+    int  (*batch)(void *cx, const char *batch_json, fem_result *out);
+    int  (*alloc)(void *cx, size_t bytes, fem_buffer *out);
+    void (*log)(void *cx, int32_t level, const char *msg); /* 0 error .. 4 trace */
+    void (*free_result)(void *cx, fem_result *r);
+} fem_host_api;
+
+typedef struct fem_module_v1 {
+    uint32_t abi_version;     /* = FEM_ABI_VERSION */
+    void    *state;
+    int  (*call)(void *state, const fem_host_api *host, const char *method,
+                 const char *params_json, const fem_buffer *bufs, size_t nbufs,
+                 fem_result *out);
+    void (*free_result)(void *state, fem_result *r);
+    void (*close)(void *state);
+} fem_module_v1;
+
+/* Exported by the module. Returns 0 on success. */
+int fem_module_open_v1(fem_module_v1 *out);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

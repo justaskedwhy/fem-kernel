@@ -14,15 +14,21 @@ cycles. Every crate also depends on `fem-ids`.
 | | fem-transport | schema, runtime, shm, pxf |
 | | fem-space | units, schema, runtime, shm, pxf, mesh |
 | | fem-form | units, schema, runtime, shm, pxf |
-| L3 Kernel services | fem-host | units, schema, runtime, shm, pxf, store, transport, form |
-| | fem-assembly | runtime, pxf, mesh, store, space, form |
-| L4 Orchestration | fem-plan | units, schema, runtime, shm, pxf, mesh, store, space, form, host, assembly |
-| L5 Entry | fem-cli (the `fem` binary) | schema, store, host, plan |
+| L3 Kernel services | fem-host | units, schema, runtime, shm, pxf, mesh, transport, space, form |
+| | fem-assembly | units, runtime, shm, pxf, mesh, space, form |
+| L4 Orchestration | fem-plan | units, schema, runtime, shm, pxf, mesh, store, space, form, host, assembly (transport: test-module binary only) |
+| L5 Entry | fem-cli (the `fem` binary) | ids, schema, host, plan (pxf, shm, transport, units: test-module binary only) |
 
 Some edges exist because a crate implements a trait defined lower down:
 fem-store implements the shm `ReleaseHook`, fem-host and fem-plan implement the
-shm `LeaseArbiter`, fem-host implements the form `LocalKernel`, and fem-plan
-implements the host `ServiceProvider`.
+shm `LeaseArbiter`, fem-host implements the form `LocalKernel` and `OpEval` and
+the space `Element`, and fem-plan implements the host `ServiceProvider`.
+fem-host does not depend on fem-store: it hands checked outputs back to
+fem-plan, which owns the store (its API is scheduler-thread only, LLD 7).
+fem-assembly does not depend on fem-store either: an `AssemblyPlan` states the
+scratch bytes one block needs, and fem-plan reserves them.
 
-`unsafe` code is denied workspace-wide and allowed only in fem-shm and
-fem-transport (D-019).
+`unsafe` code is denied workspace-wide and allowed only in fem-shm,
+fem-transport and fem-host's `abi` module (the T2 loader, D-019, D-088), each
+use with a `// SAFETY:` comment. The test modules (`src/bin`) may use it to
+stand in for SDK code.

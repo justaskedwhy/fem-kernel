@@ -1,0 +1,618 @@
+//! Phases 2 and 3, Resolve and Check: modules for the slots of the ten
+//! stages (D-014, D-087), and every plan-time check, all collected before
+//! the run stops (D-091, L-48).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use fem_host::{Host, ModuleRecord};
+use fem_ids::{codes, warnings};
+use fem_schema::generated::problem::{OutputTimes, ProblemFile, Slot};
+use serde_json::{Map, Value as Json, json};
+
+use crate::diag::Diags;
+use crate::lower::Forms;
+use crate::units::UnitCtx;
+
+/// The stages of a pipeline, in order (spec "Pipeline").
+pub const STAGES: [&str; 10] = [
+    "problem",
+    "mesh",
+    "mesh_transform",
+    "function_space",
+    "local_forms",
+    "assemble",
+    "bc",
+    "solve",
+    "postprocess",
+    "write",
+];
+
+/// One filled slot.
+#[derive(Clone, Debug)]
+pub struct SlotUse {
+    /// `mesher`, `time_integrator`, `linalg.default`, ...
+    pub slot: String,
+    /// Its stage.
+    pub stage: &'static str,
+    /// The module.
+    pub record: Arc<ModuleRecord>,
+    /// `use` as written.
+    pub module_ref: String,
+    /// `params`.
+    pub params: Map<String, Json>,
+}
+
+/// Who does each stage.
+#[derive(Clone, Debug)]
+pub struct Pipeline {
+    /// The mesher.
+    pub mesher: Option<SlotUse>,
+    /// The time integrator (transient problems).
+    pub integrator: Option<SlotUse>,
+    /// Named linalg slots (D-118).
+    pub linalg: BTreeMap<String, SlotUse>,
+    /// Stage -> what fills it, for plan.json.
+    pub stages: Vec<(&'static str, String)>,
+}
+
+impl Pipeline {
+    /// Every module in the pipeline.
+    pub fn uses(&self) -> Vec<&SlotUse> {
+        let mut v: Vec<&SlotUse> = self.mesher.iter().collect();
+        v.extend(self.integrator.iter());
+        v.extend(self.linalg.values());
+        v
+    }
+}
+
+/// Times of the run, numbers in the run's time unit.
+#[derive(Clone, Debug)]
+pub struct Times {
+    /// Start.
+    pub start: f64,
+    /// End.
+    pub end: f64,
+    /// First step.
+    pub dt0: f64,
+    /// Rejections in a row before the run fails (D-099).
+    pub max_rejects: u64,
+    /// Requested output times (start and end included), ascending.
+    pub outputs: Vec<f64>,
+    /// Output every n steps instead (`every_steps`).
+    pub every_steps: Option<u64>,
+    /// Checkpoint interval in time.
+    pub checkpoint_every: Option<f64>,
+    /// Checkpoint every n steps.
+    pub checkpoint_steps: Option<u64>,
+    /// Checkpoints kept.
+    pub checkpoint_keep: usize,
+    /// off_grid = interpolate.
+    pub interpolate: bool,
+}
+
+fn slot(
+    host: &Host,
+    s: &Slot,
+    name: &str,
+    stage: &'static str,
+    ty: &str,
+    d: &mut Diags,
+) -> Option<SlotUse> {
+    let mut tried = Vec::new();
+    for r in std::iter::once(&s.use_).chain(s.fallback.iter()) {
+        tried.push(r.to_string());
+        match host.registry().resolve(r.as_str()) {
+            Ok(rec) => {
+                let rec = Arc::new(rec.clone());
+                if rec.module_type() != ty {
+                    d.error(
+                        codes::PLAN_PORT_MISMATCH,
+                        &format!("{name}.use"),
+                        format!(
+                            "{} is a {} module; the {name} slot needs a {ty} module",
+                            rec.label(),
+                            rec.module_type()
+                        ),
+                    );
+                    return None;
+                }
+                if let Err(e) = host.admit(&rec) {
+                    d.object(&e, &format!("{name}.use"));
+                }
+                for e in host.services().check_requires(&rec) {
+                    d.object(&e, &format!("{name}.use"));
+                }
+                return Some(SlotUse {
+                    slot: name.into(),
+                    stage,
+                    record: rec,
+                    module_ref: r.to_string(),
+                    params: s.params.clone(),
+                });
+            }
+            Err(_) => continue,
+        }
+    }
+    d.error(
+        codes::PLAN_MODULE_MISSING,
+        &format!("{name}.use"),
+        format!(
+            "no installed module matches {} (search path: --module-dir, [modules] search_path, ./modules, ~/.fem/modules, FEM_MODULE_PATH)",
+            tried.join(" or ")
+        ),
+    )
+    .help = Some("`fem modules list` shows what is installed".into());
+    None
+}
+
+/// Phase 2 and the module checks of phase 3.
+pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
+    // Sections whose stage needs modules that come with M4 (or later):
+    // reported here rather than ignored.
+    let later: [(&str, bool, &str); 10] = [
+        (
+            "mesh_transform",
+            !doc.mesh_transform.is_empty(),
+            "mesh_transform modules",
+        ),
+        (
+            "form_transform",
+            !doc.form_transform.is_empty(),
+            "form_transform modules",
+        ),
+        (
+            "form_compiler",
+            doc.form_compiler.is_some(),
+            "form_compiler modules (the reference evaluator runs every form)",
+        ),
+        ("monolithic", doc.monolithic.is_some(), "monolithic modules"),
+        ("span", !doc.span.is_empty(), "multi-stage spans"),
+        (
+            "cell_type",
+            !doc.cell_type.is_empty(),
+            "registered cell types",
+        ),
+        (
+            "constraint",
+            !doc.constraint.is_empty(),
+            "[[constraint]] tables (periodic, ...)",
+        ),
+        (
+            "postprocessor",
+            !doc.postprocessor.is_empty(),
+            "postprocessor modules",
+        ),
+        (
+            "writer",
+            !doc.writer.is_empty(),
+            "writer modules (the kernel writes results.h5 itself)",
+        ),
+        (
+            "service_provider",
+            !doc.service_provider.is_empty(),
+            "service_provider modules",
+        ),
+    ];
+    for (key, present, what) in later {
+        if present {
+            d.error(
+                codes::PLAN_PROBLEM,
+                key,
+                format!("{what} are not run by this kernel build yet (M4)"),
+            );
+        }
+    }
+    if !doc.expect.is_empty() {
+        d.note(
+            codes::PLAN_PROBLEM,
+            "expect",
+            "[expect] checks need the probe postprocessor (M4); they are not evaluated in this run",
+        );
+    }
+    let mut stages: Vec<(&'static str, String)> = Vec::new();
+    let mesher = match &doc.mesher {
+        Some(s) => slot(host, s, "mesher", "mesh", "mesher", d),
+        None => {
+            d.error(
+                codes::PLAN_PROBLEM,
+                "mesher",
+                "the problem needs a [mesher] (reading mesh files comes with the M4 Gmsh reader)",
+            );
+            None
+        }
+    };
+    let integrator = doc
+        .time_integrator
+        .as_ref()
+        .and_then(|s| slot(host, s, "time_integrator", "solve", "time_integrator", d));
+    let mut linalg = BTreeMap::new();
+    let mut names: Vec<&String> = doc.linalg.keys().collect();
+    names.sort();
+    for n in names {
+        let key = format!("linalg.{n}");
+        if let Some(u) = slot(host, &doc.linalg[n], &key, "solve", "linalg", d) {
+            linalg.insert(n.clone(), u);
+        }
+    }
+    if !linalg.contains_key("default") && !doc.linalg.contains_key("default") {
+        d.error(
+            codes::PLAN_MODULE_MISSING,
+            "linalg",
+            "the problem needs a [linalg.default] slot (the kernel has no built-in linear solver)",
+        );
+    }
+    let who = |s: &Option<SlotUse>| s.as_ref().map(|u| u.record.label());
+    for st in STAGES {
+        let by = match st {
+            "problem" => "kernel (load, check, lower)".to_string(),
+            "mesh" => who(&mesher).unwrap_or_else(|| "missing".into()),
+            "mesh_transform" => "none".into(),
+            "function_space" => "kernel default (fem.ref.lagrange built in)".into(),
+            "local_forms" => "kernel reference evaluator (D-030)".into(),
+            "assemble" => "kernel (fem-assembly)".into(),
+            "bc" => "kernel default (Dirichlet values)".into(),
+            "solve" => {
+                let la: Vec<String> = linalg
+                    .values()
+                    .map(|u: &SlotUse| format!("{}={}", u.slot, u.record.label()))
+                    .collect();
+                match who(&integrator) {
+                    Some(i) => format!("{i}; {}", la.join(", ")),
+                    None => format!("kernel Newton loop (D-101); {}", la.join(", ")),
+                }
+            }
+            "postprocess" => "none".into(),
+            _ => "kernel (results.h5)".into(),
+        };
+        stages.push((st, by));
+    }
+    Pipeline {
+        mesher,
+        integrator,
+        linalg,
+        stages,
+    }
+}
+
+/// The run's time settings, and the checks on them.
+pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -> Option<Times> {
+    let mut t_unit = None;
+    let mut time = |q: Option<&fem_schema::generated::problem::Quantity>,
+                    path: &str,
+                    d: &mut Diags|
+     -> Option<f64> {
+        let q = q?;
+        match ucx.time(q) {
+            Ok((v, u)) => {
+                match t_unit {
+                    None => t_unit = Some(u),
+                    Some(w) if w != u && ucx.check != crate::units::Check::Off => {
+                        let msg = format!(
+                            "time unit {} differs from {} used for [time] (the kernel converts no values, D-015)",
+                            u.canonical(),
+                            w.canonical()
+                        );
+                        if ucx.check == crate::units::Check::Error {
+                            d.error(codes::UNITS_MISMATCH, path, msg);
+                        } else {
+                            d.warn(warnings::UNITS_MISMATCH, path, msg);
+                        }
+                    }
+                    _ => {}
+                }
+                Some(v)
+            }
+            Err(e) => {
+                d.error(codes::PLAN_PROBLEM, path, e);
+                None
+            }
+        }
+    };
+    let tt = doc.time.as_ref();
+    let end = time(tt.and_then(|t| t.end.as_ref()), "time.end", d);
+    let start = time(tt.and_then(|t| t.start.as_ref()), "time.start", d).unwrap_or(0.0);
+    let dt0 = time(tt.and_then(|t| t.dt0.as_ref()), "time.dt0", d);
+    if !transient {
+        return None;
+    }
+    let (Some(end), Some(dt0)) = (end, dt0) else {
+        d.error(
+            codes::PLAN_TIME_SYSTEM,
+            "time",
+            "a problem with time derivatives needs [time] end and dt0",
+        );
+        return None;
+    };
+    if end <= start || dt0 <= 0.0 {
+        d.error(
+            codes::PLAN_TIME_SYSTEM,
+            "time",
+            "need end > start and dt0 > 0",
+        );
+        return None;
+    }
+    let out = doc.output.as_ref();
+    let mut outputs = vec![start, end];
+    let mut every_steps = None;
+    match out.and_then(|o| o.times.as_ref()) {
+        Some(OutputTimes::Every(q)) => {
+            if let Some(e) = time(Some(q), "output.times.every", d) {
+                if e > 0.0 {
+                    let n = ((end - start) / e + 1e-9).floor() as usize;
+                    outputs.extend((1..=n).map(|k| start + k as f64 * e));
+                }
+            }
+        }
+        Some(OutputTimes::At(list)) => {
+            for (k, q) in list.iter().enumerate() {
+                if let Some(v) = time(Some(q), &format!("output.times.at[{k}]"), d) {
+                    if v < start || v > end {
+                        d.error(
+                            codes::PLAN_PROBLEM,
+                            &format!("output.times.at[{k}]"),
+                            "output time outside [start, end]",
+                        );
+                    } else {
+                        outputs.push(v);
+                    }
+                }
+            }
+        }
+        Some(OutputTimes::EverySteps(n)) => every_steps = Some(n.get()),
+        None => {}
+    }
+    outputs.sort_by(f64::total_cmp);
+    let tol = 1e-12 * (end - start).abs().max(1.0);
+    outputs.dedup_by(|a, b| (*a - *b).abs() <= tol);
+    let (mut checkpoint_every, mut checkpoint_steps) = (None, None);
+    let cp = doc.checkpoint.as_ref();
+    if let Some(e) = cp.and_then(|c| c.every.as_ref()) {
+        let v = serde_json::to_value(e).unwrap_or(Json::Null);
+        if let Some(n) = v.as_u64() {
+            checkpoint_steps = Some(n.max(1));
+        } else if let Ok(q) = serde_json::from_value::<fem_schema::generated::problem::Quantity>(v)
+        {
+            checkpoint_every = time(Some(&q), "checkpoint.every", d);
+        }
+    }
+    let interpolate = out
+        .and_then(|o| o.off_grid.as_ref())
+        .map(|g| serde_json::to_value(g).ok() == Some(json!("interpolate")))
+        .unwrap_or(false);
+    Some(Times {
+        start,
+        end,
+        dt0,
+        max_rejects: tt.and_then(|t| t.max_rejects).unwrap_or(10),
+        outputs,
+        every_steps,
+        checkpoint_every,
+        checkpoint_steps,
+        checkpoint_keep: cp
+            .and_then(|c| c.keep)
+            .map(|k| k.get() as usize)
+            .unwrap_or(2),
+        interpolate,
+    })
+}
+
+/// What the integrator's `accepts` capability allows (D-033).
+#[derive(Clone, Debug)]
+struct Accepts {
+    max_order: f64,
+    densities: bool,
+    nonlinear_rhs: bool,
+    time_varying_constraints: bool,
+}
+
+fn accepts(rec: &ModuleRecord) -> Accepts {
+    // "classical" (the default): M u'' + C u' + K u = f, any rhs and
+    // constraints (filled detail).
+    let mut a = Accepts {
+        max_order: 2.0,
+        densities: false,
+        nonlinear_rhs: true,
+        time_varying_constraints: true,
+    };
+    if let Some(Json::Object(m)) = rec.capability("accepts") {
+        if let Some(v) = m.get("max_order").and_then(Json::as_f64) {
+            a.max_order = v;
+        }
+        let flag = |k: &str, d: bool| m.get(k).and_then(Json::as_bool).unwrap_or(d);
+        a.densities = flag("densities", false);
+        a.nonlinear_rhs = flag("nonlinear_rhs", true);
+        a.time_varying_constraints = flag("time_varying_constraints", true);
+    }
+    a
+}
+
+/// The checks on the equations, the time system, initial data and output
+/// (D-033, D-036, D-037, D-103).
+pub fn check_forms(
+    doc: &ProblemFile,
+    ucx: &UnitCtx,
+    pipe: &Pipeline,
+    forms: &Forms,
+    times: Option<&Times>,
+    bc_varies: bool,
+    d: &mut Diags,
+) {
+    let ts = &forms.time;
+    let transient = forms.max_order > 0.0 || !ts.densities.is_empty();
+    let fractional = !ts.densities.is_empty() || ts.atoms.iter().any(|a| a.order.fract() != 0.0);
+    if fractional && ucx.time_scale.is_none() && !ucx.nondimensional {
+        d.error(
+            codes::PLAN_TIME_SYSTEM,
+            "units.time_scale",
+            "a fractional or distributed-order problem needs [units] time_scale, so time is dimensionless (D-037)",
+        );
+    }
+    // Coefficients that change with t may only appear in the rhs part.
+    for a in &ts.atoms {
+        for n in a.form.graph.nodes() {
+            if let fem_form::NodeKind::Coef(c) = &n.kind {
+                if forms.coeffs.get(c).is_some_and(|v| v.depends_on_t()) {
+                    d.error(
+                        codes::PLAN_TIME_SYSTEM,
+                        &format!("coefficients.{c}"),
+                        format!("{c} depends on t but multiplies the unknown (order-{} atom); v1 time terms have coefficients constant in time (D-031)", a.order),
+                    );
+                }
+            }
+        }
+    }
+    match (&pipe.integrator, transient) {
+        (None, true) => {
+            d.error(
+                codes::PLAN_TIME_SYSTEM,
+                "time_integrator",
+                "the weak form has time derivatives: add a [time_integrator]",
+            );
+        }
+        (Some(_), false) => {
+            d.error(
+                codes::PLAN_TIME_SYSTEM,
+                "time_integrator",
+                "the weak form has no time derivative, so there is nothing to integrate in time; remove [time_integrator] for a stationary solve",
+            );
+        }
+        (Some(u), true) => {
+            let a = accepts(&u.record);
+            let lbl = u.record.label();
+            if forms.max_order > a.max_order {
+                d.error(
+                    codes::PLAN_TIME_SYSTEM,
+                    "time_integrator.use",
+                    format!(
+                        "{lbl} accepts time derivatives up to order {}, the form has order {}",
+                        a.max_order, forms.max_order
+                    ),
+                );
+            }
+            if fractional
+                && !a.densities
+                && (ts.atoms.iter().any(|x| x.order.fract() != 0.0) || !ts.densities.is_empty())
+                && a.max_order.fract() == 0.0
+            {
+                d.error(
+                    codes::PLAN_TIME_SYSTEM,
+                    "time_integrator.use",
+                    format!("{lbl} does not accept fractional or distributed-order terms"),
+                );
+            }
+            if forms.nonlinear && !a.nonlinear_rhs {
+                d.error(
+                    codes::PLAN_TIME_SYSTEM,
+                    "time_integrator.use",
+                    format!("{lbl} does not accept a right-hand side that depends on the unknown"),
+                );
+            }
+            if bc_varies && !a.time_varying_constraints {
+                d.error(
+                    codes::PLAN_TIME_SYSTEM,
+                    "time_integrator.use",
+                    format!("{lbl} does not accept boundary values that change in time"),
+                );
+            }
+            if let Some(t) = times {
+                let grid = u.record.capability("output").and_then(Json::as_str) != Some("exact");
+                if grid {
+                    let off: Vec<f64> = t
+                        .outputs
+                        .iter()
+                        .copied()
+                        .filter(|&o| {
+                            let k = (o - t.start) / t.dt0;
+                            (k - k.round()).abs() > 1e-9
+                        })
+                        .collect();
+                    if !off.is_empty() {
+                        d.warn(
+                            warnings::PLAN_OUTPUT_DT_MISMATCH,
+                            "output.times",
+                            format!(
+                                "{lbl} writes on its own step grid; output time(s) {off:?} are not multiples of dt0 = {}, so they will be {} (D-103)",
+                                t.dt0,
+                                if t.interpolate { "interpolated" } else { "snapped to the nearest step" }
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        (None, false) => {}
+    }
+    // Initial conditions (D-036).
+    let name = &forms.field.name;
+    let keys: Vec<String> = ["value", "rate", "d2", "d3"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let need = forms.max_order.ceil() as usize;
+    let given = doc.initial.get(name);
+    for n in doc.initial.keys() {
+        if n != name {
+            d.error(
+                codes::PLAN_INITIAL_CONDITIONS,
+                &format!("initial.{n}"),
+                format!("{n} is not an unknown field"),
+            );
+        }
+    }
+    if transient {
+        for k in keys.iter().take(need.min(keys.len())) {
+            if !given.is_some_and(|g| g.extra.contains_key(k)) {
+                d.error(
+                    codes::PLAN_INITIAL_CONDITIONS,
+                    &format!("initial.{name}"),
+                    format!(
+                        "time derivatives up to order {} need [initial.{name}] {} (D-036)",
+                        forms.max_order,
+                        keys[..need.min(keys.len())].join(", ")
+                    ),
+                );
+                break;
+            }
+        }
+    }
+    if let Some(g) = given {
+        let mut ks: Vec<&String> = g.extra.keys().collect();
+        ks.sort();
+        for k in ks {
+            let pos = keys.iter().position(|x| x == k);
+            match pos {
+                None => {
+                    d.error(
+                        codes::PLAN_INITIAL_CONDITIONS,
+                        &format!("initial.{name}.{k}"),
+                        format!("unknown entry {k}; use value, rate, d2, d3"),
+                    );
+                }
+                Some(p) if p >= need.max(1) => {
+                    d.warn(
+                        warnings::PLAN_INITIAL_EXTRA,
+                        &format!("initial.{name}.{k}"),
+                        format!(
+                            "{k} is not needed for time derivatives of order {} and is ignored",
+                            forms.max_order
+                        ),
+                    );
+                }
+                _ => {
+                    if let Err(e) = ucx.value(&g.extra[k]) {
+                        d.error(
+                            codes::PLAN_INITIAL_CONDITIONS,
+                            &format!("initial.{name}.{k}"),
+                            e,
+                        );
+                    }
+                }
+            }
+        }
+        if g.method.is_some() && serde_json::to_value(g.method).ok() != Some(json!("interpolate")) {
+            // project is the default and what fem-plan does.
+        }
+    }
+    let _ = &pipe.stages;
+}

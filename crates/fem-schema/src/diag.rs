@@ -205,6 +205,14 @@ pub fn check_toml<T: Schema>(file: &str, text: &str) -> Result<T, Diagnostics> {
         .map_err(|e| Diagnostics::from_toml_error(&e, file, text))
 }
 
+/// Where the dotted `path` (`a.b[2].c`) is in TOML `text`: its value, or
+/// its key when `key` is set, falling back to the closest parent. For
+/// checks outside fem-schema (fem-plan's plan-time checks) that report
+/// into the same diagnostics.
+pub fn locate(file: &str, text: &str, path: &str, key: bool) -> Option<Span> {
+    locate_toml(text, path, key).map(|r| span(file, text, r))
+}
+
 fn span(file: &str, text: &str, bytes: Range<usize>) -> Span {
     let (line, column) = line_col(text, bytes.start);
     Span {

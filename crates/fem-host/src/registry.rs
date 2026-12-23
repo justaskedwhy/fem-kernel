@@ -1,0 +1,731 @@
+//! Finding, checking and pinning modules (D-016, D-087, D-105).
+//!
+//! - **Search path** (D-087): `[modules] search_path` folders first, then
+//!   the project's `modules/`, the user's `~/.fem/modules/`, each folder of
+//!   `FEM_MODULE_PATH`, and the kernel's built-in folder. Each folder holds
+//!   one module per sub-folder, each with a `fem-module.toml`.
+//! - **Ids** (D-105): `<publisher>.<name>`; `fem.*` only from the built-in
+//!   folder; two folders with the same id are an error listing both.
+//! - **Tree hash** (D-105): one BLAKE3 hash per file, then one hash over the
+//!   sorted list of paths and file hashes ([`tree_hash`]).
+//! - **modules.lock** pins id, version and hash next to the problem file;
+//!   a run refuses a module whose installed hash differs (D-016).
+//! - **TOFU index** `~/.fem/modules/index`: the first hash seen for an
+//!   id@version; the same id@version with other content is refused
+//!   (`registry.version_reused`), like Go's `go.sum`.
+//! - **Update policy** (`[modules] update`): locked, patch, minor or major.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use fem_ids::{Hash256, ModuleId, codes};
+use fem_schema::generated::lock::{LockedModule, LockedModuleConformance};
+use fem_schema::generated::manifest::Driver;
+use fem_schema::{ErrorObject, Lock, Manifest};
+use semver::{Version, VersionReq};
+
+/// The manifest file at a module's root.
+pub const MANIFEST_FILE: &str = "fem-module.toml";
+
+/// One installed module, after its manifest was checked (D-008, D-016).
+#[derive(Clone, Debug)]
+pub struct ModuleRecord {
+    /// Its id.
+    pub id: ModuleId,
+    /// Its version.
+    pub version: Version,
+    /// The manifest.
+    pub manifest: Manifest,
+    /// The folder.
+    pub root: PathBuf,
+    /// The tree hash of the folder (D-105).
+    pub hash: Hash256,
+    /// BLAKE3 of the manifest file alone.
+    pub manifest_hash: Hash256,
+    /// SPDX id, recorded in the run report (D-018).
+    pub license: String,
+    /// The search-path entry it was found under.
+    pub origin: Origin,
+}
+
+impl ModuleRecord {
+    /// The module type (`linalg`, `mesher`, ...).
+    pub fn module_type(&self) -> String {
+        self.manifest.module.type_.to_string()
+    }
+
+    /// The drivers the manifest offers.
+    pub fn drivers(&self) -> &[Driver] {
+        &self.manifest.entry.driver
+    }
+
+    /// `id@version`.
+    pub fn label(&self) -> String {
+        format!("{}@{}", self.id, self.version)
+    }
+
+    /// A capability from the manifest, if set.
+    pub fn capability(&self, key: &str) -> Option<&serde_json::Value> {
+        self.manifest.capabilities.get(key)
+    }
+}
+
+/// Where a module was found (D-087).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Origin {
+    /// `[modules] search_path` in the problem file or config.
+    Extra,
+    /// `./modules/` of the project.
+    Project,
+    /// `~/.fem/modules/`.
+    User,
+    /// `FEM_MODULE_PATH`.
+    Env,
+    /// Shipped with the kernel: the only place `fem.*` ids may come from.
+    Builtin,
+}
+
+/// The folders to search, in order.
+#[derive(Clone, Debug, Default)]
+pub struct SearchPath {
+    /// `(folder, origin)`, searched in this order.
+    pub dirs: Vec<(PathBuf, Origin)>,
+}
+
+impl SearchPath {
+    /// The default order: `extra`, then `<project>/modules`, `~/.fem/modules`,
+    /// `FEM_MODULE_PATH` and the built-in folder (`FEM_BUILTIN_MODULES`, or
+    /// `<exe dir>/../share/fem/modules`).
+    pub fn standard(project: &Path, extra: &[PathBuf]) -> SearchPath {
+        let mut dirs: Vec<(PathBuf, Origin)> = extra
+            .iter()
+            .map(|p| (resolve(project, p), Origin::Extra))
+            .collect();
+        dirs.push((project.join("modules"), Origin::Project));
+        if let Some(home) = home_dir() {
+            dirs.push((home.join(".fem").join("modules"), Origin::User));
+        }
+        if let Some(p) = std::env::var_os("FEM_MODULE_PATH") {
+            for d in std::env::split_paths(&p) {
+                dirs.push((d, Origin::Env));
+            }
+        }
+        let builtin = std::env::var_os("FEM_BUILTIN_MODULES")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::current_exe().ok().and_then(|e| {
+                    e.parent()
+                        .map(|d| d.join("..").join("share").join("fem").join("modules"))
+                })
+            });
+        if let Some(b) = builtin {
+            dirs.push((b, Origin::Builtin));
+        }
+        SearchPath { dirs }
+    }
+
+    /// Exactly these folders, each searched as `origin`.
+    pub fn only(dirs: &[PathBuf], origin: Origin) -> SearchPath {
+        SearchPath {
+            dirs: dirs.iter().map(|d| (d.clone(), origin)).collect(),
+        }
+    }
+}
+
+fn resolve(base: &Path, p: &Path) -> PathBuf {
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        base.join(p)
+    }
+}
+
+/// `$HOME`, if set.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+fn io_err(path: &Path, e: std::io::Error) -> ErrorObject {
+    ErrorObject::new(codes::HOST_MANIFEST, format!("{}: {e}", path.display()))
+}
+
+/// The tree hash of a module folder (D-105): BLAKE3 of every file (a
+/// symbolic link hashes its target path), then BLAKE3 over the sorted
+/// `path NUL file-hash` list. `.git` is left out, since what runs is the
+/// installed bytes, not the history.
+pub fn tree_hash(root: &Path) -> Result<Hash256, ErrorObject> {
+    let files = tree_files(root)?;
+    let mut h = blake3::Hasher::new();
+    for (rel, fh) in &files {
+        h.update(rel.as_bytes());
+        h.update(&[0]);
+        h.update(&fh.0);
+    }
+    Ok(Hash256(*h.finalize().as_bytes()))
+}
+
+/// Every file of a module folder with its BLAKE3 hash, sorted by path
+/// (`/`-separated, relative to the root).
+pub fn tree_files(root: &Path) -> Result<Vec<(String, Hash256)>, ErrorObject> {
+    let mut out = Vec::new();
+    walk(root, root, &mut out)?;
+    out.sort();
+    Ok(out)
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Hash256)>) -> Result<(), ErrorObject> {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .map_err(|e| io_err(dir, e))?
+        .collect::<Result<_, _>>()
+        .map_err(|e| io_err(dir, e))?;
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let path = e.path();
+        if e.file_name() == ".git" {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(root)
+            .expect("inside root")
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/");
+        let ft = e.file_type().map_err(|e| io_err(&path, e))?;
+        if ft.is_symlink() {
+            let target = std::fs::read_link(&path).map_err(|e| io_err(&path, e))?;
+            let h = blake3::hash(target.to_string_lossy().as_bytes());
+            out.push((rel, Hash256(*h.as_bytes())));
+        } else if ft.is_dir() {
+            walk(root, &path, out)?;
+        } else {
+            let bytes = std::fs::read(&path).map_err(|e| io_err(&path, e))?;
+            out.push((rel, Hash256(*blake3::hash(&bytes).as_bytes())));
+        }
+    }
+    Ok(())
+}
+
+/// Reads and checks one module folder.
+pub fn load_module(root: &Path, origin: Origin) -> Result<ModuleRecord, ErrorObject> {
+    let mpath = root.join(MANIFEST_FILE);
+    let text = std::fs::read_to_string(&mpath).map_err(|e| io_err(&mpath, e))?;
+    let manifest: Manifest = fem_schema::from_toml(&text).map_err(|e| {
+        ErrorObject::new(codes::HOST_MANIFEST, format!("{}: {e}", mpath.display()))
+            .with_detail("path", mpath.display().to_string())
+    })?;
+    let id = ModuleId::new(manifest.module.id.as_str());
+    check_id(&id, origin, root)?;
+    let version = Version::parse(manifest.module.version.as_str()).map_err(|e| {
+        ErrorObject::new(
+            codes::HOST_MANIFEST,
+            format!("{}: version: {e}", mpath.display()),
+        )
+    })?;
+    let ty = manifest.module.type_.to_string();
+    if !manifest
+        .interface
+        .implements
+        .iter()
+        .any(|i| i.as_str().split('/').next() == Some(ty.as_str()))
+    {
+        return Err(ErrorObject::new(
+            codes::HOST_MANIFEST,
+            format!(
+                "{}: module type {ty} but [interface] implements does not list {ty}/<major>",
+                mpath.display()
+            ),
+        ));
+    }
+    Ok(ModuleRecord {
+        license: manifest.module.license.clone().unwrap_or_default(),
+        hash: tree_hash(root)?,
+        manifest_hash: Hash256(*blake3::hash(text.as_bytes()).as_bytes()),
+        id,
+        version,
+        manifest,
+        root: root.to_path_buf(),
+        origin,
+    })
+}
+
+/// D-105: `fem.*` is reserved for kernel-shipped modules and `ext.*` for
+/// service names.
+fn check_id(id: &ModuleId, origin: Origin, root: &Path) -> Result<(), ErrorObject> {
+    let s = id.as_str();
+    let reserved = s.starts_with("ext.") || (s.starts_with("fem.") && origin != Origin::Builtin);
+    if reserved {
+        return Err(ErrorObject::new(
+            codes::REGISTRY_ID_RESERVED,
+            format!(
+                "module {s} in {}: ids starting with fem. are kept for modules shipped with the kernel, and ext. is the service namespace",
+                root.display()
+            ),
+        )
+        .with_hint("choose an id of the form <publisher>.<name>, e.g. mylab.my_mesher"));
+    }
+    Ok(())
+}
+
+/// Every module found on a search path.
+#[derive(Clone, Debug, Default)]
+pub struct Registry {
+    modules: BTreeMap<ModuleId, ModuleRecord>,
+}
+
+impl Registry {
+    /// Scans the search path. A folder that is not there is skipped; a bad
+    /// manifest or a duplicate id is an error (all of them are collected).
+    pub fn scan(path: &SearchPath) -> Result<Registry, Vec<ErrorObject>> {
+        let mut modules: BTreeMap<ModuleId, ModuleRecord> = BTreeMap::new();
+        let mut errors = Vec::new();
+        for (dir, origin) in &path.dirs {
+            let Ok(rd) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            let mut subs: Vec<PathBuf> = rd
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.join(MANIFEST_FILE).is_file())
+                .collect();
+            subs.sort();
+            for sub in subs {
+                match load_module(&sub, *origin) {
+                    Ok(rec) => {
+                        if let Some(prev) = modules.get(&rec.id) {
+                            errors.push(
+                                ErrorObject::new(
+                                    codes::REGISTRY_ID_DUPLICATE,
+                                    format!(
+                                        "module id {} is installed twice: {} and {}",
+                                        rec.id,
+                                        prev.root.display(),
+                                        rec.root.display()
+                                    ),
+                                )
+                                .with_hint("remove one of the folders, or rename one module"),
+                            );
+                            continue;
+                        }
+                        modules.insert(rec.id.clone(), rec);
+                    }
+                    Err(e) => errors.push(e),
+                }
+            }
+        }
+        if errors.is_empty() {
+            Ok(Registry { modules })
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// A registry from records already loaded (tests, `fem modules add`).
+    pub fn from_records(records: impl IntoIterator<Item = ModuleRecord>) -> Registry {
+        Registry {
+            modules: records.into_iter().map(|r| (r.id.clone(), r)).collect(),
+        }
+    }
+
+    /// Every module, by id.
+    pub fn modules(&self) -> impl Iterator<Item = &ModuleRecord> {
+        self.modules.values()
+    }
+
+    /// One module.
+    pub fn get(&self, id: &ModuleId) -> Option<&ModuleRecord> {
+        self.modules.get(id)
+    }
+
+    /// Resolves `use = "id@range"` (D-104): the module must be installed in
+    /// a version the range accepts.
+    pub fn resolve(&self, module_ref: &str) -> Result<&ModuleRecord, ErrorObject> {
+        let (id, range) = split_ref(module_ref)?;
+        let Some(rec) = self.modules.get(&ModuleId::new(id)) else {
+            let mut e = ErrorObject::new(
+                codes::PLAN_MODULE_MISSING,
+                format!("module {id} is not installed"),
+            );
+            if let Some(s) = self.suggest(id) {
+                e = e.with_hint(format!("did you mean {s}?"));
+            }
+            return Err(e);
+        };
+        if !range.matches(&rec.version) {
+            return Err(ErrorObject::new(
+                codes::PLAN_MODULE_MISSING,
+                format!(
+                    "{module_ref}: installed version {} is outside the range",
+                    rec.version
+                ),
+            ));
+        }
+        Ok(rec)
+    }
+
+    fn suggest(&self, id: &str) -> Option<String> {
+        self.modules
+            .keys()
+            .map(|k| (edit_distance(k.as_str(), id), k))
+            .filter(|(d, _)| *d <= 3)
+            .min()
+            .map(|(_, k)| k.to_string())
+    }
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            let sub = prev[j] + usize::from(ca != *cb);
+            cur.push(sub.min(prev[j + 1] + 1).min(cur[j] + 1));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// Splits `"id@range"`. A bare major (`^1`, `1`) is a caret range.
+pub fn split_ref(module_ref: &str) -> Result<(&str, VersionReq), ErrorObject> {
+    let (id, range) = module_ref.split_once('@').ok_or_else(|| {
+        ErrorObject::new(
+            codes::PLAN_PROBLEM,
+            format!("module reference {module_ref:?} has no @version range"),
+        )
+    })?;
+    let req = VersionReq::parse(range).map_err(|e| {
+        ErrorObject::new(
+            codes::PLAN_PROBLEM,
+            format!("module reference {module_ref:?}: bad version range: {e}"),
+        )
+    })?;
+    Ok((id, req))
+}
+
+/// `[modules] update` (D-105).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum UpdatePolicy {
+    /// Only the locked version (default).
+    #[default]
+    Locked,
+    /// Same major.minor.
+    Patch,
+    /// Same major.
+    Minor,
+    /// Anything the range allows.
+    Major,
+}
+
+impl UpdatePolicy {
+    /// Reads `"locked" | "patch" | "minor" | "major"`.
+    pub fn parse(s: &str) -> Option<UpdatePolicy> {
+        Some(match s {
+            "locked" => UpdatePolicy::Locked,
+            "patch" => UpdatePolicy::Patch,
+            "minor" => UpdatePolicy::Minor,
+            "major" => UpdatePolicy::Major,
+            _ => return None,
+        })
+    }
+
+    /// May a lock pinned at `from` move to `to`?
+    pub fn allows(self, from: &Version, to: &Version) -> bool {
+        match self {
+            UpdatePolicy::Locked => from == to,
+            UpdatePolicy::Patch => from.major == to.major && from.minor == to.minor,
+            UpdatePolicy::Minor => from.major == to.major,
+            UpdatePolicy::Major => true,
+        }
+    }
+}
+
+/// `modules.lock` next to a problem file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModulesLock {
+    /// The entries, by id.
+    pub entries: BTreeMap<String, LockedModule>,
+}
+
+/// File name of the lock.
+pub const LOCK_FILE: &str = "modules.lock";
+
+impl ModulesLock {
+    /// An empty lock.
+    pub fn empty() -> ModulesLock {
+        ModulesLock {
+            entries: BTreeMap::new(),
+        }
+    }
+
+    /// Reads a lock file; a missing file is an empty lock.
+    pub fn load(path: &Path) -> Result<ModulesLock, ErrorObject> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ModulesLock::empty()),
+            Err(e) => return Err(io_err(path, e)),
+        };
+        let lock: Lock = fem_schema::from_toml(&text).map_err(|e| {
+            ErrorObject::new(
+                codes::HOST_LOCK_MISMATCH,
+                format!("{}: {e}", path.display()),
+            )
+        })?;
+        Ok(ModulesLock {
+            entries: lock
+                .module
+                .into_iter()
+                .map(|m| (m.id.to_string(), m))
+                .collect(),
+        })
+    }
+
+    /// Writes the lock as TOML.
+    pub fn save(&self, path: &Path) -> Result<(), ErrorObject> {
+        let mut s = String::from(
+            "# modules.lock: exact module versions and content hashes (D-016, D-105).\n# Written by `fem modules lock` and the first `fem run`; edit by hand only to remove entries.\nlock_version = 1\n",
+        );
+        for m in self.entries.values() {
+            let v = serde_json::to_value(m).expect("serializes");
+            let t: toml::Value = serde_json::from_value(v).expect("json to toml");
+            let mut table = toml::Table::new();
+            table.insert("module".into(), toml::Value::Array(vec![t]));
+            let text = toml::to_string(&table).expect("toml");
+            s.push('\n');
+            s.push_str(&text);
+        }
+        std::fs::write(path, s).map_err(|e| io_err(path, e))
+    }
+
+    /// The entry for a module.
+    pub fn get(&self, id: &ModuleId) -> Option<&LockedModule> {
+        self.entries.get(id.as_str())
+    }
+
+    /// Pins a module as installed now; keeps an existing conformance
+    /// record when the hash did not change.
+    pub fn pin(&mut self, rec: &ModuleRecord) {
+        let keep = self
+            .entries
+            .get(rec.id.as_str())
+            .filter(|m| m.hash.as_str() == rec.hash.to_hex())
+            .and_then(|m| m.conformance.clone());
+        let v = serde_json::json!({
+            "id": rec.id.as_str(),
+            "version": rec.version.to_string(),
+            "path": rec.root.display().to_string(),
+            "hash": rec.hash.to_hex(),
+            "manifest_hash": rec.manifest_hash.to_hex(),
+            "license": rec.license,
+            "interfaces": rec.manifest.interface.implements.iter().map(|i| i.to_string()).collect::<Vec<_>>(),
+        });
+        let mut m: LockedModule = serde_json::from_value(v).expect("lock entry");
+        if rec.license.is_empty() {
+            m.license = None;
+        }
+        m.conformance = keep;
+        self.entries.insert(rec.id.to_string(), m);
+    }
+
+    /// Records a conformance result (written by `fem conform`, M6).
+    pub fn set_conformance(&mut self, id: &ModuleId, suite: &str, passed: bool, kernel_api: &str) {
+        if let Some(m) = self.entries.get_mut(id.as_str()) {
+            m.conformance = Some(LockedModuleConformance {
+                suite: Some(suite.to_string()),
+                level: None,
+                passed: Some(passed),
+                kernel_api: Some(kernel_api.to_string()),
+            });
+        }
+    }
+}
+
+/// What checking an installed module against the lock found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LockState {
+    /// Pinned, same hash, conformance passed.
+    Ok,
+    /// Not in the lock.
+    Unpinned,
+    /// Pinned with no passing conformance record (D-116).
+    NotConformant,
+}
+
+/// Checks one module against the lock (D-016, D-105, D-116). Errors:
+/// `host.lock_mismatch` (same version, other content),
+/// `registry.update_blocked` (version moved beyond the policy).
+pub fn check_lock(
+    lock: &ModulesLock,
+    rec: &ModuleRecord,
+    policy: UpdatePolicy,
+) -> Result<LockState, ErrorObject> {
+    let Some(m) = lock.get(&rec.id) else {
+        return Ok(LockState::Unpinned);
+    };
+    let pinned = Version::parse(m.version.as_str()).map_err(|e| {
+        ErrorObject::new(
+            codes::HOST_LOCK_MISMATCH,
+            format!("modules.lock: {}: {e}", rec.id),
+        )
+    })?;
+    if pinned != rec.version {
+        if !policy.allows(&pinned, &rec.version) {
+            return Err(ErrorObject::new(
+                codes::REGISTRY_UPDATE_BLOCKED,
+                format!(
+                    "{} is locked at {pinned} but {} is installed; [modules] update = {policy:?} does not allow it",
+                    rec.id, rec.version
+                ),
+            )
+            .with_hint("run `fem modules lock` to accept the new version"));
+        }
+        return Ok(LockState::Unpinned);
+    }
+    if m.hash.as_str() != rec.hash.to_hex() {
+        return Err(ErrorObject::new(
+            codes::HOST_LOCK_MISMATCH,
+            format!(
+                "{}: installed files differ from modules.lock (hash {} , locked {})",
+                rec.label(),
+                &rec.hash.to_hex()[..12],
+                &m.hash.as_str()[..12]
+            ),
+        )
+        .with_module(rec.id.as_str())
+        .with_hint("if the change is intended, bump the module's version and run `fem modules lock`; `fem modules diff` shows what changed"));
+    }
+    let passed = m
+        .conformance
+        .as_ref()
+        .and_then(|c| c.passed)
+        .unwrap_or(false);
+    Ok(if passed {
+        LockState::Ok
+    } else {
+        LockState::NotConformant
+    })
+}
+
+/// The trust-on-first-use index `~/.fem/modules/index` (D-105): one line
+/// `id@version <hash>` per module version ever seen.
+#[derive(Clone, Debug, Default)]
+pub struct TofuIndex {
+    path: Option<PathBuf>,
+    seen: BTreeMap<String, String>,
+}
+
+impl TofuIndex {
+    /// Reads the index at `path` (missing = empty).
+    pub fn load(path: &Path) -> Result<TofuIndex, ErrorObject> {
+        let mut seen = BTreeMap::new();
+        if let Ok(text) = std::fs::read_to_string(path) {
+            for line in text.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                if let Some((k, h)) = line.split_once(' ') {
+                    seen.insert(k.to_string(), h.trim().to_string());
+                }
+            }
+        }
+        Ok(TofuIndex {
+            path: Some(path.to_path_buf()),
+            seen,
+        })
+    }
+
+    /// The user's index, `~/.fem/modules/index`.
+    pub fn user() -> Result<TofuIndex, ErrorObject> {
+        match home_dir() {
+            Some(h) => TofuIndex::load(&h.join(".fem").join("modules").join("index")),
+            None => Ok(TofuIndex::default()),
+        }
+    }
+
+    /// Records a module, or refuses it when this id@version was seen
+    /// with other content (`registry.version_reused`).
+    pub fn check_and_record(&mut self, rec: &ModuleRecord) -> Result<bool, ErrorObject> {
+        let key = rec.label();
+        let hash = rec.hash.to_hex();
+        match self.seen.get(&key) {
+            Some(h) if *h == hash => Ok(false),
+            Some(h) => Err(ErrorObject::new(
+                codes::REGISTRY_VERSION_REUSED,
+                format!(
+                    "{key} was installed before with other content (hash {}, now {}); a changed module needs a new version",
+                    &h[..12.min(h.len())],
+                    &hash[..12]
+                ),
+            )
+            .with_module(rec.id.as_str())),
+            None => {
+                self.seen.insert(key, hash);
+                Ok(true)
+            }
+        }
+    }
+
+    /// Writes the index back.
+    pub fn save(&self) -> Result<(), ErrorObject> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d).map_err(|e| io_err(d, e))?;
+        }
+        let mut s = String::from("# id@version tree-hash, first seen (D-105)\n");
+        for (k, h) in &self.seen {
+            s.push_str(&format!("{k} {h}\n"));
+        }
+        std::fs::write(path, s).map_err(|e| io_err(path, e))
+    }
+}
+
+/// One line of `fem modules diff`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiffLine {
+    /// Only in the second folder.
+    Added(String),
+    /// Only in the first folder.
+    Removed(String),
+    /// In both, different content.
+    Changed(String),
+}
+
+/// What changed between two installed copies of a module: `git diff
+/// --no-index --stat` when git is available and both folders are git
+/// work trees, else per-file hashes (D-105).
+pub fn diff(a: &Path, b: &Path) -> Result<(Vec<DiffLine>, Option<String>), ErrorObject> {
+    let fa = tree_files(a)?;
+    let fb = tree_files(b)?;
+    let ma: BTreeMap<_, _> = fa.into_iter().collect();
+    let mb: BTreeMap<_, _> = fb.into_iter().collect();
+    let mut lines = Vec::new();
+    for (k, h) in &ma {
+        match mb.get(k) {
+            None => lines.push(DiffLine::Removed(k.clone())),
+            Some(h2) if h2 != h => lines.push(DiffLine::Changed(k.clone())),
+            _ => {}
+        }
+    }
+    for k in mb.keys() {
+        if !ma.contains_key(k) {
+            lines.push(DiffLine::Added(k.clone()));
+        }
+    }
+    let git = if a.join(".git").exists() && b.join(".git").exists() {
+        std::process::Command::new("git")
+            .args(["diff", "--no-index", "--stat", "--"])
+            .arg(a)
+            .arg(b)
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    } else {
+        None
+    };
+    Ok((lines, git))
+}

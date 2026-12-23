@@ -1,0 +1,1615 @@
+//! The host: module instances, the call sequence and the broker for a
+//! module's requests (LLD 11, "One module call, step by step").
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+use fem_ids::{CallId, ModuleId, StageId, codes, warnings};
+use fem_pxf::PxfObject;
+use fem_runtime::Runtime;
+use fem_schema::ErrorObject;
+use fem_shm::{Allocator, Backing, LeaseArbiter, LeaseMode, Segment, SegmentSpec};
+use serde_json::{Map, Value, json};
+
+use crate::abi::T2Handle;
+use crate::arbiter::ModuleArbiter;
+use crate::batch::{BatchExecutor, DEFAULT_MAX_ENTRIES};
+use crate::handle::{CallbackReply, Callbacks, ModuleHandle, Request, T0Handle, T1Handle, Tier};
+use crate::registry::{
+    LockState, ModuleRecord, ModulesLock, Origin, Registry, UpdatePolicy, check_lock,
+};
+use crate::services::{
+    ALWAYS_ALLOWED, ObjTable, ServiceCtx, ServiceProvider, ServiceSet, ServiceTable, requires_of,
+};
+
+/// The `kernel_api` this kernel speaks.
+pub const KERNEL_API: &str = "1.0";
+
+/// Default nesting limit (D-098).
+pub const DEFAULT_MAX_DEPTH: u32 = 8;
+
+/// A service's reply and the objects it names, by `obj:<n>` id.
+pub type ServiceAnswer = (Value, Vec<(String, Arc<PxfObject>)>);
+
+/// One running module instance.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct InstanceId(pub u32);
+
+/// What to do on a unit mismatch at a port (D-015 `units_check`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum UnitsCheck {
+    /// `host.port_units` error.
+    Error,
+    /// Warning only.
+    Warn,
+    /// No check.
+    Off,
+}
+
+/// Settings of a host.
+#[derive(Clone, Debug)]
+pub struct HostConfig {
+    /// The run folder; module call folders go under `<run_dir>/modules`.
+    pub run_dir: PathBuf,
+    /// Dev mode (D-023): unpinned or non-conformant modules run with a
+    /// warning.
+    pub dev: bool,
+    /// The lock to admit modules against; `None` admits only built-ins
+    /// (and anything in dev mode).
+    pub lock: Option<ModulesLock>,
+    /// `[modules] update`.
+    pub update: UpdatePolicy,
+    /// Nesting limit (D-098).
+    pub max_depth: u32,
+    /// `[runtime] batch_max_entries` (D-100).
+    pub batch_max_entries: usize,
+    /// `$/cancel` grace (D-098); per module `[capabilities] cancel_grace_s`.
+    pub cancel_grace: Duration,
+    /// Shutdown grace; per module `[capabilities] shutdown_grace_s`.
+    pub shutdown_grace: Duration,
+    /// Re-hash shared inputs that are not OS-sealed after every call
+    /// (D-065). On by default; on Linux memfd seals make it a no-op.
+    pub hash_check: bool,
+    /// D-015.
+    pub units_check: UnitsCheck,
+    /// Threads offered to each module in `initialize`.
+    pub threads: u32,
+}
+
+impl HostConfig {
+    /// Defaults with the given run folder.
+    pub fn new(run_dir: impl Into<PathBuf>) -> HostConfig {
+        HostConfig {
+            run_dir: run_dir.into(),
+            dev: false,
+            lock: None,
+            update: UpdatePolicy::Locked,
+            max_depth: DEFAULT_MAX_DEPTH,
+            batch_max_entries: DEFAULT_MAX_ENTRIES,
+            cancel_grace: Duration::from_secs(2),
+            shutdown_grace: Duration::from_secs(5),
+            hash_check: true,
+            units_check: UnitsCheck::Error,
+            threads: 1,
+        }
+    }
+}
+
+/// One instance.
+#[derive(Debug)]
+pub struct Instance {
+    /// Its id.
+    pub id: InstanceId,
+    /// The module.
+    pub record: Arc<ModuleRecord>,
+    /// The name it has in the problem (`[mesh]`, `[linalg.default]`, ...).
+    pub name: String,
+    handle: Box<dyn ModuleHandle>,
+    busy: AtomicBool,
+    requires: ServiceSet,
+}
+
+impl Instance {
+    /// Its tier.
+    pub fn tier(&self) -> Tier {
+        self.handle.tier()
+    }
+
+    /// The T2 library, for the compiled-kernel plug.
+    pub fn t2(&self) -> Option<&T2Handle> {
+        let h: &dyn std::any::Any = self.handle.as_any();
+        h.downcast_ref::<T2Handle>()
+    }
+}
+
+/// One call to a module.
+#[derive(Debug, Default)]
+pub struct CallSpec {
+    /// `run` (default), or a lifecycle method.
+    pub method: String,
+    /// The operation of the module type (`solve`, `mesh`, ...), sent as
+    /// `params.operation`.
+    pub operation: Option<String>,
+    /// Other params.
+    pub params: Map<String, Value>,
+    /// Input ports.
+    pub inputs: Vec<(String, Arc<PxfObject>)>,
+    /// Output ports and their types.
+    pub outputs: Vec<(String, String)>,
+    /// The stage, for diagnostics and the run record.
+    pub stage: Option<StageId>,
+    /// Optional deadline (D-081).
+    pub deadline: Option<Duration>,
+}
+
+impl CallSpec {
+    /// A `run` call of `operation`.
+    pub fn run(operation: &str) -> CallSpec {
+        CallSpec {
+            method: "run".into(),
+            operation: Some(operation.into()),
+            ..CallSpec::default()
+        }
+    }
+
+    /// Adds an input.
+    pub fn input(mut self, port: &str, obj: Arc<PxfObject>) -> CallSpec {
+        self.inputs.push((port.into(), obj));
+        self
+    }
+
+    /// Adds an output.
+    pub fn output(mut self, port: &str, ty: &str) -> CallSpec {
+        self.outputs.push((port.into(), ty.into()));
+        self
+    }
+
+    /// Adds a param.
+    pub fn param(mut self, key: &str, v: Value) -> CallSpec {
+        self.params.insert(key.into(), v);
+        self
+    }
+}
+
+/// What a call gave back.
+#[derive(Debug)]
+pub struct CallOutput {
+    /// The call's id.
+    pub call: CallId,
+    /// The JSON result without `outputs`.
+    pub result: Value,
+    /// Output objects, checked against the ports and sealed.
+    pub outputs: Vec<(String, Arc<PxfObject>)>,
+}
+
+impl CallOutput {
+    /// One output by port.
+    pub fn output(&self, port: &str) -> Option<&Arc<PxfObject>> {
+        self.outputs.iter().find(|(p, _)| p == port).map(|(_, o)| o)
+    }
+}
+
+/// One entry of the call log, for `run.json` (D-091).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CallLog {
+    /// The call (module calls) or the request (service calls).
+    pub call: CallId,
+    /// The module that ran, or that asked for the service.
+    pub module: String,
+    /// `run:<operation>`, a lifecycle method, or a service name.
+    pub method: String,
+    /// Stage.
+    pub stage: Option<String>,
+    /// The call this one was nested in.
+    pub parent: Option<CallId>,
+    /// Inputs: port = content hash.
+    pub inputs: Vec<(String, String)>,
+    /// Seconds.
+    pub duration_s: f64,
+    /// Succeeded.
+    pub ok: bool,
+}
+
+/// The host (LLD 11).
+pub struct Host {
+    cfg: HostConfig,
+    registry: Registry,
+    rt: Arc<Runtime>,
+    alloc: Arc<Allocator>,
+    services: RwLock<ServiceTable>,
+    instances: RwLock<Vec<Arc<Instance>>>,
+    arbiter: ModuleArbiter,
+    batch: BatchExecutor,
+    next_call: AtomicU64,
+    log: Mutex<Vec<CallLog>>,
+    warnings: Mutex<Vec<ErrorObject>>,
+}
+
+impl std::fmt::Debug for Host {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Host")
+            .field("run_dir", &self.cfg.run_dir)
+            .field("dev", &self.cfg.dev)
+            .field("instances", &self.read_instances().len())
+            .finish()
+    }
+}
+
+fn cap_secs(rec: &ModuleRecord, key: &str) -> Option<Duration> {
+    rec.capability(key)
+        .and_then(Value::as_f64)
+        .filter(|s| *s >= 0.0)
+        .map(Duration::from_secs_f64)
+}
+
+/// The nested-call context passed down a call tree.
+#[derive(Clone)]
+struct Tree {
+    depth: u32,
+    chain: Vec<String>,
+    parent: Option<CallId>,
+    objects: Arc<Mutex<ObjTable>>,
+}
+
+impl Host {
+    /// A host over a scanned registry.
+    pub fn new(
+        cfg: HostConfig,
+        registry: Registry,
+        rt: Arc<Runtime>,
+        alloc: Arc<Allocator>,
+    ) -> Host {
+        let batch = BatchExecutor {
+            max_entries: cfg.batch_max_entries,
+        };
+        Host {
+            cfg,
+            registry,
+            rt,
+            alloc,
+            services: RwLock::new(ServiceTable::default()),
+            instances: RwLock::new(Vec::new()),
+            arbiter: ModuleArbiter::default(),
+            batch,
+            next_call: AtomicU64::new(1),
+            log: Mutex::new(Vec::new()),
+            warnings: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Settings.
+    pub fn config(&self) -> &HostConfig {
+        &self.cfg
+    }
+
+    /// The registry.
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    /// The allocator modules' segments come from.
+    pub fn allocator(&self) -> &Arc<Allocator> {
+        &self.alloc
+    }
+
+    /// The runtime.
+    pub fn runtime(&self) -> &Arc<Runtime> {
+        &self.rt
+    }
+
+    /// The lease arbiter.
+    pub fn arbiter(&self) -> &ModuleArbiter {
+        &self.arbiter
+    }
+
+    fn read_instances(&self) -> std::sync::RwLockReadGuard<'_, Vec<Arc<Instance>>> {
+        self.instances.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Adds a service provider (core.* from fem-plan, ext.* from modules).
+    pub fn register_service(&self, p: Arc<dyn ServiceProvider>) -> Result<(), ErrorObject> {
+        self.services
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .register(p)
+    }
+
+    /// A copy of the service table.
+    pub fn services(&self) -> ServiceTable {
+        self.services
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Records a warning (it also goes to the log).
+    pub fn warn(&self, w: ErrorObject) {
+        tracing::warn!(target: "host", code = %w.code.as_str(), "{}", w.message);
+        self.warnings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(w);
+    }
+
+    /// Warnings so far.
+    pub fn warnings(&self) -> Vec<ErrorObject> {
+        self.warnings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// The call log so far.
+    pub fn call_log(&self) -> Vec<CallLog> {
+        self.log.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The instance behind an id.
+    pub fn instance(&self, id: InstanceId) -> Option<Arc<Instance>> {
+        self.read_instances().get(id.0 as usize).cloned()
+    }
+
+    /// Every instance.
+    pub fn instances(&self) -> Vec<Arc<Instance>> {
+        self.read_instances().clone()
+    }
+
+    // ------------------------------------------------------ admission
+
+    /// Admits a module: lock, hash and conformance (D-016, D-105, D-116).
+    /// Built-in modules (`fem.*`) are part of the kernel and always admitted.
+    pub fn admit(&self, rec: &ModuleRecord) -> Result<(), ErrorObject> {
+        if rec.origin == Origin::Builtin {
+            return Ok(());
+        }
+        let lock = self.cfg.lock.clone().unwrap_or_else(ModulesLock::empty);
+        let state = check_lock(&lock, rec, self.cfg.update);
+        let problem = match state {
+            Ok(LockState::Ok) => return Ok(()),
+            Ok(LockState::Unpinned) => ErrorObject::new(
+                codes::HOST_NOT_CONFORMANT,
+                format!("{} is not in modules.lock", rec.label()),
+            )
+            .with_hint("run `fem conform` on it (or use --dev while developing it)"),
+            Ok(LockState::NotConformant) => ErrorObject::new(
+                codes::HOST_NOT_CONFORMANT,
+                format!(
+                    "{} has no passing conformance record in modules.lock",
+                    rec.label()
+                ),
+            )
+            .with_hint("run `fem conform` on it (or use --dev while developing it)"),
+            Err(e) => e,
+        };
+        let problem = problem.with_module(rec.id.as_str());
+        if self.cfg.dev {
+            let mut w = ErrorObject::new(
+                warnings::REGISTRY_UNPINNED,
+                format!(
+                    "dev mode: running {} anyway: {}",
+                    rec.label(),
+                    problem.message
+                ),
+            )
+            .with_module(rec.id.as_str());
+            w.cause = Some(Box::new(problem));
+            self.warn(w);
+            Ok(())
+        } else {
+            Err(problem)
+        }
+    }
+
+    // ------------------------------------------------------ lifecycle
+
+    /// Starts an instance of `module_ref` (`id` or `id@req`) under `name`,
+    /// on the first driver of its manifest this machine can run, then
+    /// sends `initialize` and `configure` with `config`.
+    pub fn start(
+        &self,
+        module_ref: &str,
+        name: &str,
+        config: Value,
+    ) -> Result<InstanceId, ErrorObject> {
+        self.start_on(module_ref, name, config, None)
+    }
+
+    /// As [`Host::start`], forcing a tier (tests, `fem conform`).
+    pub fn start_on(
+        &self,
+        module_ref: &str,
+        name: &str,
+        config: Value,
+        tier: Option<Tier>,
+    ) -> Result<InstanceId, ErrorObject> {
+        let rec = Arc::new(self.registry.resolve(module_ref)?.clone());
+        self.admit(&rec)?;
+        let id = InstanceId(self.read_instances().len() as u32);
+        let handle = self.open_handle(&rec, name, tier)?;
+        let inst = Arc::new(Instance {
+            id,
+            requires: requires_of(&rec),
+            record: rec.clone(),
+            name: name.to_string(),
+            handle,
+            busy: AtomicBool::new(false),
+        });
+        self.instances
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(inst);
+        let init = CallSpec {
+            method: "initialize".into(),
+            params: json!({
+                "kernel_api": KERNEL_API,
+                "module": rec.id.as_str(),
+                "instance": name,
+                "threads": self.cfg.threads,
+                "dev": self.cfg.dev,
+            })
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+            ..CallSpec::default()
+        };
+        self.call(id, init)?;
+        let mut conf = CallSpec {
+            method: "configure".into(),
+            ..CallSpec::default()
+        };
+        if let Value::Object(m) = config {
+            conf.params = m;
+        }
+        self.call(id, conf)?;
+        Ok(id)
+    }
+
+    fn open_handle(
+        &self,
+        rec: &ModuleRecord,
+        name: &str,
+        want: Option<Tier>,
+    ) -> Result<Box<dyn ModuleHandle>, ErrorObject> {
+        let calls_dir = self.cfg.run_dir.join("modules").join(sanitize(name));
+        let mut tried = Vec::new();
+        for d in rec.drivers() {
+            let tier = match d.tier {
+                fem_schema::generated::manifest::DriverTier::T0 => Tier::T0,
+                fem_schema::generated::manifest::DriverTier::T1 => Tier::T1,
+                fem_schema::generated::manifest::DriverTier::T2 => Tier::T2,
+            };
+            if want.is_some_and(|w| w != tier) {
+                continue;
+            }
+            tried.push(tier.as_str());
+            match tier {
+                Tier::T2 => {
+                    let Some(lib) = d.library.as_deref() else {
+                        continue;
+                    };
+                    let path = rec.root.join(lib);
+                    if !path.exists() {
+                        continue;
+                    }
+                    let sym = d.symbol.as_deref().unwrap_or("fem_module_open_v1");
+                    return Ok(Box::new(T2Handle::load(rec.id.clone(), &path, sym)?));
+                }
+                Tier::T1 | Tier::T0 => {
+                    if d.command.is_empty() {
+                        continue;
+                    }
+                    let command = resolve_command(&rec.root, &d.command);
+                    if tier == Tier::T1 {
+                        let grace =
+                            cap_secs(rec, "cancel_grace_s").unwrap_or(self.cfg.cancel_grace);
+                        let env = vec![("FEM_MODULE_ROOT".into(), rec.root.display().to_string())];
+                        return Ok(Box::new(T1Handle::spawn(
+                            self.rt.clone(),
+                            rec.id.clone(),
+                            command,
+                            calls_dir,
+                            self.cfg.threads,
+                            env,
+                            grace,
+                        )?));
+                    }
+                    return Ok(Box::new(T0Handle::new(
+                        self.rt.clone(),
+                        rec.id.clone(),
+                        command,
+                        calls_dir,
+                        self.alloc.clone(),
+                    )));
+                }
+            }
+        }
+        Err(ErrorObject::new(
+            codes::HOST_NO_TIER,
+            format!(
+                "{}: no driver this machine can run (tried {})",
+                rec.label(),
+                if tried.is_empty() {
+                    "none".to_string()
+                } else {
+                    tried.join(", ")
+                }
+            ),
+        )
+        .with_module(rec.id.as_str()))
+    }
+
+    /// Registers the `[[provides.service]]` entries of an instance (D-029).
+    /// Each request becomes a `run` call with `operation` = service name.
+    pub fn register_module_services(&self, id: InstanceId) -> Result<Vec<String>, ErrorObject> {
+        let inst = self.instance(id).expect("instance id from start");
+        let mut names = Vec::new();
+        if let Some(p) = inst.record.manifest.provides.as_ref() {
+            for s in &p.service {
+                let name = s.name.to_string();
+                let mut outputs: Vec<(String, String)> = s
+                    .outputs
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                outputs.sort();
+                let mut inputs: Vec<String> = s.inputs.keys().cloned().collect();
+                inputs.sort();
+                self.register_service(Arc::new(ModuleService {
+                    name: fem_ids::ServiceName::new(name.clone()),
+                    instance: id,
+                    inputs,
+                    outputs,
+                }))?;
+                names.push(name);
+            }
+        }
+        Ok(names)
+    }
+
+    /// Stops every instance (polite shutdown, then kill after the grace).
+    pub fn shutdown_all(&self) {
+        let all = self.instances();
+        for inst in all.iter().rev() {
+            if inst.tier() != Tier::T0 {
+                let spec = CallSpec {
+                    method: "shutdown".into(),
+                    deadline: Some(self.shutdown_grace(&inst.record)),
+                    ..CallSpec::default()
+                };
+                if inst.tier() == Tier::T2 {
+                    let _ = self.call(inst.id, spec);
+                }
+            }
+            inst.handle.shutdown(self.shutdown_grace(&inst.record));
+        }
+    }
+
+    fn shutdown_grace(&self, rec: &ModuleRecord) -> Duration {
+        cap_secs(rec, "shutdown_grace_s").unwrap_or(self.cfg.shutdown_grace)
+    }
+
+    // ------------------------------------------------------ calls
+
+    /// One call from fem-plan (depth 0). Objects the module got from
+    /// services during the call are forgotten when it ends.
+    pub fn call(&self, id: InstanceId, spec: CallSpec) -> Result<CallOutput, ErrorObject> {
+        let tree = Tree {
+            depth: 0,
+            chain: Vec::new(),
+            parent: None,
+            objects: Arc::new(Mutex::new(ObjTable::default())),
+        };
+        self.call_in(id, spec, &tree)
+    }
+
+    /// A call made while serving a request (an `ext.*` service backed by
+    /// a module, an operator evaluation, ...).
+    pub fn call_nested(
+        &self,
+        cx: &ServiceCtx<'_>,
+        id: InstanceId,
+        spec: CallSpec,
+    ) -> Result<CallOutput, ErrorObject> {
+        let tree = Tree {
+            depth: cx.depth,
+            chain: cx.chain.clone(),
+            parent: Some(cx.call),
+            objects: cx.objects.clone(),
+        };
+        self.call_in(id, spec, &tree)
+    }
+
+    /// A service request from kernel code (depth 0, no module): plugs
+    /// that evaluate operators through `eval_service` use it.
+    pub fn call_service(&self, name: &str, args: Value) -> Result<ServiceAnswer, ErrorObject> {
+        self.call_service_with(name, args, vec![])
+    }
+
+    /// As [`Host::call_service`], with objects the args name as
+    /// `obj:1`, `obj:2`, ... in order.
+    pub fn call_service_with(
+        &self,
+        name: &str,
+        args: Value,
+        objects: Vec<Arc<PxfObject>>,
+    ) -> Result<ServiceAnswer, ErrorObject> {
+        let mut table = ObjTable::default();
+        for o in objects {
+            table.put(o);
+        }
+        let objects = Arc::new(Mutex::new(table));
+        let cx = ServiceCtx {
+            host: self,
+            call: CallId(0),
+            module: ModuleId::new("kernel"),
+            instance: InstanceId(u32::MAX),
+            stage: None,
+            depth: 1,
+            chain: vec![name.to_string()],
+            objects: objects.clone(),
+        };
+        let p = self.provider(name)?;
+        let v = p.call(&cx, args)?;
+        let mut objs = Vec::new();
+        collect_refs(&v, &mut |id| {
+            if let Some(o) = objects.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
+                objs.push((id.to_string(), o));
+            }
+        });
+        Ok((v, objs))
+    }
+
+    fn provider(&self, name: &str) -> Result<Arc<dyn ServiceProvider>, ErrorObject> {
+        self.services
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(name)
+            .cloned()
+            .ok_or_else(|| {
+                ErrorObject::new(
+                    codes::HOST_SERVICE_MISSING,
+                    format!("no provider for {name}"),
+                )
+                .with_detail("service", name.to_string())
+            })
+    }
+
+    fn call_in(
+        &self,
+        id: InstanceId,
+        spec: CallSpec,
+        tree: &Tree,
+    ) -> Result<CallOutput, ErrorObject> {
+        let inst = self.instance(id).ok_or_else(|| {
+            ErrorObject::new(codes::HOST_SERVICE_MISSING, format!("no instance {}", id.0))
+        })?;
+        let what = match &spec.operation {
+            Some(op) => format!("{}.{op}", inst.name),
+            None => format!("{}.{}", inst.name, spec.method),
+        };
+        if inst.busy.swap(true, Ordering::AcqRel) {
+            let mut chain = tree.chain.clone();
+            chain.push(what.clone());
+            return Err(ErrorObject::new(
+                codes::HOST_SERVICE_CYCLE,
+                format!(
+                    "{} is already in a call: the calls form a cycle ({})",
+                    inst.name,
+                    chain.join(" -> ")
+                ),
+            )
+            .with_module(inst.record.id.as_str())
+            .with_detail("chain", json!(chain)));
+        }
+        let _busy = BusyGuard(&inst.busy);
+        let call = CallId(self.next_call.fetch_add(1, Ordering::Relaxed));
+        let t0 = Instant::now();
+        if spec.method == "run" {
+            self.check_ports(&inst, &spec)?;
+        }
+        let mut spec = spec;
+        if inst.tier() == Tier::T0 && spec.method == "run" && spec.outputs.is_empty() {
+            // A T0 module answers in files: the host reads back the output
+            // ports its interface (or [[provides.service]]) declares.
+            if let Some((_, outs)) = self.port_decl(&inst, &spec) {
+                spec.outputs = outs.into_iter().collect();
+            }
+        }
+        if inst.tier() == Tier::T1 {
+            // A process can only map shared memory. fem-plan places T1
+            // inputs there (D-055); anything else is copied once here.
+            for (_, o) in spec.inputs.iter_mut() {
+                if fem_pxf::shm::segments(o)
+                    .iter()
+                    .any(|s| s.share_fd().is_none())
+                {
+                    *o = Arc::new(to_shared(&self.alloc, o)?);
+                }
+            }
+        }
+        let hashes = self.hash_inputs(&spec.inputs);
+        let mut params = spec.params.clone();
+        if let Some(op) = &spec.operation {
+            params.insert("operation".into(), json!(op));
+        }
+        let mut chain = tree.chain.clone();
+        chain.push(what.clone());
+        let mut cb = HostCallbacks {
+            host: self,
+            inst: inst.clone(),
+            call,
+            stage: spec.stage.clone(),
+            tree: Tree {
+                depth: tree.depth,
+                chain,
+                parent: tree.parent,
+                objects: tree.objects.clone(),
+            },
+            inputs: spec
+                .inputs
+                .iter()
+                .flat_map(|(_, o)| fem_pxf::shm::segments(o))
+                .collect(),
+            allocated: Vec::new(),
+        };
+        let req = Request {
+            method: &spec.method,
+            params,
+            inputs: &spec.inputs,
+            outputs: &spec.outputs,
+            deadline: spec.deadline,
+        };
+        let r = inst.handle.request(req, &mut cb);
+        drop(cb);
+        // Safety net (D-064, D-107): whatever route the call took.
+        let left = self.arbiter.release_all(call.0);
+        if left > 0 {
+            self.warn(
+                ErrorObject::new(
+                    warnings::HOST_LEASE_LEAK,
+                    format!("{} left {left} lease(s) open; the kernel ended them", what),
+                )
+                .with_module(inst.record.id.as_str())
+                .with_detail("leases", left),
+            );
+        }
+        let mut r = r.map(|resp| (resp.result, resp.outputs));
+        if r.is_ok() {
+            if let Err(e) = self.check_hashes(&inst, &spec.inputs, &hashes) {
+                r = Err(e);
+            }
+        }
+        let out = r.and_then(|(mut result, mut outs)| {
+            // An output may name a kernel object the module got from a
+            // service during this call (`{"ref": "obj:<n>"}`), so a result
+            // the kernel built (a solve, a batch) goes back without a copy.
+            if let Some(Value::Object(o)) = result.get("outputs") {
+                for (port, v) in o {
+                    if v.get("header").is_some() {
+                        continue;
+                    }
+                    if let Some(id) = v.get("ref").and_then(Value::as_str) {
+                        let obj = cb_objects(&tree.objects, id).ok_or_else(|| {
+                            ErrorObject::new(
+                                codes::HOST_PORT_TYPE,
+                                format!(
+                                    "output {port} names {id}, which is not an object of this call"
+                                ),
+                            )
+                            .with_detail("port", port.clone())
+                        })?;
+                        outs.push((
+                            port.clone(),
+                            PxfObject::assemble(obj.header().clone(), obj.arrays().clone())
+                                .map_err(|e| {
+                                    ErrorObject::new(codes::HOST_PORT_TYPE, e.to_string())
+                                })?,
+                        ));
+                    }
+                }
+            }
+            if let Value::Object(m) = &mut result {
+                m.remove("outputs");
+            }
+            let outputs = self.check_outputs(&inst, &spec, outs)?;
+            Ok(CallOutput {
+                call,
+                result,
+                outputs,
+            })
+        });
+        let out = out.map_err(|e| {
+            let e = if e.module.is_none() {
+                e.with_module(inst.record.id.as_str())
+            } else {
+                e
+            };
+            match &spec.stage {
+                Some(s) if e.stage.is_none() => e.with_stage(s.as_str()),
+                _ => e,
+            }
+        });
+        self.log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(CallLog {
+                call,
+                module: inst.record.label(),
+                method: match &spec.operation {
+                    Some(op) => format!("{}:{op}", spec.method),
+                    None => spec.method.clone(),
+                },
+                stage: spec.stage.as_ref().map(|s| s.as_str().to_string()),
+                parent: tree.parent,
+                inputs: spec
+                    .inputs
+                    .iter()
+                    .map(|(p, o)| (p.clone(), o.content_hash().to_hex()))
+                    .collect(),
+                duration_s: t0.elapsed().as_secs_f64(),
+                ok: out.is_ok(),
+            });
+        out
+    }
+
+    // ------------------------------------------------------ checks
+
+    fn port_decl(
+        &self,
+        inst: &Instance,
+        spec: &CallSpec,
+    ) -> Option<(BTreeMap<String, String>, BTreeMap<String, String>)> {
+        let op = spec.operation.as_deref()?;
+        if op.starts_with("ext.") {
+            let p = inst.record.manifest.provides.as_ref()?;
+            let s = p.service.iter().find(|s| s.name.as_str() == op)?;
+            return Some((
+                s.inputs
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+                s.outputs
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            ));
+        }
+        let iface = fem_schema::iface::descriptor(&inst.record.module_type())?;
+        let o = fem_schema::iface::operation(iface, op)?;
+        let conv = |p: &Option<fem_schema::generated::iface::Ports>| -> BTreeMap<String, String> {
+            p.as_ref()
+                .map(|p| p.iter().map(|(k, v)| (k.clone(), v.to_string())).collect())
+                .unwrap_or_default()
+        };
+        Some((conv(&o.inputs), conv(&o.outputs)))
+    }
+
+    fn check_ports(&self, inst: &Instance, spec: &CallSpec) -> Result<(), ErrorObject> {
+        let module = inst.record.id.as_str();
+        if let Some((ins, _)) = self.port_decl(inst, spec) {
+            for (port, obj) in &spec.inputs {
+                let Some(decl) = ins.get(port) else {
+                    return Err(ErrorObject::new(
+                        codes::HOST_PORT_TYPE,
+                        format!(
+                            "{} has no input port {port} in {}",
+                            inst.name,
+                            spec.operation.as_deref().unwrap_or("run")
+                        ),
+                    )
+                    .with_module(module)
+                    .with_detail("port", port.clone()));
+                };
+                let pt = fem_schema::iface::PortType::parse(decl);
+                let known = pt
+                    .alternatives
+                    .iter()
+                    .any(|(n, _)| fem_pxf::spec_for(&format!("{n}/1.0")).is_some());
+                if known && !pt.accepts(obj.object_type()) {
+                    return Err(ErrorObject::new(
+                        codes::HOST_PORT_TYPE,
+                        format!(
+                            "input {port} of {} wants {decl}, got {}",
+                            inst.name,
+                            obj.object_type()
+                        ),
+                    )
+                    .with_module(module)
+                    .with_detail("port", port.clone()));
+                }
+            }
+            for (port, decl) in &ins {
+                let pt = fem_schema::iface::PortType::parse(decl);
+                // Ports of non-PXF types (Params, Array, ...) travel as params.
+                let pxf = pt
+                    .alternatives
+                    .iter()
+                    .any(|(n, _)| fem_pxf::spec_for(&format!("{n}/1.0")).is_some());
+                if pxf
+                    && !pt.optional
+                    && !spec.inputs.iter().any(|(p, _)| p == port)
+                    && !op_is_ext(spec)
+                {
+                    return Err(ErrorObject::new(
+                        codes::HOST_PORT_TYPE,
+                        format!("input {port} ({decl}) of {} is required", inst.name),
+                    )
+                    .with_module(module)
+                    .with_detail("port", port.clone()));
+                }
+            }
+        }
+        // Units declared per array in the manifest's [ports] (D-015).
+        if self.cfg.units_check == UnitsCheck::Off {
+            return Ok(());
+        }
+        let Some(ports) = inst.record.manifest.ports.as_ref() else {
+            return Ok(());
+        };
+        for (port, obj) in &spec.inputs {
+            let Some(p) = ports.inputs.get(port) else {
+                continue;
+            };
+            for (path, want) in &p.units {
+                let Some(arr) = obj.get(path) else {
+                    continue;
+                };
+                let Some(have) = arr.unit() else {
+                    continue;
+                };
+                let want_u = fem_units::Unit::parse(want).ok();
+                if want_u.is_some_and(|w| w != have) {
+                    let e = ErrorObject::new(
+                        codes::HOST_PORT_UNITS,
+                        format!(
+                            "input {port}/{path} of {} wants {want}, got {have}",
+                            inst.name
+                        ),
+                    )
+                    .with_module(module)
+                    .with_detail("port", port.clone());
+                    if self.cfg.units_check == UnitsCheck::Error {
+                        return Err(e);
+                    }
+                    self.warn(e);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_outputs(
+        &self,
+        inst: &Instance,
+        spec: &CallSpec,
+        outs: Vec<(String, PxfObject)>,
+    ) -> Result<Vec<(String, Arc<PxfObject>)>, ErrorObject> {
+        let module = inst.record.id.as_str();
+        let mut v = Vec::with_capacity(outs.len());
+        for (port, obj) in outs {
+            if let Some((_, ty)) = spec.outputs.iter().find(|(p, _)| *p == port) {
+                let pt = fem_schema::iface::PortType::parse(ty);
+                if !pt.accepts(obj.object_type()) {
+                    return Err(ErrorObject::new(
+                        codes::HOST_PORT_TYPE,
+                        format!(
+                            "output {port} of {} should be {ty}, the module wrote {}",
+                            inst.name,
+                            obj.object_type()
+                        ),
+                    )
+                    .with_module(module)
+                    .with_detail("port", port.clone()));
+                }
+            }
+            v.push((port, Arc::new(obj)));
+        }
+        for (port, ty) in &spec.outputs {
+            let pt = fem_schema::iface::PortType::parse(ty);
+            if !pt.optional && !v.iter().any(|(p, _)| p == port) {
+                return Err(ErrorObject::new(
+                    codes::HOST_PORT_TYPE,
+                    format!("{} wrote no output {port} ({ty})", inst.name),
+                )
+                .with_module(module)
+                .with_detail("port", port.clone()));
+            }
+        }
+        Ok(v)
+    }
+
+    /// BLAKE3 of every input segment the OS does not protect (D-065).
+    fn hash_inputs(
+        &self,
+        inputs: &[(String, Arc<PxfObject>)],
+    ) -> Vec<(String, Segment, blake3::Hash)> {
+        if !self.cfg.hash_check {
+            return vec![];
+        }
+        let mut v: Vec<(String, Segment, blake3::Hash)> = Vec::new();
+        for (port, o) in inputs {
+            for s in fem_pxf::shm::segments(o) {
+                if s.is_os_sealed() || v.iter().any(|(_, x, _)| x.id() == s.id()) {
+                    continue;
+                }
+                if let Some(g) = s.try_read() {
+                    let h = blake3::hash(g.bytes());
+                    drop(g);
+                    v.push((port.clone(), s, h));
+                }
+            }
+        }
+        v
+    }
+
+    fn check_hashes(
+        &self,
+        inst: &Instance,
+        inputs: &[(String, Arc<PxfObject>)],
+        before: &[(String, Segment, blake3::Hash)],
+    ) -> Result<(), ErrorObject> {
+        let _ = inputs;
+        for (port, s, h) in before {
+            let now = s.try_read().map(|g| blake3::hash(g.bytes()));
+            if now.as_ref() != Some(h) {
+                return Err(ErrorObject::new(
+                    codes::HOST_INPUT_MODIFIED,
+                    format!(
+                        "{} changed its input {port} during the call; inputs are read-only (D-065)",
+                        inst.name
+                    ),
+                )
+                .with_module(inst.record.id.as_str())
+                .with_detail("port", port.clone())
+                .with_hint(
+                    "copy the input into memory from core.memory.alloc before changing it",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A copy of `obj` in one shared, sealed segment.
+pub fn to_shared(alloc: &Allocator, obj: &PxfObject) -> Result<PxfObject, ErrorObject> {
+    let pe = |e: fem_pxf::PxfError| ErrorObject::new(e.code(), e.to_string());
+    let mut offs = Vec::new();
+    let mut total = 0usize;
+    for a in obj.arrays().values() {
+        offs.push(total);
+        total += a.meta().nbytes().div_ceil(64) * 64;
+    }
+    let seg = alloc
+        .alloc(SegmentSpec {
+            bytes: total.max(64),
+            backing: Backing::Shared,
+        })
+        .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
+    {
+        let mut g = seg
+            .try_write()
+            .ok_or_else(|| ErrorObject::new(codes::RUNTIME_CANCELLED, "new segment busy"))?;
+        let bytes = g.bytes_mut();
+        for (a, o) in obj.arrays().values().zip(&offs) {
+            let r = a.read().map_err(pe)?;
+            bytes[*o..*o + r.bytes().len()].copy_from_slice(r.bytes());
+        }
+    }
+    let mut arrays = BTreeMap::new();
+    for ((p, a), o) in obj.arrays().iter().zip(&offs) {
+        arrays.insert(
+            p.clone(),
+            fem_pxf::PxfArray::new(a.meta().clone(), seg.clone(), *o).map_err(pe)?,
+        );
+    }
+    PxfObject::assemble(obj.header().clone(), arrays).map_err(pe)
+}
+
+fn op_is_ext(spec: &CallSpec) -> bool {
+    spec.operation
+        .as_deref()
+        .is_some_and(|o| o.starts_with("ext."))
+}
+
+struct BusyGuard<'a>(&'a AtomicBool);
+
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn sanitize(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// A command's program, relative to the module folder when it names a
+/// file there; `{root}` in any argument is the module folder.
+fn resolve_command(root: &Path, cmd: &[String]) -> Vec<String> {
+    let r = root.display().to_string();
+    let mut v: Vec<String> = cmd.iter().map(|a| a.replace("{root}", &r)).collect();
+    if let Some(p) = v.first_mut() {
+        let cand = root.join(&*p);
+        if !Path::new(p.as_str()).is_absolute() && cand.exists() {
+            *p = cand.display().to_string();
+        }
+    }
+    v
+}
+
+fn cb_objects(objects: &Arc<Mutex<ObjTable>>, id: &str) -> Option<Arc<PxfObject>> {
+    objects.lock().unwrap_or_else(|e| e.into_inner()).get(id)
+}
+
+/// Calls `f` with every `"ref": "obj:<n>"` id in `v`.
+fn collect_refs(v: &Value, f: &mut dyn FnMut(&str)) {
+    match v {
+        Value::Object(m) => {
+            if let Some(Value::String(id)) = m.get("ref") {
+                if id.starts_with("obj:") {
+                    f(id);
+                }
+            }
+            for x in m.values() {
+                collect_refs(x, f);
+            }
+        }
+        Value::Array(a) => {
+            for x in a {
+                collect_refs(x, f);
+            }
+        }
+        _ => {}
+    }
+}
+
+// ---------------------------------------------------------- callbacks
+
+/// Serves one call's requests.
+struct HostCallbacks<'h> {
+    host: &'h Host,
+    inst: Arc<Instance>,
+    call: CallId,
+    stage: Option<StageId>,
+    tree: Tree,
+    inputs: Vec<Segment>,
+    allocated: Vec<Segment>,
+}
+
+impl HostCallbacks<'_> {
+    fn segment(&self, name: &str) -> Option<Segment> {
+        let objs = self.tree.objects.lock().unwrap_or_else(|e| e.into_inner());
+        self.inputs
+            .iter()
+            .chain(self.allocated.iter())
+            .cloned()
+            .chain(objs.objects().flat_map(|o| fem_pxf::shm::segments(o)))
+            .find(|s| fem_pxf::shm::segment_name(s) == name)
+    }
+
+    fn resolver(&self) -> BTreeMap<String, Segment> {
+        let objs = self.tree.objects.lock().unwrap_or_else(|e| e.into_inner());
+        self.inputs
+            .iter()
+            .chain(self.allocated.iter())
+            .cloned()
+            .chain(objs.objects().flat_map(|o| fem_pxf::shm::segments(o)))
+            .map(|s| (fem_pxf::shm::segment_name(&s), s))
+            .collect()
+    }
+
+    /// Inline objects (`{"header": ...}`) become `obj:<n>`.
+    fn intern(&self, v: &mut Value) -> Result<(), ErrorObject> {
+        match v {
+            Value::Object(m) if m.contains_key("header") => {
+                let res = self.resolver();
+                let obj = fem_pxf::shm::decode(&m["header"], &res)
+                    .map_err(|e| ErrorObject::new(e.code(), format!("object in request: {e}")))?;
+                let id = self
+                    .tree
+                    .objects
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .put(Arc::new(obj));
+                *v = Value::String(id);
+                Ok(())
+            }
+            Value::Object(m) => {
+                for x in m.values_mut() {
+                    self.intern(x)?;
+                }
+                Ok(())
+            }
+            Value::Array(a) => {
+                for x in a {
+                    self.intern(x)?;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Adds headers to every `{"ref": "obj:<n>"}` of a result and lists
+    /// the segments the module must receive.
+    fn expose(&self, v: &mut Value, share: &mut Vec<Segment>) {
+        match v {
+            Value::Object(m) => {
+                let id = m.get("ref").and_then(Value::as_str).map(str::to_string);
+                if let Some(id) = id {
+                    let mut obj = self
+                        .tree
+                        .objects
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(&id);
+                    // A process can only map shared memory.
+                    if let Some(o) = obj.as_ref().filter(|_| self.inst.tier() == Tier::T1) {
+                        if fem_pxf::shm::segments(o)
+                            .iter()
+                            .any(|s| s.share_fd().is_none())
+                        {
+                            if let Ok(c) = to_shared(&self.host.alloc, o) {
+                                let c = Arc::new(c);
+                                self.tree
+                                    .objects
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .replace(&id, c.clone());
+                                obj = Some(c);
+                            }
+                        }
+                    }
+                    if let Some(o) = obj {
+                        if let Ok(h) = fem_pxf::shm::encode_header(&o) {
+                            m.insert("type".into(), json!(o.object_type()));
+                            m.insert("header".into(), h);
+                        }
+                        for s in fem_pxf::shm::segments(&o) {
+                            if !share.iter().any(|x| x.id() == s.id()) {
+                                share.push(s);
+                            }
+                        }
+                    }
+                }
+                for (k, x) in m.iter_mut() {
+                    if k != "header" {
+                        self.expose(x, share);
+                    }
+                }
+            }
+            Value::Array(a) => {
+                for x in a {
+                    self.expose(x, share);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn serve(&mut self, method: &str, mut params: Value) -> Result<Value, ErrorObject> {
+        let depth = self.tree.depth + 1;
+        let max = self.host.cfg.max_depth;
+        let mut chain = self.tree.chain.clone();
+        chain.push(method.to_string());
+        if depth > max {
+            return Err(ErrorObject::new(
+                codes::HOST_NESTING_DEPTH,
+                format!(
+                    "service calls nest deeper than {max}: {}",
+                    chain.join(" -> ")
+                ),
+            )
+            .with_detail("chain", json!(chain))
+            .with_detail("limit", max)
+            .with_hint("raise [runtime] max_service_depth, or flatten the calls"));
+        }
+        if self.tree.chain.iter().any(|c| c == method) {
+            return Err(ErrorObject::new(
+                codes::HOST_SERVICE_CYCLE,
+                format!("service calls form a cycle: {}", chain.join(" -> ")),
+            )
+            .with_detail("chain", json!(chain)));
+        }
+        if depth * 4 == max * 3 {
+            self.host.warn(
+                ErrorObject::new(
+                    warnings::HOST_NESTING_DEEP,
+                    format!(
+                        "service nesting reached {depth} of {max}: {}",
+                        chain.join(" -> ")
+                    ),
+                )
+                .with_detail("chain", json!(chain)),
+            );
+        }
+        if !self.inst.requires.contains(method) && !ALWAYS_ALLOWED.contains(&method) {
+            return Err(ErrorObject::new(
+                codes::HOST_SERVICE_MISSING,
+                format!(
+                    "{} asked for {method}, which is not in its [requires.services]",
+                    self.inst.name
+                ),
+            )
+            .with_module(self.inst.record.id.as_str())
+            .with_detail("service", method.to_string()));
+        }
+        self.intern(&mut params)?;
+        if method.starts_with("core.") && fem_schema::services::spec(method).is_some() {
+            if let Err(errs) = fem_schema::services::check_params(method, &params) {
+                let mut e = ErrorObject::new(
+                    codes::TRANSPORT_BAD_MESSAGE,
+                    format!("{method}: bad params: {}", errs.join("; ")),
+                );
+                e.category = fem_ids::Category::InvalidParams.into();
+                return Err(e);
+            }
+        }
+        let p = self.host.provider(method);
+        let cx = ServiceCtx {
+            host: self.host,
+            call: self.call,
+            module: self.inst.record.id.clone(),
+            instance: self.inst.id,
+            stage: self.stage.clone(),
+            depth,
+            chain,
+            objects: self.tree.objects.clone(),
+        };
+        let t0 = Instant::now();
+        let r = p.and_then(|p| p.call(&cx, params));
+        self.host
+            .log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(CallLog {
+                call: self.call,
+                module: self.inst.record.label(),
+                method: method.to_string(),
+                stage: self.stage.as_ref().map(|s| s.as_str().to_string()),
+                parent: Some(self.call),
+                inputs: vec![],
+                duration_s: t0.elapsed().as_secs_f64(),
+                ok: r.is_ok(),
+            });
+        r.map_err(|inner| {
+            let c = inner.code.as_str();
+            if c == codes::HOST_NESTING_DEPTH.0
+                || c == codes::HOST_SERVICE_CYCLE.0
+                || c == codes::HOST_SERVICE_MISSING.0
+            {
+                return inner;
+            }
+            let msg = format!("{method} failed: {}", inner.message);
+            ErrorObject::new(codes::HOST_SERVICE_FAILED, msg)
+                .with_detail("service", method.to_string())
+                .with_cause(inner)
+        })
+    }
+
+    fn alloc(&mut self, params: &Value) -> Result<(Value, Segment), ErrorObject> {
+        let bytes = params.get("bytes").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let seg = self
+            .host
+            .alloc
+            .alloc(SegmentSpec {
+                bytes: bytes.max(1),
+                backing: Backing::Shared,
+            })
+            .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
+        self.allocated.push(seg.clone());
+        Ok((
+            json!({"segment": fem_pxf::shm::segment_name(&seg), "offset": 0, "len": bytes}),
+            seg,
+        ))
+    }
+
+    fn lease(&mut self, method: &str, params: &Value) -> Result<Value, ErrorObject> {
+        if method == "lease.release" {
+            let id = params
+                .get("lease")
+                .and_then(Value::as_str)
+                .and_then(|s| s.strip_prefix("l:"))
+                .and_then(|n| n.parse().ok())
+                .map(fem_ids::LeaseId);
+            let ok = id.is_some_and(|l| self.host.arbiter.release(self.call.0, l));
+            if !ok {
+                return Err(ErrorObject::new(
+                    codes::BATCH_BAD_REF,
+                    format!(
+                        "lease.release: {} is not held by this call",
+                        params["lease"]
+                    ),
+                ));
+            }
+            return Ok(json!({}));
+        }
+        let name = params
+            .get("segment")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let mode = match params.get("mode").and_then(Value::as_str) {
+            Some("write") => LeaseMode::Write,
+            _ => LeaseMode::Read,
+        };
+        let seg = self.segment(name).ok_or_else(|| {
+            ErrorObject::new(
+                codes::BATCH_BAD_REF,
+                format!("lease.acquire: unknown segment {name}"),
+            )
+        })?;
+        let lease = self
+            .host
+            .arbiter
+            .acquire(self.call.0, self.call.0, &seg, mode)
+            .ok_or_else(|| {
+                ErrorObject::new(
+                    codes::RUNTIME_CANCELLED,
+                    format!("lease.acquire: {name} cannot be leased for {mode:?}"),
+                )
+            })?;
+        Ok(json!({"lease": format!("l:{}", lease.0)}))
+    }
+}
+
+impl Callbacks for HostCallbacks<'_> {
+    fn request(&mut self, method: &str, params: Value, tier: Tier) -> CallbackReply {
+        let _ = tier;
+        match method {
+            "lease.acquire" | "lease.release" => CallbackReply {
+                result: self.lease(method, &params),
+                share: vec![],
+            },
+            "core.memory.alloc" => match self.alloc(&params) {
+                Ok((v, s)) => CallbackReply {
+                    result: Ok(v),
+                    share: vec![s],
+                },
+                Err(e) => CallbackReply {
+                    result: Err(e),
+                    share: vec![],
+                },
+            },
+            "core.log.message" | "core.log.progress" => {
+                self.notification(method, params);
+                CallbackReply {
+                    result: Ok(json!({})),
+                    share: vec![],
+                }
+            }
+            "batch" => self.batch(params),
+            _ => {
+                let r = self.serve(method, params);
+                let mut share = Vec::new();
+                let result = r.map(|mut v| {
+                    self.expose(&mut v, &mut share);
+                    v
+                });
+                CallbackReply { result, share }
+            }
+        }
+    }
+
+    fn notification(&mut self, method: &str, params: Value) {
+        let msg = params
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let module = self.inst.record.id.as_str();
+        match (method, params.get("level").and_then(Value::as_str)) {
+            (_, Some("error")) => tracing::error!(target: "module", module, "{msg}"),
+            (_, Some("warn")) => tracing::warn!(target: "module", module, "{msg}"),
+            (_, Some("debug")) => tracing::debug!(target: "module", module, "{msg}"),
+            ("progress" | "core.log.progress", _) => {
+                tracing::info!(target: "module", module, progress = %params, "progress")
+            }
+            _ => tracing::info!(target: "module", module, "{msg}"),
+        }
+    }
+
+    fn segments(&self) -> Vec<Segment> {
+        self.allocated.clone()
+    }
+}
+
+impl HostCallbacks<'_> {
+    fn batch(&mut self, params: Value) -> CallbackReply {
+        let ex = self.host.batch;
+        let entries = match ex
+            .parse(&params)
+            .and_then(|es| ex.check(&es, &self.inst.requires).map(|_| es))
+        {
+            Ok(es) => es,
+            Err(mut e) => {
+                e.category = fem_ids::Category::InvalidParams.into();
+                return CallbackReply {
+                    result: Err(e),
+                    share: vec![],
+                };
+            }
+        };
+        // The batch is one nesting level (D-098): its entries are served
+        // as if asked directly.
+        let (results, drop) = ex.run(entries, &mut |e| self.serve(&e.method, e.params.clone()));
+        {
+            let mut objs = self.tree.objects.lock().unwrap_or_else(|e| e.into_inner());
+            for id in &drop {
+                objs.remove(id);
+            }
+        }
+        let mut reply = BatchExecutor::reply(&results);
+        let mut share = Vec::new();
+        self.expose(&mut reply, &mut share);
+        CallbackReply {
+            result: Ok(reply),
+            share,
+        }
+    }
+}
+
+// ---------------------------------------------------------- ext services
+
+/// An `ext.*` service backed by a provider module's instance.
+struct ModuleService {
+    name: fem_ids::ServiceName,
+    instance: InstanceId,
+    inputs: Vec<String>,
+    outputs: Vec<(String, String)>,
+}
+
+impl ServiceProvider for ModuleService {
+    fn name(&self) -> &fem_ids::ServiceName {
+        &self.name
+    }
+
+    fn call(&self, cx: &ServiceCtx<'_>, args: Value) -> Result<Value, ErrorObject> {
+        let mut spec = CallSpec::run(self.name.as_str());
+        if let Value::Object(m) = args {
+            for (k, v) in m {
+                if self.inputs.contains(&k) {
+                    if let Some(id) = v.as_str().filter(|s| s.starts_with("obj:")) {
+                        spec.inputs.push((k, cx.object(&json!(id))?));
+                        continue;
+                    }
+                }
+                spec.params.insert(k, v);
+            }
+        }
+        spec.outputs = self
+            .outputs
+            .iter()
+            .map(|(p, t)| (p.clone(), format!("{t}?")))
+            .collect();
+        spec.stage = cx.stage.clone();
+        let out = cx.host.call_nested(cx, self.instance, spec)?;
+        let mut v = out.result;
+        if !v.is_object() {
+            v = json!({});
+        }
+        let n = out.outputs.len();
+        for (port, obj) in out.outputs {
+            let id = cx.put(obj);
+            if n == 1 {
+                v["ref"] = json!(id);
+            }
+            v[port.as_str()] = json!({ "ref": id });
+        }
+        Ok(v)
+    }
+}
+
+/// Every segment name a module may refer to (for tests).
+pub fn names(segs: &[Segment]) -> BTreeSet<String> {
+    segs.iter().map(fem_pxf::shm::segment_name).collect()
+}

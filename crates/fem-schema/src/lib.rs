@@ -12,6 +12,12 @@
 //! | modules.lock | `schemas/lock/1.0.json` | [`Lock`] | strict |
 //! | error object | `schemas/error/1.0.json` | [`ErrorObject`] | lenient |
 //! | message frame | `schemas/msg/envelope/1.0.json` | [`Message`] | lenient |
+//! | interface descriptor | `schemas/iface/1.0.json` | [`Interface`] | strict |
+//! | run.json | `schemas/run/1.0.json` | [`RunRecord`] | strict |
+//!
+//! Two more pieces are read at run time rather than generated: the 14
+//! interface descriptors `schemas/iface/<type>/1.toml` ([`iface`]) and the
+//! core service schemas `schemas/msg/services/core/1.0.json` ([`services`]).
 //!
 //! TOML is read in three steps: text → generic JSON value → validated
 //! against the schema → the typed struct. JSON skips the first step.
@@ -40,7 +46,9 @@
 pub mod diag;
 mod error_object;
 pub mod generated;
+pub mod iface;
 mod load;
+pub mod services;
 mod validate;
 mod version;
 
@@ -55,10 +63,15 @@ pub use fem_ids::{
 };
 
 pub use generated::envelope::Message;
+pub use generated::envelope::{
+    BatchEntry, BatchEntryResult, BatchEntryResultStatus, BatchParams, BatchResult,
+};
 pub use generated::error::{ErrorObject, SourceSpan};
+pub use generated::iface::Interface;
 pub use generated::lock::Lock;
 pub use generated::manifest::Manifest;
 pub use generated::problem::ProblemFile;
+pub use generated::run::RunRecord;
 
 use fem_ids::codes;
 
@@ -197,6 +210,16 @@ impl_schema!(
     Some("lock_version")
 );
 impl_schema!(ErrorObject, "error", 1, 0, "error/1.0.json", Lenient, None);
+impl_schema!(Interface, "iface", 1, 0, "iface/1.0.json", Strict, None);
+impl_schema!(
+    RunRecord,
+    "run",
+    1,
+    0,
+    "run/1.0.json",
+    Strict,
+    Some("run_version")
+);
 impl_schema!(
     Message,
     "msg.envelope",
@@ -210,6 +233,8 @@ impl_schema!(
 /// Every schema this kernel reads, for the module handshake (D-070).
 pub const SUPPORTED: &[SchemaId] = &[
     <ProblemFile as Schema>::ID,
+    <Interface as Schema>::ID,
+    <RunRecord as Schema>::ID,
     <Manifest as Schema>::ID,
     <Lock as Schema>::ID,
     <ErrorObject as Schema>::ID,

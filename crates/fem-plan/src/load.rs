@@ -1,0 +1,441 @@
+//! Phase 1, Load: the problem file, its includes, `--set` overrides, unit
+//! aliases, schema validation with compiler-style diagnostics (D-070,
+//! D-104), and every setting with the place its value came from.
+
+use std::path::{Path, PathBuf};
+
+use fem_ids::{Hash256, codes};
+use fem_schema::generated::problem::ProblemFile;
+use fem_schema::{Diagnostic, Diagnostics, Severity, check_toml};
+use serde_json::{Value as Json, json};
+use toml::{Table, Value as Toml};
+
+use crate::PlanOptions;
+use crate::diag::Diags;
+
+/// Where a setting's value came from (D-104).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// A command-line flag.
+    Flag,
+    /// `~/.fem/config.toml`.
+    Config,
+    /// The problem file.
+    Problem,
+    /// The built-in default.
+    Default,
+}
+
+impl Source {
+    /// As in run.json.
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::Flag => "flag",
+            Source::Config => "config",
+            Source::Problem => "problem",
+            Source::Default => "default",
+        }
+    }
+}
+
+/// One setting.
+#[derive(Clone, Debug)]
+pub struct Setting {
+    /// Dotted key.
+    pub key: String,
+    /// Value.
+    pub value: Json,
+    /// Origin.
+    pub source: Source,
+}
+
+/// The settings that shape the run, resolved.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    /// Every setting, for run.json.
+    pub list: Vec<Setting>,
+    /// Cores for kernel tasks; `None` = physical cores minus one (D-072).
+    pub threads: Option<usize>,
+    /// I/O threads (D-071).
+    pub io_threads: usize,
+    /// `--deterministic` (D-054).
+    pub deterministic: bool,
+    /// Memory budget in bytes (D-065).
+    pub budget: u64,
+    /// Dev mode (D-023).
+    pub dev: bool,
+    /// Module update policy (D-105).
+    pub update: String,
+    /// Largest batch (D-101).
+    pub batch_max_entries: usize,
+    /// Extra module folders from `[modules] search_path`, absolute.
+    pub search_path: Vec<PathBuf>,
+}
+
+/// A loaded problem.
+#[derive(Clone, Debug)]
+pub struct Problem {
+    /// The path as given.
+    pub path: PathBuf,
+    /// Its folder (relative paths in it start here).
+    pub dir: PathBuf,
+    /// problem.toml as run: after includes and --set (D-104).
+    pub text: String,
+    /// BLAKE3 of `text`.
+    pub hash: Hash256,
+    /// --set overrides in order.
+    pub overrides: Vec<String>,
+    /// The typed document.
+    pub doc: ProblemFile,
+    /// Resolved settings.
+    pub settings: Settings,
+}
+
+/// Name shown in diagnostics.
+pub fn display_name(p: &Path) -> String {
+    p.file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_else(|| p.display().to_string())
+}
+
+/// Phase 1. On failure the diagnostics say why.
+pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
+    let file = display_name(&opts.problem);
+    let raw = match std::fs::read_to_string(&opts.problem) {
+        Ok(t) => t,
+        Err(e) => {
+            let mut d = Diags::new(&file, "");
+            d.error(
+                codes::PLAN_PROBLEM,
+                "",
+                format!("cannot read {}: {e}", opts.problem.display()),
+            );
+            return Err(d);
+        }
+    };
+    let dir = opts
+        .problem
+        .parent()
+        .map(Path::to_path_buf)
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut d = Diags::new(&file, &raw);
+    let table: Table = match raw.parse() {
+        Ok(t) => t,
+        Err(_) => {
+            // The schema check renders TOML syntax errors with their place.
+            if let Err(diags) = check_toml::<ProblemFile>(&file, &raw) {
+                d.extend(diags);
+            }
+            return Err(d);
+        }
+    };
+    let includes: Vec<String> = table
+        .get("include")
+        .and_then(Toml::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let text = if includes.is_empty() && opts.overrides.is_empty() {
+        raw.clone()
+    } else {
+        let mut merged = Table::new();
+        let mut origin: Vec<(String, String)> = Vec::new();
+        for (k, inc) in includes.iter().enumerate() {
+            let p = dir.join(inc);
+            let t = std::fs::read_to_string(&p)
+                .map_err(|e| e.to_string())
+                .and_then(|s| s.parse::<Table>().map_err(|e| e.to_string()));
+            match t {
+                Ok(t) => merge_include(&mut merged, t, inc, "", &mut origin, &mut d),
+                Err(e) => {
+                    d.error(
+                        codes::PROBLEM_INCLUDE_MISSING,
+                        &format!("include[{k}]"),
+                        format!("cannot read include {inc} ({}): {e}", p.display()),
+                    );
+                }
+            }
+        }
+        // The file itself wins over its includes.
+        let mut own = table.clone();
+        own.remove("include");
+        overlay(&mut merged, own);
+        for o in &opts.overrides {
+            if let Err(e) = apply_override(&mut merged, o) {
+                d.error(
+                    codes::PROBLEM_OVERRIDE_INVALID,
+                    "",
+                    format!("--set {o}: {e}"),
+                );
+            }
+        }
+        if !includes.is_empty() {
+            merged.insert(
+                "include".into(),
+                Toml::Array(includes.iter().map(|s| Toml::String(s.clone())).collect()),
+            );
+        }
+        let s = toml::to_string(&merged).unwrap_or_default();
+        d = Diags {
+            text: s.clone(),
+            ..d
+        };
+        s
+    };
+    if d.has_errors() {
+        return Err(d);
+    }
+    let doc = match check_toml::<ProblemFile>(&file, &text) {
+        Ok(doc) => doc,
+        Err(diags) => {
+            d.extend(diags);
+            return Err(d);
+        }
+    };
+    let merged: Table = text.parse().unwrap_or_default();
+    let settings = settings(opts, &merged, &dir, &mut d);
+    if d.has_errors() {
+        return Err(d);
+    }
+    Ok(Problem {
+        path: opts.problem.clone(),
+        dir,
+        hash: Hash256(*blake3::hash(text.as_bytes()).as_bytes()),
+        text,
+        overrides: opts.overrides.clone(),
+        doc,
+        settings,
+    })
+}
+
+/// Adds an include under the merged tables; the same key set by two
+/// includes is a conflict (problem.include_conflict).
+fn merge_include(
+    dst: &mut Table,
+    src: Table,
+    inc: &str,
+    prefix: &str,
+    origin: &mut Vec<(String, String)>,
+    d: &mut Diags,
+) {
+    for (k, v) in src {
+        let key = if prefix.is_empty() {
+            k.clone()
+        } else {
+            format!("{prefix}.{k}")
+        };
+        match (dst.get_mut(&k), v) {
+            (Some(Toml::Table(a)), Toml::Table(b)) => merge_include(a, b, inc, &key, origin, d),
+            (Some(_), _) => {
+                let first = origin
+                    .iter()
+                    .find(|(p, _)| *p == key)
+                    .map(|(_, f)| f.clone())
+                    .unwrap_or_default();
+                d.error(
+                    codes::PROBLEM_INCLUDE_CONFLICT,
+                    "include",
+                    format!("`{key}` is set by both {first} and {inc}; set it in the problem file itself to choose"),
+                );
+            }
+            (None, v) => {
+                origin.push((key, inc.to_string()));
+                dst.insert(k, v);
+            }
+        }
+    }
+}
+
+/// `src` over `dst`: tables merge, anything else replaces.
+fn overlay(dst: &mut Table, src: Table) {
+    for (k, v) in src {
+        match (dst.get_mut(&k), v) {
+            (Some(Toml::Table(a)), Toml::Table(b)) => overlay(a, b),
+            (_, v) => {
+                dst.insert(k, v);
+            }
+        }
+    }
+}
+
+/// `--set a.b.c=VALUE` (D-104): VALUE is TOML (`2`, `"x"`, `[1, 2]`,
+/// `{ a = 1 }`); anything that does not parse is taken as a string.
+pub fn apply_override(t: &mut Table, o: &str) -> Result<(), String> {
+    let (path, val) = o
+        .split_once('=')
+        .ok_or("expected KEY=VALUE, e.g. time.dt0=\"0.5 s\"")?;
+    let path = path.trim();
+    if path.is_empty() || path.split('.').any(str::is_empty) {
+        return Err(format!("bad key '{path}'"));
+    }
+    let val = val.trim();
+    let v: Toml = match format!("v = {val}").parse::<Table>() {
+        Ok(mut t) => t.remove("v").unwrap_or(Toml::String(val.into())),
+        Err(_) => Toml::String(val.into()),
+    };
+    let segs: Vec<&str> = path.split('.').collect();
+    let mut cur = t;
+    for s in &segs[..segs.len() - 1] {
+        let next = cur
+            .entry(s.to_string())
+            .or_insert_with(|| Toml::Table(Table::new()));
+        cur = match next {
+            Toml::Table(t) => t,
+            _ => return Err(format!("`{s}` is not a table")),
+        };
+    }
+    cur.insert(segs[segs.len() - 1].to_string(), v);
+    Ok(())
+}
+
+fn get<'a>(t: &'a Table, path: &str) -> Option<&'a Toml> {
+    let mut segs = path.split('.');
+    let mut cur = t.get(segs.next()?)?;
+    for s in segs {
+        cur = cur.as_table()?.get(s)?;
+    }
+    Some(cur)
+}
+
+fn to_json(v: &Toml) -> Json {
+    serde_json::to_value(v).unwrap_or(Json::Null)
+}
+
+/// Bytes of RAM, from the default budget (60%).
+fn total_ram() -> u64 {
+    (fem_store::default_limit() as f64 / 0.6) as u64
+}
+
+/// `"60%"`, `"32G"`, `"512MiB"` or a number of bytes.
+pub fn parse_bytes(v: &Json) -> Result<u64, String> {
+    if let Some(n) = v.as_u64() {
+        return Ok(n);
+    }
+    let s = v
+        .as_str()
+        .ok_or("expected bytes, e.g. \"32G\" or \"60%\"")?
+        .trim();
+    if let Some(p) = s.strip_suffix('%') {
+        let p: f64 = p
+            .trim()
+            .parse()
+            .map_err(|_| format!("bad percentage '{s}'"))?;
+        if !(0.0..=100.0).contains(&p) || p == 0.0 {
+            return Err(format!("percentage '{s}' must be in (0, 100]"));
+        }
+        return Ok((total_ram() as f64 * p / 100.0) as u64);
+    }
+    let t = s.trim_end_matches("iB").trim_end_matches('B');
+    let (num, mul) = match t.chars().last() {
+        Some('K') | Some('k') => (&t[..t.len() - 1], 1u64 << 10),
+        Some('M') => (&t[..t.len() - 1], 1 << 20),
+        Some('G') => (&t[..t.len() - 1], 1 << 30),
+        Some('T') => (&t[..t.len() - 1], 1 << 40),
+        _ => (t, 1),
+    };
+    let n: f64 = num
+        .trim()
+        .parse()
+        .map_err(|_| format!("bad size '{s}' (use e.g. 32G, 512M or 60%)"))?;
+    Ok((n * mul as f64) as u64)
+}
+
+fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Settings {
+    let config: Table = opts
+        .config
+        .as_ref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_default();
+    let mut list = Vec::new();
+    // Machine settings: flag > config > problem > default; problem
+    // content: flag > problem > default (D-104).
+    let mut pick = |key: &str, flag: Option<Json>, machine: bool, default: Json| -> Json {
+        let (value, source) = if let Some(v) = flag {
+            (v, Source::Flag)
+        } else if let Some(v) = machine.then(|| get(&config, key)).flatten() {
+            (to_json(v), Source::Config)
+        } else if let Some(v) = get(doc, key) {
+            (to_json(v), Source::Problem)
+        } else {
+            (default, Source::Default)
+        };
+        list.push(Setting {
+            key: key.into(),
+            value: value.clone(),
+            source,
+        });
+        value
+    };
+    let threads = pick(
+        "runtime.threads",
+        opts.threads.map(|n| json!(n)),
+        true,
+        json!("auto"),
+    );
+    let io = pick("runtime.io_threads", None, true, json!(2));
+    let det = pick(
+        "runtime.deterministic",
+        opts.deterministic.then_some(json!(true)),
+        true,
+        json!(false),
+    );
+    let budget = pick(
+        "memory.budget",
+        opts.mem.map(|b| json!(b)),
+        true,
+        json!("60%"),
+    );
+    let update = pick("modules.update", None, true, json!("never"));
+    let batch = pick("runtime.batch_max_entries", None, true, json!(10000));
+    let dev = pick(
+        "dev.enabled",
+        opts.dev.then_some(json!(true)),
+        false,
+        json!(false),
+    );
+    let check = pick("units.check", None, false, json!("error"));
+    let _ = check;
+    let threads = match &threads {
+        Json::String(s) if s == "auto" => None,
+        v => v.as_u64().map(|n| n.max(1) as usize),
+    };
+    let budget = match parse_bytes(&budget) {
+        Ok(b) => b,
+        Err(e) => {
+            d.error(codes::PLAN_PROBLEM, "memory.budget", e);
+            fem_store::default_limit()
+        }
+    };
+    let search_path = get(doc, "modules.search_path")
+        .and_then(Toml::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Toml::as_str)
+                .map(|s| dir.join(s))
+                .collect()
+        })
+        .unwrap_or_default();
+    Settings {
+        list,
+        threads,
+        io_threads: io.as_u64().unwrap_or(2).max(1) as usize,
+        deterministic: det.as_bool().unwrap_or(false),
+        budget,
+        dev: dev.as_bool().unwrap_or(false),
+        update: update.as_str().unwrap_or("never").to_string(),
+        batch_max_entries: batch.as_u64().unwrap_or(10000).max(1) as usize,
+        search_path,
+    }
+}
+
+/// Turns plain diagnostics into a list (helper for tests and the CLI).
+pub fn only_errors(d: &Diagnostics) -> Vec<&Diagnostic> {
+    d.0.iter()
+        .filter(|x| x.severity == Severity::Error)
+        .collect()
+}

@@ -10,7 +10,11 @@ are generated from these files.
 | `manifest/1.0.json` | `fem-module.toml`, a module's manifest | `Manifest` |
 | `lock/1.0.json` | `modules.lock`, pinned module versions and hashes | `Lock` |
 | `error/1.0.json` | the error object every boundary emits (D-096, D-106) | `ErrorObject` |
-| `msg/envelope/1.0.json` | one JSON-RPC message between kernel and module | `Message` (+ typed params) |
+| `msg/envelope/1.0.json` | one JSON-RPC message between kernel and module, including `batch` (D-101) | `Message` (+ typed params, `BatchParams`) |
+| `msg/services/core/1.0.json` | params and results of every `core.*` service (D-115); `x-services` lists name, version and the type each returns | read at run time (`fem_schema::services`) |
+| `iface/1.0.json` | the format of an interface descriptor | `Interface` |
+| `iface/<type>/1.toml` | the 14 interface descriptors: operations, ports, capability keys, kernel checks (D-096) | read at run time (`fem_schema::iface`) |
+| `run/1.0.json` | `run.json` in a run folder (D-061, D-091) | `RunRecord` |
 | `pxf/<Type>/1.0.json` | the PXF object types (Mesh, CsrMatrix, ...): the JSON Schema checks the header's `meta`, the `x-pxf` block lists the arrays with dtype, shape symbols, unit rule and index rules | read at run time by fem-pxf (`spec_for`) |
 | `error/catalog.toml` | every error and warning code with its category | constants in `fem_ids::codes` |
 | `examples/valid/`, `examples/invalid/` | samples every reader must accept or reject | used by the golden tests |
@@ -33,9 +37,14 @@ version may change anything. Files people write are strict (an unknown key
 is an error with a did-you-mean hint); messages are lenient (fields from a
 newer minor version are ignored).
 
-Not here yet: the per-service message schemas (`msg/services/`), the
-interface descriptors (`iface/`) and `run.json`. They arrive with the crates
-that read them (M3).
+The `[services]` table of `catalog.toml` and the `x-services` block of the
+services schema must agree; `cargo xtask check` fails if they do not.
+
+Port types in descriptors: `Type`, `Type?` (optional), `Type[]` (list),
+`A | B` (alternatives). A type is a PXF object (`pxf/<Type>/`), one of the
+plain message types (`Params`, `ObjRef`, `StepResult`, `FileList`,
+`Scalars`), or a PXF type whose object schema is still to be written (the
+list is in `crates/fem-schema/tests/golden.rs`, `PENDING_PXF`).
 
 ## The `x-pxf` block
 

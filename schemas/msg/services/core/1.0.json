@@ -1,0 +1,1282 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://msg/services/core/1.0",
+  "title": "CoreServices",
+  "description": "Params and results of every core.* service (spec, Kernel services; names D-115). Each service's params schema is $defs/<Name>Params; x-services lists name, version, the result schema and the type it returns, which the BatchExecutor uses to check $ref (D-101). A property's x-type is the type of object it expects.",
+  "x-services": {
+    "core.memory.alloc": {
+      "version": "1.0",
+      "summary": "Allocate a buffer from the kernel budget; it is shared with the caller before the reply",
+      "params": "#/$defs/MemoryAllocParams",
+      "result": "#/$defs/MemoryAllocResult",
+      "returns": "Buffer",
+      "from": "D-055, D-115"
+    },
+    "core.log.message": {
+      "version": "1.0",
+      "summary": "Structured log line from the module",
+      "params": "#/$defs/LogMessageParams",
+      "result": "#/$defs/None",
+      "returns": null,
+      "from": "D-115"
+    },
+    "core.log.progress": {
+      "version": "1.0",
+      "summary": "Progress of the current call",
+      "params": "#/$defs/LogProgressParams",
+      "result": "#/$defs/None",
+      "returns": null,
+      "from": "D-115"
+    },
+    "core.assemble.matrix": {
+      "version": "1.0",
+      "summary": "Assemble a named matrix of the system (M, K, ...) as CSR",
+      "params": "#/$defs/AssembleMatrixParams",
+      "result": "#/$defs/Ref",
+      "returns": "CsrMatrix",
+      "from": "D-038"
+    },
+    "core.assemble.rhs": {
+      "version": "1.0",
+      "summary": "Assemble the right-hand side F(t, u)",
+      "params": "#/$defs/AssembleRhsParams",
+      "result": "#/$defs/Ref",
+      "returns": "Vector",
+      "from": "Q-015, D-115"
+    },
+    "core.assemble.jacobian": {
+      "version": "1.0",
+      "summary": "dF/du at (t, u), as a matrix or its action on v (D-030, D-038, D-115)",
+      "params": "#/$defs/AssembleJacobianParams",
+      "result": "#/$defs/Ref",
+      "returns": "CsrMatrix | Vector",
+      "from": "D-038, D-115"
+    },
+    "core.assemble.term": {
+      "version": "1.0",
+      "summary": "Assemble one weak-form term with coefficient fields the module built",
+      "params": "#/$defs/AssembleTermParams",
+      "result": "#/$defs/Ref",
+      "returns": "CsrMatrix | Vector",
+      "from": "Q-025"
+    },
+    "core.assemble.action": {
+      "version": "1.0",
+      "summary": "y = scale * op x without storing op (matrix-free)",
+      "params": "#/$defs/AssembleActionParams",
+      "result": "#/$defs/Ref",
+      "returns": "Vector",
+      "from": "D-033, D-089"
+    },
+    "core.assemble.combination": {
+      "version": "1.0",
+      "summary": "sum c_k op_k in one pass over the cells, as a matrix or its action",
+      "params": "#/$defs/AssembleCombinationParams",
+      "result": "#/$defs/Ref",
+      "returns": "CsrMatrix | Vector",
+      "from": "D-038"
+    },
+    "core.assemble.lumped": {
+      "version": "1.0",
+      "summary": "Diagonal of a lumped matrix, in one pass",
+      "params": "#/$defs/AssembleLumpedParams",
+      "result": "#/$defs/Ref",
+      "returns": "Vector",
+      "from": "D-101"
+    },
+    "core.linalg.factorize": {
+      "version": "1.0",
+      "summary": "Set up (factorize) a matrix in a linalg slot; the handle is reused while dt stays fixed",
+      "params": "#/$defs/LinalgFactorizeParams",
+      "result": "#/$defs/LinalgFactorizeResult",
+      "returns": "Handle",
+      "from": "D-103"
+    },
+    "core.linalg.solve": {
+      "version": "1.0",
+      "summary": "Solve A x = b with a linalg slot module (nested call)",
+      "params": "#/$defs/LinalgSolveParams",
+      "result": "#/$defs/LinalgSolveResult",
+      "returns": "Vector",
+      "from": "Q-015, D-118"
+    },
+    "core.linalg.matvec": {
+      "version": "1.0",
+      "summary": "y = A x for a CSR matrix",
+      "params": "#/$defs/LinalgMatvecParams",
+      "result": "#/$defs/Ref",
+      "returns": "Vector",
+      "from": "Q-015"
+    },
+    "core.linalg.eigen": {
+      "version": "1.0",
+      "summary": "Eigenpairs of (A, B) with a linalg slot module (D-117: on the reduced system)",
+      "params": "#/$defs/LinalgEigenParams",
+      "result": "#/$defs/LinalgEigenResult",
+      "returns": "EigenResult",
+      "from": "D-117, D-118"
+    },
+    "core.nonlinear.solve": {
+      "version": "1.0",
+      "summary": "Newton loop kept in the kernel: residual, Jacobian, linear solve, update",
+      "params": "#/$defs/NonlinearSolveParams",
+      "result": "#/$defs/NonlinearSolveResult",
+      "returns": "Vector",
+      "from": "D-101"
+    },
+    "core.vector.combine": {
+      "version": "1.0",
+      "summary": "y = sum c_k x_k over kernel vectors",
+      "params": "#/$defs/VectorCombineParams",
+      "result": "#/$defs/Ref",
+      "returns": "Vector",
+      "from": "D-101"
+    },
+    "core.vector.dot": {
+      "version": "1.0",
+      "summary": "Dot product over free dofs, fixed reduction order (D-054)",
+      "params": "#/$defs/VectorDotParams",
+      "result": "#/$defs/VectorDotResult",
+      "returns": "Scalar",
+      "from": "D-101"
+    },
+    "core.vector.norm": {
+      "version": "1.0",
+      "summary": "Norm over free dofs: l2, max or wrms with per-dof atol and rtol",
+      "params": "#/$defs/VectorNormParams",
+      "result": "#/$defs/VectorNormResult",
+      "returns": "Scalar",
+      "from": "D-101"
+    },
+    "core.constraints.values": {
+      "version": "1.0",
+      "summary": "Values of the constrained dofs at t; derivative order 0, 1 or 2",
+      "params": "#/$defs/ConstraintsValuesParams",
+      "result": "#/$defs/ConstraintsValuesResult",
+      "returns": "Vector",
+      "from": "D-033, D-101"
+    },
+    "core.constraints.apply": {
+      "version": "1.0",
+      "summary": "Write constraint values at t into a vector, or zeros (homogeneous) for a Newton increment",
+      "params": "#/$defs/ConstraintsApplyParams",
+      "result": "#/$defs/Ref",
+      "returns": "Vector",
+      "from": "D-101"
+    },
+    "core.history.open": {
+      "version": "1.0",
+      "summary": "Open a history series, optionally reserving capacity in steps",
+      "params": "#/$defs/HistoryOpenParams",
+      "result": "#/$defs/HistoryOpenResult",
+      "returns": "Handle",
+      "from": "D-035, D-115"
+    },
+    "core.history.append": {
+      "version": "1.0",
+      "summary": "Append one entry (staged until the step commits, D-099)",
+      "params": "#/$defs/HistoryAppendParams",
+      "result": "#/$defs/None",
+      "returns": null,
+      "from": "D-035"
+    },
+    "core.history.read": {
+      "version": "1.0",
+      "summary": "Read entry k (0 = oldest); never changes anything",
+      "params": "#/$defs/HistoryReadParams",
+      "result": "#/$defs/Ref",
+      "returns": "Vector",
+      "from": "D-035"
+    },
+    "core.history.combine": {
+      "version": "1.0",
+      "summary": "sum c_j u_j over stored entries, streamed from RAM or disk, Kahan summation in fixed order (D-080)",
+      "params": "#/$defs/HistoryCombineParams",
+      "result": "#/$defs/Ref",
+      "returns": "Vector",
+      "from": "D-035, D-080"
+    },
+    "core.history.drop_oldest": {
+      "version": "1.0",
+      "summary": "Drop the n oldest entries",
+      "params": "#/$defs/HistoryDrop_oldestParams",
+      "result": "#/$defs/None",
+      "returns": null,
+      "from": "D-035, D-115"
+    },
+    "core.history.drop_newest": {
+      "version": "1.0",
+      "summary": "Drop the n newest entries",
+      "params": "#/$defs/HistoryDrop_newestParams",
+      "result": "#/$defs/None",
+      "returns": null,
+      "from": "D-035, D-115"
+    },
+    "core.history.info": {
+      "version": "1.0",
+      "summary": "Stored entry count, bytes in RAM and on disk",
+      "params": "#/$defs/HistoryInfoParams",
+      "result": "#/$defs/HistoryInfoResult",
+      "returns": "Info",
+      "from": "D-115"
+    },
+    "core.history.close": {
+      "version": "1.0",
+      "summary": "End a history's lifetime",
+      "params": "#/$defs/HistoryCloseParams",
+      "result": "#/$defs/None",
+      "returns": null,
+      "from": "D-035, D-115"
+    },
+    "core.cache.put": {
+      "version": "1.0",
+      "summary": "Store data under hash(module id, version, key inputs); never evicted automatically",
+      "params": "#/$defs/CachePutParams",
+      "result": "#/$defs/None",
+      "returns": null,
+      "from": "D-039"
+    },
+    "core.cache.get": {
+      "version": "1.0",
+      "summary": "Look up a cache entry",
+      "params": "#/$defs/CacheGetParams",
+      "result": "#/$defs/CacheGetResult",
+      "returns": "Object",
+      "from": "D-039"
+    },
+    "core.output.emit": {
+      "version": "1.0",
+      "summary": "Hand the state at t to postprocessors and writers (monolithic modules and spans only, D-101)",
+      "params": "#/$defs/OutputEmitParams",
+      "result": "#/$defs/None",
+      "returns": null,
+      "from": "D-101, D-115"
+    },
+    "core.form.eval": {
+      "version": "1.0",
+      "summary": "Evaluate an expression of the weak form at given values of its variables (e.g. alpha points)",
+      "params": "#/$defs/FormEvalParams",
+      "result": "#/$defs/FormEvalResult",
+      "returns": "Array",
+      "from": "spec services table"
+    }
+  },
+  "$defs": {
+    "ObjId": {
+      "description": "A kernel object id, \"obj:<n>\", or inside a batch {\"$ref\": \"<local id>\"} (D-101)",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^obj:[0-9]+$"
+        },
+        {
+          "type": "object",
+          "required": [
+            "$ref"
+          ],
+          "properties": {
+            "$ref": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Handle": {
+      "description": "A history or factorization handle, \"h:<n>\", or a batch $ref",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^h:[0-9]+$"
+        },
+        {
+          "type": "object",
+          "required": [
+            "$ref"
+          ],
+          "properties": {
+            "$ref": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Operator": {
+      "description": "A named operator of the system: an atom matrix (M, C, K, from the TimeSystem), a weak-form term name, or an object id",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+        },
+        {
+          "$ref": "#/$defs/ObjId"
+        }
+      ]
+    },
+    "Coef": {
+      "type": "number",
+      "description": "A coefficient c_k"
+    },
+    "Term": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "$ref": "#/$defs/Operator"
+        }
+      ],
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "[c_k, op_k]"
+    },
+    "VecTerm": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "$ref": "#/$defs/ObjId"
+        }
+      ],
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "[c_k, x_k]"
+    },
+    "Ref": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ObjId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ref"
+      ],
+      "description": "A result that is one kernel object"
+    },
+    "None": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false,
+      "description": "No result"
+    },
+    "MemoryAllocParams": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tag": {
+          "type": "string"
+        },
+        "dtype": {
+          "type": "string",
+          "enum": [
+            "f64",
+            "f32",
+            "i64",
+            "i32",
+            "u8",
+            "c64",
+            "c128"
+          ]
+        },
+        "shape": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bytes"
+      ]
+    },
+    "MemoryAllocResult": {
+      "type": "object",
+      "properties": {
+        "segment": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "len": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "segment",
+        "len"
+      ]
+    },
+    "LogMessageParams": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": [
+            "trace",
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "message"
+      ]
+    },
+    "LogProgressParams": {
+      "type": "object",
+      "properties": {
+        "fraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "fraction"
+      ]
+    },
+    "AssembleMatrixParams": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "$ref": "#/$defs/Operator"
+        },
+        "t": {
+          "type": "number"
+        },
+        "u": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        },
+        "constraints": {
+          "type": "string",
+          "enum": [
+            "fold",
+            "none"
+          ],
+          "description": "fold (default): constrained rows become identity rows (D-090)"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op"
+      ]
+    },
+    "AssembleRhsParams": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "number"
+        },
+        "u": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        },
+        "constraints": {
+          "type": "string",
+          "enum": [
+            "fold",
+            "none"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AssembleJacobianParams": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "number"
+        },
+        "u": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "matrix",
+            "action"
+          ],
+          "description": "matrix (default) or matrix-free action"
+        },
+        "v": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "u"
+      ]
+    },
+    "AssembleTermParams": {
+      "type": "object",
+      "properties": {
+        "term": {
+          "type": "string"
+        },
+        "coefficients": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ObjId",
+            "x-type": "Vector"
+          }
+        },
+        "out": {
+          "type": "string",
+          "enum": [
+            "matrix",
+            "vector"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "term"
+      ]
+    },
+    "AssembleActionParams": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "$ref": "#/$defs/Operator"
+        },
+        "x": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        },
+        "scale": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "x"
+      ]
+    },
+    "AssembleCombinationParams": {
+      "type": "object",
+      "properties": {
+        "terms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Term"
+          },
+          "minItems": 1
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "matrix",
+            "action"
+          ],
+          "description": "matrix (default) or matrix-free action"
+        },
+        "x": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "terms"
+      ]
+    },
+    "AssembleLumpedParams": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "$ref": "#/$defs/Operator"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "rowsum",
+            "hrz"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op"
+      ]
+    },
+    "LinalgFactorizeParams": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "CsrMatrix"
+        },
+        "slot": {
+          "type": "string",
+          "description": "linalg slot name, default \"default\" (D-103, D-118)"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "a"
+      ]
+    },
+    "LinalgFactorizeResult": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "$ref": "#/$defs/Handle"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "handle"
+      ]
+    },
+    "LinalgSolveParams": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "CsrMatrix"
+        },
+        "handle": {
+          "$ref": "#/$defs/Handle",
+          "x-type": "Handle"
+        },
+        "b": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        },
+        "x0": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        },
+        "out": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        },
+        "slot": {
+          "type": "string",
+          "description": "linalg slot name, default \"default\" (D-103, D-118)"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "b"
+      ]
+    },
+    "LinalgSolveResult": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ObjId"
+        },
+        "report": {
+          "type": "object",
+          "description": "LinalgReport header"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ref"
+      ]
+    },
+    "LinalgMatvecParams": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "CsrMatrix"
+        },
+        "x": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "a",
+        "x"
+      ]
+    },
+    "LinalgEigenParams": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "CsrMatrix"
+        },
+        "b": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "CsrMatrix"
+        },
+        "nev": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "which": {
+          "type": "string",
+          "enum": [
+            "smallest",
+            "largest",
+            "target"
+          ]
+        },
+        "target": {
+          "type": "number"
+        },
+        "slot": {
+          "type": "string",
+          "description": "linalg slot name, default \"default\" (D-103, D-118)"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "a",
+        "nev"
+      ]
+    },
+    "LinalgEigenResult": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ObjId"
+        },
+        "report": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ref"
+      ]
+    },
+    "NonlinearSolveParams": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "number"
+        },
+        "u": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        },
+        "out": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        },
+        "atol": {
+          "type": "number"
+        },
+        "rtol": {
+          "type": "number"
+        },
+        "max_iters": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "line_search": {
+          "type": "boolean"
+        },
+        "jacobian_every": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "slot": {
+          "type": "string",
+          "description": "linalg slot name, default \"default\" (D-103, D-118)"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "u"
+      ]
+    },
+    "NonlinearSolveResult": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ObjId"
+        },
+        "converged": {
+          "type": "boolean"
+        },
+        "iterations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "residuals": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ref",
+        "converged",
+        "iterations"
+      ]
+    },
+    "VectorCombineParams": {
+      "type": "object",
+      "properties": {
+        "terms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VecTerm"
+          },
+          "minItems": 1
+        },
+        "out": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "terms"
+      ]
+    },
+    "VectorDotParams": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        },
+        "y": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "VectorDotResult": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ]
+    },
+    "VectorNormParams": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "l2",
+            "max",
+            "wrms"
+          ]
+        },
+        "atol": {
+          "type": "number"
+        },
+        "rtol": {
+          "type": "number"
+        },
+        "ref": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x"
+      ]
+    },
+    "VectorNormResult": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ]
+    },
+    "ConstraintsValuesParams": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "number"
+        },
+        "derivative": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        }
+      },
+      "additionalProperties": false
+    },
+    "ConstraintsValuesResult": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ObjId"
+        },
+        "dofs": {
+          "$ref": "#/$defs/ObjId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ref"
+      ]
+    },
+    "ConstraintsApplyParams": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        },
+        "t": {
+          "type": "number"
+        },
+        "derivative": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "homogeneous": {
+          "type": "boolean"
+        },
+        "out": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "x"
+      ]
+    },
+    "HistoryOpenParams": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "capacity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "len": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "HistoryOpenResult": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "$ref": "#/$defs/Handle"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "handle"
+      ]
+    },
+    "HistoryAppendParams": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "$ref": "#/$defs/Handle",
+          "x-type": "Handle"
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "t": {
+          "type": "number"
+        },
+        "x": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "x"
+      ]
+    },
+    "HistoryReadParams": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "$ref": "#/$defs/Handle",
+          "x-type": "Handle"
+        },
+        "k": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "k"
+      ]
+    },
+    "HistoryCombineParams": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "$ref": "#/$defs/Handle",
+          "x-type": "Handle"
+        },
+        "weights": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "first": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "weights"
+      ]
+    },
+    "HistoryDrop_oldestParams": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "$ref": "#/$defs/Handle",
+          "x-type": "Handle"
+        },
+        "n": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "n"
+      ]
+    },
+    "HistoryDrop_newestParams": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "$ref": "#/$defs/Handle",
+          "x-type": "Handle"
+        },
+        "n": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "handle",
+        "n"
+      ]
+    },
+    "HistoryInfoParams": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "$ref": "#/$defs/Handle",
+          "x-type": "Handle"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "handle"
+      ]
+    },
+    "HistoryInfoResult": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "len": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes_ram": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes_disk": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entries"
+      ]
+    },
+    "HistoryCloseParams": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "$ref": "#/$defs/Handle",
+          "x-type": "Handle"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "handle"
+      ]
+    },
+    "CachePutParams": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "Key inputs chosen by the module"
+        },
+        "x": {
+          "$ref": "#/$defs/ObjId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "x"
+      ]
+    },
+    "CacheGetParams": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "Key inputs"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key"
+      ]
+    },
+    "CacheGetResult": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ObjId"
+        },
+        "hit": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "hit"
+      ]
+    },
+    "OutputEmitParams": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "type": "number"
+        },
+        "u": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "u"
+      ]
+    },
+    "FormEvalParams": {
+      "type": "object",
+      "properties": {
+        "expr": {
+          "type": "string"
+        },
+        "of": {
+          "type": "string"
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expr"
+      ]
+    },
+    "FormEvalResult": {
+      "type": "object",
+      "properties": {
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "values"
+      ]
+    }
+  }
+}

@@ -1,0 +1,22 @@
+# monolithic/1: one module replacing a span of stages (D-014).
+interface = "monolithic/1.0"
+type      = "monolithic"
+summary   = "Runs a contiguous range of stages on its own"
+stateful  = true
+
+checks = [
+  "the objects at the span boundary are validated, not its inside",
+]
+
+[[operation]]
+name     = "run"
+required = true
+inputs   = { params = "Params", mesh = "Mesh?" }
+outputs  = { solution = "Solution", mesh = "Mesh?" }
+services = ["core.output.emit"]
+
+[capabilities]
+deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
+max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
+span               = { type = "string[]", default = [], description = "Stages replaced (D-014)" }
+evaluable_solution = { type = "bool", default = false, description = "D-026" }

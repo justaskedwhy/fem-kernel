@@ -65,3 +65,27 @@ impl Registry {
         v
     }
 }
+
+/// Who decides when a lease request is granted (D-068). fem-shm only holds
+/// the state word; the requesting crates implement this next to their
+/// requesters: fem-host's `ModuleArbiter` for module calls and fem-plan's
+/// `TaskArbiter` for kernel tasks. Both order waiting requests by graph
+/// order and use [`crate::Segment::try_read_as`] /
+/// [`crate::Segment::try_write_as`] to grant.
+pub trait LeaseArbiter: Send + Sync {
+    /// The guard type the arbiter hands back.
+    type Lease;
+    /// Grants a lease on `segment` for `holder`, waiting behind requests
+    /// earlier in graph order (`order`, lower first). `None` when the
+    /// lease can never be granted (for example a write lease on a sealed
+    /// segment).
+    fn acquire(
+        &self,
+        holder: u64,
+        order: u64,
+        segment: &crate::Segment,
+        mode: LeaseMode,
+    ) -> Option<Self::Lease>;
+    /// Ends every lease `holder` still holds; returns how many there were.
+    fn release_all(&self, holder: u64) -> usize;
+}

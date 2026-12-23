@@ -50,6 +50,14 @@ const SCHEMAS: &[SchemaSpec] = &[
         file: "msg/envelope/1.0.json",
         module: "envelope",
     },
+    SchemaSpec {
+        file: "iface/1.0.json",
+        module: "iface",
+    },
+    SchemaSpec {
+        file: "run/1.0.json",
+        module: "run",
+    },
 ];
 
 fn main() -> ExitCode {
@@ -115,6 +123,7 @@ fn workspace_root() -> PathBuf {
 
 /// Every generated file: path and full contents.
 fn generate(root: &Path) -> Result<BTreeMap<PathBuf, String>, String> {
+    check_services(root)?;
     let mut out = BTreeMap::new();
     out.insert(
         root.join("crates/fem-ids/src/gen_catalog.rs"),
@@ -242,6 +251,68 @@ fn camel(s: &str) -> String {
                 .unwrap_or_default()
         })
         .collect()
+}
+
+// ---------------------------------------------------------------- services
+
+/// The `[services]` table of catalog.toml and the `x-services` block of
+/// `schemas/msg/services/core/1.0.json` must list the same services with
+/// the same versions (D-115). Not code generation, but checked on every
+/// `gen` and `check`.
+fn check_services(root: &Path) -> Result<(), String> {
+    let cpath = root.join("catalog.toml");
+    let text = std::fs::read_to_string(&cpath).map_err(|e| format!("{}: {e}", cpath.display()))?;
+    let doc: toml::Table =
+        toml::from_str(&text).map_err(|e| format!("{}: {e}", cpath.display()))?;
+    let catalog = doc
+        .get("services")
+        .and_then(|v| v.as_table())
+        .ok_or("catalog.toml: no [services]")?;
+    let spath = root.join("schemas/msg/services/core/1.0.json");
+    let text = std::fs::read_to_string(&spath).map_err(|e| format!("{}: {e}", spath.display()))?;
+    let schema: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", spath.display()))?;
+    let listed = schema
+        .get("x-services")
+        .and_then(|v| v.as_object())
+        .ok_or("services schema: no x-services")?;
+    for (name, entry) in listed {
+        let version = entry.get("version").and_then(|v| v.as_str()).unwrap_or("");
+        match catalog
+            .get(name)
+            .and_then(|c| c.get("version"))
+            .and_then(|v| v.as_str())
+        {
+            Some(v) if v == version => {}
+            Some(v) => {
+                return Err(format!(
+                    "catalog.toml: service {name} has version {v}, the schema says {version}"
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "catalog.toml: service {name} is missing from [services]"
+                ));
+            }
+        }
+        for key in ["params", "result"] {
+            let r = entry.get(key).and_then(|v| v.as_str()).unwrap_or("");
+            let def = r.strip_prefix("#/$defs/").unwrap_or("");
+            if schema.pointer(&format!("/$defs/{def}")).is_none() {
+                return Err(format!(
+                    "services schema: {name}.{key} points at missing {r:?}"
+                ));
+            }
+        }
+    }
+    for name in catalog.keys() {
+        if !listed.contains_key(name) {
+            return Err(format!(
+                "catalog.toml: service {name} is not in the services schema"
+            ));
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- schemas

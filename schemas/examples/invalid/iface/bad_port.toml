@@ -1,0 +1,6 @@
+interface = "linalg/1.0"
+type = "linalg"
+[[operation]]
+name = "solve"
+inputs = { rhs = "vector of f64" }
+stateful = true

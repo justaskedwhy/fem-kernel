@@ -1,0 +1,26 @@
+# mesh_transform/1: refine, coarsen, reorder, partition or smooth a mesh (D-097).
+interface = "mesh_transform/1.0"
+type      = "mesh_transform"
+summary   = "Turns a Mesh into a new Mesh"
+stateful  = false
+
+checks = [
+  "stage 2 contract on the new mesh",
+  "tags kept when keeps_tags is declared",
+  "hanging faces marked (D-078)",
+  "parent CellMap required when kinds include refine or coarsen (D-097)",
+]
+
+[[operation]]
+name     = "apply"
+required = true
+inputs   = { mesh = "Mesh", indicator = "Field?" }
+outputs  = { mesh = "Mesh", parent = "CellMap?", constraints = "Constraints?" }
+services = ["core.memory.alloc"]
+
+[capabilities]
+deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
+max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
+kinds          = { type = "enum[]", values = ["refine", "coarsen", "reorder", "partition", "smooth"], default = [] }
+keeps_tags     = { type = "bool", default = false }
+makes_hanging  = { type = "bool", default = false }

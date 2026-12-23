@@ -1,0 +1,9 @@
+[
+  {"method": "core.history.open", "params": {"name": "u", "capacity": 100}},
+  {"method": "core.history.combine", "params": {"handle": "h:3", "weights": [0.5, 0.25, 0.25]}},
+  {"method": "core.vector.norm", "params": {"x": "obj:7", "kind": "wrms", "atol": 1e-6, "rtol": 1e-3}},
+  {"method": "core.assemble.jacobian", "params": {"t": 1.0, "u": "obj:2", "mode": "action", "v": "obj:5"}},
+  {"method": "core.linalg.solve", "params": {"handle": "h:9", "b": "obj:4", "slot": "fallback"}},
+  {"method": "core.constraints.apply", "params": {"x": "obj:4", "t": 0.5, "derivative": 1}},
+  {"method": "core.memory.alloc", "params": {"bytes": 4096, "tag": "points", "dtype": "f64", "shape": [512]}}
+]

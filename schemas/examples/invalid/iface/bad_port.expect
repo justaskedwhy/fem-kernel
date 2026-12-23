@@ -1,0 +1,2 @@
+schema.invalid operation[0].inputs.rhs
+schema.unknown_key operation[0].stateful

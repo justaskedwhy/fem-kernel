@@ -1,0 +1,7 @@
+{"requests": [
+  {"id": "A", "method": "core.assemble.combination", "params": {"terms": [[200.0, "M"], [1.0, "K"]]}, "keep": true},
+  {"id": "Mu", "method": "core.assemble.action", "params": {"op": "M", "x": "obj:31", "scale": 200.0}},
+  {"id": "f", "method": "core.assemble.rhs", "params": {"t": 0.21}},
+  {"id": "b", "method": "core.vector.combine", "params": {"terms": [[1.0, {"$ref": "Mu"}], [1.0, {"$ref": "f"}]]}},
+  {"id": "x", "method": "core.linalg.solve", "params": {"a": {"$ref": "A"}, "b": {"$ref": "b"}, "out": "obj:40"}}
+]}

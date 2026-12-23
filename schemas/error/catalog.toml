@@ -137,6 +137,8 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "host.module_error"           = { category = "inherit", from = "D-096", meaning = "Module replied with an error; category from the module" }
 "host.nesting_depth"          = { category = "invalid_params", from = "D-098", meaning = "Service nesting over the limit, with the call chain" }
 "host.service_cycle"          = { category = "invalid_params", from = "D-098", meaning = "Service calls form a cycle" }
+"host.input_modified"         = { category = "invalid_output", from = "D-065", meaning = "A module changed a shared input; caught by the hash check where memory seals are not available" }
+"host.not_conformant"         = { category = "invalid_input", from = "D-116", meaning = "Module has no passing conformance record in modules.lock; allowed only in dev mode" }
 "registry.id_duplicate"       = { category = "invalid_params", from = "D-105", meaning = "Two installed modules with one id" }
 "registry.id_reserved"        = { category = "invalid_params", from = "D-105", meaning = "Id uses fem. or ext. without permission" }
 "registry.version_reused"     = { category = "invalid_input", from = "D-105", meaning = "Same id@version, different content hash" }

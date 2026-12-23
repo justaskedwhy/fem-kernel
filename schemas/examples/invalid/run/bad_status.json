@@ -1,0 +1,3 @@
+{"run_version": 1, "run_id": "x", "kernel": {"version": "0.0.0"},
+ "problem": {"path": "p.toml", "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+ "status": "done", "steps": -1}

@@ -1,10 +1,51 @@
-//! `fem-host` (layer L3): Module manifests, lock file, validation, lifecycle, service broker and lease arbiter.
+//! fem-host: modules (LLD 11). The registry and `modules.lock` (D-016,
+//! D-105), one [`ModuleHandle`] per tier (T0 files, T1 a process on a
+//! socket, T2 a library through `fem_module.h`, D-088), the service table
+//! and broker for a module's requests (D-029, D-098), batches (D-101), the
+//! lease arbiter for module calls (D-064, D-068), the hash check of shared
+//! inputs where the OS has no seals (D-065), dev mode (D-023, D-116) and
+//! the plugs that let modules stand in for kernel traits.
 //!
-//! Milestone M0 placeholder: this crate is empty on purpose. It exists so the
-//! workspace and its dependency layers build and are checked by CI.
+//! The usual flow, as fem-plan drives it:
+//!
+//! ```no_run
+//! # use fem_host::*;
+//! # fn f(host: &Host) -> Result<(), fem_schema::ErrorObject> {
+//! let la = host.start("test.linalg", "linalg.default", serde_json::json!({}))?;
+//! let out = host.call(la, CallSpec::run("setup"))?;
+//! # let _ = out; Ok(()) }
+//! ```
+//!
+//! Calls are synchronous: the module's requests are served on the thread
+//! that made the call, while the I/O threads keep the sockets moving
+//! (D-053). One call at a time per instance (D-087).
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_builds() {}
-}
+// Errors are ErrorObjects, the wire type of D-096, everywhere in this
+// crate: they travel to modules and into run.json unchanged. They are
+// large, but rare; boxing them would only add noise.
+#![allow(clippy::result_large_err)]
+
+pub mod abi;
+pub mod arbiter;
+pub mod batch;
+pub mod handle;
+pub mod host;
+pub mod plugs;
+pub mod registry;
+pub mod services;
+
+pub use abi::{ABI_VERSION, T2Handle};
+pub use arbiter::ModuleArbiter;
+pub use batch::{BatchExecutor, EntryResult};
+pub use handle::{
+    CallbackReply, Callbacks, ModuleHandle, NoCallbacks, Request, Response, T0Handle, T1Handle,
+    Tier,
+};
+pub use host::{
+    CallLog, CallOutput, CallSpec, Host, HostConfig, Instance, InstanceId, KERNEL_API, UnitsCheck,
+};
+pub use registry::{
+    DiffLine, LOCK_FILE, LockState, MANIFEST_FILE, ModuleRecord, ModulesLock, Origin, Registry,
+    SearchPath, TofuIndex, UpdatePolicy, check_lock, diff, load_module, tree_hash,
+};
+pub use services::{FnService, ObjTable, ServiceCtx, ServiceProvider, ServiceSet, ServiceTable};

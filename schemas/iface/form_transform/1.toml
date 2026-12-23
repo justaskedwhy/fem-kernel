@@ -1,0 +1,21 @@
+# form_transform/1: rewrites a weak form (D-028).
+interface = "form_transform/1.0"
+type      = "form_transform"
+summary   = "WeakForm in, WeakForm out; may declare extra storage"
+stateful  = false
+
+checks = [
+  "the kernel re-runs every parse check on the result (D-028)",
+]
+
+[[operation]]
+name     = "transform"
+required = true
+inputs   = { form = "WeakForm" }
+outputs  = { form = "WeakForm", storage = "AuxDecl[]?" }
+
+[capabilities]
+deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
+max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
+accepts  = { type = "string[]", default = [], description = "Form patterns it takes" }
+produces = { type = "string[]", default = [] }

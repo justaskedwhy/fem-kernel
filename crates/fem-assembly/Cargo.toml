@@ -9,13 +9,22 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+blake3.workspace = true
+bytemuck.workspace = true
 fem-ids.workspace = true
+fem-units.workspace = true
 fem-runtime.workspace = true
+fem-shm.workspace = true
 fem-pxf.workspace = true
 fem-mesh.workspace = true
-fem-store.workspace = true
 fem-space.workspace = true
 fem-form.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

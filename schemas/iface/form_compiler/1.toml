@@ -1,0 +1,26 @@
+# form_compiler/1: compiles a weak form into a T2 kernel library (D-030).
+interface = "form_compiler/1.0"
+type      = "form_compiler"
+summary   = "WeakForm to batched compiled kernels"
+stateful  = false
+
+checks = [
+  "crosscheck against the reference evaluator, else fall back with a warning (D-030)",
+  "result cached (D-039)",
+]
+
+[[operation]]
+name     = "compile"
+required = true
+inputs   = { form = "WeakForm", elements = "ElementSpec[]", rule = "QuadratureRule" }
+params   = { targets = "string[]" }
+outputs  = { library = "CompiledFormulation" }
+services = ["core.cache.get", "core.cache.put"]
+
+[capabilities]
+deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
+max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
+cell_types = { type = "string[]", default = [] }
+max_order  = { type = "int", default = 1 }
+kernels    = { type = "enum[]", values = ["cell", "facet", "action"], default = ["cell"] }
+targets    = { type = "enum[]", values = ["cpu"], default = ["cpu"] }

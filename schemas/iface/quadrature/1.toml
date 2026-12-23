@@ -1,0 +1,23 @@
+# quadrature/1: quadrature rules.
+interface = "quadrature/1.0"
+type      = "quadrature"
+summary   = "Quadrature rule on a reference cell"
+stateful  = false
+
+checks = [
+  "weights sum to the reference cell measure within 1e-12",
+  "strict mode: exact on monomials up to the declared degree",
+]
+
+[[operation]]
+name     = "rule"
+required = true
+params   = { cell_type = "string", degree = "int" }
+outputs  = { rule = "QuadratureRule" }
+
+[capabilities]
+deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
+max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
+cell_types = { type = "string[]", default = [] }
+max_degree = { type = "int", default = 1 }
+polytopes  = { type = "bool", default = false }

@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://run/1.0",
+  "title": "RunRecord",
+  "description": "run.json: the record of one run in its run folder runs/<timestamp>_<hash>/ (D-061, D-091). Written by fem-plan at the start of execution and rewritten at the end; `fem report` reads it. Enough to replay any call: module versions and hashes, parameters, input hashes (spec, Determinism).",
+  "type": "object",
+  "required": ["run_version", "run_id", "kernel", "problem", "status"],
+  "properties": {
+    "run_version": { "type": "integer", "minimum": 1 },
+    "run_id": { "type": "string", "description": "<timestamp>_<hash>, the run folder's name" },
+    "kernel": {
+      "type": "object",
+      "required": ["version"],
+      "properties": {
+        "version": { "type": "string" },
+        "kernel_api": { "type": "string" },
+        "pxf": { "type": "string" },
+        "abi": { "type": "integer" }
+      },
+      "additionalProperties": false
+    },
+    "problem": {
+      "type": "object",
+      "required": ["path", "hash"],
+      "properties": {
+        "path": { "type": "string", "description": "The problem file as given" },
+        "hash": { "type": "string", "description": "BLAKE3 hex of problem.toml as run, after includes and --set", "pattern": "^[0-9a-f]{64}$" },
+        "overrides": { "type": "array", "items": { "type": "string" }, "description": "--set overrides, in order (D-104)" }
+      },
+      "additionalProperties": false
+    },
+    "started": { "type": "string", "description": "RFC 3339 UTC" },
+    "finished": { "type": "string", "description": "RFC 3339 UTC" },
+    "status": {
+      "type": "string",
+      "enum": ["planned", "running", "ok", "plan_failed", "kernel_failed", "module_failed", "out_of_memory", "interrupted"],
+      "description": "Maps onto the exit codes 0, 1, 2, 3, 4 and 130 (D-092)"
+    },
+    "exit_code": { "type": "integer" },
+    "dry_run": { "type": "boolean", "description": "true for fem check (D-091)" },
+    "dev": { "type": "boolean", "description": "Dev mode was on (D-023)" },
+    "settings": {
+      "type": "array",
+      "description": "Every setting with the place its value came from (D-104)",
+      "items": { "$ref": "#/$defs/Setting" }
+    },
+    "modules": { "type": "array", "items": { "$ref": "#/$defs/ModuleUse" } },
+    "calls": { "type": "array", "items": { "$ref": "#/$defs/CallRecord" } },
+    "steps": { "type": "integer", "minimum": 0, "description": "Committed time steps" },
+    "outputs": { "type": "array", "items": { "$ref": "#/$defs/Output" } },
+    "memory": {
+      "type": "object",
+      "properties": {
+        "budget": { "type": "integer", "minimum": 0 },
+        "reserved": { "type": "integer", "minimum": 0 },
+        "peak": { "type": "integer", "minimum": 0 },
+        "spilled": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "warnings": { "type": "array", "items": { "$ref": "#/$defs/Note" } },
+    "errors": { "type": "array", "items": { "$ref": "#/$defs/Note" } },
+    "expect": {
+      "type": "array",
+      "description": "Results of the [expect] checks (D-050)",
+      "items": { "$ref": "#/$defs/ExpectResult" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Setting": {
+      "type": "object",
+      "required": ["key", "value", "source"],
+      "properties": {
+        "key": { "type": "string", "description": "Dotted path, e.g. runtime.threads" },
+        "value": {},
+        "source": { "type": "string", "enum": ["flag", "config", "problem", "default"] }
+      },
+      "additionalProperties": false
+    },
+    "ModuleUse": {
+      "type": "object",
+      "required": ["id", "version", "hash", "tier"],
+      "properties": {
+        "id": { "type": "string" },
+        "version": { "type": "string" },
+        "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "tier": { "type": "string", "enum": ["T0", "T1", "T2"] },
+        "slot": { "type": "string", "description": "Where it is used, e.g. mesher or linalg.default" },
+        "license": { "type": "string" },
+        "interface": { "type": "string", "description": "Negotiated, e.g. linalg/1.0" },
+        "params": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "CallRecord": {
+      "type": "object",
+      "required": ["call", "module", "method"],
+      "properties": {
+        "call": { "type": "integer", "minimum": 0 },
+        "module": { "type": "string" },
+        "method": { "type": "string", "description": "run operation, or a service name for a service call" },
+        "stage": { "type": "string" },
+        "parent": { "type": "integer", "minimum": 0, "description": "The call this one is nested in (D-098)" },
+        "inputs": { "type": "object", "additionalProperties": { "type": "string" }, "description": "port or param = BLAKE3 hex of its content" },
+        "duration_s": { "type": "number", "minimum": 0 },
+        "ok": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "Output": {
+      "type": "object",
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string", "description": "Relative to the run folder" },
+        "step": { "type": "integer", "minimum": 0 },
+        "t": { "type": "number" },
+        "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      },
+      "additionalProperties": false
+    },
+    "Note": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string" },
+        "message": { "type": "string" },
+        "module": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "ExpectResult": {
+      "type": "object",
+      "required": ["name", "passed"],
+      "properties": {
+        "name": { "type": "string" },
+        "passed": { "type": "boolean" },
+        "value": { "type": "number" },
+        "expected": { "type": "number" },
+        "error": { "type": "number" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -9,15 +9,38 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+blake3.workspace = true
 fem-ids.workspace = true
 fem-units.workspace = true
 fem-schema.workspace = true
 fem-runtime.workspace = true
 fem-shm.workspace = true
 fem-pxf.workspace = true
-fem-store.workspace = true
+fem-mesh.workspace = true
 fem-transport.workspace = true
+fem-space.workspace = true
 fem-form.workspace = true
+libc.workspace = true
+libloading.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["process", "net"] }
+toml.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# A small T1 and T0 module for the tests of fem-host and the end-to-end
+# test of fem-cli: mesher, linalg, operator and misbehaving modes. Speaks
+# the protocol on fd 3 as an SDK will. Not installed anywhere.
+[[bin]]
+name = "fem-host-test-module"
+path = "src/bin/test_module.rs"
+test = false
+doc = false
 
 [lints]
 workspace = true

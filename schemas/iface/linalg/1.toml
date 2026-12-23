@@ -1,0 +1,43 @@
+# linalg/1: linear solves and eigenproblems, by capability (D-118, D-117,
+# D-103). Complex dtypes only in eigen results of non-symmetric problems.
+interface = "linalg/1.0"
+type      = "linalg"
+summary   = "Solve and eigen operations on kernel matrices"
+stateful  = true
+
+checks = [
+  "the converged flag is honest",
+  "strict mode recomputes the residual of solves and of every eigenpair",
+]
+
+[[operation]]
+name     = "setup"
+required = true
+summary  = "Factorize or build a preconditioner; reused by later solves while reuses_setup holds (D-103)"
+inputs   = { matrix = "CsrMatrix | Operator", dof_coords = "Array?", near_nullspace = "Array?", field_split = "FieldSplit?" }
+outputs  = {}
+
+[[operation]]
+name     = "solve"
+required = false
+summary  = "Required when ops includes solve"
+inputs   = { rhs = "Vector", x0 = "Vector?" }
+outputs  = { solution = "Vector", report = "LinalgReport" }
+
+[[operation]]
+name     = "eigen"
+required = false
+summary  = "Required when ops includes eigen; B is the optional mass matrix"
+params   = { nev = "int", which = "string", target = "number" }
+inputs   = { a = "CsrMatrix | Operator", b = "CsrMatrix?" }
+outputs  = { result = "EigenResult", report = "LinalgReport" }
+
+[capabilities]
+deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
+max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
+ops              = { type = "enum[]", values = ["solve", "eigen"], default = ["solve"], description = "Later minors may add lstsq, svd, expm" }
+matrix_kinds     = { type = "enum[]", values = ["general", "symmetric", "spd"], default = ["general"] }
+accepts_operator = { type = "bool", default = false, description = "Matrix-free (D-089)" }
+reuses_setup     = { type = "bool", default = false }
+eigen_which      = { type = "enum[]", values = ["smallest", "largest", "target"], default = [] }
+aux_ports        = { type = "string[]", default = [], description = "Auxiliary inputs wanted (D-025)" }
