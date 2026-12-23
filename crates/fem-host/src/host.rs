@@ -123,6 +123,16 @@ impl Instance {
         self.handle.tier()
     }
 
+    /// Whether it may keep something between calls: what the manifest says,
+    /// else its interface.
+    pub fn stateful(&self) -> bool {
+        let own = self.record.capability("stateful").and_then(Value::as_bool);
+        own.unwrap_or_else(|| {
+            let iface = fem_schema::iface::descriptor(&self.record.module_type());
+            iface.and_then(|i| i.stateful).unwrap_or(false)
+        })
+    }
+
     /// The T2 library, for the compiled-kernel plug.
     pub fn t2(&self) -> Option<&T2Handle> {
         let h: &dyn std::any::Any = self.handle.as_any();
@@ -242,6 +252,9 @@ impl std::fmt::Debug for Host {
             .finish()
     }
 }
+
+/// The answer of a T1 or T2 module to `checkpoint`.
+const STATE_FILE: &str = "state.json";
 
 fn cap_secs(rec: &ModuleRecord, key: &str) -> Option<Duration> {
     rec.capability(key)
@@ -579,6 +592,60 @@ impl Host {
         Ok(names)
     }
 
+    /// Puts what an instance keeps between calls into `dir` (D-035, D-102).
+    /// `false` when it keeps nothing.
+    pub fn save_state(&self, id: InstanceId, dir: &Path) -> Result<bool, ErrorObject> {
+        let io = |e: std::io::Error| {
+            let m = format!("{}: {e}", dir.display());
+            ErrorObject::new(codes::STORE_CHECKPOINT, m)
+        };
+        let inst = self.known(id)?;
+        if let Some(t0) = inst.handle.as_any().downcast_ref::<T0Handle>() {
+            return t0.copy_state(dir, false).map_err(io);
+        }
+        let ask = CallSpec {
+            method: "checkpoint".into(),
+            ..CallSpec::default()
+        };
+        let state = match self.call(id, ask) {
+            Ok(out) => out.result,
+            Err(e) => {
+                let none = codes::MODULE_NOT_IMPLEMENTED.as_str();
+                let inner = e.cause.as_ref().map(|c| c.code.as_str());
+                return match e.code.as_str() == none || inner == Some(none) {
+                    true => Ok(false),
+                    false => Err(e),
+                };
+            }
+        };
+        let kept = |k: &str| state.get(k).is_some_and(|v| !v.is_null());
+        if !kept("data") && !kept("base64") {
+            return Ok(false);
+        }
+        std::fs::create_dir_all(dir).map_err(io)?;
+        std::fs::write(dir.join(STATE_FILE), state.to_string()).map_err(io)?;
+        Ok(true)
+    }
+
+    /// Gives an instance back what [`save_state`](Host::save_state) kept.
+    pub fn load_state(&self, id: InstanceId, dir: &Path) -> Result<(), ErrorObject> {
+        let bad = |e: &dyn std::fmt::Display| {
+            let m = format!("{}: {e}", dir.display());
+            ErrorObject::new(codes::STORE_CHECKPOINT, m)
+        };
+        let inst = self.known(id)?;
+        if let Some(t0) = inst.handle.as_any().downcast_ref::<T0Handle>() {
+            return t0.copy_state(dir, true).map(|_| ()).map_err(|e| bad(&e));
+        }
+        let text = std::fs::read_to_string(dir.join(STATE_FILE)).map_err(|e| bad(&e))?;
+        let give = CallSpec {
+            method: "restore".into(),
+            params: serde_json::from_str(&text).map_err(|e| bad(&e))?,
+            ..CallSpec::default()
+        };
+        self.call(id, give).map(|_| ())
+    }
+
     /// Stops every instance (polite shutdown, then kill after the grace).
     pub fn shutdown_all(&self) {
         let all = self.instances();
@@ -687,15 +754,19 @@ impl Host {
             })
     }
 
+    fn known(&self, id: InstanceId) -> Result<Arc<Instance>, ErrorObject> {
+        self.instance(id).ok_or_else(|| {
+            ErrorObject::new(codes::HOST_SERVICE_MISSING, format!("no instance {}", id.0))
+        })
+    }
+
     fn call_in(
         &self,
         id: InstanceId,
         spec: CallSpec,
         tree: &Tree,
     ) -> Result<CallOutput, ErrorObject> {
-        let inst = self.instance(id).ok_or_else(|| {
-            ErrorObject::new(codes::HOST_SERVICE_MISSING, format!("no instance {}", id.0))
-        })?;
+        let inst = self.known(id)?;
         let what = match &spec.operation {
             Some(op) => format!("{}.{op}", inst.name),
             None => format!("{}.{}", inst.name, spec.method),

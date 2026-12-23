@@ -657,9 +657,25 @@ fn load_steps_follow_a_changing_boundary_value() {
 
 #[test]
 fn an_interrupted_run_resumes_to_the_same_result() {
+    interrupt_and_resume(&heat_many());
+}
+
+/// What only the module knows goes into the checkpoint as well (D-035):
+/// this integrator's steps depend on how many it took.
+#[test]
+fn a_resumed_module_has_its_state_back() {
+    let counting = "use = \"test.be@^0.1\"\nparams = { counting = true }";
+    let run = interrupt_and_resume(&heat_many().replace("use = \"test.be@^0.1\"", counting));
+    let calls = run["calls"].as_array().unwrap().clone();
+    let at = |m: &str| calls.iter().position(|c| c["method"] == m).unwrap();
+    assert!(at("run:init") < at("restore") && at("restore") < at("run:step"));
+}
+
+/// Gives the run.json of the resumed run.
+fn interrupt_and_resume(problem: &str) -> serde_json::Value {
     use std::sync::atomic::{AtomicU8, Ordering};
     let p = Project::new();
-    let text = heat_many() + "\n[checkpoint]\nevery = { every_steps = 10 }\n";
+    let text = problem.to_string() + "\n[checkpoint]\nevery = { every_steps = 10 }\n";
     let f = p.problem("heat.toml", &text);
     let full = fem_exec::run(p.opts(&f));
     assert_eq!(full.status, Status::Ok, "{}", full.render());
@@ -708,6 +724,7 @@ fn an_interrupted_run_resumes_to_the_same_result() {
             "{n}"
         );
     }
+    record(rest.run_dir.as_ref().unwrap())
 }
 
 /// Diffusion with a full, unsymmetric matrix. With u given at the left and

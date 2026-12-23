@@ -250,6 +250,8 @@ struct State {
     matrix: Option<(usize, Vec<f64>)>,
     /// The time step also uses the less common services.
     more_services: bool,
+    /// Steps are this part of what was asked for.
+    shrink: f64,
 }
 
 fn run(
@@ -315,7 +317,7 @@ fn run(
             let t = params["t"].as_f64().unwrap_or(0.0);
             let t_end = params["t_end"].as_f64().unwrap_or(f64::INFINITY);
             let want = params["dt"].as_f64().unwrap_or(0.0);
-            let dt = want.min(t_end - t);
+            let dt = (want * st.shrink).min(t_end - t);
             let t1 = t + dt;
             let r = |id: &str| json!({"$ref": id});
             let mut batch = json!({"requests": [
@@ -627,11 +629,16 @@ fn t1() {
     let mut st = State {
         matrix: None,
         more_services: false,
+        shrink: 1.0,
     };
     // Test knobs from the slot's params: crash_on = "<operation>" exits
     // the process in that call; step_sleep_ms slows each step down.
     let mut crash_on = String::new();
     let mut step_sleep_ms = 0u64;
+    // counting = true: steps shrink with the number of steps taken, which
+    // only the module knows.
+    let mut counting = false;
+    let mut count = 0u64;
     while let Some(msg) = m.conn.recv() {
         match msg {
             Message::Notification { method, params } => m.handle_note(&method, &params),
@@ -645,6 +652,7 @@ fn t1() {
                     "configure" => {
                         crash_on = params["crash_on"].as_str().unwrap_or_default().into();
                         step_sleep_ms = params["step_sleep_ms"].as_u64().unwrap_or(0);
+                        counting = params["counting"] == true;
                         st.more_services = params["more_services"] == true;
                         Ok(json!({}))
                     }
@@ -655,8 +663,17 @@ fn t1() {
                         });
                         return;
                     }
+                    "checkpoint" if counting => Ok(json!({"data": {"count": count}})),
+                    "restore" if counting => {
+                        count = params["data"]["count"].as_u64().unwrap_or(0);
+                        Ok(json!({}))
+                    }
                     "run" => {
                         let op = params["operation"].as_str().unwrap_or_default();
+                        if op == "step" && counting {
+                            count += 1;
+                        }
+                        st.shrink = 1.0 / (1.0 + 0.01 * count as f64);
                         if !crash_on.is_empty() && op == crash_on {
                             std::process::exit(9);
                         }
@@ -766,6 +783,7 @@ fn t0(dir: &Path) -> i32 {
     let mut st = State {
         matrix: None,
         more_services: false,
+        shrink: 1.0,
     };
     match run(&mut env, &mut st, &params, &inputs) {
         Ok((res, outs)) => {

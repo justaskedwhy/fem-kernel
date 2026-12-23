@@ -241,7 +241,8 @@ impl Engine {
 
     // ------------------------------------------------------------ linalg
 
-    fn slot_instance(&self, host: &Host, slot: &str) -> Res<InstanceId> {
+    /// The module that solves for `slot` now, started when it is not yet.
+    pub(crate) fn slot_instance(&self, host: &Host, slot: &str) -> Res<InstanceId> {
         let mut g = self.linalg.lock().unwrap_or_else(|e| e.into_inner());
         let s = g.get_mut(slot).ok_or_else(|| {
             ErrorObject::new(

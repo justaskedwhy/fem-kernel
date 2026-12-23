@@ -10,7 +10,7 @@
 //! that is [`crate::Host`].
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
@@ -141,9 +141,14 @@ pub fn transport_error(module: &ModuleId, e: &TransportError) -> ErrorObject {
 /// A module's JSON-RPC error as an ErrorObject (`host.module_error`
 /// wrapping the module's own object, D-096).
 pub fn module_error(module: &ModuleId, e: &RpcError) -> ErrorObject {
+    // A module without some method answers with JSON-RPC's own error.
+    let code = match e.code {
+        -32601 => codes::MODULE_NOT_IMPLEMENTED,
+        _ => codes::HOST_MODULE_ERROR,
+    };
     let inner = e
         .error_object()
-        .unwrap_or_else(|| ErrorObject::new(codes::HOST_MODULE_ERROR, e.message.clone()));
+        .unwrap_or_else(|| ErrorObject::new(code, e.message.clone()));
     ErrorObject::new(
         codes::HOST_MODULE_ERROR,
         format!("module {module} failed: {}", inner.message),
@@ -507,6 +512,36 @@ impl T0Handle {
             counter: std::sync::atomic::AtomicU64::new(0),
             ctrl_c: None,
         }
+    }
+
+    /// Copies what the module keeps between calls to `dir`, or back from
+    /// it; `configure.json` belongs to the run. Tells whether there was
+    /// anything.
+    pub(crate) fn copy_state(&self, dir: &Path, back: bool) -> std::io::Result<bool> {
+        let (from, to) = match back {
+            true => (dir, self.state_dir.as_path()),
+            false => (self.state_dir.as_path(), dir),
+        };
+        let mut any = false;
+        let mut open = vec![PathBuf::new()];
+        while let Some(sub) = open.pop() {
+            let Ok(list) = std::fs::read_dir(from.join(&sub)) else {
+                continue;
+            };
+            for e in list {
+                let e = e?;
+                let path = sub.join(e.file_name());
+                if e.file_type()?.is_dir() {
+                    open.push(path);
+                } else if path != Path::new("configure.json") {
+                    let to = to.join(&path);
+                    std::fs::create_dir_all(to.parent().unwrap_or(&to))?;
+                    std::fs::copy(e.path(), to)?;
+                    any = true;
+                }
+            }
+        }
+        Ok(any)
     }
 
     /// Lets the user's Ctrl-C end running calls (`HostConfig::cancel`).

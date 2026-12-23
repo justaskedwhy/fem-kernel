@@ -811,3 +811,54 @@ fn module_elements_and_operators_back_the_kernel_plugs() {
     fem_form::OpEval::eval(&m, 3, &[&[1.0, -2.0, 0.5]], &mut out).unwrap();
     assert_eq!(out, [1.0, 4.0, 0.25]);
 }
+
+/// D-035, D-102: a T0 module keeps files, a process answers `checkpoint`,
+/// and one that does not know the call keeps nothing.
+#[test]
+fn a_module_gets_its_state_back() {
+    let env = Env::new();
+    for tier in ["T0", "T1"] {
+        let m = Mod {
+            id: &format!("test.{}", tier.to_lowercase()),
+            ty: "linalg",
+            tier,
+            ..Mod::default()
+        };
+        write_module(&env.modules(), &m, None);
+    }
+    let kept = env.root.join("kept");
+    let host = env.host(false, |c| c.run_dir = env.root.join("first"));
+    let start = |h: &Host, id: &str| {
+        h.start(
+            &format!("{id}@^0.1"),
+            "linalg.default",
+            json!({"counting": true}),
+        )
+    };
+    let id = start(&host, "test.t0").unwrap();
+    assert!(!host.save_state(id, &kept).unwrap(), "nothing kept yet");
+    let state = env.root.join("first/modules/linalg.default/test.t0.state");
+    std::fs::create_dir_all(state.join("sub")).unwrap();
+    std::fs::write(state.join("sub/factor"), "42").unwrap();
+    assert!(host.save_state(id, &kept).unwrap());
+    assert!(!kept.join("configure.json").exists());
+    let again = env.host(false, |c| c.run_dir = env.root.join("second"));
+    let id = start(&again, "test.t0").unwrap();
+    again.load_state(id, &kept).unwrap();
+    let file = env
+        .root
+        .join("second/modules/linalg.default/test.t0.state/sub/factor");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "42");
+
+    let id = start(&host, "test.t1").unwrap();
+    let kept = env.root.join("kept1");
+    assert!(host.save_state(id, &kept).unwrap());
+    let text = std::fs::read_to_string(kept.join("state.json")).unwrap();
+    assert_eq!(text, r#"{"data":{"count":0}}"#);
+    host.load_state(id, &kept).unwrap();
+    let plain = host
+        .start("test.t1@^0.1", "linalg.other", json!({}))
+        .unwrap();
+    assert!(!host.save_state(plain, &kept).unwrap());
+    host.shutdown_all();
+}

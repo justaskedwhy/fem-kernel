@@ -121,7 +121,7 @@ impl Run {
         fem_assembly::vector_from_pxf(&o).map_err(asm_err)
     }
 
-    fn slot_instance(&mut self, u: &SlotUse) -> Res<fem_host::InstanceId> {
+    pub(super) fn slot_instance(&mut self, u: &SlotUse) -> Res<fem_host::InstanceId> {
         if let Some(id) = self.started_slots.get(&u.slot) {
             return Ok(*id);
         }

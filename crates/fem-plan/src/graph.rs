@@ -426,6 +426,10 @@ fn time_loop(g: &mut TaskGraph, i: &Inputs<'_>, t: &Times) {
         return;
     };
     g.call(u, "init", &["plans", "state"], &["integrator"], &[]);
+    if i.resume {
+        let own = ["integrator"];
+        g.kernel("restore", "solve", &own, &own);
+    }
     let mut b = TaskGraph::default();
     let reads = ["state", "dt", "integrator", "plans", "pattern"];
     b.call(u, "step", &reads, &["state_new", "integrator"], &[]);

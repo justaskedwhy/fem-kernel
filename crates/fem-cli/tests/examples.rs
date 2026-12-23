@@ -259,6 +259,105 @@ fn resume_goes_on_from_the_last_checkpoint() {
     }
 }
 
+/// Ctrl-C, then `--resume`: bit for bit what a run without a break gives,
+/// with the integrators that keep a history (D-102).
+#[test]
+fn an_interrupted_run_goes_on_where_it_stopped() {
+    let modules = modules();
+    for (name, form, initial, integrator) in [
+        (
+            "bdf2",
+            "dt(u)*v*dx + inner(grad(u), grad(v))*dx = 0",
+            "",
+            "use = \"fem.ref.bdf@^1\"\nparams = { order = 2, adaptive = true }",
+        ),
+        (
+            "newmark",
+            "dt2(u)*v*dx + inner(grad(u), grad(v))*dx = 0",
+            "rate = 0",
+            "use = \"fem.ref.newmark@^1\"",
+        ),
+    ] {
+        let project = tempfile::tempdir().expect("a folder");
+        let f = project.path().join("problem.toml");
+        let problem = format!(
+            r#"
+schema = "fem.problem/1.0"
+[units]
+system = "nondimensional"
+[geometry]
+shape = "square"
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = {{ cells = 12, cell = "quad" }}
+[fields.u]
+space = {{ degree = 2 }}
+units = "1"
+[equations]
+weak_form = "{form}"
+[[bc]]
+field = "u"
+on = ["left", "right", "bottom", "top"]
+value = 0
+[initial.u]
+value = {{ expr = "sin(pi*x)*sin(pi*y)" }}
+{initial}
+[time]
+end = 0.4
+dt0 = 0.002
+[time_integrator]
+{integrator}
+[output]
+times = {{ every = 0.02 }}
+[checkpoint]
+every = {{ every_steps = 5 }}
+[linalg.default]
+use = "fem.ref.direct@^1"
+"#
+        );
+        std::fs::write(&f, problem).expect("written");
+        let run = |out: &str, resume: &[&str]| {
+            let mut c = Command::new(env!("CARGO_BIN_EXE_fem"));
+            c.env("FEM_BUILTIN_MODULES", modules)
+                .args(["run", "--out", out, "--project"])
+                .arg(project.path())
+                .arg(&f)
+                .args(resume);
+            c
+        };
+        let folder = |r: &str| project.path().join("runs").join(r);
+        let rec = |r: &str| -> serde_json::Value {
+            let text = std::fs::read(folder(r).join("run.json")).expect("run.json");
+            serde_json::from_slice(&text).expect("JSON")
+        };
+        let whole = run("whole", &[]).output().expect("fem runs");
+        assert!(whole.status.success(), "{name}: {}", text(&whole));
+
+        let mut cut = run("cut", &[]).spawn().expect("fem runs");
+        let begun = || {
+            let mut dirs = std::fs::read_dir(folder("cut").join("checkpoints")).ok()?;
+            dirs.next()
+        };
+        while begun().is_none() && cut.try_wait().expect("a child").is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let int = Command::new("kill")
+            .args(["-INT", &cut.id().to_string()])
+            .status();
+        assert!(int.expect("kill runs").success());
+        assert_eq!(cut.wait().expect("a child").code(), Some(130), "{name}");
+        let steps = |r: &str| rec(r)["steps"].as_u64().expect("steps");
+        assert!(steps("cut") > 4 && steps("cut") < steps("whole"), "{name}");
+
+        let rest = run("rest", &["--resume", "cut"]).output();
+        let rest = rest.expect("fem runs");
+        assert!(rest.status.success(), "{name}: {}", text(&rest));
+        assert_eq!(steps("rest"), steps("whole"), "{name}");
+        // Names, times and hashes of every output.
+        assert_eq!(rec("rest")["outputs"], rec("whole")["outputs"], "{name}");
+    }
+}
+
 #[test]
 fn a_failed_expectation_has_its_own_exit_code() {
     let f = root().join("examples/E01_poisson/problem.toml");

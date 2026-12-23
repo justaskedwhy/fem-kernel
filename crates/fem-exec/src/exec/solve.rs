@@ -34,7 +34,7 @@ pub(super) struct TimeLoop {
     /// Two times closer than this are the same.
     pub tol: f64,
     rejects: u64,
-    integrator: Option<InstanceId>,
+    pub integrator: Option<InstanceId>,
     /// What `step` gave, until `commit_step` takes it.
     step: Option<(StepStage, CallOutput)>,
     /// The integrator ended the run.

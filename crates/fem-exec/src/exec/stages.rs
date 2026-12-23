@@ -57,6 +57,7 @@ impl Stages for Run {
             "halve_dt" => Work::here(Run::halve_dt),
             "initial" => Work::here(Run::initial),
             "resume" => Work::here(Run::resume),
+            "restore" => Work::here(Run::restore),
             "commit_step" => Work::here(Run::commit_step),
             "checkpoint" => Work::here(Run::checkpoint_due),
             "load_start" => Work::here(Run::load_start),

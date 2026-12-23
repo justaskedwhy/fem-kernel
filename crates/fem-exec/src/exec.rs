@@ -130,6 +130,9 @@ struct Run {
     settled: Vec<ObjectId>,
     /// What every node cost.
     nodes: BTreeMap<NodeId, NodeRuns>,
+    /// What the modules kept at the checkpoint resumed from, until they
+    /// have it back.
+    saved_modules: (PathBuf, Vec<Value>),
     /// State and time at the end of the current level.
     last: Option<(Vec<f64>, f64)>,
     levels: Vec<Level>,
@@ -324,6 +327,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         next_level: 0,
         mesh: None,
         build: Build::default(),
+        saved_modules: Default::default(),
         u: vec![],
         t: 0.0,
         newton: None,

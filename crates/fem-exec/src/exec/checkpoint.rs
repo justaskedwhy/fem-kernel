@@ -21,14 +21,19 @@ impl Run {
         Ok(Flow::Next)
     }
 
-    /// A checkpoint between steps: the state and every history.
+    /// A checkpoint between steps: the state, every history and what the
+    /// modules keep themselves.
     pub(super) fn checkpoint(&mut self) -> Res<()> {
         let keep = self.times.as_ref().map_or(1, |t| t.checkpoint_keep);
+        if self.time.is_none() {
+            return Ok(());
+        }
+        let dir = self.folder.path("checkpoints");
+        let dir = dir.join(format!("step_{:06}", self.steps));
+        let modules = self.save_modules(&dir);
         let Some(l) = &mut self.time else {
             return Ok(());
         };
-        let dir = self.folder.path("checkpoints");
-        let dir = dir.join(format!("step_{:06}", self.steps));
         let mut ids = Vec::new();
         for slot in l.state.committed() {
             let v = self.eng.vector(&Engine::read_slot(slot)?, Unit::ONE)?;
@@ -38,7 +43,7 @@ impl Run {
         std::fs::create_dir_all(&dir).map_err(io_err)?;
         let numbers: Vec<u64> = ids.iter().map(|i| i.0).collect();
         let meta = json!({"t": l.t, "dt": l.dt, "step": self.steps, "next_out": l.next_out,
-            "states": numbers, "histories": self.eng.history_names()});
+            "states": numbers, "histories": self.eng.history_names(), "modules": modules});
         std::fs::write(dir.join("loop.json"), meta.to_string()).map_err(io_err)?;
         let (to, list) = (dir.clone(), ids.clone());
         self.eng.with_store_ctx("checkpoint", move |st, ctx| {
@@ -54,6 +59,72 @@ impl Run {
             let _ = std::fs::remove_dir_all(l.checkpoints.remove(0));
         }
         Ok(())
+    }
+
+    /// Asks every module that may keep something for its state (D-035).
+    fn save_modules(&self, dir: &Path) -> Value {
+        // Where a fallback took over, the last instance of a slot counts.
+        let all: BTreeMap<String, _> = self
+            .host
+            .instances()
+            .into_iter()
+            .map(|i| (i.name.clone(), i))
+            .collect();
+        let mut list = Vec::new();
+        for (k, (slot, i)) in all.iter().filter(|(_, i)| i.stateful()).enumerate() {
+            let folder = format!("module-{k}");
+            let _ = std::fs::remove_dir_all(dir.join(&folder));
+            let mut rec = json!({"slot": slot, "module": i.record.label()});
+            match self.host.save_state(i.id, &dir.join(&folder)) {
+                Ok(false) => continue,
+                Ok(true) => rec["folder"] = json!(folder),
+                // After a crash, say. The kernel's part is still good.
+                Err(e) => self.host.warn(ErrorObject::new(
+                    codes::STORE_CHECKPOINT,
+                    format!(
+                        "{slot}: {} could not give its state, a resumed run starts it anew: {}",
+                        i.record.label(),
+                        e.message
+                    ),
+                )),
+            }
+            list.push(rec);
+        }
+        json!(list)
+    }
+
+    /// Gives the modules their state back, before the first step (D-102).
+    pub(super) fn restore(&mut self) -> Res<Flow> {
+        let (dir, list) = std::mem::take(&mut self.saved_modules);
+        for m in &list {
+            let slot = m["slot"].as_str().unwrap_or_default();
+            let was = m["module"].as_str().unwrap_or_default();
+            let u = self.pipe.uses().into_iter().find(|u| u.slot == slot);
+            let Some(u) = u.cloned() else {
+                continue;
+            };
+            let integrator = self.time.as_ref().and_then(|l| l.integrator);
+            let id = match (slot.strip_prefix("linalg."), integrator) {
+                (Some(l), _) => self.eng.slot_instance(&self.host, l)?,
+                (_, Some(id)) if u.record.module_type() == "time_integrator" => id,
+                _ => self.slot_instance(&u)?,
+            };
+            let now = self.host.instances().into_iter().find(|i| i.id == id);
+            let now = now.map(|i| i.record.label()).unwrap_or_default();
+            let why = match m["folder"].as_str() {
+                _ if now != was => format!("it belongs to {was}, and {now} runs now"),
+                None => format!("{was} could not give it"),
+                Some(f) => {
+                    self.host.load_state(id, &dir.join(f))?;
+                    continue;
+                }
+            };
+            self.host.warn(ErrorObject::new(
+                codes::STORE_CHECKPOINT,
+                format!("{slot}: the state in the checkpoint is not used: {why}"),
+            ));
+        }
+        Ok(Flow::Next)
     }
 
     /// The run folder and the checkpoint `--resume` goes on from.
@@ -104,6 +175,13 @@ impl Run {
     /// up to it.
     pub(super) fn resume(&mut self) -> Res<Flow> {
         let sys = self.eng.system()?;
+        if self.level_count() > 1 {
+            return Err(ErrorObject::new(
+                codes::STORE_CHECKPOINT,
+                "a convergence study cannot be resumed: a checkpoint holds one of its levels",
+            )
+            .with_hint("run it again, or leave out [expect.convergence]"));
+        }
         let from = self.opts.resume.clone().unwrap_or_default();
         let (run, cp) = self.find_checkpoint(&from)?;
         let text = std::fs::read_to_string(cp.join("loop.json")).map_err(io_err)?;
@@ -144,6 +222,8 @@ impl Run {
         self.eng.set_history_names(&l["histories"]);
         self.earlier_outputs(&sys, &run.join("results.h5"), step)?;
         self.steps = step;
+        let modules = l["modules"].as_array().cloned().unwrap_or_default();
+        self.saved_modules = (cp.clone(), modules);
         tracing::info!(target: "plan", checkpoint = %cp.display(), step, "resumed");
         self.stats
             .insert("resumed_from", json!(cp.display().to_string()));
