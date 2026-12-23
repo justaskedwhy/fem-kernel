@@ -21,6 +21,7 @@ members = [
     "crates/fem-plan",
     "crates/fem-cli",
     "crates/fem-module-rt",
+    "crates/fem-reference-capi",
     "crates/fem-units-capi",
     "sdk/python",
     "modules/box_mesher",

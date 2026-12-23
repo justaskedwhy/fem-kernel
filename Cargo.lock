@@ -1212,6 +1212,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fem-reference-capi"
+version = "0.0.0"
+dependencies = [
+ "fem-form",
+ "fem-units",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fem-runtime"
 version = "0.0.0"
 dependencies = [

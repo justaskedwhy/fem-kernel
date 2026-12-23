@@ -37,9 +37,11 @@ fem-quadrature (`fem.ref.gauss`) as plain libraries.
 
 `fem-units-capi` (depends on fem-units only) is fem-units behind a C interface
 for the C++ SDK, and `sdk/python` holds `fem-sdk-python` (fem-units only), the
-same units as a Python extension. No kernel crate depends on either.
+same units as a Python extension. `fem-reference-capi` (fem-form and fem-units)
+is the reference evaluator behind a C interface, with which the C++ SDK checks
+formulation modules in tests. No kernel crate depends on any of them.
 
 `unsafe` code is denied workspace-wide and allowed only in fem-shm,
-fem-transport, fem-units-capi, fem-host's `abi` module (the T2 loader, D-019, D-088) and
+fem-transport, fem-units-capi, fem-reference-capi, fem-host's `abi` module (the T2 loader, D-019, D-088) and
 fem-module-rt's `abi` and `testing` modules (the other side of it), each use with a `// SAFETY:` comment. The test modules (`src/bin`) may use it to
 stand in for SDK code.
