@@ -1,0 +1,30 @@
+manifest_version = 1
+
+[module]
+id = "fem.ref.gmsh"
+version = "1.0.0"
+type = "mesher"
+license = "Apache-2.0"
+language = "rust"
+description = "Reads Gmsh mesh files (.msh, format 4.1, text or binary). Physical groups become tags."
+
+[interface]
+implements = ["mesher/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_gmsh.so"
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_gmsh.dylib"
+
+[capabilities]
+dims = [1, 2, 3]
+cell_types = ["line", "tri", "quad", "tet", "hex", "wedge", "pyramid"]
+max_order = 8
+node_ordering = "gmsh"
+
+[parameters]
+type = "object"
+additionalProperties = false

@@ -1,0 +1,48 @@
+# E8: advection-diffusion at Peclet number 1e4 with a boundary layer that the
+# mesh does not resolve. SUPG keeps the overshoot below 1 %.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E8 advection-diffusion"
+description = "-eps laplace(u) + b . grad(u) = 1 with an unresolved layer, SUPG"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 16, cell = "quad" }
+
+[fields.u]
+space = { degree = 1 }
+units = "1"
+
+[equations]
+# h is the diameter of a cell, h/sqrt(2) the side of a square one.
+define = ["tau = h/(2*sqrt(2))", "bv = dot(b, grad(v))"]
+weak_form = """
+  eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + tau*dot(b, grad(u))*bv*dx
+  = f*v*dx + tau*f*bv*dx"""
+
+[coefficients]
+eps = 1e-4
+b = { expr = ["1", "0"] }
+f = 1
+
+[[bc]]
+field = "u"
+on = ["left", "right"]
+value = 0
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect]
+# The exact solution is x with a layer of width 1e-4 at x = 1. It stays below 1
+# and above 0; an overshoot of 1 % fails. The largest nodal value may lie one
+# cell before the layer.
+max = { value = 0.96, atol = 0.05 }
+min = { value = 0, atol = 0.01 }

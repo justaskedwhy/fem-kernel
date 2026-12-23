@@ -181,6 +181,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "runtime.panicked"            = { category = "internal", from = "D-052", meaning = "A kernel task panicked; caught and reported" }
 
 # ---------- Standard codes for module authors ----------
+"expect.failed"               = { category = "numerical", from = "D-104", meaning = "An [expect] check of the problem file did not hold" }
 "linalg.not_converged"        = { category = "numerical", from = "D-107", meaning = "Iterative linear solve hit its limit" }
 "linalg.singular"             = { category = "numerical", from = "D-107", meaning = "Matrix singular or factorization broke down" }
 "linalg.breakdown"            = { category = "numerical", from = "D-107", meaning = "Krylov breakdown" }
@@ -200,8 +201,10 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "plan.initial_extra"          = { from = "D-036", meaning = "More initial-data entries than the time order needs" }
 "plan.output_dt_mismatch"     = { from = "D-103", meaning = "Fixed dt of a grid integrator does not divide the output interval" }
 "output.snapped"              = { from = "D-103", meaning = "An output was written at the nearest step instead of the requested time" }
+"linalg.fallback"             = { from = "D-104", meaning = "A linalg module failed and its fallback took over" }
 "store.high_usage"            = { from = "D-066", meaning = "Memory use above the warning threshold, or growing like a leak" }
 "store.spilling"              = { from = "D-079", meaning = "Objects are being spilled to disk" }
+"store.resume_outputs"        = { from = "D-102", meaning = "The run resumed from has no results.h5; its earlier outputs are missing in the new run" }
 "host.lease_leak"             = { from = "D-107", meaning = "Leases still held at call end were ended by the kernel" }
 "form.compiler_fallback"      = { from = "D-030", meaning = "Compiled kernel rejected; reference evaluator used" }
 "form.finite_difference"      = { from = "D-086", meaning = "An opaque operator's derivative uses finite differences" }

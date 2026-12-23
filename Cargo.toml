@@ -6,6 +6,7 @@ resolver = "3"
 members = [
     "crates/fem-ids",
     "crates/fem-units",
+    "crates/fem-quadrature",
     "crates/fem-schema",
     "crates/fem-runtime",
     "crates/fem-shm",
@@ -19,6 +20,19 @@ members = [
     "crates/fem-assembly",
     "crates/fem-plan",
     "crates/fem-cli",
+    "crates/fem-module-rt",
+    "modules/box_mesher",
+    "modules/refine",
+    "modules/direct",
+    "modules/gauss",
+    "modules/lagrange_dg",
+    "modules/cg_amg",
+    "modules/eigen",
+    "modules/bdf",
+    "modules/newmark",
+    "modules/probe",
+    "modules/vtkhdf",
+    "modules/gmsh",
     "xtask",
 ]
 # Fuzz targets build separately with cargo-fuzz (nightly).
@@ -34,6 +48,7 @@ repository = "https://github.com/justaskedwhy/fem-kernel"
 [workspace.dependencies]
 fem-ids = { path = "crates/fem-ids" }
 fem-units = { path = "crates/fem-units" }
+fem-quadrature = { path = "crates/fem-quadrature" }
 fem-schema = { path = "crates/fem-schema" }
 fem-runtime = { path = "crates/fem-runtime" }
 fem-shm = { path = "crates/fem-shm" }
@@ -46,6 +61,8 @@ fem-form = { path = "crates/fem-form" }
 fem-host = { path = "crates/fem-host" }
 fem-assembly = { path = "crates/fem-assembly" }
 fem-plan = { path = "crates/fem-plan" }
+# Shared by the reference modules in modules/, not part of the kernel.
+fem-module-rt = { path = "crates/fem-module-rt" }
 
 # Third-party crates. Each new one needs a line in the review (LLD conventions).
 blake3 = "1"
@@ -57,8 +74,17 @@ codespan-reporting = "0.13"
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 core_affinity = "0.8"
 crossbeam-channel = "0.5"
+# Dense and sparse factorizations of the direct linalg module (MIT).
+faer = { version = "0.24", default-features = false, features = ["std", "rayon", "sparse", "sparse-linalg", "linalg"] }
 json-serde = "1"
 jsonschema = { version = "0.64", default-features = false }
+# Fetches modules from git repositories (D-105). The newest release that
+# builds with our MSRV.
+gix = { version = "0.87.1", default-features = false, features = [
+    "sha1",
+    "worktree-mutation",
+    "blocking-http-transport-reqwest-rust-tls",
+] }
 hdf5 = { package = "hdf5-metno", version = "0.15" }
 libc = "0.2"
 # T2 module libraries (LLD 11, fem-host abi).
@@ -97,3 +123,48 @@ all = { level = "warn", priority = -1 }
 
 [profile.release]
 debug = "line-tables-only"
+
+# Numerical code is unusably slow without optimization, so `cargo test` and
+# plain `cargo build` optimize the dependencies and the hot kernel crates.
+# Debug assertions and overflow checks stay on.
+# Full debug information fills tens of gigabytes; line tables are enough for
+# backtraces.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.dev.package.fem-pxf]
+opt-level = 2
+
+[profile.dev.package.fem-mesh]
+opt-level = 2
+
+[profile.dev.package.fem-space]
+opt-level = 2
+
+[profile.dev.package.fem-form]
+opt-level = 2
+
+[profile.dev.package.fem-assembly]
+opt-level = 2
+
+[profile.dev.package.fem-ref-direct]
+opt-level = 2
+
+[profile.dev.package.fem-plan]
+opt-level = 2
+
+[profile.dev.package.fem-ref-cg-amg]
+opt-level = 2
+
+[profile.dev.package.fem-ref-eigen]
+opt-level = 2
+
+[profile.dev.package.fem-ref-refine]
+opt-level = 2
+
+[profile.dev.package.fem-ref-probe]
+opt-level = 2

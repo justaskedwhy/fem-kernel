@@ -9,6 +9,11 @@ use crate::registry::Registry;
 use crate::segment::Segment;
 use crate::{ShmError, os};
 
+/// Segment ids of the whole process, not of one allocator: a segment is
+/// named by its id in `shm://` references, and one object (or call) may hold
+/// segments of several allocators.
+static SEGMENT_IDS: IdGen<SegmentId> = IdGen::new();
+
 /// Where a segment's bytes live.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Backing {
@@ -84,7 +89,6 @@ pub enum HugePages {
 /// diagnostic lease registry.
 pub struct Allocator {
     hook: Arc<dyn ReleaseHook>,
-    ids: IdGen<SegmentId>,
     registry: Arc<Registry>,
     huge_pages: HugePages,
     huge_pages_min: usize,
@@ -93,7 +97,7 @@ pub struct Allocator {
 impl std::fmt::Debug for Allocator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Allocator")
-            .field("segments_issued", &self.ids.issued())
+            .field("segments_issued", &SEGMENT_IDS.issued())
             .field("huge_pages", &self.huge_pages)
             .finish_non_exhaustive()
     }
@@ -107,7 +111,6 @@ impl Allocator {
     pub fn new(hook: Arc<dyn ReleaseHook>) -> Allocator {
         Allocator {
             hook,
-            ids: IdGen::new(),
             registry: Arc::new(Registry::default()),
             huge_pages: HugePages::Off,
             huge_pages_min: HUGE_PAGES_MIN,
@@ -124,7 +127,7 @@ impl Allocator {
     /// Allocates a zero-filled segment (L-17). `Backing::File` maps the file
     /// instead, like [`Allocator::map_file`].
     pub fn alloc(&self, spec: SegmentSpec) -> Result<Segment, ShmError> {
-        let id = self.ids.next();
+        let id = SEGMENT_IDS.next();
         let (mem, kind) = match &spec.backing {
             Backing::Heap => {
                 let huge = if spec.bytes >= self.huge_pages_min {
@@ -152,7 +155,7 @@ impl Allocator {
     /// Maps a file. A read-only mapping is sealed from the start: it never
     /// grants a write guard.
     pub fn map_file(&self, path: &Path, writable: bool) -> Result<Segment, ShmError> {
-        let id = self.ids.next();
+        let id = SEGMENT_IDS.next();
         let mem = os::map_file(path, writable)?;
         tracing::trace!(target: "shm.alloc", id = id.0, path = %path.display(), writable);
         self.hook.allocated(id, mem.len(), BackingKind::File);
@@ -179,7 +182,7 @@ impl Allocator {
         handle: &crate::ShareHandle,
         writable: bool,
     ) -> Result<Segment, ShmError> {
-        let id = self.ids.next();
+        let id = SEGMENT_IDS.next();
         let mem = os::open_shared(handle, writable)?;
         self.hook.allocated(id, mem.len(), BackingKind::Shared);
         Ok(Segment::new(

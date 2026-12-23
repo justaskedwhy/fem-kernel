@@ -189,13 +189,28 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
     if d.has_errors() {
         return Err(d);
     }
-    let doc = match check_toml::<ProblemFile>(&file, &text) {
+    let mut doc = match check_toml::<ProblemFile>(&file, &text) {
         Ok(doc) => doc,
         Err(diags) => {
             d.extend(diags);
             return Err(d);
         }
     };
+    // Files a mesher reads: absolute, and there (D-097).
+    if let Some(files) = doc.geometry.get_mut("files").and_then(|f| f.as_array_mut()) {
+        for (k, f) in files.iter_mut().enumerate() {
+            let Some(p) = f.as_str().map(|p| dir.join(p)) else {
+                continue;
+            };
+            match std::fs::canonicalize(&p) {
+                Ok(p) => *f = p.display().to_string().into(),
+                Err(e) => {
+                    let key = format!("geometry.files[{k}]");
+                    d.error(codes::PLAN_PROBLEM, &key, format!("{}: {e}", p.display()));
+                }
+            }
+        }
+    }
     let merged: Table = text.parse().unwrap_or_default();
     let settings = settings(opts, &merged, &dir, &mut d);
     if d.has_errors() {
@@ -390,8 +405,13 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
         true,
         json!("60%"),
     );
-    let update = pick("modules.update", None, true, json!("never"));
-    let batch = pick("runtime.batch_max_entries", None, true, json!(10000));
+    let update = pick("modules.update", None, true, json!("locked"));
+    let batch = pick(
+        "runtime.batch_max_entries",
+        None,
+        true,
+        json!(fem_host::batch::DEFAULT_MAX_ENTRIES),
+    );
     let dev = pick(
         "dev.enabled",
         opts.dev.then_some(json!(true)),
@@ -427,8 +447,10 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
         deterministic: det.as_bool().unwrap_or(false),
         budget,
         dev: dev.as_bool().unwrap_or(false),
-        update: update.as_str().unwrap_or("never").to_string(),
-        batch_max_entries: batch.as_u64().unwrap_or(10000).max(1) as usize,
+        update: update.as_str().unwrap_or("locked").to_string(),
+        batch_max_entries: batch
+            .as_u64()
+            .map_or(fem_host::batch::DEFAULT_MAX_ENTRIES, |n| n.max(1) as usize),
         search_path,
     }
 }

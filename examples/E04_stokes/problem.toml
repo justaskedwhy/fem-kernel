@@ -1,0 +1,58 @@
+# E4: Stokes flow with Taylor-Hood elements, P2 velocity and P1 pressure.
+# The outflow at the right is a traction, which also fixes the pressure level.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E4 Stokes"
+description = "-laplace(u) + grad(p) = f, div(u) = 0 with a manufactured solution"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 4, cell = "tri" }
+
+[fields.u]
+space = { degree = 2, components = 2 }
+units = "1"
+
+[fields.p]
+space = { degree = 1 }
+units = "1"
+
+[coefficients]
+f = { expr = [
+  "2*pi^3*sin(pi*x)*cos(pi*y) - 20*pi*sin(pi*x)*sin(pi*y)",
+  "-2*pi^3*cos(pi*x)*sin(pi*y) + 20*pi*cos(pi*x)*cos(pi*y)",
+] }
+g = { expr = ["-pi^2*cos(pi*y) + 20*sin(pi*y)", "0"] }
+
+[equations.weak_form]
+u = "inner(grad(u), grad(v))*dx - p*div(v)*dx = dot(f, v)*dx + dot(g, v)*ds(\"right\")"
+p = "q*div(u)*dx = 0"
+
+[[bc]]
+field = "u"
+on = ["left", "bottom", "top"]
+value = { expr = ["pi*sin(pi*x)*cos(pi*y)", "-pi*cos(pi*x)*sin(pi*y)"] }
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect.exact]
+u = { expr = ["pi*sin(pi*x)*cos(pi*y)", "-pi*cos(pi*x)*sin(pi*y)"] }
+p = { expr = "20*cos(pi*x)*sin(pi*y)" }
+
+[expect.convergence]
+quantity = "error.l2.u"
+vary = "mesh.refine"
+levels = 4
+rate = { value = 3.0, tol = 0.1 }
+
+[expect.convergence.p]
+quantity = "error.l2.p"
+rate = { value = 2.0, tol = 0.1 }

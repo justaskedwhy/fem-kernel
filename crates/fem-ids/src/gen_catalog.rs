@@ -29,6 +29,8 @@ pub mod codes {
     pub const BATCH_TYPE_MISMATCH: ErrorCode = ErrorCode("batch.type_mismatch");
     /// Degree not supported for this cell
     pub const ELEMENT_UNSUPPORTED_DEGREE: ErrorCode = ErrorCode("element.unsupported_degree");
+    /// An [expect] check of the problem file did not hold
+    pub const EXPECT_FAILED: ErrorCode = ErrorCode("expect.failed");
     /// Compiled kernel differs from the reference evaluator
     pub const FORM_KERNEL_MISMATCH: ErrorCode = ErrorCode("form.kernel_mismatch");
     /// Opaque operator has no derivative and allow_fd is off
@@ -366,6 +368,12 @@ pub const ERRORS: &[CatalogEntry] = &[
         category: Some(Category::Unsupported),
         meaning: "Degree not supported for this cell",
         from: "D-107",
+    },
+    CatalogEntry {
+        code: codes::EXPECT_FAILED,
+        category: Some(Category::Numerical),
+        meaning: "An [expect] check of the problem file did not hold",
+        from: "D-104",
     },
     CatalogEntry {
         code: codes::FORM_KERNEL_MISMATCH,
@@ -1203,6 +1211,8 @@ pub mod warnings {
     pub const HOST_LEASE_LEAK: ErrorCode = ErrorCode("host.lease_leak");
     /// Service nesting reached three quarters of the limit
     pub const HOST_NESTING_DEEP: ErrorCode = ErrorCode("host.nesting_deep");
+    /// A linalg module failed and its fallback took over
+    pub const LINALG_FALLBACK: ErrorCode = ErrorCode("linalg.fallback");
     /// Topology not declared, built during the run
     pub const MESH_TOPOLOGY_JIT: ErrorCode = ErrorCode("mesh.topology_jit");
     /// An output was written at the nearest step instead of the requested time
@@ -1221,6 +1231,8 @@ pub mod warnings {
     pub const SCHEMA_NEWER_MINOR: ErrorCode = ErrorCode("schema.newer_minor");
     /// Memory use above the warning threshold, or growing like a leak
     pub const STORE_HIGH_USAGE: ErrorCode = ErrorCode("store.high_usage");
+    /// The run resumed from has no results.h5; its earlier outputs are missing in the new run
+    pub const STORE_RESUME_OUTPUTS: ErrorCode = ErrorCode("store.resume_outputs");
     /// Objects are being spilled to disk
     pub const STORE_SPILLING: ErrorCode = ErrorCode("store.spilling");
     /// Same check as the error, when [units] check = "warn"
@@ -1252,6 +1264,12 @@ pub const WARNINGS: &[CatalogEntry] = &[
         category: None,
         meaning: "Service nesting reached three quarters of the limit",
         from: "D-098",
+    },
+    CatalogEntry {
+        code: warnings::LINALG_FALLBACK,
+        category: None,
+        meaning: "A linalg module failed and its fallback took over",
+        from: "D-104",
     },
     CatalogEntry {
         code: warnings::MESH_TOPOLOGY_JIT,
@@ -1306,6 +1324,12 @@ pub const WARNINGS: &[CatalogEntry] = &[
         category: None,
         meaning: "Memory use above the warning threshold, or growing like a leak",
         from: "D-066",
+    },
+    CatalogEntry {
+        code: warnings::STORE_RESUME_OUTPUTS,
+        category: None,
+        meaning: "The run resumed from has no results.h5; its earlier outputs are missing in the new run",
+        from: "D-102",
     },
     CatalogEntry {
         code: warnings::STORE_SPILLING,

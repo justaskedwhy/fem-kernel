@@ -1,0 +1,29 @@
+manifest_version = 1
+
+[module]
+id = "fem.ref.gauss"
+version = "1.0.0"
+type = "quadrature"
+license = "Apache-2.0"
+language = "rust"
+description = "Gauss rules on lines, quads and hexes, collapsed Gauss rules on triangles, tetrahedra, wedges and pyramids: the rules the kernel uses by default."
+
+[interface]
+implements = ["quadrature/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_gauss.so"
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_gauss.dylib"
+
+[capabilities]
+cell_types = ["line", "tri", "quad", "tet", "hex", "wedge", "pyramid"]
+max_degree = 30
+polytopes = false
+
+[parameters]
+type = "object"
+additionalProperties = false

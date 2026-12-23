@@ -1,13 +1,14 @@
 # Crate layers
 
-The kernel is split into 15 crates in 7 layers. A crate may only depend on
+The kernel is split into 16 crates in 7 layers. A crate may only depend on
 crates in a lower layer, so the build always goes bottom-up and there are no
-cycles. Every crate also depends on `fem-ids`.
+cycles. Every crate except `fem-quadrature` also depends
+on `fem-ids`.
 
 | Layer | Crates | Depends on (besides fem-ids) |
 |---|---|---|
 | B Base | fem-ids | nothing |
-| L0 Foundations | fem-units, fem-schema, fem-runtime, fem-shm | nothing |
+| L0 Foundations | fem-units, fem-schema, fem-runtime, fem-shm, fem-quadrature | nothing |
 | L1 Data model | fem-pxf | units, schema, shm |
 | | fem-mesh | units, schema, runtime, shm, pxf |
 | L2 Core data and I/O | fem-store | schema, runtime, shm, pxf, mesh |
@@ -15,7 +16,7 @@ cycles. Every crate also depends on `fem-ids`.
 | | fem-space | units, schema, runtime, shm, pxf, mesh |
 | | fem-form | units, schema, runtime, shm, pxf |
 | L3 Kernel services | fem-host | units, schema, runtime, shm, pxf, mesh, transport, space, form |
-| | fem-assembly | units, runtime, shm, pxf, mesh, space, form |
+| | fem-assembly | units, quadrature, runtime, shm, pxf, mesh, space, form |
 | L4 Orchestration | fem-plan | units, schema, runtime, shm, pxf, mesh, store, space, form, host, assembly (transport: test-module binary only) |
 | L5 Entry | fem-cli (the `fem` binary) | ids, schema, host, plan (pxf, shm, transport, units: test-module binary only) |
 
@@ -28,7 +29,13 @@ fem-plan, which owns the store (its API is scheduler-thread only, LLD 7).
 fem-assembly does not depend on fem-store either: an `AssemblyPlan` states the
 scratch bytes one block needs, and fem-plan reserves them.
 
+Outside the layers sit the reference modules in `modules/` and the crate they
+share, `fem-module-rt` (depends on fem-ids and fem-schema only). They are
+loaded through the C ABI like any other module, so no kernel crate depends on
+them. A module may use fem-units, fem-mesh, fem-space and
+fem-quadrature (`fem.ref.gauss`) as plain libraries.
+
 `unsafe` code is denied workspace-wide and allowed only in fem-shm,
-fem-transport and fem-host's `abi` module (the T2 loader, D-019, D-088), each
-use with a `// SAFETY:` comment. The test modules (`src/bin`) may use it to
+fem-transport, fem-host's `abi` module (the T2 loader, D-019, D-088) and
+fem-module-rt's `abi` and `testing` modules (the other side of it), each use with a `// SAFETY:` comment. The test modules (`src/bin`) may use it to
 stand in for SDK code.

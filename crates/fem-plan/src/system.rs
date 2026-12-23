@@ -1,16 +1,23 @@
-//! The discretized system, built right after meshing: mesh, the default
-//! Lagrange space, Dirichlet constraints, reference kernels per measure,
-//! assembly plans and one sparsity pattern (D-030, D-090, LLD 12). The
-//! core.* services and the stationary solve assemble through it.
+//! The discretized system, built right after meshing: mesh, one space per
+//! field, Dirichlet constraints, reference kernels per measure, assembly
+//! plans and one sparsity pattern (D-030, D-090, LLD 12). The core.*
+//! services and the stationary solve assemble through it.
+//!
+//! The dofs of the fields are numbered one field after the other; inside a
+//! field the components of a node are neighbours (D-083).
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::ops::Range;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use fem_assembly::{
-    AssemblyPlan, CoeffSource, CsrMatrix, Integral, Pattern, PointFn, apply_action,
-    assemble_matrix, assemble_vector, fold_vector, sparsity,
+    AssemblyPlan, Block, CoeffSource, CsrMatrix, Integral, Pattern, Place, PointFn, RuleSource,
+    apply_action, assemble_matrix, assemble_vector, fold_vector, system_sparsity,
 };
-use fem_form::{CoefSource, LocalKernel, MeasureKind, OutKind, RefKernel, WeakForm};
+use fem_form::{
+    CoefSource, ExprId, Graph, LocalKernel, MeasureKind, NodeKind, OutKind, RefKernel, WeakForm,
+    derivative,
+};
 use fem_ids::codes;
 use fem_mesh::{Mesh, Topology};
 use fem_runtime::TaskCtx;
@@ -20,7 +27,7 @@ use fem_space::{Constraints, DefaultSpace, Element, FunctionSpace, Lagrange};
 use fem_units::Unit;
 
 use crate::diag::Diags;
-use crate::lower::Forms;
+use crate::lower::{FieldDef, Forms};
 use crate::units::{UnitCtx, Val};
 
 type Res<T> = Result<T, ErrorObject>;
@@ -32,46 +39,106 @@ fn asm(e: fem_assembly::AssemblyError) -> ErrorObject {
     ErrorObject::new(e.code(), e.to_string()).with_stage("assemble")
 }
 
-/// One part of an operator: the terms on one measure, one kernel.
+fn frm(e: fem_form::FormError) -> ErrorObject {
+    ErrorObject::new(e.code(), e.to_string()).with_stage("local_forms")
+}
+
+/// What the `[fields.*].space` modules provide for one field; empty = the
+/// kernel's Lagrange elements and Gauss rules.
+#[derive(Clone, Default)]
+pub struct SpaceModules {
+    /// One element per cell block.
+    pub elements: Option<Vec<Arc<dyn Element>>>,
+    /// Quadrature rules.
+    pub rules: Option<Arc<dyn RuleSource>>,
+}
+
+impl std::fmt::Debug for SpaceModules {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpaceModules")
+            .field("elements", &self.elements)
+            .field("rules", &self.rules.is_some())
+            .finish()
+    }
+}
+
+/// One unknown field: its space and its range of system dofs.
+pub struct FieldSpace {
+    /// Name, components, degree and unit.
+    pub def: FieldDef,
+    /// Its space.
+    pub space: Arc<FunctionSpace>,
+    /// Its first system dof.
+    pub start: usize,
+    rules: Option<Arc<dyn RuleSource>>,
+}
+
+impl FieldSpace {
+    /// Its system dofs.
+    pub fn range(&self) -> Range<usize> {
+        self.start..self.start + self.space.num_dofs()
+    }
+}
+
+/// Which facets or cells an assembly plan covers, for one test field.
+pub type PlanKey = (usize, MeasureKind, Vec<i32>);
+
+/// One part of an operator: the terms with one test field, one trial field
+/// and one measure, one kernel.
 pub struct Part {
-    /// Measure kind and tags.
-    pub key: (MeasureKind, Vec<i32>),
+    /// Test field, measure kind and tags.
+    pub key: PlanKey,
+    /// Trial field (matrices only).
+    pub trial: Option<usize>,
     /// The kernel.
     pub kernel: RefKernel,
 }
 
-/// An operator: a matrix or vector form split by measure.
+/// An operator: a matrix or vector form split into parts.
 pub struct Op {
     /// Its parts.
     pub parts: Vec<Part>,
     /// Matrix or vector.
     pub out: OutKind,
-    /// Unit of its entries (the form's unit).
-    pub unit: Unit,
 }
 
 /// A Dirichlet condition, resolved to dofs.
 pub struct DirichletBc {
-    /// Constrained dofs, ascending.
+    /// The field.
+    pub field: usize,
+    /// Constrained dofs of the field, ascending.
     pub dofs: Vec<i32>,
     /// The point of each dof.
     pub points: Vec<[f64; 3]>,
-    /// The value.
-    pub value: Val,
+    /// The value of each component.
+    pub values: Vec<Val>,
+}
+
+impl DirichletBc {
+    /// The value for its `k`-th dof.
+    fn value(&self, k: usize) -> &Val {
+        &self.values[self.dofs[k] as usize % self.values.len()]
+    }
+}
+
+/// Plans and pattern without constraints, for unfolded matrices.
+struct Unfolded {
+    plans: BTreeMap<PlanKey, AssemblyPlan>,
+    pattern: Arc<Pattern>,
 }
 
 /// Everything the solve stage assembles with.
 pub struct System {
     /// The mesh.
     pub mesh: Arc<Mesh>,
-    /// The space of the unknown.
-    pub space: Arc<FunctionSpace>,
+    /// The unknowns.
+    pub fields: Vec<FieldSpace>,
     /// The lowered forms (re-lowered for the mesh's dimensions).
     pub forms: Forms,
     /// Dirichlet conditions.
     pub bcs: Vec<DirichletBc>,
-    /// Plans by measure key.
-    pub plans: BTreeMap<(MeasureKind, Vec<i32>), AssemblyPlan>,
+    /// Plans by test field and measure.
+    pub plans: BTreeMap<PlanKey, AssemblyPlan>,
     /// One pattern for every matrix (constraints folded, D-090).
     pub pattern: Arc<Pattern>,
     /// Named matrices of the TimeSystem: M, C, K (D-033).
@@ -86,8 +153,18 @@ pub struct System {
     pub rhs_jacobian: Option<Op>,
     /// Coefficient values: constants and functions.
     consts: BTreeMap<String, Vec<f64>>,
-    funcs: BTreeMap<String, Box<SendFn>>,
+    funcs: BTreeMap<String, (usize, Box<SendFn>)>,
+    unfolded: OnceLock<Unfolded>,
+    /// Named matrices whose action was asked for, constraints not applied.
+    kept: Mutex<BTreeMap<String, Arc<CsrMatrix>>>,
+    /// Whether [`System::named_action`] stores the matrices it applies.
+    pub keep_named: bool,
+    /// The last sum of named matrices, with its terms.
+    last_sum: Mutex<Option<(Terms, CsrMatrix)>>,
 }
+
+/// Coefficient and name of each matrix in a sum.
+type Terms = Vec<(f64, String)>;
 
 /// Tags of a measure (names from the form, ints in the mesh).
 fn tag_ids(mesh: &Mesh, names: &[String]) -> Result<Vec<i32>, String> {
@@ -105,223 +182,205 @@ fn tag_ids(mesh: &Mesh, names: &[String]) -> Result<Vec<i32>, String> {
     Ok(out)
 }
 
-fn op_of(form: &WeakForm, out: OutKind, mesh: &Mesh, unit: Unit) -> Result<Op, String> {
-    let mut groups: BTreeMap<(MeasureKind, Vec<i32>), Vec<usize>> = BTreeMap::new();
-    for (i, t) in form.terms.iter().enumerate() {
-        let tags = tag_ids(mesh, &t.measure.tags)?;
-        groups.entry((t.measure.kind, tags)).or_default().push(i);
+/// The test function a term is written with.
+fn test_of(g: &Graph, id: ExprId) -> Option<&str> {
+    match &g.node(id).kind {
+        NodeKind::Test(v) => Some(v),
+        _ => g.args(id).into_iter().find_map(|a| test_of(g, a)),
     }
-    let mut parts = Vec::new();
-    for (key, terms) in groups {
-        // A matrix kernel skips the terms without the trial function; skip
-        // groups that have none at all.
-        match RefKernel::new(form, &terms, out) {
-            Ok(kernel) => parts.push(Part { key, kernel }),
-            Err(e) if out == OutKind::Matrix && e.to_string().contains("trial") => continue,
-            Err(e) => return Err(e.to_string()),
+}
+
+/// Splits forms into kernels: by test field and measure, and for matrices
+/// by trial field too.
+struct Splitter<'a> {
+    fields: &'a [FieldSpace],
+    mesh: &'a Mesh,
+    host: Option<&'a Arc<fem_host::Host>>,
+}
+
+impl Splitter<'_> {
+    fn field(&self, name: &str) -> Option<usize> {
+        self.fields.iter().position(|f| f.def.name == name)
+    }
+
+    fn add(&self, form: &WeakForm, trial: Option<usize>, parts: &mut Vec<Part>) -> Res<()> {
+        let bad = |m: String| ErrorObject::new(codes::PLAN_PROBLEM, m);
+        let mut groups: BTreeMap<PlanKey, Vec<usize>> = BTreeMap::new();
+        for (i, t) in form.terms.iter().enumerate() {
+            let tags = tag_ids(self.mesh, &t.measure.tags).map_err(bad)?;
+            let test = test_of(&form.graph, t.expr)
+                .and_then(|v| form.test_fields.get(v))
+                .and_then(|f| self.field(f))
+                .ok_or_else(|| bad(format!("{}: no test function", form.term_text(i))))?;
+            let key = (test, t.measure.kind, tags);
+            groups.entry(key).or_default().push(i);
+        }
+        let out = if trial.is_some() {
+            OutKind::Matrix
+        } else {
+            OutKind::Vector
+        };
+        for (key, terms) in groups {
+            let mut kernel = RefKernel::new(form, &terms, out).map_err(frm)?;
+            for op in kernel.needs().ext_ops.clone() {
+                let host = self
+                    .host
+                    .ok_or_else(|| bad(format!("operator {op} needs a module")))?;
+                let eval = fem_host::plugs::ModuleOperator::new(host.clone(), &op)?;
+                kernel = kernel.with_op(&op, Arc::new(eval));
+            }
+            parts.push(Part { key, trial, kernel });
+        }
+        Ok(())
+    }
+
+    fn vector<'f>(&self, forms: impl IntoIterator<Item = &'f WeakForm>) -> Res<Op> {
+        let mut parts = Vec::new();
+        for f in forms {
+            self.add(f, None, &mut parts)?;
+        }
+        Ok(Op {
+            parts,
+            out: OutKind::Vector,
+        })
+    }
+
+    /// The derivative of the forms along every field; for bilinear forms
+    /// that is the form itself, one block per trial field.
+    fn matrix<'f>(&self, forms: impl IntoIterator<Item = &'f WeakForm>) -> Res<Op> {
+        let mut parts = Vec::new();
+        for f in forms {
+            for (j, u) in self.fields.iter().enumerate() {
+                let df = derivative(f, &u.def.name).map_err(frm)?;
+                self.add(&df, Some(j), &mut parts)?;
+            }
+        }
+        Ok(Op {
+            parts,
+            out: OutKind::Matrix,
+        })
+    }
+}
+
+fn lagrange(mesh: &Mesh, f: &FieldDef, d: &mut Diags) -> Option<Vec<Arc<dyn Element>>> {
+    let mut elements: Vec<Arc<dyn Element>> = Vec::new();
+    for (b, blk) in mesh.blocks().iter().enumerate() {
+        let Some(cell) = blk.refcell() else {
+            d.error(
+                codes::PLAN_PROBLEM,
+                "fields",
+                format!("cell block {b} is polyhedral; Lagrange spaces need fixed cells"),
+            );
+            return None;
+        };
+        match Lagrange::on(cell.clone(), f.degree) {
+            Ok(l) => elements.push(Arc::new(l.blocked(f.ncomp))),
+            Err(e) => {
+                let at = format!("fields.{}.space.degree", f.name);
+                d.error(e.code(), &at, e.to_string());
+                return None;
+            }
         }
     }
-    Ok(Op { parts, out, unit })
+    Some(elements)
 }
+
+/// The value given for (field, component) at a point, if there is one.
+pub type Given<'a> = dyn Fn(usize, usize, &[f64; 3]) -> Option<f64> + 'a;
 
 impl System {
     /// Builds the system on a fresh mesh. Errors are plan-time errors that
-    /// needed the mesh (tags, constraint match, ...).
+    /// needed the mesh (tags, constraint match, ...). `modules` has one
+    /// entry per field.
     #[allow(clippy::too_many_arguments)]
     pub fn build(
         ctx: &TaskCtx,
         mesh: Arc<Mesh>,
         forms: Forms,
+        modules: Vec<SpaceModules>,
+        host: Option<&Arc<fem_host::Host>>,
         doc: &ProblemFile,
         ucx: &UnitCtx,
         d: &mut Diags,
     ) -> Option<System> {
         let topo = Arc::new(Topology::new(mesh.clone()));
-        let mut elements: Vec<Arc<dyn Element>> = Vec::new();
-        for (b, blk) in mesh.blocks().iter().enumerate() {
-            let Some(cell) = blk.refcell() else {
-                d.error(
-                    codes::PLAN_PROBLEM,
-                    "fields",
-                    format!("cell block {b} is polyhedral; Lagrange spaces need fixed cells"),
-                );
-                return None;
+        let mut fields: Vec<FieldSpace> = Vec::new();
+        let mut start = 0;
+        for (def, m) in forms.fields.iter().zip(modules) {
+            let elements = match m.elements {
+                Some(e) => e,
+                None => lagrange(&mesh, def, d)?,
             };
-            match Lagrange::on(cell.clone(), forms.field.degree) {
-                Ok(l) => elements.push(Arc::new(l.blocked(forms.field.ncomp))),
-                Err(e) => {
-                    d.error(
-                        e.code(),
-                        &format!("fields.{}.space.degree", forms.field.name),
-                        e.to_string(),
-                    );
-                    return None;
-                }
-            }
-        }
-        let space = match FunctionSpace::build(
-            ctx,
-            topo,
-            elements,
-            Arc::new(DefaultSpace { renumber: false }),
-            forms.field.unit,
-        ) {
-            Ok(s) => Arc::new(s),
-            Err(e) => {
-                d.error(e.code(), "fields", e.to_string());
-                return None;
-            }
-        };
-        // Dirichlet conditions.
-        let mut bcs = Vec::new();
-        for (k, bc) in doc.bc.iter().enumerate() {
-            let p = format!("bc[{k}]");
-            if bc.field != forms.field.name {
-                d.error(
-                    codes::PLAN_PROBLEM,
-                    &format!("{p}.field"),
-                    format!(
-                        "{} is not the unknown field ({})",
-                        bc.field, forms.field.name
-                    ),
-                );
-                continue;
-            }
-            if bc.use_.is_some() {
-                d.error(
-                    codes::PLAN_PROBLEM,
-                    &format!("{p}.use"),
-                    "bc modules are planned in M4; give a value for the kernel's Dirichlet default",
-                );
-                continue;
-            }
-            let Some(v) = &bc.value else {
-                d.error(
-                    codes::PLAN_PROBLEM,
-                    &p,
-                    "a bc needs a value (Dirichlet) in this kernel build",
-                );
-                continue;
-            };
-            let value = match ucx.value(v) {
-                Ok(v) => v,
-                Err(e) => {
-                    d.error(codes::PLAN_PROBLEM, &format!("{p}.value"), e);
-                    continue;
-                }
-            };
-            let u = value.unit();
-            if u != forms.field.unit && ucx.check == crate::units::Check::Error {
-                d.error(
-                    codes::UNITS_MISMATCH,
-                    &format!("{p}.value"),
-                    format!(
-                        "value has unit {}, the field has {}",
-                        u.canonical(),
-                        forms.field.unit.canonical()
-                    ),
-                );
-            }
-            let names: Vec<String> = match &bc.on {
-                BcOn::String(s) => vec![s.clone()],
-                BcOn::Array(a) => a.clone(),
-            };
-            let tags = match tag_ids(&mesh, &names) {
-                Ok(t) => t,
-                Err(e) => {
-                    d.error(codes::PLAN_PROBLEM, &format!("{p}.on"), e);
-                    continue;
-                }
-            };
-            let comp = bc
-                .params
-                .get("component")
-                .and_then(|c| c.as_u64())
-                .map(|c| c as usize);
-            match dirichlet_dofs(ctx, &space, &tags, comp) {
-                Ok((dofs, points)) => bcs.push(DirichletBc {
-                    dofs,
-                    points,
-                    value,
-                }),
-                Err(e) => d.object(&e, &p),
-            }
-        }
-        // Operators.
-        let mut named = BTreeMap::new();
-        let unit = forms.form.unit;
-        let fail = |e: String, d: &mut Diags| {
-            d.error(codes::PLAN_PROBLEM, "equations.weak_form", e);
-        };
-        if let Some(cv) = &forms.time.classical {
-            for (name, idx) in [("M", cv.m), ("C", cv.c), ("K", cv.k)] {
-                if let Some(i) = idx {
-                    let a = &forms.time.atoms[i];
-                    match op_of(&a.form, OutKind::Matrix, &mesh, a.form.unit) {
-                        Ok(op) => {
-                            named.insert(name.to_string(), op);
-                        }
-                        Err(e) => fail(e, d),
-                    }
-                }
-            }
-        }
-        let stationary = forms.max_order == 0.0;
-        let (residual, jacobian) = if stationary {
-            match (
-                op_of(&forms.form, OutKind::Vector, &mesh, unit),
-                op_of(&forms.jacobian, OutKind::Matrix, &mesh, unit),
+            let space = match FunctionSpace::build(
+                ctx,
+                topo.clone(),
+                elements,
+                Arc::new(DefaultSpace { renumber: false }),
+                def.unit,
             ) {
-                (Ok(r), Ok(j)) => (r, j),
-                (Err(e), _) | (_, Err(e)) => {
-                    fail(e, d);
+                Ok(s) => Arc::new(s),
+                Err(e) => {
+                    d.error(e.code(), &format!("fields.{}", def.name), e.to_string());
                     return None;
                 }
-            }
-        } else {
-            let empty = || Op {
-                parts: vec![],
-                out: OutKind::Vector,
-                unit,
             };
-            (
-                empty(),
-                Op {
-                    parts: vec![],
-                    out: OutKind::Matrix,
-                    unit,
-                },
-            )
+            let n = space.num_dofs();
+            fields.push(FieldSpace {
+                def: def.clone(),
+                space,
+                start,
+                rules: m.rules,
+            });
+            start += n;
+        }
+        let bcs = dirichlet(ctx, &mesh, &fields, doc, ucx, d);
+        // Operators.
+        let split = Splitter {
+            fields: &fields,
+            mesh: &mesh,
+            host,
         };
-        let rhs = match &forms.time.rhs {
-            Some(f) => match op_of(f, OutKind::Vector, &mesh, unit) {
-                Ok(o) => Some(o),
-                Err(e) => {
-                    fail(e, d);
-                    None
-                }
-            },
-            None => None,
+        let mut fail = |r: Res<Op>| match r {
+            Ok(op) => Some(op),
+            Err(e) => {
+                d.object(&e, "equations.weak_form");
+                None
+            }
         };
-        let rhs_jacobian = match (&forms.time.rhs, forms.nonlinear) {
-            (Some(f), true) => match fem_form::derivative(f, &forms.field.name)
-                .map_err(|e| e.to_string())
-                .and_then(|j| op_of(&j, OutKind::Matrix, &mesh, unit))
-            {
-                Ok(o) => Some(o),
-                Err(e) => {
-                    fail(e, d);
-                    None
-                }
-            },
-            _ => None,
+        let empty = |out| Op { parts: vec![], out };
+        let mut named = BTreeMap::new();
+        for &order in &forms.orders {
+            let atoms = forms.eqs.iter().flat_map(|e| &e.time.atoms);
+            let of = atoms.filter(|a| a.order == order).map(|a| &a.form);
+            if let Some(op) = fail(split.matrix(of)) {
+                named.insert(forms.op_name(order), op);
+            }
+        }
+        let whole = || forms.eqs.iter().map(|e| &e.form);
+        let (residual, jacobian) = if forms.transient() {
+            (empty(OutKind::Vector), empty(OutKind::Matrix))
+        } else {
+            (fail(split.vector(whole()))?, fail(split.matrix(whole()))?)
+        };
+        let rest: Vec<&WeakForm> = forms
+            .eqs
+            .iter()
+            .filter_map(|e| e.time.rhs.as_ref())
+            .collect();
+        let rhs = match rest.is_empty() {
+            true => None,
+            false => fail(split.vector(rest.iter().copied())),
+        };
+        let rhs_jacobian = match forms.nonlinear {
+            true => fail(split.matrix(rest.iter().copied())),
+            false => None,
         };
         if d.has_errors() {
             return None;
         }
         let mut sys = System {
             mesh,
-            space,
+            fields,
             forms,
             bcs,
             plans: BTreeMap::new(),
@@ -339,65 +398,94 @@ impl System {
             rhs_jacobian,
             consts: BTreeMap::new(),
             funcs: BTreeMap::new(),
+            unfolded: OnceLock::new(),
+            kept: Mutex::default(),
+            keep_named: true,
+            last_sum: Mutex::default(),
         };
-        for (n, v) in &sys.forms.coeffs {
-            match v {
-                Val::Const(c, _) => {
-                    sys.consts.insert(n.clone(), vec![*c]);
+        for (n, (_, v)) in &sys.forms.coeffs {
+            let numbers: Option<Vec<f64>> = v
+                .iter()
+                .map(|v| match v {
+                    Val::Const(c, _) => Some(*c),
+                    Val::Expr(..) => None,
+                })
+                .collect();
+            match numbers {
+                Some(c) => {
+                    sys.consts.insert(n.clone(), c);
                 }
-                Val::Expr(e, _) => {
-                    let e = e.clone();
-                    let f: Box<SendFn> = Box::new(move |x: &[f64], t: f64, out: &mut [f64]| {
-                        out[0] = e.eval(x, t);
-                    });
-                    sys.funcs.insert(n.clone(), f);
-                }
-            }
-        }
-        // Plans and the pattern.
-        let cons = sys.constraints(0.0, 0);
-        let mut keys: Vec<(MeasureKind, Vec<i32>)> = Vec::new();
-        for op in sys.ops() {
-            for p in &op.parts {
-                if !keys.contains(&p.key) {
-                    keys.push(p.key.clone());
+                None => {
+                    sys.funcs.insert(n.clone(), (v.len(), point_fn(v)));
                 }
             }
         }
-        keys.sort();
-        for k in keys {
-            match AssemblyPlan::new(ctx, &sys.space, k.0, &k.1, Some(&cons), 0) {
-                Ok(p) => {
-                    sys.plans.insert(k, p);
-                }
-                Err(e) => {
-                    d.object(&asm(e), "equations.weak_form");
-                    return None;
-                }
+        match sys.make_plans(ctx, true) {
+            Ok(u) => {
+                sys.plans = u.plans;
+                sys.pattern = u.pattern;
+                Some(sys)
             }
-        }
-        let mat_plans: Vec<&AssemblyPlan> = sys
-            .ops()
-            .filter(|o| o.out == OutKind::Matrix)
-            .flat_map(|o| o.parts.iter().map(|p| &sys.plans[&p.key]))
-            .collect();
-        let mut uniq: Vec<&AssemblyPlan> = Vec::new();
-        for p in mat_plans {
-            if !uniq.iter().any(|q| std::ptr::eq(*q, p)) {
-                uniq.push(p);
-            }
-        }
-        if uniq.is_empty() {
-            uniq.extend(sys.plans.values());
-        }
-        match sparsity(&sys.space, &sys.space, &uniq, Some(&cons)) {
-            Ok(p) => sys.pattern = Arc::new(p),
             Err(e) => {
-                d.object(&asm(e), "equations.weak_form");
-                return None;
+                d.object(&e, "equations.weak_form");
+                None
             }
         }
-        Some(sys)
+    }
+
+    /// Plans for every part and the pattern of every matrix, with the
+    /// constraints folded in or not.
+    fn make_plans(&self, ctx: &TaskCtx, fold: bool) -> Res<Unfolded> {
+        let cons = if fold {
+            self.constraints(0.0, 0)
+        } else {
+            Constraints::new()
+        };
+        let local: Vec<Constraints> = (0..self.fields.len())
+            .map(|i| {
+                if fold {
+                    self.field_constraints(i, 0.0, 0)
+                } else {
+                    Constraints::new()
+                }
+            })
+            .collect();
+        let mut plans = BTreeMap::new();
+        for p in self.ops().flat_map(|o| &o.parts) {
+            if plans.contains_key(&p.key) {
+                continue;
+            }
+            let (f, kind, tags) = &p.key;
+            let space = &self.fields[*f].space;
+            let plan =
+                AssemblyPlan::new(ctx, space, *kind, tags, Some(&local[*f]), 0).map_err(asm)?;
+            plans.insert(p.key.clone(), plan);
+        }
+        let mut blocks: BTreeMap<(&PlanKey, usize), Block<'_>> = BTreeMap::new();
+        for p in self.ops().flat_map(|o| &o.parts) {
+            if let Some(j) = p.trial {
+                blocks.entry((&p.key, j)).or_insert_with(|| Block {
+                    plan: &plans[&p.key],
+                    test: &self.fields[p.key.0].space,
+                    trial: &self.fields[j].space,
+                    place: self.place(p.key.0, Some(j)),
+                });
+            }
+        }
+        let blocks: Vec<Block<'_>> = blocks.into_values().collect();
+        let pattern = system_sparsity(self.n(), &blocks, Some(&cons)).map_err(asm)?;
+        Ok(Unfolded {
+            pattern: Arc::new(pattern),
+            plans,
+        })
+    }
+
+    fn place(&self, test: usize, trial: Option<usize>) -> Place {
+        Place {
+            row: self.fields[test].start as i32,
+            col: trial.map_or(0, |j| self.fields[j].start as i32),
+            total: self.n(),
+        }
     }
 
     fn ops(&self) -> impl Iterator<Item = &Op> {
@@ -408,16 +496,22 @@ impl System {
             .chain(self.rhs_jacobian.iter())
     }
 
-    /// Dofs.
+    /// Dofs of the whole system.
     pub fn n(&self) -> usize {
-        self.space.num_dofs()
+        self.fields.last().map_or(0, |f| f.range().end)
     }
 
-    /// The constraints at time `t`: the space's own (hanging nodes) and
-    /// the Dirichlet values, or their `deriv`-th time derivative.
-    pub fn constraints(&self, t: f64, deriv: u8) -> Constraints {
+    /// The field called `name`.
+    pub fn field(&self, name: &str) -> Option<&FieldSpace> {
+        self.fields.iter().find(|f| f.def.name == name)
+    }
+
+    /// The constraints of field `i` in its own dofs at time `t`: the
+    /// space's own (hanging nodes) and the Dirichlet values, or their
+    /// `deriv`-th time derivative.
+    pub fn field_constraints(&self, i: usize, t: f64, deriv: u8) -> Constraints {
         let mut c = Constraints::new();
-        let own = self.space.constraints();
+        let own = self.fields[i].space.constraints();
         let mut seen = std::collections::BTreeSet::new();
         for k in 0..own.len() {
             let (dof, cols, vals) = own.row(k);
@@ -429,12 +523,31 @@ impl System {
             c.push(dof, &masters, g);
             seen.insert(dof);
         }
-        for bc in &self.bcs {
-            let v = bc.value.dt(deriv);
+        for bc in self.bcs.iter().filter(|b| b.field == i) {
+            let v: Vec<Val> = bc.values.iter().map(|v| v.dt(deriv)).collect();
             for (dof, x) in bc.dofs.iter().zip(&bc.points) {
                 if seen.insert(*dof) {
-                    c.push(*dof, &[], Some(v.at(x, t)));
+                    c.push(*dof, &[], Some(v[*dof as usize % v.len()].at(x, t)));
                 }
+            }
+        }
+        c
+    }
+
+    /// The constraints of the whole system.
+    pub fn constraints(&self, t: f64, deriv: u8) -> Constraints {
+        let mut c = Constraints::new();
+        for (i, f) in self.fields.iter().enumerate() {
+            let own = self.field_constraints(i, t, deriv);
+            let start = f.start as i32;
+            for k in 0..own.len() {
+                let (dof, cols, vals) = own.row(k);
+                let masters: Vec<(i32, f64)> = cols
+                    .iter()
+                    .zip(vals)
+                    .map(|(m, a)| (m + start, *a))
+                    .collect();
+                c.push(dof + start, &masters, own.rhs.as_ref().map(|r| r[k]));
             }
         }
         c
@@ -442,7 +555,9 @@ impl System {
 
     /// True when some constraint value changes in time.
     pub fn constraints_vary(&self) -> bool {
-        self.bcs.iter().any(|b| b.value.depends_on_t())
+        self.bcs
+            .iter()
+            .any(|b| b.values.iter().any(Val::depends_on_t))
     }
 
     /// Constrained dofs, ascending.
@@ -453,47 +568,154 @@ impl System {
         v
     }
 
-    fn sources<'a>(&'a self, k: &RefKernel, u: Option<&'a [f64]>) -> Res<Vec<CoeffSource<'a>>> {
+    /// The first boundary point where given values (by field, component
+    /// and point; `None` = not given) differ from the constraint values at
+    /// `t`: field, point, given, wanted.
+    pub fn constraint_mismatch(
+        &self,
+        given: &Given<'_>,
+        t: f64,
+    ) -> Option<(String, [f64; 3], f64, f64)> {
+        for bc in &self.bcs {
+            for (k, x) in bc.points.iter().enumerate() {
+                let comp = bc.dofs[k] as usize % bc.values.len();
+                let Some(a) = given(bc.field, comp, x) else {
+                    continue;
+                };
+                let b = bc.value(k).at(x, t);
+                if (a - b).abs() > 1e-9 * (1.0 + a.abs().max(b.abs())) {
+                    return Some((self.fields[bc.field].def.name.clone(), *x, a, b));
+                }
+            }
+        }
+        None
+    }
+
+    fn sources<'a>(
+        &'a self,
+        k: &RefKernel,
+        u: Option<&'a [f64]>,
+        extra: &'a BTreeMap<String, Vec<f64>>,
+    ) -> Res<Vec<CoeffSource<'a>>> {
         let mut out = Vec::new();
         for c in &k.needs().coefficients {
-            let s = match c.source {
-                CoefSource::Coef => {
-                    if let Some(v) = self.consts.get(&c.name) {
-                        CoeffSource::Constant(v)
-                    } else if let Some(f) = self.funcs.get(&c.name) {
-                        CoeffSource::Function {
-                            size: 1,
-                            f: f.as_ref() as &PointFn,
-                        }
-                    } else {
-                        return Err(ErrorObject::new(
-                            codes::FORM_UNKNOWN_SYMBOL,
-                            format!("coefficient {} has no value", c.name),
-                        ));
-                    }
-                }
-                CoefSource::State => {
-                    let Some(u) = u else {
-                        return Err(ErrorObject::new(
-                            codes::FORM_UNSUPPORTED,
-                            format!("this operator depends on {} and needs u", c.name),
-                        ));
-                    };
-                    CoeffSource::Field {
-                        space: &self.space,
-                        values: u,
-                    }
-                }
-                CoefSource::Known => {
+            // The unknowns are State in residuals and Known in Jacobians.
+            let field = match c.source {
+                CoefSource::Coef => None,
+                _ => self.field(&c.name),
+            };
+            let given = extra.get(&c.name);
+            let s = if let (Some(f), None) = (field, given) {
+                let Some(u) = u else {
                     return Err(ErrorObject::new(
                         codes::FORM_UNSUPPORTED,
-                        format!("known value {} (aux fields, qp_state) is M4", c.name),
+                        format!("this operator depends on {} and needs u", c.name),
                     ));
+                };
+                CoeffSource::Field {
+                    space: &f.space,
+                    values: &u[f.range()],
                 }
+            } else if let Some(v) = given {
+                // A module-built coefficient field over the space of the
+                // first field it fits (core.assemble.term).
+                match self.fields.iter().find(|f| f.space.num_dofs() == v.len()) {
+                    Some(f) => CoeffSource::Field {
+                        space: &f.space,
+                        values: v,
+                    },
+                    None if v.len() == c.shape.size() => CoeffSource::Constant(v),
+                    None => {
+                        return Err(ErrorObject::new(
+                            codes::BATCH_TYPE_MISMATCH,
+                            format!(
+                                "coefficient {} has {} values, which fits no field",
+                                c.name,
+                                v.len()
+                            ),
+                        ));
+                    }
+                }
+            } else if let Some(v) = self.consts.get(&c.name) {
+                CoeffSource::Constant(v)
+            } else if let Some((size, f)) = self.funcs.get(&c.name) {
+                CoeffSource::Function {
+                    size: *size,
+                    f: f.as_ref() as &PointFn,
+                }
+            } else {
+                return Err(ErrorObject::new(
+                    codes::FORM_UNKNOWN_SYMBOL,
+                    format!("coefficient {} has no value", c.name),
+                ));
             };
             out.push(s);
         }
         Ok(out)
+    }
+
+    /// The operator of a weak-form term with coefficient fields a module
+    /// built, given with their units (`core.assemble.term`).
+    pub fn term(
+        &self,
+        text: &str,
+        coefficients: &BTreeMap<String, (usize, Unit)>,
+        host: Option<&Arc<fem_host::Host>>,
+        out: OutKind,
+    ) -> Res<Op> {
+        let mut sym = self.forms.symbols.clone();
+        for (n, (len, unit)) in coefficients {
+            let ncomp = self
+                .fields
+                .iter()
+                .find(|f| f.space.num_dofs() == *len)
+                .map_or(*len, |f| f.def.ncomp);
+            sym.coefficient(n, ncomp, *unit);
+        }
+        let form = fem_form::parse_form(text, &sym).map_err(frm)?;
+        let split = Splitter {
+            fields: &self.fields,
+            mesh: &self.mesh,
+            host,
+        };
+        match out {
+            OutKind::Matrix => split.matrix([&form]),
+            _ => split.vector([&form]),
+        }
+    }
+
+    /// Plans for the parts of `op` that no operator of the problem has.
+    fn more_plans(&self, ctx: &TaskCtx, op: &Op) -> Res<BTreeMap<PlanKey, AssemblyPlan>> {
+        let mut out = BTreeMap::new();
+        for p in &op.parts {
+            if !out.contains_key(&p.key) {
+                let (f, kind, tags) = &p.key;
+                let cons = self.field_constraints(*f, 0.0, 0);
+                let space = &self.fields[*f].space;
+                let plan =
+                    AssemblyPlan::new(ctx, space, *kind, tags, Some(&cons), 0).map_err(asm)?;
+                out.insert(p.key.clone(), plan);
+            }
+        }
+        Ok(out)
+    }
+
+    /// A term's matrix over the system's pattern, constraints folded.
+    pub fn term_matrix(&self, ctx: &TaskCtx, op: &Op, at: At<'_>) -> Res<CsrMatrix> {
+        let plans = self.more_plans(ctx, op)?;
+        let cons = self.constraints(at.t, 0);
+        self.with_integrals(&plans, &[(1.0, op)], at, |ints| {
+            assemble_matrix(ctx, &self.pattern, ints, Some(&cons)).map_err(asm)
+        })
+    }
+
+    /// A term's vector, folded (constrained entries 0).
+    pub fn term_vector(&self, ctx: &TaskCtx, op: &Op, at: At<'_>) -> Res<Vec<f64>> {
+        let plans = self.more_plans(ctx, op)?;
+        let y = self.with_integrals(&plans, &[(1.0, op)], at, |ints| {
+            assemble_vector(ctx, ints, None).map_err(asm)
+        })?;
+        fold_vector(&self.constraints(at.t, 0), &y).map_err(asm)
     }
 
     /// The operator called `name`: M, C, K (D-033).
@@ -509,63 +731,104 @@ impl System {
         })
     }
 
-    /// `sum c_k op_k` as a folded matrix (identity rows on constrained
-    /// dofs, D-090).
-    pub fn matrix(
+    /// Runs `f` with the integrals of `sum c_k op_k` over `plans`.
+    fn with_integrals<R>(
         &self,
-        ctx: &TaskCtx,
+        plans: &BTreeMap<PlanKey, AssemblyPlan>,
         terms: &[(f64, &Op)],
-        t: f64,
-        u: Option<&[f64]>,
-    ) -> Res<CsrMatrix> {
-        let cons = self.constraints(t, 0);
-        let srcs: Vec<Vec<Vec<CoeffSource<'_>>>> = terms
+        at: At<'_>,
+        f: impl FnOnce(&[(&AssemblyPlan, Integral<'_>)]) -> Res<R>,
+    ) -> Res<R> {
+        let none = BTreeMap::new();
+        let extra = at.coefficients.unwrap_or(&none);
+        let parts: Vec<(f64, &Part)> = terms
             .iter()
-            .map(|(_, op)| {
-                op.parts
-                    .iter()
-                    .map(|p| self.sources(&p.kernel, u))
-                    .collect::<Res<Vec<_>>>()
+            .flat_map(|(c, op)| op.parts.iter().map(move |p| (*c, p)))
+            .collect();
+        let sources = parts
+            .iter()
+            .map(|(_, p)| self.sources(&p.kernel, at.u, extra))
+            .collect::<Res<Vec<_>>>()?;
+        let ints: Vec<(&AssemblyPlan, Integral<'_>)> = parts
+            .iter()
+            .zip(&sources)
+            .map(|((c, p), s)| {
+                let test = &self.fields[p.key.0];
+                let i = Integral {
+                    kernel: &p.kernel,
+                    test: &test.space,
+                    trial: p.trial.map(|j| &*self.fields[j].space),
+                    coeffs: s,
+                    scale: *c,
+                    time: at.t,
+                    degree: None,
+                    place: self.place(p.key.0, p.trial),
+                    rules: test.rules.as_deref(),
+                };
+                (&plans[&p.key], i)
             })
-            .collect::<Res<_>>()?;
-        let mut ints = Vec::new();
-        for ((c, op), ss) in terms.iter().zip(&srcs) {
-            for (p, s) in op.parts.iter().zip(ss) {
-                ints.push((
-                    &self.plans[&p.key],
-                    self.integral(&p.kernel, s, *c, t, true),
-                ));
-            }
-        }
-        if ints.is_empty() {
-            let mut m = CsrMatrix::zeros(self.pattern.clone());
-            for d in self.constrained() {
-                if let Some(k) = self.pattern.find(d as usize, d) {
-                    m.data[k] = 1.0;
-                }
-            }
-            return Ok(m);
-        }
-        assemble_matrix(ctx, &self.pattern, &ints, Some(&cons)).map_err(asm)
+            .collect();
+        f(&ints)
     }
 
-    fn integral<'a>(
-        &'a self,
-        k: &'a RefKernel,
-        s: &'a [CoeffSource<'a>],
-        scale: f64,
-        t: f64,
-        mat: bool,
-    ) -> Integral<'a> {
-        Integral {
-            kernel: k,
-            test: &self.space,
-            trial: mat.then_some(&*self.space),
-            coeffs: s,
-            scale,
-            time: t,
-            degree: None,
+    /// `sum c_k op_k` as a folded matrix (identity rows on constrained
+    /// dofs, D-090).
+    pub fn matrix(&self, ctx: &TaskCtx, terms: &[(f64, &Op)], at: At<'_>) -> Res<CsrMatrix> {
+        let cons = self.constraints(at.t, 0);
+        self.with_integrals(&self.plans, terms, at, |ints| {
+            if ints.is_empty() {
+                let mut m = CsrMatrix::zeros(self.pattern.clone());
+                for d in self.constrained() {
+                    if let Some(k) = self.pattern.find(d as usize, d) {
+                        m.data[k] = 1.0;
+                    }
+                }
+                return Ok(m);
+            }
+            assemble_matrix(ctx, &self.pattern, ints, Some(&cons)).map_err(asm)
+        })
+    }
+
+    /// Like [`System::matrix`] for the named matrices of the TimeSystem,
+    /// which change neither with t nor with u: as long as the coefficients
+    /// (the time step) stay, the last sum is used again.
+    pub fn named_matrix(&self, ctx: &TaskCtx, terms: Terms) -> Res<CsrMatrix> {
+        let mut last = self.last_sum.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, m)) = last.as_ref().filter(|(t, _)| *t == terms) {
+            return Ok(m.clone());
         }
+        let ops = terms
+            .iter()
+            .map(|(c, n)| Ok((*c, self.named(n)?)))
+            .collect::<Res<Vec<_>>>()?;
+        let m = self.matrix(ctx, &ops, At::time(0.0))?;
+        *last = Some((terms, m.clone()));
+        Ok(m)
+    }
+
+    /// `sum c_k op_k` with every row and column as assembled, constraints
+    /// not applied. It has a pattern of its own.
+    pub fn raw_matrix(&self, ctx: &TaskCtx, terms: &[(f64, &Op)], at: At<'_>) -> Res<CsrMatrix> {
+        if self.unfolded.get().is_none() {
+            let u = self.make_plans(ctx, false)?;
+            let _ = self.unfolded.set(u);
+        }
+        let raw = self.unfolded.get().expect("just set");
+        self.with_integrals(&raw.plans, terms, at, |ints| {
+            if ints.is_empty() {
+                return Ok(CsrMatrix::zeros(raw.pattern.clone()));
+            }
+            assemble_matrix(ctx, &raw.pattern, ints, None).map_err(asm)
+        })
+    }
+
+    /// The diagonal lumped matrix of an operator (HRZ, D-101): constrained
+    /// entries are 1.
+    pub fn lumped(&self, ctx: &TaskCtx, op: &Op, t: f64) -> Res<Vec<f64>> {
+        let cons = self.constraints(t, 0);
+        self.with_integrals(&self.plans, &[(1.0, op)], At::time(t), |ints| {
+            fem_assembly::assemble_hrz(ctx, ints, Some(&cons)).map_err(asm)
+        })
     }
 
     /// `y = sum c_k op_k x`, unfolded, then folded (constrained entries 0).
@@ -574,59 +837,66 @@ impl System {
         ctx: &TaskCtx,
         terms: &[(f64, &Op)],
         x: &[f64],
-        t: f64,
-        u: Option<&[f64]>,
+        at: At<'_>,
     ) -> Res<Vec<f64>> {
-        let srcs: Vec<Vec<Vec<CoeffSource<'_>>>> = terms
-            .iter()
-            .map(|(_, op)| {
-                op.parts
-                    .iter()
-                    .map(|p| self.sources(&p.kernel, u))
-                    .collect::<Res<Vec<_>>>()
-            })
-            .collect::<Res<_>>()?;
-        let mut ints = Vec::new();
-        for ((c, op), ss) in terms.iter().zip(&srcs) {
-            for (p, s) in op.parts.iter().zip(ss) {
-                ints.push((
-                    &self.plans[&p.key],
-                    self.integral(&p.kernel, s, *c, t, true),
-                ));
+        let y = self.with_integrals(&self.plans, terms, at, |ints| {
+            if ints.is_empty() {
+                return Ok(vec![0.0; self.n()]);
+            }
+            apply_action(ctx, ints, x, None).map_err(asm)
+        })?;
+        fold_vector(&self.constraints(at.t, 0), &y).map_err(asm)
+    }
+
+    /// Like [`System::action`] for the named matrices of the TimeSystem,
+    /// which change neither with t nor with u. A time loop applies them in
+    /// every step, so each is integrated once, stored and multiplied. That
+    /// starts with the first use: a resumed run must round as the
+    /// uninterrupted one did. Without `keep_named` (the matrices do not fit
+    /// the memory budget) it is the matrix-free action of D-089.
+    pub fn named_action(
+        &self,
+        ctx: &TaskCtx,
+        terms: &[(f64, &str)],
+        x: &[f64],
+        t: f64,
+    ) -> Res<Vec<f64>> {
+        if !self.keep_named {
+            let ops = terms
+                .iter()
+                .map(|&(c, n)| Ok((c, self.named(n)?)))
+                .collect::<Res<Vec<_>>>()?;
+            return self.action(ctx, &ops, x, At::time(t));
+        }
+        let mut y = vec![0.0; self.n()];
+        for &(c, name) in terms {
+            let op = self.named(name)?;
+            let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+            let m = match kept.get(name) {
+                Some(m) => m.clone(),
+                None => {
+                    let m = Arc::new(self.raw_matrix(ctx, &[(1.0, op)], At::time(t))?);
+                    kept.insert(name.to_string(), m.clone());
+                    m
+                }
+            };
+            drop(kept);
+            for (y, v) in y.iter_mut().zip(m.matvec(x)) {
+                *y += c * v;
             }
         }
-        let y = if ints.is_empty() {
-            vec![0.0; self.n()]
-        } else {
-            apply_action(ctx, &ints, x, None).map_err(asm)?
-        };
         fold_vector(&self.constraints(t, 0), &y).map_err(asm)
     }
 
     /// A vector form at (t, u), folded (constrained entries 0).
-    pub fn vector(&self, ctx: &TaskCtx, op: &Op, t: f64, u: Option<&[f64]>) -> Res<Vec<f64>> {
-        let srcs: Vec<Vec<CoeffSource<'_>>> = op
-            .parts
-            .iter()
-            .map(|p| self.sources(&p.kernel, u))
-            .collect::<Res<_>>()?;
-        let ints: Vec<_> = op
-            .parts
-            .iter()
-            .zip(&srcs)
-            .map(|(p, s)| {
-                (
-                    &self.plans[&p.key],
-                    self.integral(&p.kernel, s, 1.0, t, false),
-                )
-            })
-            .collect();
-        let y = if ints.is_empty() {
-            vec![0.0; self.n()]
-        } else {
-            assemble_vector(ctx, &ints, None).map_err(asm)?
-        };
-        fold_vector(&self.constraints(t, 0), &y).map_err(asm)
+    pub fn vector(&self, ctx: &TaskCtx, op: &Op, at: At<'_>) -> Res<Vec<f64>> {
+        let y = self.with_integrals(&self.plans, &[(1.0, op)], at, |ints| {
+            if ints.is_empty() {
+                return Ok(vec![0.0; self.n()]);
+            }
+            assemble_vector(ctx, ints, None).map_err(asm)
+        })?;
+        fold_vector(&self.constraints(at.t, 0), &y).map_err(asm)
     }
 
     /// `x` with the constraint values at t written in (or zeros when
@@ -649,93 +919,239 @@ impl System {
         Ok(y)
     }
 
-    /// The L2 projection of `v` (initial data, D-036): `M u = (v, w)`
-    /// with the constraints at t0 applied. Uses the mass matrix of the
-    /// space with a Gauss rule; the linear solve is the caller's.
-    pub fn projection_system(&self, ctx: &TaskCtx, v: &Val, t: f64) -> Res<(CsrMatrix, Vec<f64>)> {
-        let sym = {
-            let mut s = fem_form::Symbols::new(
-                self.space.topology().dim(),
-                self.forms.form.graph.ctx().gdim,
-            );
-            s.length_unit = self.forms.form.graph.ctx().length;
-            s.trial("u", self.forms.field.ncomp, Unit::ONE)
-                .test("w", "u")
-                .coefficient("g", 1, Unit::ONE);
-            s
+    /// The L2 projection of `v` (one value per component) onto field `i`
+    /// (initial data, D-036): `M u = (v, w)`, with the `deriv`-th time
+    /// derivative of the constraints at t applied. The linear solve is the
+    /// caller's.
+    pub fn projection_system(
+        &self,
+        ctx: &TaskCtx,
+        i: usize,
+        v: &[Val],
+        t: f64,
+        deriv: u8,
+    ) -> Res<(CsrMatrix, Vec<f64>)> {
+        let field = &self.fields[i];
+        let space = &*field.space;
+        let mut sym = fem_form::Symbols::new(self.mesh.dim, self.mesh.gdim);
+        sym.length_unit = self.mesh.length_unit();
+        sym.trial("u", v.len(), Unit::ONE)
+            .test("w", "u")
+            .coefficient("g", v.len(), Unit::ONE);
+        let mf = fem_form::parse_form("inner(u, w)*dx", &sym).map_err(frm)?;
+        let lf = fem_form::parse_form("inner(g, w)*dx", &sym).map_err(frm)?;
+        let mk = RefKernel::new(&mf, &[0], OutKind::Matrix).map_err(frm)?;
+        let lk = RefKernel::new(&lf, &[0], OutKind::Vector).map_err(frm)?;
+        let cons = self.field_constraints(i, t, deriv);
+        let plan =
+            AssemblyPlan::new(ctx, space, MeasureKind::Dx, &[], Some(&cons), 0).map_err(asm)?;
+        let pattern =
+            Arc::new(fem_assembly::sparsity(space, space, &[&plan], Some(&cons)).map_err(asm)?);
+        let f = point_fn(v);
+        let g = [CoeffSource::Function {
+            size: v.len(),
+            f: f.as_ref() as &PointFn,
+        }];
+        let integral = |kernel, trial, coeffs| Integral {
+            kernel,
+            test: space,
+            trial,
+            coeffs,
+            scale: 1.0,
+            time: t,
+            degree: None,
+            place: Place::default(),
+            rules: field.rules.as_deref(),
         };
-        let mass_src = if self.forms.field.ncomp == 1 {
-            "u*w*dx"
-        } else {
-            "inner(u, w)*dx"
-        };
-        let load_src = if self.forms.field.ncomp == 1 {
-            "g*w*dx"
-        } else {
-            "g*w[0]*dx"
-        };
-        let bad = |e: fem_form::FormError| ErrorObject::new(e.code(), e.to_string());
-        let mf = fem_form::parse_form(mass_src, &sym).map_err(bad)?;
-        let lf = fem_form::parse_form(load_src, &sym).map_err(bad)?;
-        let mk = RefKernel::new(&mf, &[0], OutKind::Matrix).map_err(bad)?;
-        let lk = RefKernel::new(&lf, &[0], OutKind::Vector).map_err(bad)?;
-        let key = (MeasureKind::Dx, Vec::new());
-        let plan = self
-            .plans
-            .get(&key)
-            .ok_or_else(|| ErrorObject::new(codes::PLAN_PROBLEM, "the form has no dx term"))?;
-        let gc: Vec<f64>;
-        let gf: Box<SendFn>;
-        let g = match v {
-            Val::Const(c, _) => {
-                gc = vec![*c];
-                CoeffSource::Constant(&gc)
-            }
-            Val::Expr(e, _) => {
-                let e = e.clone();
-                gf = Box::new(move |x: &[f64], t: f64, out: &mut [f64]| out[0] = e.eval(x, t));
-                CoeffSource::Function {
-                    size: 1,
-                    f: gf.as_ref() as &PointFn,
-                }
-            }
-        };
-        let gs = [g];
-        let cons = self.constraints(t, 0);
         let a = assemble_matrix(
             ctx,
-            &self.pattern,
-            &[(plan, self.integral(&mk, &[], 1.0, t, true))],
+            &pattern,
+            &[(&plan, integral(&mk, Some(space), &[]))],
             Some(&cons),
         )
         .map_err(asm)?;
-        let b = fem_assembly::assemble_vector(
+        let b = assemble_vector(ctx, &[(&plan, integral(&lk, None, &g))], None).map_err(asm)?;
+        // Lift the constraint values, then fold.
+        let mut lift = vec![0.0; b.len()];
+        fem_assembly::distribute(&cons, &mut lift).map_err(asm)?;
+        let raw = apply_action(
             ctx,
-            &[(plan, self.integral(&lk, &gs, 1.0, t, false))],
-            Some(&cons),
+            &[(&plan, integral(&mk, Some(space), &[]))],
+            &lift,
+            None,
         )
         .map_err(asm)?;
+        let b: Vec<f64> = b.iter().zip(&raw).map(|(b, r)| b - r).collect();
+        let b = fold_vector(&cons, &b).map_err(asm)?;
         Ok((a, b))
     }
 
-    /// Value of `v` at every dof point (interpolation, `method =
-    /// "interpolate"`, D-036).
-    pub fn interpolate(&self, v: &Val, t: f64) -> Res<Vec<f64>> {
-        let pts = self.space.dofmap().dof_coords().ok_or_else(|| {
+    /// Value of `v` at every dof point of field `i` (interpolation,
+    /// `method = "interpolate"`, D-036).
+    pub fn interpolate(&self, i: usize, v: &[Val], t: f64) -> Res<Vec<f64>> {
+        let dm = self.fields[i].space.dofmap();
+        let pts = dm.dof_coords().ok_or_else(|| {
             ErrorObject::new(
                 codes::PLAN_INITIAL_CONDITIONS,
                 "the space has no dof points",
             )
         })?;
-        let bs = self.space.dofmap().block_size();
-        let mut out = vec![0.0; self.n()];
-        for (node, x) in pts.iter().enumerate() {
-            for c in 0..bs {
-                out[node * bs + c] = v.at(x, t);
-            }
-        }
-        Ok(out)
+        Ok(pts
+            .iter()
+            .flat_map(|x| v.iter().map(move |v| v.at(x, t)))
+            .collect())
     }
+}
+
+/// Where operators are evaluated.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct At<'a> {
+    /// Time.
+    pub t: f64,
+    /// The state, for operators that depend on it.
+    pub u: Option<&'a [f64]>,
+    /// Coefficients a module built, by name (core.assemble.term).
+    pub coefficients: Option<&'a BTreeMap<String, Vec<f64>>>,
+}
+
+impl<'a> At<'a> {
+    /// At time `t`, for operators that do not depend on the state.
+    pub fn time(t: f64) -> At<'a> {
+        At { t, ..At::default() }
+    }
+
+    /// At time `t` and state `u`.
+    pub fn state(t: f64, u: &'a [f64]) -> At<'a> {
+        At {
+            t,
+            u: Some(u),
+            coefficients: None,
+        }
+    }
+
+    /// At time `t`, with coefficients a module built.
+    pub fn with(t: f64, coefficients: &'a BTreeMap<String, Vec<f64>>) -> At<'a> {
+        At {
+            t,
+            u: None,
+            coefficients: Some(coefficients),
+        }
+    }
+
+    /// At time `t` and state `u`, if there is one.
+    pub fn new(t: f64, u: Option<&'a [f64]>) -> At<'a> {
+        At {
+            t,
+            u,
+            coefficients: None,
+        }
+    }
+}
+
+fn point_fn(v: &[Val]) -> Box<SendFn> {
+    let v = v.to_vec();
+    Box::new(move |x: &[f64], t: f64, out: &mut [f64]| {
+        for (o, v) in out.iter_mut().zip(&v) {
+            *o = v.at(x, t);
+        }
+    })
+}
+
+/// The `[[bc]]` tables as Dirichlet conditions on dofs.
+fn dirichlet(
+    ctx: &TaskCtx,
+    mesh: &Mesh,
+    fields: &[FieldSpace],
+    doc: &ProblemFile,
+    ucx: &UnitCtx,
+    d: &mut Diags,
+) -> Vec<DirichletBc> {
+    let mut bcs = Vec::new();
+    for (k, bc) in doc.bc.iter().enumerate() {
+        let p = format!("bc[{k}]");
+        let Some(i) = fields.iter().position(|f| f.def.name == bc.field) else {
+            d.error(
+                codes::PLAN_PROBLEM,
+                &format!("{p}.field"),
+                format!("{} is not an unknown field", bc.field),
+            );
+            continue;
+        };
+        let def = &fields[i].def;
+        if bc.use_.is_some() {
+            d.error(
+                codes::PLAN_PROBLEM,
+                &format!("{p}.use"),
+                "bc modules are not run by this kernel build; give a value for the kernel's Dirichlet default",
+            );
+            continue;
+        }
+        let Some(v) = &bc.value else {
+            d.error(
+                codes::PLAN_PROBLEM,
+                &p,
+                "a bc needs a value (Dirichlet) in this kernel build",
+            );
+            continue;
+        };
+        let comp = bc.params.get("component").map(|c| c.as_u64());
+        let comp = match comp {
+            None => None,
+            Some(Some(c)) if (c as usize) < def.ncomp => Some(c as usize),
+            Some(_) => {
+                d.error(
+                    codes::PLAN_PROBLEM,
+                    &format!("{p}.params.component"),
+                    format!("component must be 0 to {}", def.ncomp - 1),
+                );
+                continue;
+            }
+        };
+        let values = match comp {
+            None => ucx.values(v, def.ncomp),
+            Some(_) => ucx.value(v).map(|v| vec![v; def.ncomp]),
+        };
+        let values = match values {
+            Ok(v) => v,
+            Err(e) => {
+                d.error(codes::PLAN_PROBLEM, &format!("{p}.value"), e);
+                continue;
+            }
+        };
+        let u = values[0].unit();
+        if u != def.unit && ucx.check == crate::units::Check::Error {
+            d.error(
+                codes::UNITS_MISMATCH,
+                &format!("{p}.value"),
+                format!(
+                    "value has unit {}, the field has {}",
+                    u.canonical(),
+                    def.unit.canonical()
+                ),
+            );
+        }
+        let names: Vec<String> = match &bc.on {
+            BcOn::String(s) => vec![s.clone()],
+            BcOn::Array(a) => a.clone(),
+        };
+        let tags = match tag_ids(mesh, &names) {
+            Ok(t) => t,
+            Err(e) => {
+                d.error(codes::PLAN_PROBLEM, &format!("{p}.on"), e);
+                continue;
+            }
+        };
+        match dirichlet_dofs(ctx, &fields[i].space, &tags, comp) {
+            Ok((dofs, points)) => bcs.push(DirichletBc {
+                field: i,
+                dofs,
+                points,
+                values,
+            }),
+            Err(e) => d.object(&e, &p),
+        }
+    }
+    bcs
 }
 
 /// Dofs in the closure of the boundary facets tagged `tags` (all
@@ -813,8 +1229,9 @@ impl std::fmt::Debug for Op {
 impl std::fmt::Debug for DirichletBc {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DirichletBc")
+            .field("field", &self.field)
             .field("dofs", &self.dofs.len())
-            .field("value", &self.value)
+            .field("values", &self.values)
             .finish()
     }
 }
@@ -825,6 +1242,15 @@ impl std::fmt::Debug for System {
             .field("dofs", &self.n())
             .field("bcs", &self.bcs)
             .field("named", &self.named.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for FieldSpace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FieldSpace")
+            .field("def", &self.def)
+            .field("dofs", &self.range())
             .finish()
     }
 }

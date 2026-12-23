@@ -1,0 +1,56 @@
+# E8 with a smooth solution: the rate of upwind DG with P1.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E8 advection-diffusion"
+description = "-eps laplace(u) + b . grad(u) = f with a smooth solution, upwind DG"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 8, cell = "quad" }
+
+[fields.u]
+space = { degree = 1, element = "fem.ref.lagrange_dg@^1" }
+units = "1"
+
+[equations]
+define = [
+  "bn = dot(b, n)",
+  "bnp = dot(b, n('+'))",
+  "upwind = bnp*avg(u) + 0.5*abs(bnp)*jump(u)",
+  "outflow = 0.5*(bn + abs(bn))*u",
+  "sip = -dot(avg(grad(u)), n('+'))*jump(v) - dot(avg(grad(v)), n('+'))*jump(u) + gamma0/avg(h)*jump(u)*jump(v)",
+  "sipb = -dot(grad(u), n)*v - dot(grad(v), n)*u + gamma0/h*u*v",
+]
+weak_form = """
+  eps*inner(grad(u), grad(v))*dx - u*dot(b, grad(v))*dx
+  + upwind*jump(v)*dS + outflow*v*ds + eps*sip*dS + eps*sipb*ds()
+  = f*v*dx"""
+
+[coefficients]
+eps = 1e-4
+gamma0 = 10
+b = { expr = ["1", "0"] }
+f = { expr = "2*pi^2*1e-4*sin(pi*x)*sin(pi*y) + pi*cos(pi*x)*sin(pi*y)" }
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect.exact]
+u = { expr = "sin(pi*x)*sin(pi*y)" }
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "mesh.refine"
+levels = 4
+rate = { value = 2.0, tol = 0.1 }
+
+[expect.convergence.h1]
+quantity = "error.h1"
+rate = { value = 1.0, tol = 0.1 }

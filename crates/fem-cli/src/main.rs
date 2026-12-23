@@ -65,7 +65,7 @@ enum ColorWhen {
 #[derive(Subcommand, Debug)]
 enum Command {
     /// Plan and run a problem file.
-    Run(PlanArgs),
+    Run(RunArgs),
     /// Dry run: load, resolve, lower, check and plan, then stop (D-091).
     Check(PlanArgs),
     /// Open a run's VTKHDF output in ParaView (D-084).
@@ -136,7 +136,7 @@ enum ModulesCmd {
     },
     /// Copy a module folder into the project's modules/ and pin it.
     Add {
-        /// The module folder.
+        /// The module folder, or a repository: git+https://host/repo@tag.
         path: String,
         #[command(flatten)]
         scope: ScopeArgs,
@@ -148,6 +148,17 @@ enum ModulesCmd {
         /// Second folder.
         b: PathBuf,
     },
+}
+
+#[derive(Args, Debug)]
+struct RunArgs {
+    #[command(flatten)]
+    plan: PlanArgs,
+    /// Go on from the last checkpoint of an earlier run: its name under
+    /// runs/ or its folder (default: the latest run of this problem that has
+    /// one). The results go to a new run folder.
+    #[arg(long, value_name = "RUN")]
+    resume: Option<Option<PathBuf>>,
 }
 
 #[derive(Args, Debug)]
@@ -389,19 +400,24 @@ fn print_outcome(con: &Console, out: &Outcome) {
     if con.json {
         println!(
             "{}",
-            json!({"status": out.status.name(), "exit_code": out.status.exit_code(), "run_dir": dir, "steps": out.steps, "outputs": out.outputs.len()})
+            json!({"status": out.status.name(), "exit_code": out.status.exit_code(), "run_dir": dir, "steps": out.steps, "outputs": out.outputs.len(), "expect": out.expect.iter().map(|r| r.to_json()).collect::<Vec<_>>()})
         );
     } else if con.level > -2 {
+        for r in &out.expect {
+            println!("expect {r}");
+        }
         println!("{summary}");
     }
 }
 
-fn plan(con: &Console, a: &PlanArgs, dry: bool) -> i32 {
+fn plan(con: &Console, a: &PlanArgs, resume: Option<PathBuf>, dry: bool) -> i32 {
     let cancel = Arc::new(AtomicU8::new(0));
     if !dry {
         install_ctrl_c(cancel.clone());
     }
-    let session = match Session::open(plan_options(a, Some(cancel))) {
+    let mut opts = plan_options(a, Some(cancel));
+    opts.resume = resume;
+    let session = match Session::open(opts) {
         Ok(s) => s,
         Err(out) => {
             print_outcome(con, &out);
@@ -545,8 +561,12 @@ fn main() {
     let cli = Cli::parse();
     let con = Console::new(&cli.common);
     let code = match &cli.cmd {
-        Command::Run(a) => plan(&con, a, false),
-        Command::Check(a) => plan(&con, a, true),
+        Command::Run(a) => {
+            // An empty path stands for the latest run.
+            let resume = a.resume.as_ref().map(|r| r.clone().unwrap_or_default());
+            plan(&con, &a.plan, resume, false)
+        }
+        Command::Check(a) => plan(&con, a, None, true),
         Command::View(a) => match tools::view_files(&a.run) {
             Ok(files) => {
                 let exe = std::env::var_os("FEM_PARAVIEW").unwrap_or_else(|| "paraview".into());

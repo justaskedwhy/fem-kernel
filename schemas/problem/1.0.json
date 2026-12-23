@@ -131,6 +131,9 @@
     "time_integrator": {
       "$ref": "#/$defs/Slot"
     },
+    "eigen": {
+      "$ref": "#/$defs/Eigen"
+    },
     "linalg": {
       "type": "object",
       "additionalProperties": {
@@ -190,10 +193,23 @@
     },
     "expect": {
       "type": "object",
+      "title": "ExpectTable",
+      "description": "Checked after the run; for examples and tests (D-050)",
+      "properties": {
+        "exact": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Value"
+          },
+          "description": "Exact solution per field, for error.l2 and error.h1"
+        },
+        "convergence": {
+          "$ref": "#/$defs/Convergence"
+        }
+      },
       "additionalProperties": {
         "$ref": "#/$defs/Expect"
-      },
-      "description": "Checked after the run; for examples and tests (D-050)"
+      }
     }
   },
   "additionalProperties": false,
@@ -233,7 +249,7 @@
       ]
     },
     "Value": {
-      "description": "A value: bare number (dimensionless or nondimensional system), quantity, expression or file (D-104)",
+      "description": "A value: bare number (dimensionless or nondimensional system), quantity, expression or file (D-104). Vectors are lists, matrices lists of rows (D-124)",
       "oneOf": [
         {
           "type": "number"
@@ -267,8 +283,31 @@
           ],
           "properties": {
             "expr": {
-              "type": "string",
-              "description": "Expression in the weak-form grammar, in x and t"
+              "title": "ExprText",
+              "description": "Expression in x and t. A list gives one per component of a vector, a list of rows one per entry of a matrix (D-124)",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1
+                  },
+                  "minItems": 1
+                }
+              ]
             },
             "units": {
               "type": "string"
@@ -295,6 +334,26 @@
             }
           },
           "additionalProperties": false
+        },
+        {
+          "type": "array",
+          "description": "A constant vector, one quantity per component, all in one unit (D-124)",
+          "items": {
+            "$ref": "#/$defs/Quantity"
+          },
+          "minItems": 1
+        },
+        {
+          "type": "array",
+          "description": "A constant matrix, a list of rows (D-124)",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Quantity"
+            },
+            "minItems": 1
+          },
+          "minItems": 1
         }
       ]
     },
@@ -804,6 +863,42 @@
       },
       "additionalProperties": false
     },
+    "Eigen": {
+      "type": "object",
+      "description": "An eigenvalue problem K x = lambda M x, in place of [equations]; the module in [linalg.eigen] solves it (D-117, D-126)",
+      "required": [
+        "a",
+        "b"
+      ],
+      "properties": {
+        "a": {
+          "type": "string",
+          "description": "Bilinear form of K, e.g. \"inner(grad(u), grad(v))*dx\""
+        },
+        "b": {
+          "type": "string",
+          "description": "Bilinear form of M, e.g. \"u*v*dx\""
+        },
+        "nev": {
+          "type": "integer",
+          "description": "Eigenvalues wanted; default 6",
+          "minimum": 1
+        },
+        "which": {
+          "type": "string",
+          "enum": [
+            "smallest",
+            "largest",
+            "target"
+          ],
+          "description": "Which eigenvalues; default smallest. target: the ones closest to target"
+        },
+        "target": {
+          "$ref": "#/$defs/Quantity"
+        }
+      },
+      "additionalProperties": false
+    },
     "Equations": {
       "type": "object",
       "description": "What is solved",
@@ -911,6 +1006,76 @@
         }
       },
       "additionalProperties": false
+    },
+    "Rate": {
+      "type": "object",
+      "description": "An observed order and how far it may be off",
+      "required": [
+        "value",
+        "tol"
+      ],
+      "properties": {
+        "value": {
+          "type": "number"
+        },
+        "tol": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "RateCheck": {
+      "type": "object",
+      "description": "One more rate of the same convergence study",
+      "required": [
+        "quantity",
+        "rate"
+      ],
+      "properties": {
+        "quantity": {
+          "type": "string",
+          "description": "error.l2 or error.h1; .<field> picks a field"
+        },
+        "rate": {
+          "$ref": "#/$defs/Rate"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Convergence": {
+      "type": "object",
+      "description": "Runs the problem at several levels and checks how fast an error falls (D-104, P-10)",
+      "required": [
+        "quantity",
+        "vary",
+        "rate"
+      ],
+      "properties": {
+        "quantity": {
+          "type": "string",
+          "description": "error.l2 or error.h1; .<field> picks a field"
+        },
+        "vary": {
+          "type": "string",
+          "enum": [
+            "mesh.refine",
+            "time.dt0"
+          ],
+          "description": "What is halved from level to level: cells or the time step"
+        },
+        "levels": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "How many levels to run, the problem as written first; default 4"
+        },
+        "rate": {
+          "$ref": "#/$defs/Rate"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/RateCheck"
+      }
     }
   }
 }

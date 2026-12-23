@@ -206,6 +206,50 @@ pub const SCHEMA_FILES: &[(&str, &str)] = &[
         "WeakForm/1.0",
         include_str!("../../../schemas/pxf/WeakForm/1.0.json"),
     ),
+    (
+        "TimeSystem/1.0",
+        include_str!("../../../schemas/pxf/TimeSystem/1.0.json"),
+    ),
+    (
+        "Constraints/1.0",
+        include_str!("../../../schemas/pxf/Constraints/1.0.json"),
+    ),
+    (
+        "SpaceParts/1.0",
+        include_str!("../../../schemas/pxf/SpaceParts/1.0.json"),
+    ),
+    (
+        "Array/1.0",
+        include_str!("../../../schemas/pxf/Array/1.0.json"),
+    ),
+    (
+        "Operator/1.0",
+        include_str!("../../../schemas/pxf/Operator/1.0.json"),
+    ),
+    (
+        "FieldSplit/1.0",
+        include_str!("../../../schemas/pxf/FieldSplit/1.0.json"),
+    ),
+    (
+        "AuxDecl/1.0",
+        include_str!("../../../schemas/pxf/AuxDecl/1.0.json"),
+    ),
+    (
+        "CellBatch/1.0",
+        include_str!("../../../schemas/pxf/CellBatch/1.0.json"),
+    ),
+    (
+        "FacetBatch/1.0",
+        include_str!("../../../schemas/pxf/FacetBatch/1.0.json"),
+    ),
+    (
+        "CompiledFormulation/1.0",
+        include_str!("../../../schemas/pxf/CompiledFormulation/1.0.json"),
+    ),
+    (
+        "ErrorIndicator/1.0",
+        include_str!("../../../schemas/pxf/ErrorIndicator/1.0.json"),
+    ),
 ];
 
 #[derive(Deserialize)]

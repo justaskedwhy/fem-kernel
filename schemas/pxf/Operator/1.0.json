@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/Operator/1.0",
+  "title": "OperatorMeta",
+  "description": "A linear operator without a matrix (D-089): modules apply it with core.linalg.matvec. The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "shape",
+    "operator"
+  ],
+  "properties": {
+    "shape": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "symmetric": {
+      "type": "boolean",
+      "default": false
+    },
+    "spd_hint": {
+      "type": "boolean",
+      "default": false
+    },
+    "operator": {
+      "type": "string",
+      "description": "Name or handle for core.linalg.matvec and core.assemble.action"
+    },
+    "units": {
+      "type": "string"
+    }
+  },
+  "x-pxf": {
+    "type": "Operator",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": [
+      {
+        "path": "diagonal",
+        "dtype": "f64",
+        "shape": [
+          "n"
+        ],
+        "required": false,
+        "unit": "required"
+      }
+    ]
+  }
+}

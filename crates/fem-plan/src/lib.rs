@@ -20,10 +20,15 @@ pub mod arbiter;
 pub mod diag;
 pub mod engine;
 pub mod exec;
+pub mod expect;
 pub mod expr;
+mod git;
 pub mod graph;
 pub mod load;
 pub mod lower;
+pub mod norms;
+pub mod output;
+pub mod plugs;
 pub mod resolve;
 pub mod runfolder;
 pub mod services;
@@ -72,6 +77,9 @@ pub struct PlanOptions {
     pub deny_warnings: bool,
     /// Ctrl-C: 1 = finish the step, checkpoint, stop; 2 = stop now.
     pub cancel: Option<Arc<AtomicU8>>,
+    /// `--resume`: go on from the last checkpoint of this run folder; an
+    /// empty path means the latest run of the same problem that has one.
+    pub resume: Option<PathBuf>,
     /// Do not search `~/.fem/modules` and `FEM_MODULE_PATH` (tests).
     pub isolated: bool,
 }
@@ -121,6 +129,8 @@ pub enum Status {
     OutOfMemory,
     /// Ctrl-C.
     Interrupted,
+    /// The run finished but an `[expect]` check did not hold.
+    ExpectFailed,
 }
 
 impl Status {
@@ -133,6 +143,7 @@ impl Status {
             Status::ModuleFailed => 3,
             Status::OutOfMemory => 4,
             Status::Interrupted => 130,
+            Status::ExpectFailed => 5,
         }
     }
 
@@ -146,6 +157,7 @@ impl Status {
             Status::ModuleFailed => "module_failed",
             Status::OutOfMemory => "out_of_memory",
             Status::Interrupted => "interrupted",
+            Status::ExpectFailed => "expect_failed",
         }
     }
 
@@ -197,6 +209,8 @@ pub struct Outcome {
     pub errors: Vec<ErrorObject>,
     /// Run-time warnings.
     pub warnings: Vec<ErrorObject>,
+    /// Results of the `[expect]` checks.
+    pub expect: Vec<expect::ExpectResult>,
     /// plan.json.
     pub plan: Option<Value>,
     /// run.json as written.
@@ -215,6 +229,7 @@ impl Outcome {
             diags,
             errors: vec![],
             warnings: vec![],
+            expect: vec![],
             plan: None,
             record: None,
             outputs: vec![],

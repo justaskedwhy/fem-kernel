@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/FacetBatch/1.0",
+  "title": "FacetBatchMeta",
+  "description": "A block of facets: as CellBatch, with normals and, on interior facets, the '-' side (D-020). The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "cell_block",
+    "dim",
+    "gdim",
+    "interior"
+  ],
+  "properties": {
+    "cell_block": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "cell_type": {
+      "type": "string"
+    },
+    "dim": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "gdim": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "time": {
+      "type": "number"
+    },
+    "arguments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "field",
+          "role"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "test",
+              "trial"
+            ]
+          },
+          "block_size": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "coefficients": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "interior": {
+      "type": "boolean"
+    }
+  },
+  "x-pxf": {
+    "type": "FacetBatch",
+    "version": "1.0",
+    "symbols": {
+      "dim": "/dim",
+      "gdim": "/gdim"
+    },
+    "arrays": [
+      {
+        "path": "cells",
+        "dtype": "i32",
+        "shape": [
+          "C"
+        ],
+        "required": true,
+        "unit": "index"
+      },
+      {
+        "path": "weights",
+        "dtype": "f64",
+        "shape": [
+          "Q"
+        ],
+        "required": true,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "x",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q",
+          "gdim"
+        ],
+        "required": true,
+        "unit": "required"
+      },
+      {
+        "path": "detj",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q"
+        ],
+        "required": true,
+        "unit": "required"
+      },
+      {
+        "path": "jinv",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q",
+          "dim",
+          "gdim"
+        ],
+        "required": true,
+        "unit": "required"
+      },
+      {
+        "path": "basis/*/values",
+        "dtype": "f64",
+        "shape": [
+          "Q",
+          "L*"
+        ],
+        "required": false,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "basis/*/derivs",
+        "dtype": "f64",
+        "shape": [
+          "Q",
+          "L*",
+          "dim"
+        ],
+        "required": false,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "coefficients/*/values",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q",
+          "..."
+        ],
+        "required": false,
+        "unit": "required"
+      },
+      {
+        "path": "coefficients/*/grads",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q",
+          "..."
+        ],
+        "required": false,
+        "unit": "required"
+      },
+      {
+        "path": "facets",
+        "dtype": "i32",
+        "shape": [
+          "C"
+        ],
+        "required": true,
+        "unit": "index"
+      },
+      {
+        "path": "normal",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q",
+          "gdim"
+        ],
+        "required": true,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "h",
+        "dtype": "f64",
+        "shape": [
+          "C"
+        ],
+        "required": false,
+        "unit": "required"
+      },
+      {
+        "path": "minus/cells",
+        "dtype": "i32",
+        "shape": [
+          "C"
+        ],
+        "required": false,
+        "unit": "index"
+      },
+      {
+        "path": "minus/jinv",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q",
+          "dim",
+          "gdim"
+        ],
+        "required": false,
+        "unit": "required"
+      },
+      {
+        "path": "minus/basis/*/values",
+        "dtype": "f64",
+        "shape": [
+          "Q",
+          "L*"
+        ],
+        "required": false,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "minus/basis/*/derivs",
+        "dtype": "f64",
+        "shape": [
+          "Q",
+          "L*",
+          "dim"
+        ],
+        "required": false,
+        "unit": "dimensionless"
+      }
+    ]
+  }
+}

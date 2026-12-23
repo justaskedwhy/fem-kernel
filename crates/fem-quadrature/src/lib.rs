@@ -2,6 +2,11 @@
 //! and hexes, collapsed (Duffy) Gauss rules on triangles, tetrahedra,
 //! wedges and pyramids. A quadrature/1 module replaces them per problem;
 //! these exist so every built-in cell can be integrated without one.
+//!
+//! A crate of its own at the bottom of the layers, used by fem-assembly and
+//! by the reference module `fem.ref.gauss`.
+
+#![forbid(unsafe_code)]
 
 /// Points (reference coordinates, padded to 3) and weights.
 #[derive(Clone, Debug, PartialEq)]

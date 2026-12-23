@@ -1,0 +1,11 @@
+schema = "fem.problem/1.0"
+
+[eigen]
+a = "inner(grad(u), grad(v))*dx"
+b = "u*v*dx"
+nev = 4
+which = "target"
+target = "30 m^-2"
+
+[linalg.eigen]
+use = "fem.ref.eigen@^1"

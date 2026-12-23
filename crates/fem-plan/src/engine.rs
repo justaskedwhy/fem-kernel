@@ -15,7 +15,7 @@ use fem_store::{Owner, Store};
 use fem_units::Unit;
 use serde_json::{Map, Value, json};
 
-use crate::system::System;
+use crate::system::{At, System};
 
 /// Result alias.
 pub type Res<T> = Result<T, ErrorObject>;
@@ -32,6 +32,8 @@ pub struct LinalgSlot {
     pub module_ref: String,
     /// Its params (sent with configure).
     pub params: Map<String, Value>,
+    /// Modules to try, in order, when the one in use fails (`fallback`).
+    pub fallback: Vec<String>,
     /// The started instance.
     pub instance: Option<InstanceId>,
     /// Content hash of the matrix last set up.
@@ -67,11 +69,17 @@ pub struct Engine {
     /// Handles by number.
     pub handles: Mutex<BTreeMap<u64, Handle>>,
     next_handle: Mutex<u64>,
+    /// Open histories by module and name, so that a module finds its own
+    /// again after `--resume` (D-102).
+    histories: Mutex<BTreeMap<String, HistoryId>>,
     tasks: IdGen<TaskId>,
     /// Cores granted to one kernel task (D-052).
     pub grant: usize,
     /// Time unit of the run (vectors of rates).
     pub time_unit: Unit,
+    /// States a module emitted (`core.output.emit`), with their times;
+    /// the scheduler writes them after the call.
+    pub emitted: Mutex<Vec<(f64, Vec<f64>)>>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -96,9 +104,11 @@ impl Engine {
             linalg: Mutex::new(BTreeMap::new()),
             handles: Mutex::new(BTreeMap::new()),
             next_handle: Mutex::new(1),
+            histories: Mutex::new(BTreeMap::new()),
             tasks: IdGen::new(),
             grant: grant.max(1),
             time_unit: Unit::ONE,
+            emitted: Mutex::new(Vec::new()),
         }
     }
 
@@ -175,6 +185,23 @@ impl Engine {
             })
     }
 
+    /// Writes `v` over the values a state slot holds.
+    pub fn write_slot(seg: &fem_shm::Segment, v: &[f64]) -> Res<()> {
+        let busy = || ErrorObject::new(codes::SHM_BUSY, "a state vector is in use");
+        let shm = |e: fem_shm::ShmError| ErrorObject::new(e.code(), e.to_string());
+        let mut g = seg.try_write().ok_or_else(busy)?;
+        g.as_mut_slice::<f64>().map_err(shm)?.copy_from_slice(v);
+        Ok(())
+    }
+
+    /// The values a state slot holds.
+    pub fn read_slot(seg: &fem_shm::Segment) -> Res<Vec<f64>> {
+        let busy = || ErrorObject::new(codes::SHM_BUSY, "a state vector is in use");
+        let shm = |e: fem_shm::ShmError| ErrorObject::new(e.code(), e.to_string());
+        let g = seg.try_read().ok_or_else(busy)?;
+        Ok(g.as_slice::<f64>().map_err(shm)?.to_vec())
+    }
+
     /// A Vector object over shared memory.
     pub fn vector(&self, v: &[f64], unit: Unit) -> Res<Arc<PxfObject>> {
         fem_assembly::vector_to_pxf(&self.alloc, v, unit, json!({}))
@@ -243,9 +270,47 @@ impl Engine {
         }
     }
 
+    /// The next module of `slot`'s `fallback` takes over after `why`; the
+    /// error itself when there is none left.
+    fn fall_back(&self, host: &Host, slot: &str, why: ErrorObject) -> Res<()> {
+        let mut g = self.linalg.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = g.get_mut(slot).filter(|s| !s.fallback.is_empty()) else {
+            return Err(why);
+        };
+        let next = s.fallback.remove(0);
+        host.warn(ErrorObject::new(
+            fem_ids::warnings::LINALG_FALLBACK,
+            format!(
+                "linalg.{slot}: {} failed ({}: {}); going on with its fallback {next}",
+                s.module_ref,
+                why.code.as_str(),
+                why.message
+            ),
+        ));
+        s.module_ref = next;
+        s.instance = None;
+        s.setup = None;
+        Ok(())
+    }
+
     /// Sets up `a` in `slot` unless it is the matrix set up last
     /// (`reuses_setup`, D-103).
     pub fn linalg_setup(
+        &self,
+        host: &Host,
+        cx: Option<&ServiceCtx<'_>>,
+        slot: &str,
+        a: &Arc<PxfObject>,
+    ) -> Res<InstanceId> {
+        loop {
+            match self.setup_once(host, cx, slot, a) {
+                Err(e) => self.fall_back(host, slot, e)?,
+                ok => return ok,
+            }
+        }
+    }
+
+    fn setup_once(
         &self,
         host: &Host,
         cx: Option<&ServiceCtx<'_>>,
@@ -274,6 +339,23 @@ impl Engine {
 
     /// Solves `a x = b` with `slot`; returns x and the report header.
     pub fn linalg_solve(
+        &self,
+        host: &Host,
+        cx: Option<&ServiceCtx<'_>>,
+        slot: &str,
+        a: &Arc<PxfObject>,
+        b: Arc<PxfObject>,
+        x0: Option<Arc<PxfObject>>,
+    ) -> Res<(Arc<PxfObject>, Value)> {
+        loop {
+            match self.solve_once(host, cx, slot, a, b.clone(), x0.clone()) {
+                Err(e) => self.fall_back(host, slot, e)?,
+                ok => return ok,
+            }
+        }
+    }
+
+    fn solve_once(
         &self,
         host: &Host,
         cx: Option<&ServiceCtx<'_>>,
@@ -312,6 +394,89 @@ impl Engine {
         Ok((x, report))
     }
 
+    /// Eigenpairs of `a x = lambda b x` from `slot` (D-118): the
+    /// `EigenResult` and the report header.
+    pub fn linalg_eigen(
+        &self,
+        host: &Host,
+        cx: Option<&ServiceCtx<'_>>,
+        slot: &str,
+        a: Arc<PxfObject>,
+        b: Option<Arc<PxfObject>>,
+        params: &Map<String, Value>,
+    ) -> Res<(Arc<PxfObject>, Value)> {
+        let id = self.slot_instance(host, slot)?;
+        let mut spec = staged(CallSpec::run("eigen").input("a", a));
+        if let Some(b) = b {
+            spec = spec.input("b", b);
+        }
+        for k in ["nev", "which", "target"] {
+            if let Some(v) = params.get(k).filter(|v| !v.is_null()) {
+                spec = spec.param(k, v.clone());
+            }
+        }
+        let out = self.call(host, cx, id, spec)?;
+        let r = out.output("result").cloned().ok_or_else(|| {
+            ErrorObject::new(
+                codes::HOST_PORT_TYPE,
+                format!("linalg.{slot}: eigen returned no result"),
+            )
+        })?;
+        let report = out.output("report").map(|r| r.meta().clone());
+        Ok((r, report.unwrap_or(Value::Null)))
+    }
+
+    // ------------------------------------------------------------ history
+
+    /// The history a module knows by `name`, if it is open.
+    pub fn named_history(&self, module: &str, name: &str) -> Option<HistoryId> {
+        let g = self.histories.lock().unwrap_or_else(|e| e.into_inner());
+        g.get(&format!("{module}/{name}")).copied()
+    }
+
+    /// Records the history a module opened as `name`.
+    pub fn name_history(&self, module: &str, name: &str, id: HistoryId) {
+        let mut g = self.histories.lock().unwrap_or_else(|e| e.into_inner());
+        g.insert(format!("{module}/{name}"), id);
+    }
+
+    /// Forgets a history that was closed.
+    pub fn forget_history(&self, id: HistoryId) {
+        let mut g = self.histories.lock().unwrap_or_else(|e| e.into_inner());
+        g.retain(|_, h| *h != id);
+    }
+
+    /// Closes every history (between the levels of a study).
+    pub fn close_histories(&self) {
+        let mut st = self.store();
+        for id in st.history_ids() {
+            let _ = st.history_close(id);
+        }
+        let mut g = self.histories.lock().unwrap_or_else(|e| e.into_inner());
+        g.clear();
+    }
+
+    /// Names and ids of the histories, for a checkpoint.
+    pub fn history_names(&self) -> Value {
+        let g = self.histories.lock().unwrap_or_else(|e| e.into_inner());
+        g.iter().map(|(k, h)| (k.clone(), json!(h.0))).collect()
+    }
+
+    /// The names a checkpoint recorded.
+    pub fn set_history_names(&self, v: &Value) {
+        let mut g = self.histories.lock().unwrap_or_else(|e| e.into_inner());
+        for (k, id) in v.as_object().into_iter().flatten() {
+            if let Some(id) = id.as_u64() {
+                g.insert(k.clone(), HistoryId(id as _));
+            }
+        }
+    }
+
+    /// The states a module emitted since the last call.
+    pub fn take_emitted(&self) -> Vec<(f64, Vec<f64>)> {
+        std::mem::take(&mut *self.emitted.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
     /// The kernel's Newton loop on the stationary residual (D-101):
     /// `J(u) du = -R(u)`, `u += du`, until `|R| <= atol + rtol |R_0|`.
     #[allow(clippy::too_many_arguments)]
@@ -329,7 +494,7 @@ impl Engine {
         let sys = self.system()?;
         let mut u = sys.apply_constraints(&u0, t, 0, false)?;
         let mut hist = Vec::new();
-        let unit = sys.forms.form.unit;
+        let unit = sys.forms.unit();
         let free: Vec<bool> = {
             let mut f = vec![true; sys.n()];
             for d in sys.constrained() {
@@ -350,7 +515,7 @@ impl Engine {
             let s = sys.clone();
             let uu = u.clone();
             let r = self.par("residual", move |ctx| {
-                s.vector(ctx, &s.residual, t, Some(&uu))
+                s.vector(ctx, &s.residual, At::state(t, &uu))
             })?;
             let n = norm(&r);
             hist.push(n);
@@ -364,7 +529,7 @@ impl Engine {
             let s = sys.clone();
             let uu = u.clone();
             let j = self.par("jacobian", move |ctx| {
-                s.matrix(ctx, &[(1.0, &s.jacobian)], t, Some(&uu))
+                s.matrix(ctx, &[(1.0, &s.jacobian)], At::state(t, &uu))
             })?;
             let a = Arc::new(
                 j.to_pxf(&self.alloc, unit, false)

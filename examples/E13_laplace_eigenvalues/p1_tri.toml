@@ -1,0 +1,12 @@
+# E13 with P1 on triangles: rate 2.
+schema = "fem.problem/1.0"
+include = ["problem.toml"]
+
+[mesher]
+params = { cells = 16, cell = "tri" }
+
+[fields.u]
+space = { degree = 1 }
+
+[expect.convergence]
+rate = { value = 2.0 }

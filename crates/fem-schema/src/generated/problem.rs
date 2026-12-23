@@ -149,6 +149,75 @@ impl ::std::str::FromStr for ConstraintKind {
         }
     }
 }
+#[doc = "Runs the problem at several levels and checks how fast an error falls (D-104, P-10)"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct Convergence {
+    #[doc = "How many levels to run, the problem as written first; default 4"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub levels: ::std::option::Option<i64>,
+    #[doc = "error.l2 or error.h1; .<field> picks a field"]
+    pub quantity: ::std::string::String,
+    pub rate: Rate,
+    #[doc = "What is halved from level to level: cells or the time step"]
+    pub vary: ConvergenceVary,
+    #[serde(flatten)]
+    pub extra: ::std::collections::HashMap<::std::string::String, RateCheck>,
+}
+#[doc = "What is halved from level to level: cells or the time step"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ConvergenceVary {
+    #[serde(rename = "mesh.refine")]
+    MeshRefine,
+    #[serde(rename = "time.dt0")]
+    TimeDt0,
+}
+impl ::std::convert::TryFrom<&str> for ConvergenceVary {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ConvergenceVary {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for ConvergenceVary {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::MeshRefine => f.write_str("mesh.refine"),
+            Self::TimeDt0 => f.write_str("time.dt0"),
+        }
+    }
+}
+impl ::std::str::FromStr for ConvergenceVary {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "mesh.refine" => Ok(Self::MeshRefine),
+            "time.dt0" => Ok(Self::TimeDt0),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
 #[doc = "Dev mode (D-023)"]
 #[derive(
     :: serde :: Deserialize,
@@ -173,6 +242,90 @@ pub struct Dev {
     #[doc = "Local module folders run unpinned"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub modules: ::std::vec::Vec<::std::string::String>,
+}
+#[doc = "An eigenvalue problem K x = lambda M x, in place of [equations]; the module in [linalg.eigen] solves it (D-117, D-126)"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub struct Eigen {
+    #[doc = "Bilinear form of K, e.g. \"inner(grad(u), grad(v))*dx\""]
+    pub a: ::std::string::String,
+    #[doc = "Bilinear form of M, e.g. \"u*v*dx\""]
+    pub b: ::std::string::String,
+    #[doc = "Eigenvalues wanted; default 6"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub nev: ::std::option::Option<::std::num::NonZeroU64>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub target: ::std::option::Option<Quantity>,
+    #[doc = "Which eigenvalues; default smallest. target: the ones closest to target"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub which: ::std::option::Option<EigenWhich>,
+}
+#[doc = "Which eigenvalues; default smallest. target: the ones closest to target"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum EigenWhich {
+    #[serde(rename = "smallest")]
+    Smallest,
+    #[serde(rename = "largest")]
+    Largest,
+    #[serde(rename = "target")]
+    Target,
+}
+impl ::std::convert::TryFrom<&str> for EigenWhich {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for EigenWhich {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for EigenWhich {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Smallest => f.write_str("smallest"),
+            Self::Largest => f.write_str("largest"),
+            Self::Target => f.write_str("target"),
+        }
+    }
+}
+impl ::std::str::FromStr for EigenWhich {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "smallest" => Ok(Self::Smallest),
+            "largest" => Ok(Self::Largest),
+            "target" => Ok(Self::Target),
+            _ => Err("invalid value".into()),
+        }
+    }
 }
 #[doc = "What is solved"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
@@ -230,6 +383,49 @@ pub struct Expect {
     )]
     pub rtol: ::std::option::Option<f64>,
     pub value: Quantity,
+}
+#[doc = "Checked after the run; for examples and tests (D-050)"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct ExpectTable {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub convergence: ::std::option::Option<Convergence>,
+    #[doc = "Exact solution per field, for error.l2 and error.h1"]
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub exact: ::std::collections::HashMap<::std::string::String, Value>,
+    #[serde(flatten)]
+    pub extra: ::std::collections::HashMap<::std::string::String, Expect>,
+}
+#[doc = "Expression in x and t. A list gives one per component of a vector, a list of rows one per entry of a matrix (D-124)"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(untagged)]
+pub enum ExprText {
+    Variant0(::std::string::String),
+    Variant1(::std::vec::Vec<::std::string::String>),
+    Variant2(::std::vec::Vec<::std::vec::Vec<::std::string::String>>),
+}
+impl ::std::convert::From<::std::vec::Vec<::std::string::String>> for ExprText {
+    fn from(value: ::std::vec::Vec<::std::string::String>) -> Self {
+        Self::Variant1(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<::std::vec::Vec<::std::string::String>>> for ExprText {
+    fn from(value: ::std::vec::Vec<::std::vec::Vec<::std::string::String>>) -> Self {
+        Self::Variant2(value)
+    }
 }
 #[doc = "Failure policy"]
 #[derive(
@@ -1217,10 +1413,19 @@ pub struct ProblemFile {
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
+    pub eigen: ::std::option::Option<Eigen>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
     pub equations: ::std::option::Option<Equations>,
-    #[doc = "Checked after the run; for examples and tests (D-050)"]
-    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
-    pub expect: ::std::collections::HashMap<::std::string::String, Expect>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub expect: ::std::option::Option<ExpectTable>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1425,6 +1630,23 @@ impl ::std::convert::From<f64> for Quantity {
     fn from(value: f64) -> Self {
         Self::Number(value)
     }
+}
+#[doc = "An observed order and how far it may be off"]
+#[derive(
+    :: serde :: Deserialize, :: serde :: Serialize, Clone, Copy, Debug, PartialEq, PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Rate {
+    pub tol: f64,
+    pub value: f64,
+}
+#[doc = "One more rate of the same convergence study"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub struct RateCheck {
+    #[doc = "error.l2 or error.h1; .<field> picks a field"]
+    pub quantity: ::std::string::String,
+    pub rate: Rate,
 }
 #[doc = "Machine settings: cores (D-071, D-072, D-094)"]
 #[derive(
@@ -1985,7 +2207,7 @@ impl ::std::str::FromStr for UnitsSystem {
         }
     }
 }
-#[doc = "A value: bare number (dimensionless or nondimensional system), quantity, expression or file (D-104)"]
+#[doc = "A value: bare number (dimensionless or nondimensional system), quantity, expression or file (D-104). Vectors are lists, matrices lists of rows (D-124)"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Value {
@@ -1996,8 +2218,8 @@ pub enum Value {
         value: f64,
     },
     Variant3 {
-        #[doc = "Expression in the weak-form grammar, in x and t"]
-        expr: ::std::string::String,
+        #[doc = "Expression in x and t. A list gives one per component of a vector, a list of rows one per entry of a matrix (D-124)"]
+        expr: ExprText,
         #[serde(
             default,
             deserialize_with = "::json_serde::deserialize_some",
@@ -2021,10 +2243,22 @@ pub enum Value {
         )]
         units: ::std::option::Option<::std::string::String>,
     },
+    Variant5(::std::vec::Vec<Quantity>),
+    Variant6(::std::vec::Vec<::std::vec::Vec<Quantity>>),
 }
 impl ::std::convert::From<f64> for Value {
     fn from(value: f64) -> Self {
         Self::Variant0(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Quantity>> for Value {
+    fn from(value: ::std::vec::Vec<Quantity>) -> Self {
+        Self::Variant5(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<::std::vec::Vec<Quantity>>> for Value {
+    fn from(value: ::std::vec::Vec<::std::vec::Vec<Quantity>>) -> Self {
+        Self::Variant6(value)
     }
 }
 #[doc = " Error types."]

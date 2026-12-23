@@ -1,0 +1,24 @@
+[package]
+name = "fem-ref-vtkhdf"
+description = "Reference writer: VTKHDF files for ParaView."
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+fem-module-rt.workspace = true
+serde_json.workspace = true
+fem-mesh.workspace = true
+hdf5.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

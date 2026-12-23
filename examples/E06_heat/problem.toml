@@ -1,0 +1,62 @@
+# E6: heat equation with backward Euler, first order in time. The space is fine
+# enough (degree 4) that only the time error shows.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E6 heat"
+description = "dt(u) - laplace(u) = 0, u = exp(-2 pi^2 t) sin(pi x) sin(pi y)"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 8, cell = "quad" }
+
+[fields.u]
+space = { degree = 4 }
+units = "1"
+
+[equations]
+weak_form = "dt(u)*v*dx + inner(grad(u), grad(v))*dx = 0"
+
+[[bc]]
+field = "u"
+on = ["left", "right", "bottom", "top"]
+value = 0
+
+[initial.u]
+value = { expr = "sin(pi*x)*sin(pi*y)" }
+
+[time]
+end = 0.1
+dt0 = 0.005
+
+[time_integrator]
+use = "fem.ref.bdf@^1"
+params = { order = 1 }
+
+[output]
+times = { every = 0.025 }
+
+[[postprocessor]]
+use = "fem.ref.probe@^1"
+params = { points = [[0.5, 0.5]] }
+
+[[writer]]
+use = "fem.ref.vtkhdf@^1"
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect.exact]
+u = { expr = "exp(-2*pi^2*t)*sin(pi*x)*sin(pi*y)" }
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "time.dt0"
+levels = 4
+rate = { value = 1.0, tol = 0.1 }

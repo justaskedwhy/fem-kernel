@@ -1,0 +1,6 @@
+# E2 with P2 on tetrahedra.
+schema = "fem.problem/1.0"
+include = ["problem.toml"]
+
+[mesher]
+params = { cells = 4, cell = "tet" }

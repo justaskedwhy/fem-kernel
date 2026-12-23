@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/CellBatch/1.0",
+  "title": "CellBatchMeta",
+  "description": "A block of cells for a formulation: basis, geometry and coefficients at quadrature points (D-063, D-086). The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "cell_block",
+    "dim",
+    "gdim"
+  ],
+  "properties": {
+    "cell_block": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "cell_type": {
+      "type": "string"
+    },
+    "dim": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "gdim": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "time": {
+      "type": "number"
+    },
+    "arguments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "field",
+          "role"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "test",
+              "trial"
+            ]
+          },
+          "block_size": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "coefficients": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "x-pxf": {
+    "type": "CellBatch",
+    "version": "1.0",
+    "symbols": {
+      "dim": "/dim",
+      "gdim": "/gdim"
+    },
+    "arrays": [
+      {
+        "path": "cells",
+        "dtype": "i32",
+        "shape": [
+          "C"
+        ],
+        "required": true,
+        "unit": "index"
+      },
+      {
+        "path": "weights",
+        "dtype": "f64",
+        "shape": [
+          "Q"
+        ],
+        "required": true,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "x",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q",
+          "gdim"
+        ],
+        "required": true,
+        "unit": "required"
+      },
+      {
+        "path": "detj",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q"
+        ],
+        "required": true,
+        "unit": "required"
+      },
+      {
+        "path": "jinv",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q",
+          "dim",
+          "gdim"
+        ],
+        "required": true,
+        "unit": "required"
+      },
+      {
+        "path": "basis/*/values",
+        "dtype": "f64",
+        "shape": [
+          "Q",
+          "L*"
+        ],
+        "required": false,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "basis/*/derivs",
+        "dtype": "f64",
+        "shape": [
+          "Q",
+          "L*",
+          "dim"
+        ],
+        "required": false,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "coefficients/*/values",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q",
+          "..."
+        ],
+        "required": false,
+        "unit": "required"
+      },
+      {
+        "path": "coefficients/*/grads",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q",
+          "..."
+        ],
+        "required": false,
+        "unit": "required"
+      },
+      {
+        "path": "j",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q",
+          "gdim",
+          "dim"
+        ],
+        "required": false,
+        "unit": "required"
+      },
+      {
+        "path": "qp_state/*",
+        "dtype": "f64",
+        "shape": [
+          "C",
+          "Q",
+          "..."
+        ],
+        "required": false,
+        "unit": "required"
+      }
+    ]
+  }
+}

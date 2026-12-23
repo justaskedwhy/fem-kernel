@@ -1,0 +1,71 @@
+# E7: a standing elastic wave with the average-acceleration Newmark method,
+# second order in time, which keeps the energy.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E7 elastic wave"
+description = "rho dt2(u) - div(sigma(u)) = 0, a standing shear wave with free-slip walls"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 6, cell = "quad" }
+
+[fields.u]
+space = { degree = 4, components = 2 }
+units = "1"
+
+[coefficients]
+rho = 1
+mu = 1
+lambda = 1
+
+[equations]
+define = ["eps = sym(grad(u))", "sigma = 2*mu*eps + lambda*tr(eps)*Identity(2)"]
+weak_form = "rho*dot(dt2(u), v)*dx + inner(sigma, sym(grad(v)))*dx = 0"
+
+[[bc]]
+field = "u"
+on = ["left", "right"]
+value = 0
+params = { component = 0 }
+
+[[bc]]
+field = "u"
+on = ["bottom", "top"]
+value = 0
+params = { component = 1 }
+
+[initial.u]
+value = { expr = ["sin(pi*x)*cos(pi*y)", "-cos(pi*x)*sin(pi*y)"] }
+rate = { expr = ["0", "0"] }
+
+[time]
+end = 0.5
+dt0 = 0.05
+
+[time_integrator]
+use = "fem.ref.newmark@^1"
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect.exact]
+u = { expr = [
+  "cos(sqrt(2)*pi*t)*sin(pi*x)*cos(pi*y)",
+  "-cos(sqrt(2)*pi*t)*cos(pi*x)*sin(pi*y)",
+] }
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "time.dt0"
+levels = 4
+rate = { value = 2.0, tol = 0.1 }
+
+[expect]
+"energy.drift" = { value = 0, atol = 1e-6 }

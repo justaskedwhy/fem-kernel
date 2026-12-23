@@ -1,0 +1,49 @@
+manifest_version = 1
+
+[module]
+id = "fem.ref.box_mesher"
+version = "1.0.0"
+type = "mesher"
+license = "Apache-2.0"
+language = "rust"
+description = "Meshes squares, rectangles, cubes and boxes with tri, quad, tet or hex cells of order 1 or 2."
+
+[interface]
+implements = ["mesher/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_box_mesher.so"
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_box_mesher.dylib"
+
+[capabilities]
+dims = [2, 3]
+cell_types = ["tri", "quad", "tet", "hex"]
+max_order = 2
+node_ordering = "pxf-1"
+
+[parameters]
+type = "object"
+additionalProperties = false
+required = ["cells"]
+
+[parameters.properties.cells]
+description = "Cells per axis: one count for all axes, or one per axis"
+oneOf = [
+    { type = "integer", minimum = 1 },
+    { type = "array", items = { type = "integer", minimum = 1 }, minItems = 2, maxItems = 3 },
+]
+
+[parameters.properties.cell]
+description = "Cell type; default quad in 2D and hex in 3D"
+type = "string"
+enum = ["tri", "quad", "tet", "hex"]
+
+[parameters.properties.order]
+description = "Order of the geometry (nodes per cell); default 1"
+type = "integer"
+minimum = 1
+maximum = 2

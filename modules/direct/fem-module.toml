@@ -1,0 +1,34 @@
+manifest_version = 1
+
+[module]
+id = "fem.ref.direct"
+version = "1.0.0"
+type = "linalg"
+license = "Apache-2.0"
+language = "rust"
+description = "Sparse direct solver (faer): Cholesky for matrices marked positive definite, LU otherwise. The factorization is reused by later solves."
+
+[interface]
+implements = ["linalg/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_direct.so"
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_direct.dylib"
+
+[capabilities]
+ops = ["solve"]
+matrix_kinds = ["general", "symmetric", "spd"]
+reuses_setup = true
+
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.method]
+description = "auto (default): Cholesky when the kernel marks the matrix positive definite, else LU"
+type = "string"
+enum = ["auto", "lu", "cholesky"]

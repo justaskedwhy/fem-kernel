@@ -1,0 +1,29 @@
+schema = "fem.problem/1.0"
+
+[geometry]
+
+[fields.u]
+space = { degree = 1 }
+units = "1"
+
+[fields.w]
+space = { degree = 2, components = "vector" }
+units = "m"
+
+[expect]
+"max.u at 600 s" = { value = 1.0, rtol = 1e-2 }
+low = { quantity = "min.u", at = "0 s", value = 0.0, atol = 1e-12 }
+
+[expect.exact]
+u = { expr = "sin(pi*x)*sin(pi*y)" }
+w = { expr = ["x*y", "0"], units = "m" }
+
+[expect.convergence]
+quantity = "error.l2.u"
+vary = "mesh.refine"
+levels = 4
+rate = { value = 2.0, tol = 0.1 }
+
+[expect.convergence.h1]
+quantity = "error.h1.u"
+rate = { value = 1.0, tol = 0.1 }

@@ -214,7 +214,8 @@ impl Mesh {
         })?;
         let mut length = Dim::NONE;
         length.0[0] = 1;
-        if length_unit.dim != length {
+        // A nondimensional problem has coordinates without unit (D-027).
+        if length_unit.dim != length && length_unit != fem_units::Unit::ONE {
             return Err(MeshError::Units {
                 found: format!("`{}`", length_unit.canonical()),
             });

@@ -1,0 +1,58 @@
+# E13: the first ten eigenvalues of the Laplacian on the unit square,
+# pi^2 (m^2 + n^2). Q2, so they converge at rate 4.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E13 Laplace eigenvalues"
+description = "-laplace(u) = lambda u on the unit square, u = 0 on the boundary"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 8, cell = "quad" }
+
+[fields.u]
+space = { degree = 2 }
+units = "1"
+
+# K x = lambda M x, with K from a and M from b.
+[eigen]
+a = "inner(grad(u), grad(v))*dx"
+b = "u*v*dx"
+nev = 10
+
+[[bc]]
+field = "u"
+on = ["left", "right", "bottom", "top"]
+value = 0
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[linalg.eigen]
+use = "fem.ref.eigen@^1"
+
+[expect.exact]
+eigen = { expr = [
+  "2*pi^2",
+  "5*pi^2",
+  "5*pi^2",
+  "8*pi^2",
+  "10*pi^2",
+  "10*pi^2",
+  "13*pi^2",
+  "13*pi^2",
+  "17*pi^2",
+  "17*pi^2",
+] }
+
+[expect.convergence]
+quantity = "error.eigen"
+vary = "mesh.refine"
+levels = 3
+rate = { value = 4.0, tol = 0.1 }

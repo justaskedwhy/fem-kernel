@@ -14,6 +14,9 @@ const BE_SERVICES: &[&str] = &[
     "core.assemble.rhs",
     "core.vector.combine",
     "core.linalg.solve",
+    "core.assemble.term",
+    "core.output.emit",
+    "core.form.eval",
 ];
 
 fn module(root: &Path, id: &str, ty: &str, tier: &str, requires: &[&str], extra: &str) {
@@ -266,6 +269,28 @@ fn record(dir: &Path) -> serde_json::Value {
     serde_json::from_slice(&std::fs::read(dir.join("run.json")).unwrap()).unwrap()
 }
 
+/// A term given as text, an output the integrator hands over itself and an
+/// expression evaluated by the kernel.
+#[test]
+fn an_integrator_may_use_terms_outputs_and_expressions() {
+    let p = Project::new();
+    let plain = fem_plan::run(p.opts(&p.problem("a.toml", HEAT)));
+    let more = HEAT.replace(
+        "use = \"test.be@^0.1\"",
+        "use = \"test.be@^0.1\"\nparams = { more_services = true }",
+    );
+    let more = fem_plan::run(p.opts(&p.problem("b.toml", &more)));
+    assert_eq!(more.status, Status::Ok, "{}", more.render());
+    let (a, b) = (
+        results(plain.run_dir.as_ref().unwrap()),
+        results(more.run_dir.as_ref().unwrap()),
+    );
+    // One more output in each of the 4 steps.
+    assert_eq!(b.len(), a.len() + 4);
+    let (x, y) = (&a.last().unwrap().1, &b.last().unwrap().1);
+    assert!(x.iter().zip(y).all(|(x, y)| (x - y).abs() < 1e-13));
+}
+
 #[test]
 fn tiny_budget_spills_and_gives_identical_results() {
     let p = Project::new();
@@ -303,6 +328,45 @@ fn tiny_budget_spills_and_gives_identical_results() {
         );
     }
     // The interior heats up: the solution is not trivial.
+    assert!(want.last().unwrap().1.iter().any(|v| *v > 0.01));
+}
+
+/// Too small a budget for the stored matrices of a time problem: they are
+/// applied matrix-free instead (D-089), with the same result.
+#[test]
+fn matrices_that_do_not_fit_the_budget_are_applied_matrix_free() {
+    let p = Project::new();
+    let f = p.problem("heat.toml", &heat_many());
+    let full = fem_plan::run(p.opts(&f));
+    assert_eq!(full.status, Status::Ok, "{}", full.render());
+    let stats_of = |out: &fem_plan::Outcome| -> serde_json::Value {
+        let report = out.run_dir.as_ref().unwrap().join("report.json");
+        let r: serde_json::Value = serde_json::from_slice(&std::fs::read(report).unwrap()).unwrap();
+        r["stats"].clone()
+    };
+    let stats = stats_of(&full);
+    assert_eq!(stats["stored_matrices"], true);
+    // What the solve reserves without the scratch of its kernels: just too
+    // little for everything, enough without M and K.
+    let (n, nnz) = (
+        stats["dofs"].as_u64().unwrap(),
+        stats["nnz"].as_u64().unwrap(),
+    );
+    let mut o = p.opts(&f);
+    o.mem = Some(nnz * 8 * 2 + n * 8 * 8 + 2 * nnz * 12);
+    let small = fem_plan::run(o);
+    assert_eq!(small.status, Status::Ok, "{}", small.render());
+    let dir = small.run_dir.as_ref().unwrap();
+    assert_eq!(stats_of(&small)["stored_matrices"], false);
+    let (want, got) = (results(full.run_dir.as_ref().unwrap()), results(dir));
+    assert_eq!(want.len(), got.len());
+    for ((n1, a), (n2, b)) in want.iter().zip(&got) {
+        assert_eq!(n1, n2);
+        assert!(
+            a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-12),
+            "{n1} differs"
+        );
+    }
     assert!(want.last().unwrap().1.iter().any(|v| *v > 0.01));
 }
 
@@ -363,4 +427,288 @@ fn plan_errors_say_what_is_wrong() {
         "units",
         "",
     );
+}
+
+/// `[eigen]` is checked before anything runs (D-126).
+#[test]
+fn eigen_tables_are_checked() {
+    let form = POISSON
+        .lines()
+        .find(|l| l.starts_with("weak_form"))
+        .unwrap();
+    let eigen = |table: &str, slot: &str| {
+        let text = POISSON
+            .replace("[equations]", "[eigen]")
+            .replace(form, table);
+        format!("{text}\n{slot}")
+    };
+    const A: &str = "a = \"inner(grad(u), grad(v))*dx\"";
+    const B: &str = "b = \"u*v*dx\"";
+    const SLOT: &str = "[linalg.eigen]\nuse = \"test.eigen@^0.1\"\n";
+    let both = format!("{A}\n{B}");
+    let bad = |text: &str, code: &str, words: &str| {
+        let p = Project::new();
+        module(
+            &p.root,
+            "test.eigen",
+            "linalg",
+            "T1",
+            &[],
+            "[capabilities]\nops = [\"eigen\"]\neigen_which = [\"smallest\", \"target\"]\n",
+        );
+        let out = fem_plan::check(p.opts(&p.problem("bad.toml", text)));
+        let r = out.render();
+        if code.is_empty() {
+            return assert_eq!(out.status, Status::Planned, "{r}");
+        }
+        assert_eq!(out.status, Status::PlanFailed, "{r}");
+        assert!(
+            r.contains(code) && r.contains(words),
+            "{code}, {words}:\n{r}"
+        );
+    };
+    bad(&eigen(&both, SLOT), "", "");
+    let target = "which = \"target\"\ntarget = \"3 m^-2\"";
+    bad(&eigen(&format!("{both}\n{target}"), SLOT), "", "");
+    // No eigen slot, or a module that cannot do it.
+    bad(&eigen(&both, ""), "plan.module_missing", "[linalg.eigen]");
+    bad(
+        &eigen(&both, &SLOT.replace("test.eigen", "test.direct")),
+        "plan.problem",
+        "does not solve eigenvalue problems",
+    );
+    bad(
+        &eigen(&format!("{both}\nwhich = \"largest\""), SLOT),
+        "plan.problem",
+        "does not support which",
+    );
+    // A form that is missing, unknown or not bilinear.
+    bad(&eigen(A, SLOT), "schema.", "\"b\"");
+    let unknown = format!("{A}\nb = \"rho*u*v*dx\"");
+    bad(&eigen(&unknown, SLOT), "form.unknown_symbol", "rho");
+    let source = format!("{A}\nb = \"u*v*dx - v*dx\"");
+    bad(
+        &eigen(&source, SLOT),
+        "plan.problem",
+        "linear in the unknown",
+    );
+    // A target without the choice, or in another unit than K over M.
+    bad(
+        &eigen(&format!("{both}\ntarget = 3"), SLOT),
+        "plan.problem",
+        "only used with",
+    );
+    let wrong = format!("{both}\n{}", target.replace("m^-2", "s"));
+    bad(
+        &eigen(&wrong, SLOT),
+        "units.mismatch",
+        "the eigenvalues have",
+    );
+    // Two statements of the problem, or parameters in two places.
+    let twice = format!("{both}\n\n[equations]\n{form}");
+    bad(&eigen(&twice, SLOT), "plan.problem", "not both");
+    let slot = format!("{SLOT}params = {{ nev = 3 }}\n");
+    bad(&eigen(&both, &slot), "plan.problem", "[eigen] table");
+}
+
+/// Two scalar fields and a vector field, each with its own space, solved
+/// as one system.
+const COUPLED: &str = r#"
+schema = "fem.problem/1.0"
+
+[geometry]
+nx = 4
+ny = 2
+
+[mesher]
+use = "test.mesher@^0.1"
+
+[fields.p]
+space = { degree = 1 }
+units = "1"
+
+[fields.w]
+space = { degree = 2, components = 2 }
+units = "1"
+
+[coefficients]
+f = "2 m^-2"
+g = { expr = ["0", "2"], units = "m^-2" }
+
+[equations.weak_form]
+p = "inner(grad(p), grad(v))*dx = f*v*dx"
+w = "inner(grad(w), grad(v))*dx = inner(g, v)*dx"
+
+[[bc]]
+field = "p"
+on = ["left", "right"]
+value = 0
+
+[[bc]]
+field = "w"
+on = ["left", "right"]
+value = { expr = ["x", "0"], units = "1" }
+
+[linalg.default]
+use = "test.direct@^0.1"
+
+[expect.exact]
+p = { expr = "x*(1 - x)", units = "1" }
+w = { expr = ["x", "x*(1 - x)"], units = "1" }
+
+[expect]
+"error.l2.w" = { value = 0, atol = 1e-10 }
+"error.h1.w" = { value = 0, atol = 1e-10 }
+"max.w" = { value = "1", atol = 1e-10 }
+"max.p" = { value = "0.25", atol = 1e-10 }
+"newton.iterations" = { value = 1, atol = 0 }
+"#;
+
+#[test]
+fn several_fields_make_one_system() {
+    let p = Project::new();
+    let f = p.problem("coupled.toml", COUPLED);
+    let out = fem_plan::run(p.opts(&f));
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    let r = results(out.run_dir.as_ref().unwrap());
+    let names: Vec<&str> = r.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(names, ["p_000000", "w_000000"]);
+    assert_eq!(r[1].1.len(), 2 * 9 * 5);
+}
+
+#[test]
+fn load_steps_follow_a_changing_boundary_value() {
+    let p = Project::new();
+    let text = POISSON.replace("value = 0\n", "value = { expr = \"t\", units = \"1\" }\n")
+        + "\n[time]\nend = \"1 s\"\ndt0 = \"0.25 s\"\n[output]\ntimes = { every = \"0.5 s\" }\n";
+    let f = p.problem("steps.toml", &text);
+    let out = fem_plan::run(p.opts(&f));
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    assert_eq!(out.steps, 4);
+    let r = results(out.run_dir.as_ref().unwrap());
+    assert_eq!(r.len(), 3);
+    assert!((r[2].1[2] - 1.125).abs() < 1e-12, "{}", r[2].1[2]);
+}
+
+#[test]
+fn an_interrupted_run_resumes_to_the_same_result() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    let p = Project::new();
+    let text = heat_many() + "\n[checkpoint]\nevery = { every_steps = 10 }\n";
+    let f = p.problem("heat.toml", &text);
+    let full = fem_plan::run(p.opts(&f));
+    assert_eq!(full.status, Status::Ok, "{}", full.render());
+
+    // Ctrl-C after the first checkpoint.
+    let mut o = p.opts(&f);
+    o.runs_dir = Some(p.root.join("cut"));
+    let cancel = std::sync::Arc::new(AtomicU8::new(0));
+    o.cancel = Some(cancel.clone());
+    let cut = std::thread::spawn(move || {
+        let s = fem_plan::Session::open(o).map_err(|e| e.render()).unwrap();
+        s.run()
+    });
+    let started = || -> Option<bool> {
+        let run = std::fs::read_dir(p.root.join("cut")).ok()?.next()?.ok()?;
+        let cp = std::fs::read_dir(run.path().join("checkpoints"))
+            .ok()?
+            .next();
+        Some(cp.is_some())
+    };
+    while !cut.is_finished() && started() != Some(true) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    cancel.store(1, Ordering::Relaxed);
+    let cut = cut.join().unwrap();
+    assert_eq!(cut.status, Status::Interrupted, "{}", cut.render());
+    assert!(
+        (10..100).contains(&cut.steps),
+        "stopped at step {}",
+        cut.steps
+    );
+
+    let mut o = p.opts(&f);
+    o.runs_dir = Some(p.root.join("cut"));
+    o.resume = Some(PathBuf::new());
+    let rest = fem_plan::run(o);
+    assert_eq!(rest.status, Status::Ok, "{}", rest.render());
+    assert_eq!(rest.steps, full.steps);
+    let want = results(full.run_dir.as_ref().unwrap());
+    let got = results(rest.run_dir.as_ref().unwrap());
+    assert_eq!(want.len(), got.len());
+    for ((n, a), (m, b)) in want.iter().zip(&got) {
+        assert_eq!(n, m);
+        assert!(
+            a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()),
+            "{n}"
+        );
+    }
+}
+
+/// Diffusion with a full, unsymmetric matrix. With u given at the left and
+/// right and no flux through the other sides, u = x - (k10/k11) y.
+fn anisotropic(kappa: &str) -> String {
+    POISSON
+        .replace("f = \"1 m^-2\"", kappa)
+        .replace(
+            "inner(grad(u), grad(v))*dx = f*v*dx",
+            "dot(dot(kappa, grad(u)), grad(v))*dx = 0",
+        )
+        .replace("units = \"1\"", "units = \"m\"")
+        .replace(
+            "value = 0",
+            "value = { expr = \"x - 0.25*y\", units = \"m\" }",
+        )
+        + r#"
+[expect]
+"error.l2" = { value = "0 m^2", atol = "1e-12 m^2" }
+
+[expect.exact]
+u = { expr = "x - 0.25*y", units = "m" }
+"#
+}
+
+#[test]
+fn a_matrix_is_a_list_of_rows() {
+    let p = Project::new();
+    for (k, kappa) in [
+        r#"kappa = { expr = [["2.0", "0.125"], ["0.5", "2.0"]], units = "W*m^-1*K^-1" }"#,
+        r#"kappa = [["2 Pa", "0.125 Pa"], ["0.5 Pa", "2 Pa"]]"#,
+        "kappa = [[2, 0.125], [0.5, 2]]",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let f = p.problem(&format!("k{k}.toml"), &anisotropic(kappa));
+        let out = fem_plan::run(p.opts(&f));
+        assert_eq!(out.status, Status::Ok, "{kappa}: {}", out.render());
+    }
+}
+
+#[test]
+fn lists_that_do_not_fit_are_plan_errors() {
+    let p = Project::new();
+    for (k, (kappa, why)) in [
+        (
+            r#"kappa = { expr = [["2.0", "0.5"], ["0.5"]] }"#,
+            "row 2 has 1 entries",
+        ),
+        (
+            r#"kappa = [["2 Pa", "1 kPa"], ["0 Pa", "2 Pa"]]"#,
+            "row 1, column 2",
+        ),
+        (r#"kappa = ["2 Pa", "2 m"]"#, "entry 2 is in m"),
+        // A vector where the form needs a matrix.
+        ("kappa = [2, 0.5]", "kappa"),
+        ("kappa = [[1, 0, 0], [0, 1, 0]]", "dot"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let f = p.problem(&format!("bad{k}.toml"), &anisotropic(kappa));
+        let out = fem_plan::check(p.opts(&f));
+        assert_eq!(out.status, Status::PlanFailed, "{kappa}");
+        let text = out.render();
+        assert!(text.contains(why), "{kappa}: {text}");
+    }
 }

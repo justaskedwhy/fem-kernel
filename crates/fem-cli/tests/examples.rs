@@ -1,0 +1,287 @@
+//! The standard examples through the real `fem run`, with the reference
+//! modules built and laid out as they ship. Each example checks itself
+//! (`[expect]`), so a zero exit code means its known answer was found.
+
+use std::f64::consts::PI;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::OnceLock;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The staged reference modules, built once per test run.
+fn modules() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("modules");
+        let out = Command::new(env!("CARGO"))
+            .current_dir(root())
+            .args(["xtask", "modules", "--out"])
+            .arg(&dir)
+            .output()
+            .expect("cargo runs");
+        assert!(
+            out.status.success(),
+            "cargo xtask modules: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        dir
+    })
+}
+
+fn fem(problem: &Path, args: &[&str]) -> (Output, tempfile::TempDir) {
+    let project = tempfile::tempdir().expect("a folder");
+    let out = Command::new(env!("CARGO_BIN_EXE_fem"))
+        .env("FEM_BUILTIN_MODULES", modules())
+        .arg("run")
+        .arg(problem)
+        .arg("--project")
+        .arg(project.path())
+        .args(args)
+        .output()
+        .expect("fem runs");
+    (out, project)
+}
+
+fn text(o: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
+}
+
+/// Runs every problem file of an example's folder; gives the projects they
+/// ran in, by file name.
+fn example(folder: &str) -> Vec<(String, tempfile::TempDir)> {
+    let dir = root().join("examples").join(folder);
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .expect("the example's folder")
+        .map(|e| e.expect("an entry").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty(), "no problem file in {folder}");
+    let mut ran = Vec::new();
+    for f in files {
+        let (o, project) = fem(&f, &["--out", "r"]);
+        let t = text(&o);
+        assert!(o.status.success(), "{}:\n{t}", f.display());
+        assert!(
+            t.contains("expect pass"),
+            "{} checks nothing:\n{t}",
+            f.display()
+        );
+        let name = f.file_name().expect("a file").to_string_lossy();
+        ran.push((name.into_owned(), project));
+    }
+    ran
+}
+
+#[test]
+fn e01_poisson() {
+    example("E01_poisson");
+}
+
+#[test]
+fn e02_poisson_3d() {
+    example("E02_poisson_3d");
+}
+
+#[test]
+fn e03_cooks_membrane() {
+    example("E03_cooks_membrane");
+}
+
+#[test]
+fn e04_stokes() {
+    example("E04_stokes");
+}
+
+#[test]
+fn e07_elastic_wave() {
+    example("E07_elastic_wave");
+}
+
+#[test]
+fn e08_advection_diffusion() {
+    example("E08_advection_diffusion");
+}
+
+#[test]
+fn e09_nonlinear_diffusion() {
+    example("E09_nonlinear_diffusion");
+}
+
+#[test]
+fn e10_neo_hookean() {
+    example("E10_neo_hookean");
+}
+
+#[test]
+fn e11_thermoelasticity() {
+    example("E11_thermoelasticity");
+}
+
+#[test]
+fn e13_laplace_eigenvalues() {
+    example("E13_laplace_eigenvalues");
+}
+
+/// The two eigenvalues closest to a target, 10 pi^2 twice.
+#[test]
+fn e13_with_a_target() {
+    let file = root().join("examples/E13_laplace_eigenvalues/problem.toml");
+    let whole = std::fs::read_to_string(file).unwrap();
+    let (problem, _) = whole.split_once("[expect.exact]").unwrap();
+    let target = "nev = 2\nwhich = \"target\"\ntarget = 100";
+    let mut t = problem.replace("nev = 10", target);
+    assert!(t.contains(target));
+    t += "[expect]\n";
+    for k in 0..2 {
+        let v = 10.0 * PI * PI;
+        t += &format!("\"eigen.value[{k}]\" = {{ value = {v}, rtol = 1e-2 }}\n");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("target.toml");
+    std::fs::write(&file, t).unwrap();
+    let (o, _project) = fem(&file, &[]);
+    let t = text(&o);
+    assert!(o.status.success() && t.contains("expect pass"), "{t}");
+}
+
+#[test]
+fn e14_dg_poisson() {
+    example("E14_dg_poisson");
+}
+
+/// E6 also writes files: one for each output time, that `fem view` finds and
+/// that hold what the VTKHDF format asks for.
+#[test]
+fn e06_heat_with_vtkhdf_files() {
+    for (name, project) in example("E06_heat") {
+        let run = project.path().join("runs/r");
+        let files = fem_plan::tools::view_files(&run).expect("files to view");
+        assert_eq!(files.len(), 5, "{name}: {files:?}");
+        for (k, f) in files.iter().enumerate() {
+            let t = 0.025 * k as f64;
+            check_vtkhdf(f, t, (-2.0 * PI * PI * t).exp())
+                .unwrap_or_else(|e| panic!("{name}, {}: {e}", f.display()));
+        }
+    }
+}
+
+/// The groups, attributes and sizes of an unstructured grid in VTKHDF, with
+/// `u` at its nodes and `top` as the largest value.
+fn check_vtkhdf(file: &Path, time: f64, top: f64) -> hdf5::Result<()> {
+    let h = hdf5::File::open(file)?;
+    let root = h.group("VTKHDF")?;
+    let version = root.attr("Version")?.read_raw::<i64>()?;
+    assert_eq!(version.len(), 2);
+    let kind = root.attr("Type")?;
+    let kind = kind.read_scalar::<hdf5::types::FixedAscii<16>>()?;
+    assert_eq!(kind.as_str(), "UnstructuredGrid");
+    let size = |n: &str| Ok::<_, hdf5::Error>(root.dataset(n)?.read_raw::<i64>()?[0] as usize);
+    let (points, cells) = (size("NumberOfPoints")?, size("NumberOfCells")?);
+    assert_eq!((points, cells), (81, 64));
+    // Links into results.h5 included.
+    assert_eq!(root.dataset("Points")?.shape(), [points, 3]);
+    let conn = root.dataset("Connectivity")?.read_raw::<i64>()?;
+    assert_eq!(conn.len(), size("NumberOfConnectivityIds")?);
+    assert!(conn.iter().all(|&c| (0..points as i64).contains(&c)));
+    let offsets = root.dataset("Offsets")?.read_raw::<i64>()?;
+    assert_eq!(offsets.len(), cells + 1);
+    assert_eq!(offsets[cells] as usize, conn.len());
+    // 9 = VTK_QUAD.
+    let types = root.dataset("Types")?.read_raw::<u8>()?;
+    assert_eq!(types, vec![9; cells]);
+    let u = root.dataset("PointData/u")?.read_raw::<f64>()?;
+    assert_eq!(u.len(), points);
+    let max = u.iter().copied().fold(f64::MIN, f64::max);
+    assert!((max - top).abs() < 5e-3, "{max} vs {top} at t = {time}");
+    let t = root.dataset("FieldData/TimeValue")?.read_raw::<f64>()?;
+    assert!((t[0] - time).abs() < 1e-12, "{t:?} vs {time}");
+    Ok(())
+}
+
+/// A quadrature module named in the problem file replaces the kernel's rules.
+#[test]
+fn e01_with_the_gauss_module() {
+    let f = root().join("examples/E01_poisson/problem.toml");
+    let args = [
+        "--set",
+        "fields.u.space.quadrature=fem.ref.gauss@^1",
+        "--set",
+        "expect.convergence.levels=4",
+        "--out",
+        "r",
+    ];
+    let (o, p) = fem(&f, &args);
+    assert!(o.status.success(), "{}", text(&o));
+    let rec = std::fs::read_to_string(p.path().join("runs/r/run.json")).expect("run.json");
+    assert!(rec.contains("fem.ref.gauss@"), "the module was not called");
+}
+
+/// A run goes on from the checkpoint of an earlier one and ends with the
+/// same answer, in a folder of its own.
+#[test]
+fn resume_goes_on_from_the_last_checkpoint() {
+    let f = root().join("examples/E07_elastic_wave/central_difference.toml");
+    let every = ["--set", "checkpoint.every.every_steps=100"];
+    let (o, p) = fem(&f, &[&every[..], &["--out", "a"]].concat());
+    assert!(o.status.success(), "{}", text(&o));
+    let project = p.path().to_str().expect("UTF-8");
+    for (out, resume) in [("b", vec!["--resume", "a"]), ("c", vec!["--resume"])] {
+        let args = [&every[..], &["--out", out], &resume].concat();
+        let o = Command::new(env!("CARGO_BIN_EXE_fem"))
+            .env("FEM_BUILTIN_MODULES", modules())
+            .arg("run")
+            .arg(&f)
+            .args(["--project", project])
+            .args(args)
+            .output()
+            .expect("fem runs");
+        assert!(o.status.success(), "{}", text(&o));
+        let rec = |r: &str| -> serde_json::Value {
+            let f = p.path().join("runs").join(r).join("run.json");
+            serde_json::from_slice(&std::fs::read(f).expect("run.json")).expect("JSON")
+        };
+        assert_eq!(rec(out)["steps"], rec("a")["steps"]);
+        assert_eq!(rec(out)["expect"], rec("a")["expect"]);
+        // Only the 50 steps after step 200 were computed.
+        let steps = |r: &serde_json::Value| {
+            let calls = r["calls"].as_array().expect("calls").iter();
+            calls.filter(|c| c["method"] == "run:step").count()
+        };
+        assert_eq!((steps(&rec("a")), steps(&rec(out))), (250, 50));
+    }
+}
+
+#[test]
+fn a_failed_expectation_has_its_own_exit_code() {
+    let f = root().join("examples/E01_poisson/problem.toml");
+    let (o, p) = fem(
+        &f,
+        &[
+            "--set",
+            "expect.convergence.levels=2",
+            "--set",
+            "expect.convergence.rate.value=3.0",
+            "--out",
+            "r",
+        ],
+    );
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(5), "{t}");
+    assert!(t.contains("expect.failed"), "{t}");
+    let rec: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(p.path().join("runs/r/run.json")).expect("run.json"))
+            .expect("JSON");
+    assert_eq!(rec["status"], "expect_failed");
+    let list = rec["expect"].as_array().expect("results");
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["passed"], false);
+    assert_eq!(list[1]["passed"], true);
+}

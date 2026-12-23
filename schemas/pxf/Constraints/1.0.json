@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/Constraints/1.0",
+  "title": "ConstraintsMeta",
+  "description": "General linear constraints u_r = sum_j a_rj u_j + g_r in CSR form (D-022). The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "num_dofs"
+  ],
+  "properties": {
+    "num_dofs": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "x-pxf": {
+    "type": "Constraints",
+    "version": "1.0",
+    "symbols": {
+      "D": "/num_dofs"
+    },
+    "arrays": [
+      {
+        "path": "rows",
+        "dtype": "i32",
+        "shape": [
+          "R"
+        ],
+        "required": true,
+        "unit": "index",
+        "index_of": "D"
+      },
+      {
+        "path": "offsets",
+        "dtype": "i64",
+        "shape": [
+          "R+1"
+        ],
+        "required": true,
+        "unit": "index",
+        "offsets_into": "cols"
+      },
+      {
+        "path": "cols",
+        "dtype": "i32",
+        "shape": [
+          "M"
+        ],
+        "required": true,
+        "unit": "index",
+        "index_of": "D"
+      },
+      {
+        "path": "vals",
+        "dtype": "f64",
+        "shape": [
+          "M"
+        ],
+        "required": true,
+        "unit": "dimensionless"
+      },
+      {
+        "path": "rhs",
+        "dtype": "f64",
+        "shape": [
+          "R"
+        ],
+        "required": false,
+        "unit": "required"
+      }
+    ]
+  }
+}

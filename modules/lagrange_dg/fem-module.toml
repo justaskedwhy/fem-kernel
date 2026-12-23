@@ -1,0 +1,32 @@
+manifest_version = 1
+
+[module]
+id = "fem.ref.lagrange_dg"
+version = "1.0.0"
+type = "element"
+license = "Apache-2.0"
+language = "rust"
+description = "Discontinuous Lagrange elements (DG) of order 0 to 4: every dof belongs to one cell."
+
+[interface]
+implements = ["element/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_lagrange_dg.so"
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_lagrange_dg.dylib"
+
+[capabilities]
+families = ["Lagrange"]
+cell_types = ["line", "tri", "quad", "tet", "hex", "wedge", "pyramid"]
+max_order = 4
+value_shapes = ["scalar"]
+continuity = "L2"
+mapping = "identity"
+
+[parameters]
+type = "object"
+additionalProperties = false

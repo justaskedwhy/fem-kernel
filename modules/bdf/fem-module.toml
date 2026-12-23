@@ -1,0 +1,76 @@
+manifest_version = 1
+
+[module]
+id = "fem.ref.bdf"
+version = "1.0.0"
+type = "time_integrator"
+license = "Apache-2.0"
+language = "rust"
+description = "Backward Euler and BDF2, with fixed or adaptive steps, for M u' + K u + f(t, u) = 0."
+
+[interface]
+implements = ["time_integrator/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_bdf.so"
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_bdf.dylib"
+
+[requires.services]
+"core.assemble.combination" = "^1"
+"core.assemble.rhs" = "^1"
+"core.assemble.jacobian" = "^1"
+"core.linalg.solve" = "^1"
+"core.constraints.apply" = "^1"
+"core.history.open" = "^1"
+"core.history.info" = "^1"
+"core.history.append" = "^1"
+"core.history.read" = "^1"
+"core.history.drop_oldest" = "^1"
+"core.vector.norm" = "^1"
+
+[capabilities]
+accepts = { max_order = 1, densities = false, nonlinear_rhs = true, time_varying_constraints = true }
+adaptive_dt = true
+output = "grid"
+
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.order]
+description = "1 = backward Euler (default), 2 = BDF2 with variable steps"
+type = "integer"
+minimum = 1
+maximum = 2
+
+[parameters.properties.adaptive]
+description = "Choose dt from an error estimate; default false (dt0 throughout)"
+type = "boolean"
+
+[parameters.properties.rtol]
+description = "Adaptive steps: error allowed per step, relative to the state; default 1e-4"
+type = "number"
+minimum = 0
+
+[parameters.properties.atol]
+description = "Adaptive steps: error always allowed, in the field's unit; default 1e-6"
+oneOf = [{ type = "number", minimum = 0 }, { type = "string" }]
+
+[parameters.properties.output]
+description = "exact (default): shorten steps to end on output times; grid: let the kernel interpolate or snap"
+type = "string"
+enum = ["exact", "grid"]
+
+[parameters.properties.newton_rtol]
+description = "Nonlinear problems: size of the last Newton update relative to the state; default 1e-10"
+type = "number"
+exclusiveMinimum = 0
+
+[parameters.properties.max_newton]
+description = "Newton iterations before the step is rejected and halved; default 12"
+type = "integer"
+minimum = 1
