@@ -483,9 +483,12 @@ struct TimeSystemMetaConstraints {
 
 struct TimeSystemMetaDensitiesItem {
     std::string form{};
+    /// Separable: operator name for core.assemble.*, an atom's or density<i>
     std::optional<std::string> matrix{};
     std::vector<double> range{};
+    /// The bilinear form without its weight, as text: a product, so that core.assemble.term takes it with a coefficient in front
     std::optional<std::string> term{};
+    /// { of, expr }: of = "alpha", or ["alpha", "x"] for a term; expr in the syntax of the weak form
     std::optional<std::map<std::string, json>> weight{};
 
     /// Reads and checks it; throws `schema.invalid`.

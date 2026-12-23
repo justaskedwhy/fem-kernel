@@ -845,8 +845,12 @@ pub fn check_forms(
         );
     }
     // Coefficients that change with t may only appear in the rhs part.
-    for a in forms.eqs.iter().flat_map(|e| &e.time.atoms) {
-        for n in a.form.graph.nodes() {
+    let atoms = forms.eqs.iter().flat_map(|e| &e.time.atoms);
+    let atoms = atoms.map(|a| (&a.form, format!("order-{} atom", a.order)));
+    let spread = forms.densities().into_iter();
+    let spread = spread.map(|(x, _)| (&x.form, "distributed order".to_string()));
+    for (form, what) in atoms.chain(spread) {
+        for n in form.graph.nodes() {
             if let fem_form::NodeKind::Coef(c) = &n.kind {
                 if forms
                     .coeffs
@@ -856,7 +860,7 @@ pub fn check_forms(
                     d.error(
                         codes::PLAN_TIME_SYSTEM,
                         &format!("coefficients.{c}"),
-                        format!("{c} depends on t but multiplies the unknown (order-{} atom); v1 time terms have coefficients constant in time (D-031)", a.order),
+                        format!("{c} depends on t but multiplies the unknown ({what}); v1 time terms have coefficients constant in time (D-031)"),
                     );
                 }
             }
@@ -909,7 +913,8 @@ pub fn check_forms(
                     ),
                 );
             }
-            if fractional && !a.densities && a.max_order.fract() == 0.0 {
+            let points = a.densities || a.max_order.fract() != 0.0;
+            if fractional && !points || forms.has_densities() && !a.densities {
                 d.error(
                     codes::PLAN_TIME_SYSTEM,
                     "time_integrator.use",

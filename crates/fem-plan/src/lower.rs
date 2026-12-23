@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use fem_form::{
-    DepSet, OpSig, Shape, Symbols, TimeAtom, TimeSystem, WeakForm, derivative, parse_form,
-    split_time,
+    Density, DensityForm, DepSet, OpSig, Shape, Symbols, TimeAtom, TimeSystem, WeakForm,
+    derivative, parse_form, split_time,
 };
 use fem_host::Registry;
 use fem_ids::codes;
@@ -202,7 +202,8 @@ pub struct Forms {
     pub eqs: Vec<Equation>,
     /// Time-derivative orders in the system, highest first.
     pub orders: Vec<f64>,
-    /// Highest time-derivative order (0 = stationary).
+    /// Highest time-derivative order (0 = stationary), distributed ones
+    /// counted with the end of their range.
     pub max_order: f64,
     /// True when the rhs part depends on the unknowns.
     pub nonlinear: bool,
@@ -283,6 +284,31 @@ impl Forms {
         }
         let i = self.orders.iter().position(|o| *o == order).unwrap_or(0);
         format!("atom{i}")
+    }
+
+    /// The terms with a distributed order (D-033), each with the name of
+    /// its matrix: that of an atom with the same form, else `density<i>`;
+    /// `None` when its weight depends on x, so that it has no matrix.
+    pub fn densities(&self) -> Vec<(&Density, Option<String>)> {
+        let atom = |order: f64| -> String {
+            let atoms = self.eqs.iter().flat_map(|e| &e.time.atoms);
+            let of = atoms.filter(|a| a.order == order).map(|a| a.form.text());
+            of.collect::<Vec<_>>().join("; ")
+        };
+        let known: Vec<(f64, String)> = self.orders.iter().map(|&o| (o, atom(o))).collect();
+        let name = |i: usize, x: &Density| {
+            let text = x.form.text();
+            match known.iter().find(|(_, t)| *t == text) {
+                Some((o, _)) => self.op_name(*o),
+                None => format!("density{i}"),
+            }
+        };
+        let all = self.eqs.iter().flat_map(|e| &e.time.densities).enumerate();
+        all.map(|(i, x)| match x.kind {
+            DensityForm::Separable => (x, Some(name(i, x))),
+            DensityForm::Term => (x, None),
+        })
+        .collect()
     }
 
     /// State vectors a step carries: u, u', ... (D-036).
@@ -525,12 +551,14 @@ pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> Coeffs {
                     d.error(codes::PLAN_PROBLEM, &p, e);
                 }
             },
+            // An order weight (D-031) is an expression of the weak form.
+            ProblemFileCoefficientsValue::Object { of, .. } if of == "alpha" => {}
             ProblemFileCoefficientsValue::Object { of, .. } => {
                 d.error(
                     codes::PLAN_PROBLEM,
-                    &p,
+                    &format!("{p}.of"),
                     format!(
-                        "order-weight coefficients (of = \"{of}\") are not run by this kernel build"
+                        "weights are functions of alpha, the order of the derivative, not of {of}"
                     ),
                 );
             }
@@ -634,6 +662,16 @@ pub fn lower(
     for (n, (shape, v)) in coeffs {
         base.coefficient_shape(n, *shape, v[0].unit());
     }
+    let mut weights: Vec<String> = Vec::new();
+    for (n, v) in &doc.coefficients {
+        if let ProblemFileCoefficientsValue::Object { expr, .. } = v {
+            weights.push(format!("{n} = {expr}"));
+        }
+    }
+    weights.sort();
+    for w in &weights {
+        base.define(w);
+    }
     for def in doc.equations.iter().flat_map(|e| &e.define) {
         base.define(def);
     }
@@ -646,7 +684,7 @@ pub fn lower(
         }
     }
     // (key, text, test function -> field) of each equation.
-    let taken = |n: &str| given.has(n) || coeffs.contains_key(n);
+    let taken = |n: &str| given.has(n) || doc.coefficients.contains_key(n);
     let free: Vec<&str> = TEST_NAMES.into_iter().filter(|n| !taken(n)).collect();
     // The test functions of a form for all fields.
     let all_tests = || -> Vec<(String, String)> {
@@ -758,6 +796,8 @@ pub fn lower(
         .collect();
     orders.sort_by(|a, b| b.total_cmp(a));
     orders.dedup();
+    let distributed = eqs.iter().flat_map(|e| &e.time.densities);
+    let distributed = distributed.map(|x| x.range.1).fold(0.0, f64::max);
     let nonlinear = eqs.iter().filter_map(|e| e.time.rhs.as_ref()).any(|r| {
         r.terms
             .iter()
@@ -775,7 +815,7 @@ pub fn lower(
         fields: all.unknowns,
         points: all.points,
         eqs,
-        max_order: orders.first().copied().unwrap_or(0.0),
+        max_order: orders.first().copied().unwrap_or(0.0).max(distributed),
         orders,
         nonlinear,
         coeffs: coeffs.clone(),

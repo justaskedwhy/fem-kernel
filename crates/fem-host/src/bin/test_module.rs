@@ -346,7 +346,28 @@ fn run(
         }
         // A backward Euler time integrator built only from core services
         // (one batch per step), for fem-plan's time-loop tests.
-        ("init", _) => (json!({}), vec![]),
+        ("init", _) => {
+            let system = input("system")?.meta();
+            st.memory.densities = system["densities"].as_array().cloned().unwrap_or_default();
+            (json!({}), vec![])
+        }
+        ("step", _) if !st.memory.densities.is_empty() => {
+            let c: Vec<f64> = serde_json::from_value(st.config["c"].clone()).unwrap_or_default();
+            let c = env.object(&vector(&a, &c))?;
+            let mut batch = pipeline::distributed_step(&st.memory.densities, &c)?;
+            substitute(&mut batch, params);
+            let ans = env.service("batch", batch)?;
+            let last = ans["results"].as_array().and_then(|l| l.last()).cloned();
+            let last = last.unwrap_or_default();
+            if last["status"] != "ok" {
+                return Err(fail(format!("step batch failed: {ans}")));
+            }
+            let res = json!({
+                "outputs": {"state_new": {"ref": last["result"]["ref"]}},
+                "result": {"status": "accepted", "dt_next": 1.0},
+            });
+            (res, vec![])
+        }
         ("step", _) => {
             let t = params["t"].as_f64().unwrap_or(0.0);
             let t_end = params["t_end"].as_f64().unwrap_or(f64::INFINITY);

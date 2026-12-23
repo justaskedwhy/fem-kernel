@@ -296,10 +296,10 @@ class TimeSystemMetaConstraints(Closed):
 
 class TimeSystemMetaDensitiesItem(Closed):
     form: Literal["separable", "term"]
-    matrix: str | None = None
+    matrix: str | None = _F(default=None, description="Separable: operator name for core.assemble.*, an atom's or density<i>")
     range: Annotated[list[float], _F(min_length=2, max_length=2)]
-    term: str | None = None
-    weight: dict[str, Any] | None = None
+    term: str | None = _F(default=None, description="The bilinear form without its weight, as text: a product, so that core.assemble.term takes it with a coefficient in front")
+    weight: dict[str, Any] | None = _F(default=None, description="{ of, expr }: of = \"alpha\", or [\"alpha\", \"x\"] for a term; expr in the syntax of the weak form")
 
 
 class TimeSystemMetaFieldSplitItem(Closed):

@@ -414,6 +414,14 @@ impl Operators {
                 named.insert(forms.op_name(order), op);
             }
         }
+        for (x, name) in forms.densities() {
+            let Some(name) = name.filter(|n| !named.contains_key(n)) else {
+                continue;
+            };
+            if let Some(op) = fail(split.matrix([&x.form])) {
+                named.insert(name, op);
+            }
+        }
         let whole = || forms.eqs.iter().map(|e| &e.form);
         let (residual, jacobian) = if forms.transient() {
             (empty(OutKind::Vector), empty(OutKind::Matrix))

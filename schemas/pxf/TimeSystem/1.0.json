@@ -62,13 +62,16 @@
             ]
           },
           "matrix": {
-            "type": "string"
+            "type": "string",
+            "description": "Separable: operator name for core.assemble.*, an atom's or density<i>"
           },
           "term": {
-            "type": "string"
+            "type": "string",
+            "description": "The bilinear form without its weight, as text: a product, so that core.assemble.term takes it with a coefficient in front"
           },
           "weight": {
-            "type": "object"
+            "type": "object",
+            "description": "{ of, expr }: of = \"alpha\", or [\"alpha\", \"x\"] for a term; expr in the syntax of the weak form"
           }
         },
         "additionalProperties": false

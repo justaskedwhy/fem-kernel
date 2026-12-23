@@ -48,6 +48,8 @@ pub struct Memory {
     cells: Vec<Vec<i32>>,
     /// States to hand to `core.output.emit`, with their times.
     pub emit: Vec<(f64, PxfObject)>,
+    /// The distributed orders of the time system.
+    pub densities: Vec<Value>,
 }
 
 /// The numbers of an array.
@@ -55,6 +57,45 @@ enum Data {
     F64(Unit, Vec<f64>),
     I32(Vec<i32>),
     I64(Vec<i64>),
+}
+
+/// One step of `M u' + D u = f` from t = 0 to 1 for a linear u, where D is
+/// a distributed order with weights `gamma(2 - alpha) c(x)`. The derivative
+/// of order alpha is then `(u1 - u0) / gamma(2 - alpha)`, so that D counts
+/// like a matrix with c and the length of the range in it. `c` is a Vector
+/// with the nodal values of c(x).
+pub fn distributed_step(densities: &[Value], c: &Value) -> Res<Value> {
+    let r = |id: &str| json!({"$ref": id});
+    let mut list = Vec::new();
+    let mut sum = vec![json!([1.0, "atom0"])];
+    for (k, d) in densities.iter().enumerate() {
+        let (a, b) = (d["range"][0].as_f64(), d["range"][1].as_f64());
+        let len = b.unwrap_or(0.0) - a.unwrap_or(0.0);
+        let weight = &d["weight"];
+        match (weight["expr"].as_str().unwrap_or_default(), &d["matrix"]) {
+            ("gamma(2 - alpha)", Value::String(m)) => sum.push(json!([len, m])),
+            (w, Value::Null)
+                if w.starts_with("gamma(2 - alpha)*") && weight["of"] == json!(["alpha", "x"]) =>
+            {
+                let term = format!("c*{}", d["term"].as_str().unwrap_or_default());
+                let id = format!("term{k}");
+                list.push(json!({"id": id, "method": "core.assemble.term",
+                    "params": {"term": term, "out": "matrix", "coefficients": {"c": c}}}));
+                sum.push(json!([len, r(&id)]));
+            }
+            _ => return Err(fail(format!("an unknown distributed order: {d}"))),
+        }
+    }
+    list.extend([
+        json!({"id": "f", "method": "core.assemble.rhs",
+               "params": {"t": 1.0, "u": "$input:state"}}),
+        json!({"id": "b", "method": "core.vector.combine", "params": {"terms": [[-1.0, r("f")]]}}),
+        json!({"id": "a", "method": "core.assemble.combination", "params": {"terms": sum}}),
+        json!({"id": "d", "method": "core.linalg.solve", "params": {"a": r("a"), "b": r("b")}}),
+        json!({"id": "u1", "method": "core.vector.combine",
+               "params": {"terms": [[1.0, "$input:state"], [1.0, r("d")]]}, "keep": true}),
+    ]);
+    Ok(json!({"requests": list}))
 }
 
 /// Collects the arrays of an object.

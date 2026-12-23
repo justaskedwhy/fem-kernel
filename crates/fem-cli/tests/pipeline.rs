@@ -778,3 +778,89 @@ fn a_mixed_space_is_the_same_as_two_fields() {
     let copy = std::fs::read_to_string(copy).unwrap();
     same_errors(&kernel, &p.run("copy", &copy), 1e-15);
 }
+
+/// Two distributed orders, one with a weight that changes in space, with an
+/// integrator that takes them: u = t.
+#[test]
+fn an_integrator_gets_the_distributed_orders() {
+    let services = [
+        "assemble.rhs",
+        "assemble.term",
+        "assemble.combination",
+        "vector.combine",
+        "linalg.solve",
+    ];
+    let services: String = services
+        .iter()
+        .map(|s| format!("\"core.{s}\" = \"^1\"\n"))
+        .collect();
+    let takes = |accepts: &str| {
+        format!("[requires.services]\n{services}[capabilities]\naccepts = {{ {accepts} }}\n")
+    };
+    let p = Project::new()
+        .module(
+            "test.spread",
+            "time_integrator",
+            &takes("max_order = 1, densities = true"),
+        )
+        .module("test.points", "time_integrator", &takes("max_order = 0.5"));
+    let problem = r#"
+schema = "fem.problem/1.0"
+[units]
+system = "nondimensional"
+[geometry]
+shape = "square"
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 1, cell = "quad" }
+[fields.u]
+space = { degree = 1 }
+units = "1"
+[coefficients]
+phi = { of = "alpha", expr = "gamma(2 - alpha)" }
+psi = { of = "alpha", expr = "gamma(2 - alpha)*(1 + dot(x, e))" }
+e = [1, 1]
+g = { expr = "3 + x + y" }
+[equations]
+weak_form = "dt(u)*v*dx + 2*dt_dist(u, phi, 0.5, 1)*v*dx + dt_dist(u, psi, 0, 1)*v*dx = g*v*dx"
+[initial.u]
+value = 0
+[time]
+end = 1
+dt0 = 1
+[time_integrator]
+use = "test.spread@^0.1"
+params = { c = [1, 2, 2, 3] }
+[linalg.default]
+use = "fem.ref.direct@^1"
+[expect.exact]
+u = 1
+[expect]
+"error.l2" = { value = 0.0, atol = 1e-12 }
+"#;
+    p.run("spread", problem);
+
+    for (integrator, why) in [
+        (
+            "fem.ref.bdf@^1",
+            "does not accept fractional or distributed-order terms",
+        ),
+        (
+            "test.points@^0.1",
+            "does not accept fractional or distributed-order terms",
+        ),
+    ] {
+        let e = p.refused("classical", &with(problem, "test.spread@^0.1", integrator));
+        assert!(e.contains(why), "{e}");
+    }
+    let e = p.refused(
+        "of",
+        &with(problem, "phi = { of = \"alpha\"", "phi = { of = \"beta\""),
+    );
+    assert!(e.contains("not of beta"), "{e}");
+    let e = p.refused(
+        "syntax",
+        &with(problem, "\"gamma(2 - alpha)\"", "\"gama(2 - alpha)\""),
+    );
+    assert!(e.contains("gama"), "{e}");
+}

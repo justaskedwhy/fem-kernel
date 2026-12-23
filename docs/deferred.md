@@ -11,7 +11,6 @@ before the first release.
 
 | Message | Feature | Decision | Release |
 |---|---|---|---|
-| `order-weight coefficients (of = "{of}") are not run by this kernel build` | distributed order | D-031, D-033 | v1 (fix-up 2: A11) |
 | `values from files ({file}) are not run by this kernel build` | coefficients and initial values from PXF or HDF5 files | D-036, D-104 | v1 (fix-up 2: A12) |
 | `[[constraint]] tables of kind {kind} are not supported yet: a bc module can give such rows` | `kind = "multipoint"` and `kind = "linear"`: the design names no keys for them | D-022 | v1.1 (proposal in the pull request) |
 | `rational (NURBS) weights of a function_space module are not supported yet` | weights in SpaceParts | D-083 | v1.1 (proposal in the pull request) |

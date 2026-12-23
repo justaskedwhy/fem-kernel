@@ -747,15 +747,26 @@ impl Run {
             .map(|&o| json!({"order": o, "matrix": f.op_name(o), "form": text(o)}))
             .collect();
         let densities: Vec<Value> = f
-            .eqs
-            .iter()
-            .flat_map(|e| &e.time.densities)
-            .map(|d| {
+            .densities()
+            .into_iter()
+            .map(|(d, matrix)| {
                 let kind = match d.kind {
                     fem_form::DensityForm::Separable => "separable",
                     fem_form::DensityForm::Term => "term",
                 };
-                json!({"range": [d.range.0, d.range.1], "form": kind, "term": d.form.text()})
+                let of = match matrix {
+                    Some(_) => json!("alpha"),
+                    None => json!(["alpha", "x"]),
+                };
+                let weight = fem_form::text(&d.weight, d.weight_expr);
+                let mut v = json!({
+                    "range": [d.range.0, d.range.1], "form": kind, "term": d.form.text(),
+                    "weight": {"of": of, "expr": weight},
+                });
+                if let Some(m) = matrix {
+                    v["matrix"] = json!(m);
+                }
+                v
             })
             .collect();
         let split = crate::aux_inputs::split(sys);
