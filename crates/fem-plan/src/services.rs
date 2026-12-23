@@ -781,7 +781,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             if let Some(v) = a["of"].as_str() {
                 names.push((v.into(), Expr::X(0)));
             }
-            for (n, v) in &sys.forms.coeffs {
+            for (n, (_, v)) in &sys.forms.coeffs {
                 if let [Val::Const(c, _)] = v[..] {
                     names.push((n.clone(), Expr::Num(c)));
                 }

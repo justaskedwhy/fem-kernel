@@ -246,7 +246,7 @@
       ]
     },
     "Value": {
-      "description": "A value: bare number (dimensionless or nondimensional system), quantity, expression or file (D-104)",
+      "description": "A value: bare number (dimensionless or nondimensional system), quantity, expression or file (D-104). Vectors are lists, matrices lists of rows (D-124)",
       "oneOf": [
         {
           "type": "number"
@@ -281,7 +281,7 @@
           "properties": {
             "expr": {
               "title": "ExprText",
-              "description": "Expression in x and t; a list gives one expression per component of a vector",
+              "description": "Expression in x and t. A list gives one per component of a vector, a list of rows one per entry of a matrix (D-124)",
               "oneOf": [
                 {
                   "type": "string"
@@ -290,6 +290,17 @@
                   "type": "array",
                   "items": {
                     "type": "string"
+                  },
+                  "minItems": 1
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1
                   },
                   "minItems": 1
                 }
@@ -320,6 +331,26 @@
             }
           },
           "additionalProperties": false
+        },
+        {
+          "type": "array",
+          "description": "A constant vector, one quantity per component, all in one unit (D-124)",
+          "items": {
+            "$ref": "#/$defs/Quantity"
+          },
+          "minItems": 1
+        },
+        {
+          "type": "array",
+          "description": "A constant matrix, a list of rows (D-124)",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Quantity"
+            },
+            "minItems": 1
+          },
+          "minItems": 1
         }
       ]
     },

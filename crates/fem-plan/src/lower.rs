@@ -64,7 +64,7 @@ pub struct Forms {
     /// True when the rhs part depends on the unknowns.
     pub nonlinear: bool,
     /// Coefficient values by name, one per component.
-    pub coeffs: BTreeMap<String, Vec<Val>>,
+    pub coeffs: Coeffs,
     /// Names for terms modules write (`core.assemble.term`): the test
     /// function of a field is `v_<field>`, and `v` when there is one field.
     pub symbols: Symbols,
@@ -282,15 +282,18 @@ pub fn module_ops(reg: &Registry, ucx: &UnitCtx) -> Vec<OpSig> {
     out
 }
 
+/// Coefficients by name: the shape and the entries, row after row.
+pub type Coeffs = BTreeMap<String, (Shape, Vec<Val>)>;
+
 /// Coefficient values from `[coefficients]`.
-pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> BTreeMap<String, Vec<Val>> {
+pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> Coeffs {
     let mut out = BTreeMap::new();
     let mut names: Vec<&String> = doc.coefficients.keys().collect();
     names.sort();
     for n in names {
         let p = format!("coefficients.{n}");
         match &doc.coefficients[n] {
-            ProblemFileCoefficientsValue::Value(v) => match ucx.values(v, UnitCtx::components(v)) {
+            ProblemFileCoefficientsValue::Value(v) => match ucx.shaped(v) {
                 Ok(v) => {
                     out.insert(n.clone(), v);
                 }
@@ -329,7 +332,7 @@ pub fn lower(
     doc: &ProblemFile,
     ucx: &UnitCtx,
     fields: &[FieldDef],
-    coeffs: &BTreeMap<String, Vec<Val>>,
+    coeffs: &Coeffs,
     names: &Names,
     dim: u8,
     gdim: u8,
@@ -351,8 +354,8 @@ pub fn lower(
     for f in fields {
         base.trial(&f.name, f.ncomp, f.unit);
     }
-    for (n, v) in coeffs {
-        base.coefficient(n, v.len(), v[0].unit());
+    for (n, (shape, v)) in coeffs {
+        base.coefficient_shape(n, *shape, v[0].unit());
     }
     for def in &eq.define {
         base.define(def);

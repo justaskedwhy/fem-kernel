@@ -498,3 +498,71 @@ fn an_interrupted_run_resumes_to_the_same_result() {
         );
     }
 }
+
+/// Diffusion with a full, unsymmetric matrix. With u given at the left and
+/// right and no flux through the other sides, u = x - (k10/k11) y.
+fn anisotropic(kappa: &str) -> String {
+    POISSON
+        .replace("f = \"1 m^-2\"", kappa)
+        .replace(
+            "inner(grad(u), grad(v))*dx = f*v*dx",
+            "dot(dot(kappa, grad(u)), grad(v))*dx = 0",
+        )
+        .replace("units = \"1\"", "units = \"m\"")
+        .replace(
+            "value = 0",
+            "value = { expr = \"x - 0.25*y\", units = \"m\" }",
+        )
+        + r#"
+[expect]
+"error.l2" = { value = "0 m^2", atol = "1e-12 m^2" }
+
+[expect.exact]
+u = { expr = "x - 0.25*y", units = "m" }
+"#
+}
+
+#[test]
+fn a_matrix_is_a_list_of_rows() {
+    let p = Project::new();
+    for (k, kappa) in [
+        r#"kappa = { expr = [["2.0", "0.125"], ["0.5", "2.0"]], units = "W*m^-1*K^-1" }"#,
+        r#"kappa = [["2 Pa", "0.125 Pa"], ["0.5 Pa", "2 Pa"]]"#,
+        "kappa = [[2, 0.125], [0.5, 2]]",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let f = p.problem(&format!("k{k}.toml"), &anisotropic(kappa));
+        let out = fem_plan::run(p.opts(&f));
+        assert_eq!(out.status, Status::Ok, "{kappa}: {}", out.render());
+    }
+}
+
+#[test]
+fn lists_that_do_not_fit_are_plan_errors() {
+    let p = Project::new();
+    for (k, (kappa, why)) in [
+        (
+            r#"kappa = { expr = [["2.0", "0.5"], ["0.5"]] }"#,
+            "row 2 has 1 entries",
+        ),
+        (
+            r#"kappa = [["2 Pa", "1 kPa"], ["0 Pa", "2 Pa"]]"#,
+            "row 1, column 2",
+        ),
+        (r#"kappa = ["2 Pa", "2 m"]"#, "entry 2 is in m"),
+        // A vector where the form needs a matrix.
+        ("kappa = [2, 0.5]", "kappa"),
+        ("kappa = [[1, 0, 0], [0, 1, 0]]", "dot"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let f = p.problem(&format!("bad{k}.toml"), &anisotropic(kappa));
+        let out = fem_plan::check(p.opts(&f));
+        assert_eq!(out.status, Status::PlanFailed, "{kappa}");
+        let text = out.render();
+        assert!(text.contains(why), "{kappa}: {text}");
+    }
+}

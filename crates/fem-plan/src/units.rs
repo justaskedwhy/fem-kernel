@@ -3,6 +3,7 @@
 //! The kernel never converts a value between units (D-015): a quantity is
 //! its number and its unit, and units are only compared.
 
+use fem_form::Shape;
 use fem_schema::generated::problem::{ExprText, Quantity, Units, UnitsSystem, Value};
 use fem_units::{Unit, UnitTable};
 
@@ -70,6 +71,33 @@ impl Val {
             Val::Expr(e, u) => Val::Expr(e.dx(i), *u),
         }
     }
+}
+
+/// One entry of a list.
+enum Entry<'a> {
+    Expr(&'a str),
+    Const(&'a Quantity),
+}
+
+/// The entries of a list, as rows; a vector is one row. `None` when the
+/// value is not a list.
+fn entries(v: &Value) -> Option<Vec<Vec<Entry<'_>>>> {
+    fn texts(r: &[String]) -> Vec<Entry<'_>> {
+        r.iter().map(|e| Entry::Expr(e)).collect()
+    }
+    Some(match v {
+        Value::Variant3 { expr, .. } => match expr {
+            ExprText::Variant0(_) => return None,
+            ExprText::Variant1(r) => vec![texts(r)],
+            ExprText::Variant2(rows) => rows.iter().map(|r| texts(r)).collect(),
+        },
+        Value::Variant5(r) => vec![r.iter().map(Entry::Const).collect()],
+        Value::Variant6(rows) => rows
+            .iter()
+            .map(|r| r.iter().map(Entry::Const).collect())
+            .collect(),
+        _ => return None,
+    })
 }
 
 /// The units context of one problem: alias table, system, time scale.
@@ -181,16 +209,15 @@ impl UnitCtx {
             }
             Value::Variant2 { units, value } => Ok(Val::Const(*value, self.unit(units)?)),
             Value::Variant3 {
-                expr: ExprText::String(expr),
+                expr: ExprText::Variant0(expr),
                 units,
             } => {
                 let u = units.as_ref().map_or(Ok(Unit::ONE), |u| self.unit(u))?;
                 self.expression(expr, u)
             }
-            Value::Variant3 {
-                expr: ExprText::Array(_),
-                ..
-            } => Err("a list of expressions is a vector; one value is needed here".into()),
+            Value::Variant3 { .. } | Value::Variant5(_) | Value::Variant6(_) => {
+                Err("a list is a vector or a matrix; one value is needed here".into())
+            }
             Value::Variant4 { file, .. } => Err(format!(
                 "values from files ({file}) are read by the reference modules of M4; not supported yet"
             )),
@@ -203,33 +230,79 @@ impl UnitCtx {
             .map_err(|e| format!("expr \"{text}\": {e}"))
     }
 
-    /// How many components a value has: the length of a list of
-    /// expressions, else 1.
+    /// How many entries a value has: 1 unless it is a list or a list of
+    /// rows.
     pub fn components(v: &Value) -> usize {
-        match v {
-            Value::Variant3 {
-                expr: ExprText::Array(a),
-                ..
-            } => a.len(),
-            _ => 1,
+        entries(v).map_or(1, |rows| rows.iter().map(Vec::len).sum())
+    }
+
+    /// A value for each of `n` components: a list gives one each, anything
+    /// else is the same value for all.
+    pub fn values(&self, v: &Value, n: usize) -> Result<Vec<Val>, String> {
+        if entries(v).is_none() {
+            return Ok(vec![self.value(v)?; n]);
+        }
+        let (shape, vals) = self.shaped(v)?;
+        match shape {
+            Shape::Matrix(..) => Err("a list of rows is a matrix; a vector is needed here".into()),
+            _ if vals.len() != n => Err(format!("{} values for {n} component(s)", vals.len())),
+            _ => Ok(vals),
         }
     }
 
-    /// A value for each of `n` components: a list of expressions gives one
-    /// each, anything else is the same value for all.
-    pub fn values(&self, v: &Value, n: usize) -> Result<Vec<Val>, String> {
-        let Value::Variant3 {
-            expr: ExprText::Array(a),
-            units,
-        } = v
-        else {
-            return Ok(vec![self.value(v)?; n]);
+    /// A value with the shape it is written in: a list is a vector, a list
+    /// of rows a matrix, row after row (D-124).
+    pub fn shaped(&self, v: &Value) -> Result<(Shape, Vec<Val>), String> {
+        let Some(rows) = entries(v) else {
+            return Ok((Shape::Scalar, vec![self.value(v)?]));
         };
-        if a.len() != n {
-            return Err(format!("{} expressions for {n} component(s)", a.len()));
+        let width = rows[0].len();
+        if let Some(k) = rows.iter().position(|r| r.len() != width) {
+            return Err(format!(
+                "row {} has {} entries, row 1 has {width}; the rows of a matrix have the same length",
+                k + 1,
+                rows[k].len()
+            ));
         }
-        let u = units.as_ref().map_or(Ok(Unit::ONE), |u| self.unit(u))?;
-        a.iter().map(|e| self.expression(e, u)).collect()
+        let side = |n: usize| {
+            u8::try_from(n).map_err(|_| format!("{n} entries in one direction; at most 255"))
+        };
+        let shape = match v {
+            Value::Variant6(_)
+            | Value::Variant3 {
+                expr: ExprText::Variant2(_),
+                ..
+            } => Shape::Matrix(side(rows.len())?, side(width)?),
+            _ => {
+                side(width)?;
+                Shape::of_components(width)
+            }
+        };
+        let common = match v {
+            Value::Variant3 { units: Some(u), .. } => self.unit(u)?,
+            _ => Unit::ONE,
+        };
+        let vals = rows
+            .iter()
+            .flatten()
+            .map(|e| match e {
+                Entry::Expr(e) => self.expression(e, common),
+                Entry::Const(q) => self.quantity(q).map(|(x, u)| Val::Const(x, u)),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let unit = vals[0].unit();
+        if let Some(k) = vals.iter().position(|v| v.unit() != unit) {
+            let at = match shape {
+                Shape::Matrix(..) => format!("row {}, column {}", k / width + 1, k % width + 1),
+                _ => format!("entry {}", k + 1),
+            };
+            return Err(format!(
+                "{at} is in {}, the first one in {}; all entries need the same unit",
+                vals[k].unit().canonical(),
+                unit.canonical()
+            ));
+        }
+        Ok((shape, vals))
     }
 
     /// A time quantity as the number the run uses: divided by the time

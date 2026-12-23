@@ -578,7 +578,7 @@ pub fn check_forms(
                 if forms
                     .coeffs
                     .get(c)
-                    .is_some_and(|v| v.iter().any(|v| v.depends_on_t()))
+                    .is_some_and(|(_, v)| v.iter().any(|v| v.depends_on_t()))
                 {
                     d.error(
                         codes::PLAN_TIME_SYSTEM,

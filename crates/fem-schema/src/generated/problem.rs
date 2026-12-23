@@ -315,7 +315,7 @@ pub struct ExpectTable {
     #[serde(flatten)]
     pub extra: ::std::collections::HashMap<::std::string::String, Expect>,
 }
-#[doc = "Expression in x and t; a list gives one expression per component of a vector"]
+#[doc = "Expression in x and t. A list gives one per component of a vector, a list of rows one per entry of a matrix (D-124)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -329,12 +329,18 @@ pub struct ExpectTable {
 )]
 #[serde(untagged)]
 pub enum ExprText {
-    String(::std::string::String),
-    Array(::std::vec::Vec<::std::string::String>),
+    Variant0(::std::string::String),
+    Variant1(::std::vec::Vec<::std::string::String>),
+    Variant2(::std::vec::Vec<::std::vec::Vec<::std::string::String>>),
 }
 impl ::std::convert::From<::std::vec::Vec<::std::string::String>> for ExprText {
     fn from(value: ::std::vec::Vec<::std::string::String>) -> Self {
-        Self::Array(value)
+        Self::Variant1(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<::std::vec::Vec<::std::string::String>>> for ExprText {
+    fn from(value: ::std::vec::Vec<::std::vec::Vec<::std::string::String>>) -> Self {
+        Self::Variant2(value)
     }
 }
 #[doc = "Failure policy"]
@@ -2111,7 +2117,7 @@ impl ::std::str::FromStr for UnitsSystem {
         }
     }
 }
-#[doc = "A value: bare number (dimensionless or nondimensional system), quantity, expression or file (D-104)"]
+#[doc = "A value: bare number (dimensionless or nondimensional system), quantity, expression or file (D-104). Vectors are lists, matrices lists of rows (D-124)"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Value {
@@ -2122,7 +2128,7 @@ pub enum Value {
         value: f64,
     },
     Variant3 {
-        #[doc = "Expression in x and t; a list gives one expression per component of a vector"]
+        #[doc = "Expression in x and t. A list gives one per component of a vector, a list of rows one per entry of a matrix (D-124)"]
         expr: ExprText,
         #[serde(
             default,
@@ -2147,10 +2153,22 @@ pub enum Value {
         )]
         units: ::std::option::Option<::std::string::String>,
     },
+    Variant5(::std::vec::Vec<Quantity>),
+    Variant6(::std::vec::Vec<::std::vec::Vec<Quantity>>),
 }
 impl ::std::convert::From<f64> for Value {
     fn from(value: f64) -> Self {
         Self::Variant0(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<Quantity>> for Value {
+    fn from(value: ::std::vec::Vec<Quantity>) -> Self {
+        Self::Variant5(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<::std::vec::Vec<Quantity>>> for Value {
+    fn from(value: ::std::vec::Vec<::std::vec::Vec<Quantity>>) -> Self {
+        Self::Variant6(value)
     }
 }
 #[doc = " Error types."]
