@@ -130,6 +130,28 @@ fn e13_laplace_eigenvalues() {
     example("E13_laplace_eigenvalues");
 }
 
+/// The two eigenvalues closest to a target, 10 pi^2 twice.
+#[test]
+fn e13_with_a_target() {
+    let file = root().join("examples/E13_laplace_eigenvalues/problem.toml");
+    let whole = std::fs::read_to_string(file).unwrap();
+    let (problem, _) = whole.split_once("[expect.exact]").unwrap();
+    let target = "nev = 2\nwhich = \"target\"\ntarget = 100";
+    let mut t = problem.replace("nev = 10", target);
+    assert!(t.contains(target));
+    t += "[expect]\n";
+    for k in 0..2 {
+        let v = 10.0 * PI * PI;
+        t += &format!("\"eigen.value[{k}]\" = {{ value = {v}, rtol = 1e-2 }}\n");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("target.toml");
+    std::fs::write(&file, t).unwrap();
+    let (o, _project) = fem(&file, &[]);
+    let t = text(&o);
+    assert!(o.status.success() && t.contains("expect pass"), "{t}");
+}
+
 #[test]
 fn e14_dg_poisson() {
     example("E14_dg_poisson");

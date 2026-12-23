@@ -131,6 +131,9 @@
     "time_integrator": {
       "$ref": "#/$defs/Slot"
     },
+    "eigen": {
+      "$ref": "#/$defs/Eigen"
+    },
     "linalg": {
       "type": "object",
       "additionalProperties": {
@@ -855,6 +858,42 @@
           "description": "name = unit expression (D-067)"
         },
         "time_scale": {
+          "$ref": "#/$defs/Quantity"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Eigen": {
+      "type": "object",
+      "description": "An eigenvalue problem K x = lambda M x, in place of [equations]; the module in [linalg.eigen] solves it (D-117, D-126)",
+      "required": [
+        "a",
+        "b"
+      ],
+      "properties": {
+        "a": {
+          "type": "string",
+          "description": "Bilinear form of K, e.g. \"inner(grad(u), grad(v))*dx\""
+        },
+        "b": {
+          "type": "string",
+          "description": "Bilinear form of M, e.g. \"u*v*dx\""
+        },
+        "nev": {
+          "type": "integer",
+          "description": "Eigenvalues wanted; default 6",
+          "minimum": 1
+        },
+        "which": {
+          "type": "string",
+          "enum": [
+            "smallest",
+            "largest",
+            "target"
+          ],
+          "description": "Which eigenvalues; default smallest. target: the ones closest to target"
+        },
+        "target": {
           "$ref": "#/$defs/Quantity"
         }
       },

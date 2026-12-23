@@ -4,9 +4,10 @@
 π² (m² + n²) for m, n = 1, 2, …; the first ten are π² times 2, 5, 5, 8, 10,
 10, 13, 13, 17, 17, so several are double.
 
-The term with dt(u) in the weak form gives the mass matrix, and the slot
-`[linalg.eigen]` asks for modes instead of a time loop. Every mode is an
-output, with its eigenvalue in place of the time.
+The table `[eigen]` states K x = λ M x: `a` is the bilinear form of K, `b`
+that of M, and `nev` the number of eigenvalues wanted. The module in the slot
+`[linalg.eigen]` solves it. Every mode is an output, with its eigenvalue in
+place of the time.
 
 | File | What it runs |
 |---|---|

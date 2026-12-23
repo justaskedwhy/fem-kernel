@@ -5,12 +5,13 @@
 use std::collections::BTreeMap;
 
 use fem_form::{
-    DepSet, OpSig, Shape, Symbols, TimeSystem, WeakForm, derivative, parse_form, split_time,
+    DepSet, OpSig, Shape, Symbols, TimeAtom, TimeSystem, WeakForm, derivative, parse_form,
+    split_time,
 };
 use fem_host::Registry;
 use fem_ids::codes;
 use fem_schema::generated::problem::{
-    EquationsWeakForm, FieldComponents, FieldComponentsString, FieldKind, ProblemFile,
+    Eigen, EquationsWeakForm, FieldComponents, FieldComponentsString, FieldKind, ProblemFile,
     ProblemFileCoefficientsValue, SpaceComponents, SpaceComponentsString,
 };
 use fem_units::Unit;
@@ -65,6 +66,10 @@ pub struct Forms {
     pub nonlinear: bool,
     /// Coefficient values by name, one per component.
     pub coeffs: Coeffs,
+    /// True for an eigenvalue problem `K x = lambda M x` (D-126). Its one
+    /// equation holds K and M as the atoms of order 0 and 1, so that they
+    /// are assembled under the names they have in a time problem.
+    pub eigen: bool,
     /// Names for terms modules write (`core.assemble.term`): the test
     /// function of a field is `v_<field>`, and `v` when there is one field.
     pub symbols: Symbols,
@@ -79,6 +84,11 @@ impl Forms {
     /// True when the unknowns have time derivatives.
     pub fn transient(&self) -> bool {
         self.max_order > 0.0 || self.has_densities()
+    }
+
+    /// True when a time loop solves the problem.
+    pub fn stepped(&self) -> bool {
+        self.transient() && !self.eigen
     }
 
     /// The highest time derivative taken of one field.
@@ -120,6 +130,10 @@ impl Forms {
 
     /// The equations as text.
     pub fn text(&self) -> String {
+        if let (true, [e]) = (self.eigen, &self.eqs[..]) {
+            let of = |i: usize| e.time.atoms[i].form.text();
+            return format!("a: {}; b: {}", of(1), of(0));
+        }
         let one = |e: &Equation| {
             if e.key.is_empty() {
                 e.form.text()
@@ -133,6 +147,14 @@ impl Forms {
     /// Unit of the equations when they all share one, else 1.
     pub fn unit(&self) -> Unit {
         common(self.eqs.iter().map(|e| e.form.unit))
+    }
+
+    /// Unit of the eigenvalues: that of K over that of M.
+    pub fn eigen_unit(&self) -> Option<Unit> {
+        match (self.eigen, self.eqs.first().map(|e| &e.time.atoms[..])) {
+            (true, Some([m, k])) => k.form.unit.div(m.form.unit).ok(),
+            _ => None,
+        }
     }
 
     /// Unit of the state vector when all fields share one, else 1.
@@ -338,14 +360,25 @@ pub fn lower(
     gdim: u8,
     d: &mut Diags,
 ) -> Option<Forms> {
-    let Some(eq) = &doc.equations else {
-        d.error(
-            codes::PLAN_PROBLEM,
-            "equations",
-            "the problem has no [equations] weak_form",
-        );
-        return None;
-    };
+    match (&doc.equations, &doc.eigen) {
+        (None, None) => {
+            d.error(
+                codes::PLAN_PROBLEM,
+                "equations",
+                "the problem has no [equations] weak_form (or [eigen] table)",
+            );
+            return None;
+        }
+        (Some(_), Some(_)) => {
+            d.error(
+                codes::PLAN_PROBLEM,
+                "eigen",
+                "a problem has either [equations] or [eigen], not both",
+            );
+            return None;
+        }
+        _ => {}
+    }
     let mut base = Symbols::new(dim, gdim);
     base.length_unit = ucx.length_unit();
     if ucx.time_scale.is_some() || ucx.nondimensional {
@@ -357,7 +390,7 @@ pub fn lower(
     for (n, (shape, v)) in coeffs {
         base.coefficient_shape(n, *shape, v[0].unit());
     }
-    for def in &eq.define {
+    for def in doc.equations.iter().flat_map(|e| &e.define) {
         base.define(def);
     }
     for op in &names.ops {
@@ -371,23 +404,27 @@ pub fn lower(
     // (key, text, test function -> field) of each equation.
     let taken = |n: &str| fields.iter().any(|f| f.name == n) || coeffs.contains_key(n);
     let free: Vec<&str> = TEST_NAMES.into_iter().filter(|n| !taken(n)).collect();
-    let mut rows: Vec<Row> = Vec::new();
-    match &eq.weak_form {
-        EquationsWeakForm::String(s) => {
-            let tests = match fields {
-                [f] => free
-                    .iter()
-                    .take(1)
-                    .map(|t| (t.to_string(), f.name.clone()))
-                    .collect(),
-                _ => fields
-                    .iter()
-                    .map(|f| (format!("v_{}", f.name), f.name.clone()))
-                    .collect(),
-            };
-            rows.push((String::new(), s.clone(), tests));
+    // The test functions of a form for all fields.
+    let all_tests = || -> Vec<(String, String)> {
+        match fields {
+            [f] => free
+                .iter()
+                .take(1)
+                .map(|t| (t.to_string(), f.name.clone()))
+                .collect(),
+            _ => fields
+                .iter()
+                .map(|f| (format!("v_{}", f.name), f.name.clone()))
+                .collect(),
         }
-        EquationsWeakForm::Object(m) => {
+    };
+    let mut rows: Vec<Row> = Vec::new();
+    match doc.equations.as_ref().map(|e| &e.weak_form) {
+        None => {}
+        Some(EquationsWeakForm::String(s)) => {
+            rows.push((String::new(), s.clone(), all_tests()));
+        }
+        Some(EquationsWeakForm::Object(m)) => {
             for f in fields {
                 match m.get(&f.name) {
                     Some(s) => {
@@ -445,6 +482,13 @@ pub fn lower(
             }
         }
     }
+    if let Some(e) = &doc.eigen {
+        let mut sym = base.clone();
+        for (t, f) in all_tests() {
+            sym.test(&t, &f);
+        }
+        eqs.extend(eigen_forms(e, &sym, d));
+    }
     if eqs.is_empty() || d.has_errors() {
         return None;
     }
@@ -473,6 +517,47 @@ pub fn lower(
         orders,
         nonlinear,
         coeffs: coeffs.clone(),
+        eigen: doc.eigen.is_some(),
+    })
+}
+
+/// The two forms of `[eigen]` as one equation, see [`Forms::eigen`].
+fn eigen_forms(e: &Eigen, sym: &Symbols, d: &mut Diags) -> Option<Equation> {
+    let mut one = |key: &str, text: &str| -> Option<(WeakForm, TimeAtom)> {
+        let at = format!("eigen.{key}");
+        let split = parse_form(text, sym).and_then(|f| Ok((split_time(&f)?, f)));
+        let (time, form) = match split {
+            Ok(x) => x,
+            Err(e) => {
+                d.error(e.code(), &at, e.to_string());
+                return None;
+            }
+        };
+        match (&time.atoms[..], &time.rhs, time.densities.is_empty()) {
+            ([a], None, true) if a.order == 0.0 => Some((form, a.clone())),
+            _ => {
+                d.error(
+                    codes::PLAN_PROBLEM,
+                    &at,
+                    "every term of an [eigen] form must be linear in the unknown and in the test function, without time derivatives and without coefficients that change with t",
+                );
+                None
+            }
+        }
+    };
+    let (a, b) = (one("a", &e.a), one("b", &e.b));
+    let ((form, k), (_, mut m)) = (a?, b?);
+    m.order = 1.0;
+    Some(Equation {
+        key: String::new(),
+        form,
+        time: TimeSystem {
+            atoms: vec![m, k],
+            densities: vec![],
+            rhs: None,
+            rhs_terms: vec![],
+            classical: None,
+        },
     })
 }
 

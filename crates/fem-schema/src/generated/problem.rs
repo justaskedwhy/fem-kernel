@@ -243,6 +243,90 @@ pub struct Dev {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub modules: ::std::vec::Vec<::std::string::String>,
 }
+#[doc = "An eigenvalue problem K x = lambda M x, in place of [equations]; the module in [linalg.eigen] solves it (D-117, D-126)"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub struct Eigen {
+    #[doc = "Bilinear form of K, e.g. \"inner(grad(u), grad(v))*dx\""]
+    pub a: ::std::string::String,
+    #[doc = "Bilinear form of M, e.g. \"u*v*dx\""]
+    pub b: ::std::string::String,
+    #[doc = "Eigenvalues wanted; default 6"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub nev: ::std::option::Option<::std::num::NonZeroU64>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub target: ::std::option::Option<Quantity>,
+    #[doc = "Which eigenvalues; default smallest. target: the ones closest to target"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub which: ::std::option::Option<EigenWhich>,
+}
+#[doc = "Which eigenvalues; default smallest. target: the ones closest to target"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum EigenWhich {
+    #[serde(rename = "smallest")]
+    Smallest,
+    #[serde(rename = "largest")]
+    Largest,
+    #[serde(rename = "target")]
+    Target,
+}
+impl ::std::convert::TryFrom<&str> for EigenWhich {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for EigenWhich {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for EigenWhich {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Smallest => f.write_str("smallest"),
+            Self::Largest => f.write_str("largest"),
+            Self::Target => f.write_str("target"),
+        }
+    }
+}
+impl ::std::str::FromStr for EigenWhich {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "smallest" => Ok(Self::Smallest),
+            "largest" => Ok(Self::Largest),
+            "target" => Ok(Self::Target),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
 #[doc = "What is solved"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -1324,6 +1408,12 @@ pub struct ProblemFile {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub dev: ::std::option::Option<Dev>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub eigen: ::std::option::Option<Eigen>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",

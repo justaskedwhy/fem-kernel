@@ -20,9 +20,11 @@ params = { cells = 8, cell = "quad" }
 space = { degree = 2 }
 units = "1"
 
-# The part with dt(u) gives the mass matrix.
-[equations]
-weak_form = "dt(u)*v*dx + inner(grad(u), grad(v))*dx = 0"
+# K x = lambda M x, with K from a and M from b.
+[eigen]
+a = "inner(grad(u), grad(v))*dx"
+b = "u*v*dx"
+nev = 10
 
 [[bc]]
 field = "u"
@@ -34,7 +36,6 @@ use = "fem.ref.direct@^1"
 
 [linalg.eigen]
 use = "fem.ref.eigen@^1"
-params = { nev = 10 }
 
 [expect.exact]
 eigen = { expr = [

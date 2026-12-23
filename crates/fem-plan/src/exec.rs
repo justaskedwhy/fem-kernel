@@ -262,7 +262,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     let Some(forms) = forms else {
         return finish_failed(opts, problem, folder, d, started, dry);
     };
-    let stepped = forms.transient() && !resolve::is_eigen(&problem.doc, &forms);
+    let stepped = forms.stepped();
     let times = resolve::times(&problem.doc, &ucx, stepped, &mut d);
     let bc_varies = problem.doc.bc.iter().any(|b| {
         b.value
@@ -679,7 +679,7 @@ impl Run {
         self.stats.insert("dofs", json!(sys.n()));
         self.stats.insert("nnz", json!(sys.pattern.nnz()));
         // A time loop also stores the matrices it applies in every step.
-        let kept = match sys.forms.transient() {
+        let kept = match sys.forms.stepped() {
             true => sys.named.len() as u64 * (sys.pattern.nnz() as u64 * 12),
             false => 0,
         };
@@ -697,7 +697,7 @@ impl Run {
             // Without room for the stored matrices they are applied
             // matrix-free (D-089): slower, but the run goes on.
             sys.keep_named = st.reserve(need + kept, Owner::Kernel("solve")).is_ok();
-            if sys.forms.transient() {
+            if sys.forms.stepped() {
                 self.stats.insert("stored_matrices", json!(sys.keep_named));
             }
             if !sys.keep_named && kept > 0 {

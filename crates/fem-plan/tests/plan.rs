@@ -429,6 +429,88 @@ fn plan_errors_say_what_is_wrong() {
     );
 }
 
+/// `[eigen]` is checked before anything runs (D-126).
+#[test]
+fn eigen_tables_are_checked() {
+    let form = POISSON
+        .lines()
+        .find(|l| l.starts_with("weak_form"))
+        .unwrap();
+    let eigen = |table: &str, slot: &str| {
+        let text = POISSON
+            .replace("[equations]", "[eigen]")
+            .replace(form, table);
+        format!("{text}\n{slot}")
+    };
+    const A: &str = "a = \"inner(grad(u), grad(v))*dx\"";
+    const B: &str = "b = \"u*v*dx\"";
+    const SLOT: &str = "[linalg.eigen]\nuse = \"test.eigen@^0.1\"\n";
+    let both = format!("{A}\n{B}");
+    let bad = |text: &str, code: &str, words: &str| {
+        let p = Project::new();
+        module(
+            &p.root,
+            "test.eigen",
+            "linalg",
+            "T1",
+            &[],
+            "[capabilities]\nops = [\"eigen\"]\neigen_which = [\"smallest\", \"target\"]\n",
+        );
+        let out = fem_plan::check(p.opts(&p.problem("bad.toml", text)));
+        let r = out.render();
+        if code.is_empty() {
+            return assert_eq!(out.status, Status::Planned, "{r}");
+        }
+        assert_eq!(out.status, Status::PlanFailed, "{r}");
+        assert!(
+            r.contains(code) && r.contains(words),
+            "{code}, {words}:\n{r}"
+        );
+    };
+    bad(&eigen(&both, SLOT), "", "");
+    let target = "which = \"target\"\ntarget = \"3 m^-2\"";
+    bad(&eigen(&format!("{both}\n{target}"), SLOT), "", "");
+    // No eigen slot, or a module that cannot do it.
+    bad(&eigen(&both, ""), "plan.module_missing", "[linalg.eigen]");
+    bad(
+        &eigen(&both, &SLOT.replace("test.eigen", "test.direct")),
+        "plan.problem",
+        "does not solve eigenvalue problems",
+    );
+    bad(
+        &eigen(&format!("{both}\nwhich = \"largest\""), SLOT),
+        "plan.problem",
+        "does not support which",
+    );
+    // A form that is missing, unknown or not bilinear.
+    bad(&eigen(A, SLOT), "schema.", "\"b\"");
+    let unknown = format!("{A}\nb = \"rho*u*v*dx\"");
+    bad(&eigen(&unknown, SLOT), "form.unknown_symbol", "rho");
+    let source = format!("{A}\nb = \"u*v*dx - v*dx\"");
+    bad(
+        &eigen(&source, SLOT),
+        "plan.problem",
+        "linear in the unknown",
+    );
+    // A target without the choice, or in another unit than K over M.
+    bad(
+        &eigen(&format!("{both}\ntarget = 3"), SLOT),
+        "plan.problem",
+        "only used with",
+    );
+    let wrong = format!("{both}\n{}", target.replace("m^-2", "s"));
+    bad(
+        &eigen(&wrong, SLOT),
+        "units.mismatch",
+        "the eigenvalues have",
+    );
+    // Two statements of the problem, or parameters in two places.
+    let twice = format!("{both}\n\n[equations]\n{form}");
+    bad(&eigen(&twice, SLOT), "plan.problem", "not both");
+    let slot = format!("{SLOT}params = {{ nev = 3 }}\n");
+    bad(&eigen(&both, &slot), "plan.problem", "[eigen] table");
+}
+
 /// Two scalar fields and a vector field, each with its own space, solved
 /// as one system.
 const COUPLED: &str = r#"

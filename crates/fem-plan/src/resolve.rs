@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use fem_host::{Host, ModuleRecord};
 use fem_ids::{codes, warnings};
-use fem_schema::generated::problem::{ConvergenceVary, OutputTimes, ProblemFile, Slot};
+use fem_schema::generated::problem::{ConvergenceVary, Eigen, OutputTimes, ProblemFile, Slot};
 use serde_json::{Map, Value as Json, json};
 
 use crate::diag::Diags;
@@ -562,7 +562,6 @@ pub fn check_forms(
     d: &mut Diags,
 ) {
     let transient = forms.transient();
-    let eigen = is_eigen(doc, forms);
     let fractional = forms.has_densities() || forms.orders.iter().any(|o| o.fract() != 0.0);
     if fractional && ucx.time_scale.is_none() && !ucx.nondimensional {
         d.error(
@@ -589,13 +588,16 @@ pub fn check_forms(
             }
         }
     }
+    if let Some(e) = &doc.eigen {
+        check_eigen(doc, e, ucx, pipe, forms, d);
+    }
     match (&pipe.integrator, transient) {
-        (None, true) if eigen => check_eigen(forms, d),
+        (_, true) if forms.eigen => {}
         (None, true) => {
             d.error(
                 codes::PLAN_TIME_SYSTEM,
                 "time_integrator",
-                "the weak form has time derivatives: add a [time_integrator], or a [linalg.eigen] slot for its eigenvalues",
+                "the weak form has time derivatives: add a [time_integrator], or write an eigenvalue problem with [eigen]",
             );
         }
         (Some(_), false) => {
@@ -681,7 +683,7 @@ pub fn check_forms(
         let name = &f.name;
         let given = doc.initial.get(name);
         let own = forms.time_order(name).ceil() as usize;
-        if transient && !eigen {
+        if forms.stepped() {
             let has = |k: &str| given.is_some_and(|g| g.extra.contains_key(k));
             if INITIAL.iter().take(own).any(|k| !has(k)) {
                 d.error(
@@ -731,22 +733,86 @@ pub fn check_forms(
 /// Entries of `[initial.<field>]`: the field and its time derivatives.
 pub const INITIAL: [&str; 4] = ["value", "rate", "d2", "d3"];
 
-/// True for an eigenvalue problem: time derivatives, but neither `[time]`
-/// nor a time integrator, and a `[linalg.eigen]` slot. Its solutions
-/// `u = phi e^(-lambda t)` (or `phi cos(omega t)`, `lambda = omega^2`)
-/// give `K phi = lambda M phi`.
-pub fn is_eigen(doc: &ProblemFile, forms: &Forms) -> bool {
-    let time = doc.time.as_ref().is_some_and(|t| t.end.is_some());
-    forms.transient() && !time && doc.time_integrator.is_none() && doc.linalg.contains_key("eigen")
-}
-
-fn check_eigen(forms: &Forms, d: &mut Diags) {
-    let two = forms.classical() && forms.orders.len() == 2 && forms.orders[1] == 0.0;
-    if !two || forms.eqs.iter().any(|e| e.time.rhs.is_some()) {
-        d.error(
-            codes::PLAN_TIME_SYSTEM,
-            "equations.weak_form",
-            "an eigenvalue problem needs one time derivative term (its mass matrix), terms linear in the unknown, and nothing else",
+/// The rules of `[eigen]` (D-126).
+fn check_eigen(
+    doc: &ProblemFile,
+    e: &Eigen,
+    ucx: &UnitCtx,
+    pipe: &Pipeline,
+    forms: &Forms,
+    d: &mut Diags,
+) {
+    let mut bad = |at: &str, m: String| {
+        d.error(codes::PLAN_PROBLEM, at, m);
+    };
+    if doc.time.as_ref().is_some_and(|t| t.end.is_some()) || doc.time_integrator.is_some() {
+        bad(
+            "eigen",
+            "an eigenvalue problem has no time loop: remove [time] and [time_integrator]".into(),
         );
+    }
+    let which = e.which.map_or("smallest".into(), |w| w.to_string());
+    match pipe.linalg.get("eigen") {
+        Some(u) => {
+            let has = |cap: &str, v: &str| {
+                let list = u.record.capability(cap).and_then(Json::as_array);
+                list.is_some_and(|l| l.iter().any(|x| x == v))
+            };
+            let lbl = u.record.label();
+            if !has("ops", "eigen") {
+                bad(
+                    "linalg.eigen.use",
+                    format!("{lbl} does not solve eigenvalue problems"),
+                );
+            } else if !has("eigen_which", &which) {
+                bad(
+                    "eigen.which",
+                    format!("{lbl} does not support which = \"{which}\""),
+                );
+            }
+            for k in ["nev", "which", "target"] {
+                if u.params.get(k).is_some() {
+                    bad(
+                        &format!("linalg.eigen.params.{k}"),
+                        format!("write {k} in the [eigen] table"),
+                    );
+                }
+            }
+        }
+        // A slot that is there but did not resolve has its own message.
+        None if doc.linalg.contains_key("eigen") => {}
+        None => {
+            d.error(
+                codes::PLAN_MODULE_MISSING,
+                "linalg",
+                "an eigenvalue problem needs a [linalg.eigen] slot, e.g. use = \"fem.ref.eigen@^1\"",
+            );
+        }
+    }
+    let mut bad = |at: &str, m: &str| {
+        d.error(codes::PLAN_PROBLEM, at, m);
+    };
+    match (&e.target, which == "target") {
+        (None, true) => bad("eigen.which", "which = \"target\" needs a target"),
+        (Some(_), false) => bad(
+            "eigen.target",
+            "target is only used with which = \"target\"",
+        ),
+        (Some(q), true) => match (ucx.quantity(q), forms.eigen_unit()) {
+            (Err(m), _) => bad("eigen.target", &m),
+            (Ok((_, u)), Some(want)) if u != want && ucx.check == crate::units::Check::Error => {
+                d.error(
+                    codes::UNITS_MISMATCH,
+                    "eigen.target",
+                    format!(
+                        "target has unit {}, the eigenvalues have {}",
+                        u.canonical(),
+                        want.canonical()
+                    ),
+                );
+            }
+            _ => {}
+        },
+        (None, false) => {}
     }
 }

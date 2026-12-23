@@ -402,26 +402,29 @@ impl Run {
                 reduced(s.forms.op_name(order))?,
             ))
         })?;
-        let unit = sys.forms.unit();
-        let object = |a: &fem_assembly::CsrMatrix| {
+        let object = |a: &fem_assembly::CsrMatrix, unit| {
             a.to_pxf(&self.eng.alloc, unit, true)
                 .map(Arc::new)
                 .map_err(asm_err)
         };
+        // Checked at plan time.
+        let table = self.problem.doc.eigen.clone().expect("an [eigen] table");
         let mut params = serde_json::Map::new();
-        for (key, default) in [("nev", json!(6)), ("which", json!("smallest"))] {
-            let given = self.pipe.linalg["eigen"].params.get(key).cloned();
-            params.insert(key.into(), given.unwrap_or(default));
+        params.insert("nev".into(), json!(table.nev.map_or(6, |n| n.get())));
+        let which = table.which.map_or("smallest".into(), |w| w.to_string());
+        params.insert("which".into(), json!(which));
+        if let Some(q) = &table.target {
+            let (t, _) = self.ucx.quantity(q).map_err(|e| bad(&e))?;
+            params.insert("target".into(), json!(t));
         }
-        if let Some(t) = self.pipe.linalg["eigen"].params.get("target") {
-            params.insert("target".into(), t.clone());
-        }
+        let atoms = &sys.forms.eqs[0].time.atoms;
+        let (mass, stiffness) = (atoms[0].form.unit, atoms[1].form.unit);
         let (r, report) = self.eng.linalg_eigen(
             &self.host,
             None,
             "eigen",
-            object(&k.kff)?,
-            Some(object(&m.kff)?),
+            object(&k.kff, stiffness)?,
+            Some(object(&m.kff, mass)?),
             &params,
         )?;
         self.stats.insert("eigen", report);
