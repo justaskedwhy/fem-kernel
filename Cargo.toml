@@ -21,6 +21,8 @@ members = [
     "crates/fem-plan",
     "crates/fem-cli",
     "crates/fem-module-rt",
+    "crates/fem-units-capi",
+    "sdk/python",
     "modules/box_mesher",
     "modules/refine",
     "modules/direct",
@@ -67,6 +69,8 @@ fem-module-rt = { path = "crates/fem-module-rt" }
 # Third-party crates. Each new one needs a line in the review (LLD conventions).
 blake3 = "1"
 # fem-cli: the command line parser (LLD 14).
+# xtask: the C header of fem-units-capi (MPL-2.0, developer tool only).
+cbindgen = { version = "0.29", default-features = false }
 clap = { version = "4.5", features = ["derive"] }
 bytemuck = { version = "1", features = ["derive"] }
 codespan-reporting = "0.13"
@@ -94,6 +98,9 @@ ndarray = "0.17"
 num_cpus = "1"
 phf = { version = "0.14", features = ["macros"] }
 proptest = "1"
+# The Python SDK's binding of fem-units (D-109).
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
+pyo3-build-config = "0.30"
 rayon = "1"
 # Module versions and version ranges in `use = "id@range"` (fem-host, D-105).
 semver = "1"

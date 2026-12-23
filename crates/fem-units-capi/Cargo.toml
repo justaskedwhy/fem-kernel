@@ -1,0 +1,20 @@
+[package]
+name = "fem-units-capi"
+description = "C interface to fem-units, for the C++ and Julia SDKs (D-109)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# The static library goes into C++ modules, the shared one is for languages
+# that load libraries at run time (Julia).
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+fem-units.workspace = true
+
+[lints]
+workspace = true

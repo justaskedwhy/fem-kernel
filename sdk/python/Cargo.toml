@@ -1,0 +1,27 @@
+[package]
+name = "fem-sdk-python"
+description = "The compiled part of the Python SDK: fem-units as fem_sdk._units (D-109)."
+version = "1.0.0-dev.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_units"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+# An extension module cannot link into a test program; pytest tests it.
+test = false
+doctest = false
+
+[dependencies]
+fem-units.workspace = true
+pyo3.workspace = true
+
+[build-dependencies]
+pyo3-build-config.workspace = true
+
+[lints]
+workspace = true
