@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use fem_assembly::{
     AssemblyPlan, Block, CoeffSource, CsrMatrix, Integral, Pattern, Place, PointFn, RuleSource,
@@ -155,7 +155,24 @@ pub struct System {
     consts: BTreeMap<String, Vec<f64>>,
     funcs: BTreeMap<String, (usize, Box<SendFn>)>,
     unfolded: OnceLock<Unfolded>,
+    /// Named matrices kept once their action was asked for often.
+    kept: Mutex<BTreeMap<String, Kept>>,
+    /// The last sum of named matrices, with its terms.
+    last_sum: Mutex<Option<(Terms, CsrMatrix)>>,
 }
+
+/// Coefficient and name of each matrix in a sum.
+type Terms = Vec<(f64, String)>;
+
+/// How often the action of a named matrix was computed, then the matrix.
+enum Kept {
+    Used(u32),
+    Matrix(Arc<CsrMatrix>),
+}
+
+/// After this many matrix-free actions of one constant matrix it is stored:
+/// a time loop applies the same matrices in every step.
+const KEEP_AFTER: u32 = 2;
 
 /// Tags of a measure (names from the form, ints in the mesh).
 fn tag_ids(mesh: &Mesh, names: &[String]) -> Result<Vec<i32>, String> {
@@ -390,6 +407,8 @@ impl System {
             consts: BTreeMap::new(),
             funcs: BTreeMap::new(),
             unfolded: OnceLock::new(),
+            kept: Mutex::default(),
+            last_sum: Mutex::default(),
         };
         for (n, v) in &sys.forms.coeffs {
             let numbers: Option<Vec<f64>> = v
@@ -777,6 +796,23 @@ impl System {
         })
     }
 
+    /// Like [`System::matrix`] for the named matrices of the TimeSystem,
+    /// which change neither with t nor with u: as long as the coefficients
+    /// (the time step) stay, the last sum is used again.
+    pub fn named_matrix(&self, ctx: &TaskCtx, terms: Terms) -> Res<CsrMatrix> {
+        let mut last = self.last_sum.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, m)) = last.as_ref().filter(|(t, _)| *t == terms) {
+            return Ok(m.clone());
+        }
+        let ops = terms
+            .iter()
+            .map(|(c, n)| Ok((*c, self.named(n)?)))
+            .collect::<Res<Vec<_>>>()?;
+        let m = self.matrix(ctx, &ops, At::time(0.0))?;
+        *last = Some((terms, m.clone()));
+        Ok(m)
+    }
+
     /// `sum c_k op_k` with every row and column as assembled, constraints
     /// not applied. It has a pattern of its own.
     pub fn raw_matrix(&self, ctx: &TaskCtx, terms: &[(f64, &Op)], at: At<'_>) -> Res<CsrMatrix> {
@@ -817,6 +853,47 @@ impl System {
             apply_action(ctx, ints, x, None).map_err(asm)
         })?;
         fold_vector(&self.constraints(at.t, 0), &y).map_err(asm)
+    }
+
+    /// Like [`System::action`] for the named matrices of the TimeSystem,
+    /// which change neither with t nor with u. A matrix used again and
+    /// again is stored and multiplied instead of integrated anew.
+    pub fn named_action(
+        &self,
+        ctx: &TaskCtx,
+        terms: &[(f64, &str)],
+        x: &[f64],
+        t: f64,
+    ) -> Res<Vec<f64>> {
+        let mut free: Vec<(f64, &Op)> = Vec::new();
+        let mut stored = Vec::new();
+        for &(c, name) in terms {
+            let op = self.named(name)?;
+            let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+            let k = kept.entry(name.to_string()).or_insert(Kept::Used(0));
+            match k {
+                Kept::Matrix(m) => stored.push((c, m.clone())),
+                Kept::Used(n) if *n < KEEP_AFTER => {
+                    *n += 1;
+                    free.push((c, op));
+                }
+                Kept::Used(_) => {
+                    let m = Arc::new(self.raw_matrix(ctx, &[(1.0, op)], At::time(t))?);
+                    *k = Kept::Matrix(m.clone());
+                    stored.push((c, m));
+                }
+            }
+        }
+        let mut y = self.action(ctx, &free, x, At::time(t))?;
+        let mut z = vec![0.0; y.len()];
+        for (c, m) in &stored {
+            for (z, v) in z.iter_mut().zip(m.matvec(x)) {
+                *z += c * v;
+            }
+        }
+        let z = fold_vector(&self.constraints(t, 0), &z).map_err(asm)?;
+        y.iter_mut().zip(z).for_each(|(y, z)| *y += z);
+        Ok(y)
     }
 
     /// A vector form at (t, u), folded (constrained entries 0).

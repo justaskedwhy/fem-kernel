@@ -81,7 +81,7 @@ impl System {
             c[k] = 1.0;
             let terms = self.terms(c);
             if let (Some(v), false) = (v, terms.is_empty()) {
-                let a = json!({"terms": terms, "mode": "action", "t": t, "x": vector(cx, v)?});
+                let a = json!({"terms": terms, "mode": "action", "x": vector(cx, v)?});
                 add(cx.read("core.assemble.combination", a, "values")?);
             }
         }
@@ -100,7 +100,7 @@ impl System {
             let j = cx.object("core.assemble.jacobian", a)?;
             terms.push(json!([c[0], j]));
         }
-        cx.object("core.assemble.combination", json!({"terms": terms, "t": t}))
+        cx.object("core.assemble.combination", json!({"terms": terms}))
     }
 }
 

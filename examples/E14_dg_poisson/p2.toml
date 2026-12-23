@@ -1,0 +1,15 @@
+# E14 with P2: rate 3.
+schema = "fem.problem/1.0"
+include = ["problem.toml"]
+
+[mesher]
+params = { cells = 4 }
+
+[fields.u]
+space = { degree = 2 }
+
+[coefficients]
+penalty = 40
+
+[expect.convergence]
+rate = { value = 3.0 }

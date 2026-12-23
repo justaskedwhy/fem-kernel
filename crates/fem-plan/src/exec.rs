@@ -16,6 +16,7 @@ use fem_mesh::{Mesh, RefCellRegistry};
 use fem_pxf::PxfObject;
 use fem_runtime::{Determinism, Runtime, RuntimeConfig};
 use fem_schema::ErrorObject;
+use fem_schema::generated::problem::ProblemFile;
 use fem_store::{Owner, Store, StoreConfig};
 use fem_units::Unit;
 use serde_json::{Value, json};
@@ -78,13 +79,30 @@ struct Run {
     stats: BTreeMap<&'static str, Value>,
 }
 
-fn mesher_dim(pipe: &Pipeline) -> u8 {
-    pipe.mesher
-        .as_ref()
-        .and_then(|m| m.record.capability("dims"))
-        .and_then(|v| v.as_array().and_then(|a| a.first()).and_then(Value::as_u64))
-        .map(|d| d.clamp(1, 3) as u8)
-        .unwrap_or(2)
+/// The dimensions the mesh may have, likeliest first. The mesh itself says it
+/// in the end; before that a named shape or the mesher's `dims` do.
+fn mesher_dims(pipe: &Pipeline, doc: &ProblemFile) -> Vec<u8> {
+    match doc.geometry.get("shape").and_then(|s| s.as_str()) {
+        Some("interval") => return vec![1],
+        Some("square" | "rectangle") => return vec![2],
+        Some("cube" | "box") => return vec![3],
+        _ => {}
+    }
+    let of = |m: &SlotUse| -> Vec<u64> {
+        m.record
+            .capability("dims")
+            .and_then(|v| Some(v.as_array()?.iter().filter_map(Value::as_u64).collect()))
+            .unwrap_or_default()
+    };
+    let known = pipe.mesher.as_ref().map(of).unwrap_or_default();
+    let mut dims: Vec<u8> = [2u8, 3, 1]
+        .into_iter()
+        .filter(|d| known.is_empty() || known.contains(&u64::from(*d)))
+        .collect();
+    if dims.is_empty() {
+        dims.push(2);
+    }
+    dims
 }
 
 /// Runs the phases after Load. `dry` = `fem check`.
@@ -201,9 +219,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     }
     // Phase 4: lower (for the mesher's dimension; lowered again on the
     // real mesh).
-    let dim = mesher_dim(&pipe);
     let coeffs = lower::coefficients(&problem.doc, &ucx, &mut d);
-    let fields = lower::field_defs(&problem.doc, &ucx, dim, &mut d);
     let ops = lower::module_ops(host.registry(), &ucx);
     let mut macros: Vec<(String, String)> = problem
         .doc
@@ -222,16 +238,27 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     }
     macros.sort();
     let names = lower::Names { ops, macros };
-    let forms = lower::lower(
-        &problem.doc,
-        &ucx,
-        &fields,
-        &coeffs,
-        &names,
-        dim,
-        dim,
-        &mut d,
-    );
+    // Lowered for the mesh's likely dimension now and again on the real mesh:
+    // the first dimension in which the forms make sense; if there is none,
+    // the messages of the first one.
+    let lower_in = |dim: u8| {
+        let mut d = Diags::new(&d.file, &d.text);
+        let fields = lower::field_defs(&problem.doc, &ucx, dim, &mut d);
+        let doc = &problem.doc;
+        let forms = lower::lower(doc, &ucx, &fields, &coeffs, &names, dim, dim, &mut d);
+        (d, fields, forms)
+    };
+    let dims = mesher_dims(&pipe, &problem.doc);
+    let first = lower_in(dims[0]);
+    let (tried, fields, forms) = if first.0.has_errors() {
+        let mut others = dims[1..].iter().map(|n| lower_in(*n));
+        others.find(|t| !t.0.has_errors()).unwrap_or(first)
+    } else {
+        first
+    };
+    for x in tried.list.0 {
+        d.list.push(x);
+    }
     let Some(forms) = forms else {
         return finish_failed(opts, problem, folder, d, started, dry);
     };
@@ -589,6 +616,25 @@ impl Run {
         }
         // Lower again on the real dimensions, then the system.
         let mut d = std::mem::take(&mut self.d);
+        let real = lower::field_defs(
+            &self.problem.doc,
+            &self.ucx,
+            mesh.gdim,
+            &mut Diags::default(),
+        );
+        for (planned, real) in self.forms.fields.iter().zip(&real) {
+            if planned.ncomp != real.ncomp {
+                d.error(
+                    codes::PLAN_PROBLEM,
+                    &format!("fields.{}", planned.name),
+                    format!(
+                        "the mesh is in {} dimensions but the problem was planned with {} \
+                         components; write components = {}",
+                        mesh.gdim, planned.ncomp, real.ncomp
+                    ),
+                );
+            }
+        }
         let forms = lower::lower(
             &self.problem.doc,
             &self.ucx,
@@ -632,6 +678,11 @@ impl Run {
         }
         self.stats.insert("dofs", json!(sys.n()));
         self.stats.insert("nnz", json!(sys.pattern.nnz()));
+        // A time loop also stores the matrices it applies in every step.
+        let kept = match sys.forms.transient() {
+            true => sys.named.len() as u64 * (sys.pattern.nnz() as u64 * 12),
+            false => 0,
+        };
         // Reserve (D-055): the pattern's values, a few vectors and the
         // scratch of the largest plan must fit next to what is live.
         let scratch: u64 = sys
@@ -640,7 +691,7 @@ impl Run {
             .map(|p| p.scratch as u64)
             .max()
             .unwrap_or(0);
-        let need = sys.pattern.nnz() as u64 * 8 * 2 + sys.n() as u64 * 8 * 8 + scratch;
+        let need = sys.pattern.nnz() as u64 * 8 * 2 + sys.n() as u64 * 8 * 8 + kept + scratch;
         {
             let mut st = self.eng.store();
             match st.reserve(need, Owner::Kernel("solve")) {

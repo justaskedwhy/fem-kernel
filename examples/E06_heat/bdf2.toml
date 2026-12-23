@@ -1,0 +1,9 @@
+# E6 with BDF2, second order in time.
+schema = "fem.problem/1.0"
+include = ["problem.toml"]
+
+[time_integrator]
+params = { order = 2 }
+
+[expect.convergence]
+rate = { value = 2.0 }

@@ -673,6 +673,7 @@ dependencies = [
  "fem-shm",
  "fem-transport",
  "fem-units",
+ "hdf5-metno",
  "serde_json",
  "signal-hook",
  "tempfile",

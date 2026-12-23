@@ -287,7 +287,11 @@ impl Expr {
                 }
             }
             Expr::Call(f, args) => {
-                let v: Vec<f64> = args.iter().map(|a| a.eval(x, t)).collect();
+                // No function takes more than three arguments.
+                let mut v = [0.0; 3];
+                for (v, a) in v.iter_mut().zip(args) {
+                    *v = a.eval(x, t);
+                }
                 match f {
                     Func::Exp => v[0].exp(),
                     Func::Log => v[0].ln(),

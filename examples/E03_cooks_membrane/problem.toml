@@ -1,0 +1,46 @@
+# E3: Cook's membrane in plane stress, E = 1, nu = 1/3, total shear load 1.
+# P2 displacements on a Gmsh mesh.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E3 Cook's membrane"
+description = "A tapered plate, clamped at the left and sheared at the right"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+files = ["cook.msh"]
+
+[mesher]
+use = "fem.ref.gmsh@^1"
+
+[fields.u]
+space = { degree = 2, components = 2 }
+units = "1"
+
+# mu = E/(2 (1 + nu)); lambda is the plane stress value E nu/(1 - nu^2).
+[coefficients]
+mu = 0.375
+lambda = 0.375
+g = { expr = ["0", "1/16"] }
+
+[equations]
+define = ["eps = sym(grad(u))", "sigma = 2*mu*eps + lambda*tr(eps)*Identity(2)"]
+weak_form = "inner(sigma, sym(grad(v)))*dx = dot(g, v)*ds(\"loaded\")"
+
+[[bc]]
+field = "u"
+on = "clamped"
+value = { expr = ["0", "0"] }
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[[postprocessor]]
+use = "fem.ref.probe@^1"
+params = { points = [[48, 52]] }
+
+[expect]
+# The middle of the loaded edge; see README.md for the reference.
+"probe.u[0][1]" = { value = 23.91, rtol = 0.01 }

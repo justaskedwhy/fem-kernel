@@ -138,3 +138,18 @@ opt-level = 2
 
 [profile.dev.package.fem-ref-direct]
 opt-level = 2
+
+[profile.dev.package.fem-plan]
+opt-level = 2
+
+[profile.dev.package.fem-ref-cg-amg]
+opt-level = 2
+
+[profile.dev.package.fem-ref-eigen]
+opt-level = 2
+
+[profile.dev.package.fem-ref-refine]
+opt-level = 2
+
+[profile.dev.package.fem-ref-probe]
+opt-level = 2

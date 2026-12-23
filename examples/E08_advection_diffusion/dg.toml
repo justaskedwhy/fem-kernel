@@ -1,0 +1,51 @@
+# E8 with upwind discontinuous Galerkin, P1. Boundary values are weak, so the
+# layer is left out instead of smeared.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E8 advection-diffusion"
+description = "-eps laplace(u) + b . grad(u) = 1 with an unresolved layer, upwind DG"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 16, cell = "quad" }
+
+[fields.u]
+space = { degree = 1, element = "fem.ref.lagrange_dg@^1" }
+units = "1"
+
+[equations]
+define = [
+  "bn = dot(b, n)",
+  "bnp = dot(b, n('+'))",
+  "upwind = bnp*avg(u) + 0.5*abs(bnp)*jump(u)",
+  "outflow = 0.5*(bn + abs(bn))*u",
+  "sip = -dot(avg(grad(u)), n('+'))*jump(v) - dot(avg(grad(v)), n('+'))*jump(u) + gamma0/avg(h)*jump(u)*jump(v)",
+  "sipb = -dot(grad(u), n)*v - dot(grad(v), n)*u + gamma0/h*u*v",
+]
+weak_form = """
+  eps*inner(grad(u), grad(v))*dx - u*dot(b, grad(v))*dx
+  + upwind*jump(v)*dS + outflow*v*ds + eps*sip*dS + eps*sipb*ds("left", "right")
+  = f*v*dx"""
+
+[coefficients]
+eps = 1e-4
+gamma0 = 10
+b = { expr = ["1", "0"] }
+f = 1
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect]
+# The exact solution is x with a layer of width 1e-4 at x = 1. It stays below 1
+# and above 0; an overshoot of 1 % fails. The largest nodal value may lie one
+# cell before the layer.
+max = { value = 0.96, atol = 0.05 }
+min = { value = 0, atol = 0.01 }

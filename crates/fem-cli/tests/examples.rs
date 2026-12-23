@@ -2,6 +2,7 @@
 //! modules built and laid out as they ship. Each example checks itself
 //! (`[expect]`), so a zero exit code means its known answer was found.
 
+use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
@@ -52,8 +53,9 @@ fn text(o: &Output) -> String {
     )
 }
 
-/// Runs every problem file of an example's folder.
-fn example(folder: &str) {
+/// Runs every problem file of an example's folder; gives the projects they
+/// ran in, by file name.
+fn example(folder: &str) -> Vec<(String, tempfile::TempDir)> {
     let dir = root().join("examples").join(folder);
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
         .expect("the example's folder")
@@ -62,8 +64,9 @@ fn example(folder: &str) {
         .collect();
     files.sort();
     assert!(!files.is_empty(), "no problem file in {folder}");
+    let mut ran = Vec::new();
     for f in files {
-        let (o, _p) = fem(&f, &[]);
+        let (o, project) = fem(&f, &["--out", "r"]);
         let t = text(&o);
         assert!(o.status.success(), "{}:\n{t}", f.display());
         assert!(
@@ -71,12 +74,114 @@ fn example(folder: &str) {
             "{} checks nothing:\n{t}",
             f.display()
         );
+        let name = f.file_name().expect("a file").to_string_lossy();
+        ran.push((name.into_owned(), project));
     }
+    ran
 }
 
 #[test]
 fn e01_poisson() {
     example("E01_poisson");
+}
+
+#[test]
+fn e02_poisson_3d() {
+    example("E02_poisson_3d");
+}
+
+#[test]
+fn e03_cooks_membrane() {
+    example("E03_cooks_membrane");
+}
+
+#[test]
+fn e04_stokes() {
+    example("E04_stokes");
+}
+
+#[test]
+fn e07_elastic_wave() {
+    example("E07_elastic_wave");
+}
+
+#[test]
+fn e08_advection_diffusion() {
+    example("E08_advection_diffusion");
+}
+
+#[test]
+fn e09_nonlinear_diffusion() {
+    example("E09_nonlinear_diffusion");
+}
+
+#[test]
+fn e10_neo_hookean() {
+    example("E10_neo_hookean");
+}
+
+#[test]
+fn e11_thermoelasticity() {
+    example("E11_thermoelasticity");
+}
+
+#[test]
+fn e13_laplace_eigenvalues() {
+    example("E13_laplace_eigenvalues");
+}
+
+#[test]
+fn e14_dg_poisson() {
+    example("E14_dg_poisson");
+}
+
+/// E6 also writes files: one for each output time, that `fem view` finds and
+/// that hold what the VTKHDF format asks for.
+#[test]
+fn e06_heat_with_vtkhdf_files() {
+    for (name, project) in example("E06_heat") {
+        let run = project.path().join("runs/r");
+        let files = fem_plan::tools::view_files(&run).expect("files to view");
+        assert_eq!(files.len(), 5, "{name}: {files:?}");
+        for (k, f) in files.iter().enumerate() {
+            let t = 0.025 * k as f64;
+            check_vtkhdf(f, t, (-2.0 * PI * PI * t).exp())
+                .unwrap_or_else(|e| panic!("{name}, {}: {e}", f.display()));
+        }
+    }
+}
+
+/// The groups, attributes and sizes of an unstructured grid in VTKHDF, with
+/// `u` at its nodes and `top` as the largest value.
+fn check_vtkhdf(file: &Path, time: f64, top: f64) -> hdf5::Result<()> {
+    let h = hdf5::File::open(file)?;
+    let root = h.group("VTKHDF")?;
+    let version = root.attr("Version")?.read_raw::<i64>()?;
+    assert_eq!(version.len(), 2);
+    let kind = root.attr("Type")?;
+    let kind = kind.read_scalar::<hdf5::types::FixedAscii<16>>()?;
+    assert_eq!(kind.as_str(), "UnstructuredGrid");
+    let size = |n: &str| Ok::<_, hdf5::Error>(root.dataset(n)?.read_raw::<i64>()?[0] as usize);
+    let (points, cells) = (size("NumberOfPoints")?, size("NumberOfCells")?);
+    assert_eq!((points, cells), (81, 64));
+    // Links into results.h5 included.
+    assert_eq!(root.dataset("Points")?.shape(), [points, 3]);
+    let conn = root.dataset("Connectivity")?.read_raw::<i64>()?;
+    assert_eq!(conn.len(), size("NumberOfConnectivityIds")?);
+    assert!(conn.iter().all(|&c| (0..points as i64).contains(&c)));
+    let offsets = root.dataset("Offsets")?.read_raw::<i64>()?;
+    assert_eq!(offsets.len(), cells + 1);
+    assert_eq!(offsets[cells] as usize, conn.len());
+    // 9 = VTK_QUAD.
+    let types = root.dataset("Types")?.read_raw::<u8>()?;
+    assert_eq!(types, vec![9; cells]);
+    let u = root.dataset("PointData/u")?.read_raw::<f64>()?;
+    assert_eq!(u.len(), points);
+    let max = u.iter().copied().fold(f64::MIN, f64::max);
+    assert!((max - top).abs() < 5e-3, "{max} vs {top} at t = {time}");
+    let t = root.dataset("FieldData/TimeValue")?.read_raw::<f64>()?;
+    assert!((t[0] - time).abs() < 1e-12, "{t:?} vs {time}");
+    Ok(())
 }
 
 #[test]

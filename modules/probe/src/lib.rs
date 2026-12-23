@@ -277,12 +277,12 @@ impl Module for Probe {
                 )
             })?;
             let d = dofs.cell(first + c);
-            let phi = blocks[b].basis(d.len() / nc, xi)?;
+            let phi = blocks[b].basis(d.len(), xi)?;
             for s in 0..nc {
                 let v: f64 = phi
                     .iter()
                     .enumerate()
-                    .map(|(i, n)| n * u[d[i * nc + s] as usize])
+                    .map(|(i, n)| n * u[d[i] as usize * nc + s])
                     .sum();
                 let name = match nc {
                     1 => format!("{field}[{k}]"),
@@ -362,14 +362,10 @@ mod tests {
     }
 
     fn space(nc: i32) -> Out {
-        let dofs: Vec<i32> = [0, 1, 2, 3, 1, 4, 3]
-            .iter()
-            .flat_map(|n| (0..nc).map(move |c| n * nc + c))
-            .collect();
-        let k = i64::from(nc);
+        // Node numbers, whatever the block size.
         Out::new("DofMap", json!({"num_dofs": 5 * nc, "block_size": nc}))
-            .i64("offsets", &[3], vec![0, 4 * k, 7 * k])
-            .i32("dofs", &[7 * nc as usize], dofs)
+            .i64("offsets", &[3], vec![0, 4, 7])
+            .i32("dofs", &[7], vec![0, 1, 2, 3, 1, 4, 3])
     }
 
     fn run(p: Value, nc: i32, u: Vec<f64>) -> Res<Value> {

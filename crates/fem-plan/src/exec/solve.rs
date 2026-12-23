@@ -466,7 +466,7 @@ impl Run {
             }
             let (s, v) = (sys.clone(), x.to_vec());
             let y = self.eng.par("energy", move |ctx| {
-                s.action(ctx, &[(1.0, &s.named[&name])], &v, At::time(0.0))
+                s.named_action(ctx, &[(1.0, &name)], &v, 0.0)
             })?;
             Ok(0.5 * x.iter().zip(&y).map(|(a, b)| a * b).sum::<f64>())
         };

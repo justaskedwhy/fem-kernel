@@ -1,0 +1,53 @@
+# E8 with a smooth solution: the rate of SUPG with Q1.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E8 advection-diffusion"
+description = "-eps laplace(u) + b . grad(u) = f with a smooth solution, SUPG"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 8, cell = "quad" }
+
+[fields.u]
+space = { degree = 1 }
+units = "1"
+
+[equations]
+# h is the diameter of a cell, h/sqrt(2) the side of a square one.
+define = ["tau = h/(2*sqrt(2))", "bv = dot(b, grad(v))"]
+weak_form = """
+  eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + tau*dot(b, grad(u))*bv*dx
+  = f*v*dx + tau*f*bv*dx"""
+
+[coefficients]
+eps = 1e-4
+b = { expr = ["1", "0"] }
+f = { expr = "2*pi^2*1e-4*sin(pi*x)*sin(pi*y) + pi*cos(pi*x)*sin(pi*y)" }
+
+[[bc]]
+field = "u"
+on = ["left", "right", "bottom", "top"]
+value = 0
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect.exact]
+u = { expr = "sin(pi*x)*sin(pi*y)" }
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "mesh.refine"
+levels = 4
+rate = { value = 2.0, tol = 0.1 }
+
+[expect.convergence.h1]
+quantity = "error.h1"
+rate = { value = 1.0, tol = 0.1 }

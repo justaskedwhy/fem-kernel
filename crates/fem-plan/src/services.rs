@@ -142,7 +142,6 @@ impl Engine {
         terms: &[(f64, OpRef)],
         x: Option<Vec<f64>>,
         t: f64,
-        u: Option<Vec<f64>>,
     ) -> Res<Value> {
         let sys = self.system()?;
         let unit = sys.forms.unit();
@@ -169,9 +168,9 @@ impl Engine {
                 let s = sys.clone();
                 let xx = x.clone();
                 let mut y = self.par("assemble.action", move |ctx| {
-                    let ops: Vec<(f64, &Op)> =
-                        named.iter().map(|(c, n)| (*c, &s.named[n])).collect();
-                    s.action(ctx, &ops, &xx, At::new(t, u.as_deref()))
+                    let ops: Vec<(f64, &str)> =
+                        named.iter().map(|(c, n)| (*c, n.as_str())).collect();
+                    s.named_action(ctx, &ops, &xx, t)
                 })?;
                 for (c, m) in &mats {
                     let mx = fem_assembly::fold_vector(&sys.constraints(t, 0), &m.matvec(&x))
@@ -185,11 +184,7 @@ impl Engine {
             None => {
                 let s = sys.clone();
                 let only_objects = named.is_empty();
-                let mut a = self.par("assemble.matrix", move |ctx| {
-                    let ops: Vec<(f64, &Op)> =
-                        named.iter().map(|(c, n)| (*c, &s.named[n])).collect();
-                    s.matrix(ctx, &ops, At::new(t, u.as_deref()))
-                })?;
+                let mut a = self.par("assemble.matrix", move |ctx| s.named_matrix(ctx, named))?;
                 if !mats.is_empty() && only_objects {
                     // Only objects: start from zero.
                     a.data.iter_mut().for_each(|v| *v = 0.0);
@@ -267,7 +262,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
                 })?;
                 return e.reply_mat(cx, &m, sys.forms.unit());
             }
-            e.combination(cx, &[(1.0, op)], None, t_of(&a), u)
+            e.combination(cx, &[(1.0, op)], None, t_of(&a))
         }),
     )?;
     add(
@@ -355,7 +350,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             let op = op_ref(cx, &a["op"])?;
             let x = values(cx, &a["x"])?;
             let c = a["scale"].as_f64().unwrap_or(1.0);
-            e.combination(cx, &[(c, op)], Some(x), t_of(&a), None)
+            e.combination(cx, &[(c, op)], Some(x), t_of(&a))
         }),
     )?;
     add(
@@ -370,7 +365,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             } else {
                 None
             };
-            e.combination(cx, &ts, x, t_of(&a), None)
+            e.combination(cx, &ts, x, t_of(&a))
         }),
     )?;
     add(

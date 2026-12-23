@@ -17,3 +17,17 @@ target/release/fem run examples/E01_poisson/problem.toml
 | Example | Problem |
 |---|---|
 | [E1](E01_poisson/README.md) | Poisson on the unit square |
+| [E2](E02_poisson_3d/README.md) | Poisson on the unit cube |
+| [E3](E03_cooks_membrane/README.md) | Cook's membrane, compressible and nearly incompressible |
+| [E4](E04_stokes/README.md) | Stokes flow with Taylor–Hood elements |
+| [E6](E06_heat/README.md) | Heat equation, backward Euler and BDF2 |
+| [E7](E07_elastic_wave/README.md) | Elastic wave, Newmark and central differences |
+| [E8](E08_advection_diffusion/README.md) | Advection-dominated flow, SUPG and upwind DG |
+| [E9](E09_nonlinear_diffusion/README.md) | Nonlinear diffusion with Newton |
+| [E10](E10_neo_hookean/README.md) | Neo-Hookean solid with load steps |
+| [E11](E11_thermoelasticity/README.md) | Thermo-elasticity, two fields |
+| [E13](E13_laplace_eigenvalues/README.md) | Eigenvalues of the Laplacian |
+| [E14](E14_dg_poisson/README.md) | Poisson with interior penalty DG |
+
+E5, E12, E15, E16, E17 and the Maxwell part of E13 need modules that are not
+there yet.

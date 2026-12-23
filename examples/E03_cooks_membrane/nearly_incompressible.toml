@@ -1,0 +1,50 @@
+# E3 in plane strain with nu = 0.4999: displacement P2 and pressure P1, which
+# does not lock.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E3 Cook's membrane, nearly incompressible"
+description = "Mixed displacement-pressure form, E = 240.565, nu = 0.4999, plane strain"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+files = ["cook.msh"]
+
+[mesher]
+use = "fem.ref.gmsh@^1"
+
+[fields.u]
+space = { degree = 2, components = 2 }
+units = "1"
+
+[fields.p]
+space = { degree = 1 }
+units = "1"
+
+# mu = E/(2 (1 + nu)), lambda = E nu/((1 + nu) (1 - 2 nu)).
+[coefficients]
+mu = 80.19368
+lambda = 400888.2
+g = { expr = ["0", "6.25"] }
+
+[equations.weak_form]
+u = "2*mu*inner(sym(grad(u)), sym(grad(v)))*dx - p*div(v)*dx = dot(g, v)*ds(\"loaded\")"
+p = "-q*div(u)*dx - p*q/lambda*dx = 0"
+
+[[bc]]
+field = "u"
+on = "clamped"
+value = { expr = ["0", "0"] }
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[[postprocessor]]
+use = "fem.ref.probe@^1"
+params = { points = [[48, 60]] }
+
+[expect]
+# The top right corner; see README.md for the reference.
+"probe.u[0][1]" = { value = 8.075, rtol = 0.01 }
