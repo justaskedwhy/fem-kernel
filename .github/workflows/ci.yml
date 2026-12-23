@@ -22,10 +22,12 @@ jobs:
 
   check:
     name: build, test, clippy (${{ matrix.os }})
+    # macos-15 here and for Apple Clang, macos-latest for the Python SDK: both are
+    # arm64, and the jobs do not all wait for the same pool of machines.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -127,7 +129,7 @@ jobs:
           - { name: GCC, os: ubuntu-latest, cxx: g++ }
           - { name: GCC 10, os: ubuntu-24.04, cxx: g++-10, packages: g++-10 }
           - { name: Clang, os: ubuntu-latest, cxx: clang++ }
-          - { name: Apple Clang, os: macos-latest, cxx: c++ }
+          - { name: Apple Clang, os: macos-15, cxx: c++ }
     runs-on: ${{ matrix.os }}
     env:
       CXX: ${{ matrix.cxx }}
