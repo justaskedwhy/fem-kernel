@@ -389,9 +389,12 @@ fn print_outcome(con: &Console, out: &Outcome) {
     if con.json {
         println!(
             "{}",
-            json!({"status": out.status.name(), "exit_code": out.status.exit_code(), "run_dir": dir, "steps": out.steps, "outputs": out.outputs.len()})
+            json!({"status": out.status.name(), "exit_code": out.status.exit_code(), "run_dir": dir, "steps": out.steps, "outputs": out.outputs.len(), "expect": out.expect.iter().map(|r| r.to_json()).collect::<Vec<_>>()})
         );
     } else if con.level > -2 {
+        for r in &out.expect {
+            println!("expect {r}");
+        }
         println!("{summary}");
     }
 }

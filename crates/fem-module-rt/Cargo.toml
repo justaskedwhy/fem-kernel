@@ -1,0 +1,18 @@
+[package]
+name = "fem-module-rt"
+description = "What the reference modules share: the T2 C ABI, PXF views and the host calls."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+bytemuck.workspace = true
+fem-ids.workspace = true
+fem-schema.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -20,10 +20,12 @@ pub mod arbiter;
 pub mod diag;
 pub mod engine;
 pub mod exec;
+pub mod expect;
 pub mod expr;
 pub mod graph;
 pub mod load;
 pub mod lower;
+pub mod norms;
 pub mod resolve;
 pub mod runfolder;
 pub mod services;
@@ -121,6 +123,8 @@ pub enum Status {
     OutOfMemory,
     /// Ctrl-C.
     Interrupted,
+    /// The run finished but an `[expect]` check did not hold.
+    ExpectFailed,
 }
 
 impl Status {
@@ -133,6 +137,7 @@ impl Status {
             Status::ModuleFailed => 3,
             Status::OutOfMemory => 4,
             Status::Interrupted => 130,
+            Status::ExpectFailed => 5,
         }
     }
 
@@ -146,6 +151,7 @@ impl Status {
             Status::ModuleFailed => "module_failed",
             Status::OutOfMemory => "out_of_memory",
             Status::Interrupted => "interrupted",
+            Status::ExpectFailed => "expect_failed",
         }
     }
 
@@ -197,6 +203,8 @@ pub struct Outcome {
     pub errors: Vec<ErrorObject>,
     /// Run-time warnings.
     pub warnings: Vec<ErrorObject>,
+    /// Results of the `[expect]` checks.
+    pub expect: Vec<expect::ExpectResult>,
     /// plan.json.
     pub plan: Option<Value>,
     /// run.json as written.
@@ -215,6 +223,7 @@ impl Outcome {
             diags,
             errors: vec![],
             warnings: vec![],
+            expect: vec![],
             plan: None,
             record: None,
             outputs: vec![],

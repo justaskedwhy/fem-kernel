@@ -1,0 +1,34 @@
+manifest_version = 1
+
+[module]
+id = "fem.ref.refine"
+version = "1.0.0"
+type = "mesh_transform"
+license = "Apache-2.0"
+language = "rust"
+description = "Splits every cell uniformly, keeps cell and facet tags and returns the parent of every new cell."
+
+[interface]
+implements = ["mesh_transform/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_refine.so"
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_refine.dylib"
+
+[capabilities]
+kinds = ["refine"]
+keeps_tags = true
+
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.levels]
+description = "How many times every cell is split; default 1"
+type = "integer"
+minimum = 0
+maximum = 12

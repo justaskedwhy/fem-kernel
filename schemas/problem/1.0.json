@@ -190,10 +190,23 @@
     },
     "expect": {
       "type": "object",
+      "title": "ExpectTable",
+      "description": "Checked after the run; for examples and tests (D-050)",
+      "properties": {
+        "exact": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Value"
+          },
+          "description": "Exact solution per field, for error.l2 and error.h1"
+        },
+        "convergence": {
+          "$ref": "#/$defs/Convergence"
+        }
+      },
       "additionalProperties": {
         "$ref": "#/$defs/Expect"
-      },
-      "description": "Checked after the run; for examples and tests (D-050)"
+      }
     }
   },
   "additionalProperties": false,
@@ -267,8 +280,20 @@
           ],
           "properties": {
             "expr": {
-              "type": "string",
-              "description": "Expression in the weak-form grammar, in x and t"
+              "title": "ExprText",
+              "description": "Expression in x and t; a list gives one expression per component of a vector",
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1
+                }
+              ]
             },
             "units": {
               "type": "string"
@@ -911,6 +936,76 @@
         }
       },
       "additionalProperties": false
+    },
+    "Rate": {
+      "type": "object",
+      "description": "An observed order and how far it may be off",
+      "required": [
+        "value",
+        "tol"
+      ],
+      "properties": {
+        "value": {
+          "type": "number"
+        },
+        "tol": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "RateCheck": {
+      "type": "object",
+      "description": "One more rate of the same convergence study",
+      "required": [
+        "quantity",
+        "rate"
+      ],
+      "properties": {
+        "quantity": {
+          "type": "string",
+          "description": "error.l2 or error.h1; .<field> picks a field"
+        },
+        "rate": {
+          "$ref": "#/$defs/Rate"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Convergence": {
+      "type": "object",
+      "description": "Runs the problem at several levels and checks how fast an error falls (D-104, P-10)",
+      "required": [
+        "quantity",
+        "vary",
+        "rate"
+      ],
+      "properties": {
+        "quantity": {
+          "type": "string",
+          "description": "error.l2 or error.h1; .<field> picks a field"
+        },
+        "vary": {
+          "type": "string",
+          "enum": [
+            "mesh.refine",
+            "time.dt0"
+          ],
+          "description": "What is halved from level to level: cells or the time step"
+        },
+        "levels": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "How many levels to run, the problem as written first; default 4"
+        },
+        "rate": {
+          "$ref": "#/$defs/Rate"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/RateCheck"
+      }
     }
   }
 }

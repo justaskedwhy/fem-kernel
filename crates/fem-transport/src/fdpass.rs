@@ -104,9 +104,11 @@ pub fn recv_with_fds(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<(usize,
 
 /// Runs in the child between fork and exec: puts the control socket at
 /// [`MODULE_SOCKET_FD`], keeps it open across exec, and (Linux) asks for
-/// SIGKILL when the kernel dies, so a module never outlives it.
+/// SIGKILL when the kernel dies, so a module never outlives it. Every
+/// other descriptor closes on exec: libraries such as HDF5 open files
+/// without that flag, and a module holding one would keep its lock.
 ///
-/// Only async-signal-safe calls (dup2, fcntl, prctl).
+/// Only async-signal-safe calls (dup2, fcntl, prctl, close_range).
 pub(crate) fn child_setup(sock: RawFd) -> io::Result<()> {
     // SAFETY: plain syscalls on descriptor numbers; no memory is touched.
     unsafe {
@@ -125,6 +127,17 @@ pub(crate) fn child_setup(sock: RawFd) -> io::Result<()> {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) < 0 {
                 return Err(io::Error::last_os_error());
             }
+            // Fails on kernels before 5.11, which then keep what they had.
+            libc::syscall(
+                libc::SYS_close_range,
+                (MODULE_SOCKET_FD + 1) as libc::c_uint,
+                libc::c_uint::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            );
+        }
+        #[cfg(not(target_os = "linux"))]
+        for fd in MODULE_SOCKET_FD + 1..256 {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
         }
     }
     Ok(())

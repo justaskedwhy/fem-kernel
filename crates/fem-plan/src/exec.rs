@@ -20,9 +20,10 @@ use serde_json::{Value, json};
 
 use crate::diag::Diags;
 use crate::engine::{Engine, LinalgSlot, Res, store_err};
+use crate::expect::{ExpectResult, Expectations, Level, Quantity, Vary};
 use crate::load::Problem;
 use crate::lower::{self, Forms};
-use crate::resolve::{self, Pipeline, Times};
+use crate::resolve::{self, Pipeline, SlotUse, Times};
 use crate::runfolder::{RunFolder, rfc3339};
 use crate::system::System;
 use crate::units::{UnitCtx, Val};
@@ -49,6 +50,14 @@ struct Run {
     d: Diags,
     errors: Vec<ErrorObject>,
     kept: Vec<Kept>,
+    /// Module operators and macros, for lowering on the real mesh.
+    ops: Vec<fem_form::OpSig>,
+    macros: Vec<(String, String)>,
+    expect: Expectations,
+    expect_results: Vec<ExpectResult>,
+    /// State and time at the end of the current level.
+    last: Option<(Vec<f64>, f64)>,
+    levels: Vec<Level>,
     steps: u64,
     started: String,
     clock: Instant,
@@ -232,6 +241,18 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         &mut d,
     );
 
+    let expect = Expectations::read(
+        &problem.doc,
+        &ucx,
+        &[(
+            forms.field.name.clone(),
+            forms.field.unit,
+            forms.field.ncomp,
+        )],
+        times.as_ref(),
+        &mut d,
+    );
+
     // Phase 5 and 6: graph and reserve.
     let graph = crate::graph::build(&pipe, &forms, times.as_ref());
     let plan = plan_json(&problem, &pipe, &forms, times.as_ref(), &graph, &eng, s);
@@ -257,6 +278,12 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         d,
         errors: vec![],
         kept: vec![],
+        ops,
+        macros,
+        expect,
+        expect_results: vec![],
+        last: None,
+        levels: vec![],
         steps: 0,
         started,
         clock,
@@ -285,6 +312,10 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
             run.errors.push(e);
             st
         }
+    };
+    let status = match status {
+        Status::Ok => run.check_expectations(),
+        s => s,
     };
     run.host.shutdown_all();
     // Phase 8: report.
@@ -336,6 +367,7 @@ fn finish_failed(
         diags: d,
         errors: vec![],
         warnings: vec![],
+        expect: vec![],
         plan: None,
         record: Some(rec),
         outputs: vec![],
@@ -401,7 +433,51 @@ impl Run {
     }
 
     fn execute(&mut self) -> Res<Status> {
-        // Stage mesh.
+        let mut mesh = self.generate()?;
+        for t in self.pipe.transforms.clone() {
+            mesh = self.transform(&t, mesh)?;
+        }
+        let study = self.expect.study.clone();
+        let levels = study.as_ref().map_or(1, |s| s.levels);
+        let times = self.times.clone();
+        for k in 0..levels {
+            if k > 0 {
+                // The outputs of the finest level are the run's outputs.
+                for o in self.kept.drain(..) {
+                    let _ = self.eng.store().drop_ref(o.id);
+                }
+                self.steps = 0;
+                match study.as_ref().map(|s| s.vary) {
+                    Some(Vary::Dt) => {
+                        if let (Some(t), Some(first)) = (&mut self.times, &times) {
+                            t.dt0 = first.dt0 / (1u64 << k) as f64;
+                        }
+                    }
+                    _ => {
+                        let r = self.pipe.refine.clone().expect("checked");
+                        mesh = self.transform(&r, mesh)?;
+                    }
+                }
+            }
+            let sys = match self.system(&mesh)? {
+                Some(s) => s,
+                None => return Ok(Status::PlanFailed),
+            };
+            let status = if self.times.is_some() {
+                self.time_loop(&sys)?
+            } else {
+                self.stationary(&sys)?
+            };
+            if status != Status::Ok {
+                return Ok(status);
+            }
+            self.measure(&sys)?;
+        }
+        Ok(Status::Ok)
+    }
+
+    /// Stage mesh: the mesher's mesh as an object.
+    fn generate(&mut self) -> Res<Arc<PxfObject>> {
         let m = self.pipe.mesher.clone().expect("checked");
         let id = self
             .host
@@ -410,19 +486,49 @@ impl Run {
             .param("geometry", Value::Object(self.problem.doc.geometry.clone()));
         spec.stage = Some(fem_ids::StageId::new("mesh"));
         let out = self.host.call(id, spec)?;
-        let mesh_obj = out.output("mesh").cloned().ok_or_else(|| {
-            ErrorObject::new(
-                codes::HOST_PORT_TYPE,
-                format!("{} returned no mesh", m.record.label()),
+        let mesh = mesh_output(&out, &m, "mesh")?;
+        // Converted once, here (D-017).
+        let from = mesh.meta()["node_ordering"].as_str().unwrap_or("pxf-1");
+        if from == "pxf-1" {
+            return Ok(mesh);
+        }
+        fem_mesh::Orderings::builtin()
+            .convert(
+                &mesh,
+                from,
+                "pxf-1",
+                &RefCellRegistry::builtin(),
+                &self.eng.alloc,
             )
-            .with_stage("mesh")
-        })?;
+            .map(Arc::new)
+            .map_err(|e| {
+                ErrorObject::new(e.code(), e.to_string())
+                    .with_stage("mesh")
+                    .with_module(m.record.id.as_str())
+            })
+    }
+
+    /// Stage mesh_transform: one module over the mesh (D-097).
+    fn transform(&mut self, m: &SlotUse, mesh: Arc<PxfObject>) -> Res<Arc<PxfObject>> {
+        let id = self
+            .host
+            .start(&m.module_ref, &m.slot, Value::Object(m.params.clone()))?;
+        let mut spec = CallSpec::run("apply").input("mesh", mesh);
+        spec.stage = Some(fem_ids::StageId::new("mesh_transform"));
+        let out = self.host.call(id, spec)?;
+        mesh_output(&out, m, "mesh_transform")
+    }
+
+    /// The discretized system on a mesh; `None` after plan errors that
+    /// needed the mesh.
+    fn system(&mut self, mesh_obj: &PxfObject) -> Res<Option<Arc<System>>> {
         let mesh = Mesh::from_pxf(
             PxfObject::assemble(mesh_obj.header().clone(), mesh_obj.arrays().clone())
                 .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?,
             &RefCellRegistry::builtin(),
         )
         .map_err(|e| {
+            let m = self.pipe.mesher.as_ref().expect("checked");
             ErrorObject::new(e.code(), e.to_string())
                 .with_stage("mesh")
                 .with_module(m.record.id.as_str())
@@ -450,8 +556,8 @@ impl Run {
             &self.ucx,
             &self.forms.field,
             &self.forms.coeffs,
-            &lower::module_ops(self.host.registry(), &self.ucx),
-            &[],
+            &self.ops,
+            &self.macros,
             mesh.dim,
             mesh.gdim,
             &mut d,
@@ -476,10 +582,10 @@ impl Run {
         });
         self.d = d;
         let Some(sys) = sys else {
-            return Ok(Status::PlanFailed);
+            return Ok(None);
         };
         if self.d.has_errors() {
-            return Ok(Status::PlanFailed);
+            return Ok(None);
         }
         self.stats.insert("dofs", json!(sys.n()));
         self.stats.insert("nnz", json!(sys.pattern.nnz()));
@@ -508,11 +614,116 @@ impl Run {
             }
         }
         *self.eng.sys.write().unwrap_or_else(|e| e.into_inner()) = Some(sys.clone());
-        if self.times.is_some() {
-            self.time_loop(&sys)
-        } else {
-            self.stationary(&sys)
+        Ok(Some(sys))
+    }
+
+    /// Measures what `[expect]` asks for at the end of a level.
+    fn measure(&mut self, sys: &Arc<System>) -> Res<()> {
+        let Some((u, t)) = self.last.take() else {
+            return Ok(());
+        };
+        let mut values = BTreeMap::new();
+        for q in self.expect.final_quantities() {
+            let v = self.quantity(sys, &q, &u, t)?;
+            values.insert(q, v);
         }
+        tracing::info!(target: "plan", cells = sys.mesh.num_cells(), dofs = sys.n(), values = ?values, "level done");
+        self.levels.push(Level {
+            cells: sys.mesh.num_cells(),
+            dim: sys.mesh.dim,
+            dofs: sys.n(),
+            dt: self.times.as_ref().map(|t| t.dt0),
+            values,
+        });
+        self.last = Some((u, t));
+        Ok(())
+    }
+
+    fn quantity(&self, sys: &Arc<System>, q: &Quantity, u: &[f64], t: f64) -> Res<f64> {
+        Ok(match q {
+            Quantity::ErrorL2(f) | Quantity::ErrorH1(f) => {
+                let exact = self.expect.exact[f].clone();
+                let (s, u) = (sys.clone(), u.to_vec());
+                let (l2, h1) = self.eng.par("error norm", move |ctx| {
+                    crate::norms::errors(ctx, &s.space, &u, &exact, t)
+                })?;
+                if matches!(q, Quantity::ErrorL2(_)) {
+                    l2
+                } else {
+                    h1
+                }
+            }
+            Quantity::Max(_) => u.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            Quantity::Min(_) => u.iter().copied().fold(f64::INFINITY, f64::min),
+            Quantity::NewtonIterations => self
+                .stats
+                .get("newton_iterations")
+                .and_then(Value::as_f64)
+                .unwrap_or(f64::NAN),
+        })
+    }
+
+    /// The `[expect]` checks, after the last level.
+    fn check_expectations(&mut self) -> Status {
+        let mut at = BTreeMap::new();
+        for e in self.expect.entries.clone() {
+            if let Some(t) = e.at {
+                match self.quantity_at(&e.quantity, t) {
+                    Ok(v) => {
+                        at.insert(e.name.clone(), v);
+                    }
+                    Err(e) => self.errors.push(e),
+                }
+            }
+        }
+        self.expect_results = self.expect.check(&self.levels, &at);
+        if self.expect.study.is_some() {
+            let rows: Vec<Value> = self
+                .levels
+                .iter()
+                .map(|l| {
+                    let v: serde_json::Map<String, Value> = l
+                        .values
+                        .iter()
+                        .map(|(q, v)| (q.to_string(), json!(v)))
+                        .collect();
+                    json!({"cells": l.cells, "dofs": l.dofs, "dt": l.dt, "values": v})
+                })
+                .collect();
+            self.stats.insert("convergence", json!(rows));
+        }
+        let failed: Vec<String> = self
+            .expect_results
+            .iter()
+            .filter(|r| !r.passed)
+            .map(|r| r.to_string())
+            .collect();
+        if failed.is_empty() {
+            return Status::Ok;
+        }
+        self.errors.extend(
+            failed
+                .into_iter()
+                .map(|m| ErrorObject::new(codes::EXPECT_FAILED, m).with_stage("postprocess")),
+        );
+        Status::ExpectFailed
+    }
+
+    /// A quantity of the output written at time `t`.
+    fn quantity_at(&self, q: &Quantity, t: f64) -> Res<f64> {
+        let sys = self.eng.system()?;
+        let k = self
+            .kept
+            .iter()
+            .min_by(|a, b| (a.t - t).abs().total_cmp(&(b.t - t).abs()))
+            .ok_or_else(|| ErrorObject::new(codes::EXPECT_FAILED, "the run wrote no output"))?;
+        let (id, t) = (k.id, k.t);
+        let obj = self
+            .eng
+            .with_store_ctx("expect", move |st, ctx| st.get(ctx, id).map_err(store_err))?;
+        let u = fem_assembly::vector_from_pxf(&obj)
+            .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
+        self.quantity(&sys, q, &u, t)
     }
 
     fn initial(&self, sys: &System) -> Option<(Val, bool)> {
@@ -566,6 +777,7 @@ impl Run {
             .with_stage("solve"));
         }
         self.output(sys, &u, t, 0)?;
+        self.last = Some((u, t));
         Ok(Status::Ok)
     }
 
@@ -792,6 +1004,7 @@ impl Run {
                 .with_module(integ.record.id.as_str()));
             }
         }
+        self.last = Some((u, t));
         Ok(Status::Ok)
     }
 
@@ -978,6 +1191,7 @@ impl Run {
             "steps": self.steps,
             "outputs": outputs.iter().map(|o| json!({"path": format!("results.h5#/objects/{}", o.name), "step": o.step, "t": o.t, "hash": o.hash})).collect::<Vec<_>>(),
             "memory": {"budget": budget, "peak": peak, "spilled": spilled},
+            "expect": self.expect_results.iter().map(ExpectResult::to_json).collect::<Vec<_>>(),
             "warnings": warns,
             "errors": errs,
         });
@@ -1026,12 +1240,24 @@ impl Run {
             diags: self.d,
             errors: self.errors,
             warnings,
+            expect: self.expect_results,
             plan: Some(self.plan),
             record: Some(rec),
             outputs,
             steps: self.steps,
         }
     }
+}
+
+/// The `mesh` output of a mesher or a mesh transform.
+fn mesh_output(out: &fem_host::CallOutput, m: &SlotUse, stage: &str) -> Res<Arc<PxfObject>> {
+    out.output("mesh").cloned().ok_or_else(|| {
+        ErrorObject::new(
+            codes::HOST_PORT_TYPE,
+            format!("{} returned no mesh", m.record.label()),
+        )
+        .with_stage(stage)
+    })
 }
 
 /// The TimeSystem for the integrator's init (D-033). There is no PXF

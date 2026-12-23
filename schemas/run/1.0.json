@@ -33,8 +33,8 @@
     "finished": { "type": "string", "description": "RFC 3339 UTC" },
     "status": {
       "type": "string",
-      "enum": ["planned", "running", "ok", "plan_failed", "kernel_failed", "module_failed", "out_of_memory", "interrupted"],
-      "description": "Maps onto the exit codes 0, 1, 2, 3, 4 and 130 (D-092)"
+      "enum": ["planned", "running", "ok", "plan_failed", "kernel_failed", "module_failed", "out_of_memory", "interrupted", "expect_failed"],
+      "description": "Maps onto the exit codes 0, 1, 2, 3, 4, 130 and 5 (D-092)"
     },
     "exit_code": { "type": "integer" },
     "dry_run": { "type": "boolean", "description": "true for fem check (D-091)" },

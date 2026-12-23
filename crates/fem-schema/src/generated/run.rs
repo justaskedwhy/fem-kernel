@@ -373,7 +373,7 @@ pub struct RunRecord {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub started: ::std::option::Option<::std::string::String>,
-    #[doc = "Maps onto the exit codes 0, 1, 2, 3, 4 and 130 (D-092)"]
+    #[doc = "Maps onto the exit codes 0, 1, 2, 3, 4, 130 and 5 (D-092)"]
     pub status: RunRecordStatus,
     #[doc = "Committed time steps"]
     #[serde(
@@ -540,7 +540,7 @@ impl<'de> ::serde::Deserialize<'de> for RunRecordProblemHash {
             })
     }
 }
-#[doc = "Maps onto the exit codes 0, 1, 2, 3, 4 and 130 (D-092)"]
+#[doc = "Maps onto the exit codes 0, 1, 2, 3, 4, 130 and 5 (D-092)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -570,6 +570,8 @@ pub enum RunRecordStatus {
     OutOfMemory,
     #[serde(rename = "interrupted")]
     Interrupted,
+    #[serde(rename = "expect_failed")]
+    ExpectFailed,
 }
 impl ::std::convert::TryFrom<&str> for RunRecordStatus {
     type Error = self::error::ConversionError;
@@ -596,6 +598,7 @@ impl ::std::fmt::Display for RunRecordStatus {
             Self::ModuleFailed => f.write_str("module_failed"),
             Self::OutOfMemory => f.write_str("out_of_memory"),
             Self::Interrupted => f.write_str("interrupted"),
+            Self::ExpectFailed => f.write_str("expect_failed"),
         }
     }
 }
@@ -611,6 +614,7 @@ impl ::std::str::FromStr for RunRecordStatus {
             "module_failed" => Ok(Self::ModuleFailed),
             "out_of_memory" => Ok(Self::OutOfMemory),
             "interrupted" => Ok(Self::Interrupted),
+            "expect_failed" => Ok(Self::ExpectFailed),
             _ => Err("invalid value".into()),
         }
     }

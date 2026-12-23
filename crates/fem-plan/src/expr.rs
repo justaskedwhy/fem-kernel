@@ -301,96 +301,126 @@ impl Expr {
 
     /// True when the value changes with t.
     pub fn depends_on_t(&self) -> bool {
+        self.depends_on(Var::T)
+    }
+
+    /// True when the value changes with `v`.
+    fn depends_on(&self, v: Var) -> bool {
         match self {
-            Expr::T => true,
-            Expr::Num(_) | Expr::X(_) => false,
-            Expr::Neg(a) => a.depends_on_t(),
-            Expr::Bin(_, a, b) => a.depends_on_t() || b.depends_on_t(),
-            Expr::Call(_, a) => a.iter().any(Expr::depends_on_t),
+            Expr::T => v == Var::T,
+            Expr::X(i) => v == Var::X(*i),
+            Expr::Num(_) => false,
+            Expr::Neg(a) => a.depends_on(v),
+            Expr::Bin(_, a, b) => a.depends_on(v) || b.depends_on(v),
+            Expr::Call(_, a) => a.iter().any(|e| e.depends_on(v)),
         }
     }
 
-    /// d/dt by differentiating the tree (constraint rates, D-033
-    /// `core.constraints.values` with derivative 1 or 2).
+    /// d/dt (constraint rates, D-033 `core.constraints.values` with
+    /// derivative 1 or 2).
     pub fn dt(&self) -> Expr {
+        self.diff(Var::T)
+    }
+
+    /// d/dx_i (gradients of exact solutions in `[expect]`).
+    pub fn dx(&self, i: usize) -> Expr {
+        self.diff(Var::X(i))
+    }
+
+    fn diff(&self, v: Var) -> Expr {
         use Expr::*;
         let b = |e: Expr| Box::new(e);
-        if !self.depends_on_t() {
+        let mul = |p: Expr, q: Expr| Bin('*', b(p), b(q));
+        if !self.depends_on(v) {
             return Num(0.0);
         }
+        // a^n with a constant exponent.
+        let power = |a: &Expr, n: f64| {
+            mul(
+                mul(Num(n), Bin('^', b(a.clone()), b(Num(n - 1.0)))),
+                a.diff(v),
+            )
+        };
         match self {
-            T => Num(1.0),
-            Neg(a) => Neg(b(a.dt())),
-            Bin('+', p, q) => Bin('+', b(p.dt()), b(q.dt())),
-            Bin('-', p, q) => Bin('-', b(p.dt()), b(q.dt())),
+            T | X(_) => Num(1.0),
+            Neg(a) => Neg(b(a.diff(v))),
+            Bin(op @ ('+' | '-'), p, q) => Bin(*op, b(p.diff(v)), b(q.diff(v))),
             Bin('*', p, q) => Bin(
                 '+',
-                b(Bin('*', b(p.dt()), q.clone())),
-                b(Bin('*', p.clone(), b(q.dt()))),
+                b(mul(p.diff(v), (**q).clone())),
+                b(mul((**p).clone(), q.diff(v))),
             ),
             Bin('/', p, q) => Bin(
                 '/',
                 b(Bin(
                     '-',
-                    b(Bin('*', b(p.dt()), q.clone())),
-                    b(Bin('*', p.clone(), b(q.dt()))),
+                    b(mul(p.diff(v), (**q).clone())),
+                    b(mul((**p).clone(), q.diff(v))),
                 )),
-                b(Bin('*', q.clone(), q.clone())),
+                b(mul((**q).clone(), (**q).clone())),
             ),
-            Call(f, a) if a.len() == 1 => {
+            Bin('^', p, q) if constant(q).is_some() => power(p, constant(q).unwrap_or(0.0)),
+            Call(Func::Pow, a) if constant(&a[1]).is_some() => {
+                power(&a[0], constant(&a[1]).unwrap_or(0.0))
+            }
+            Call(Func::IfElse, a) if !a[0].depends_on(v) => {
+                Call(Func::IfElse, vec![a[0].clone(), a[1].diff(v), a[2].diff(v)])
+            }
+            Call(f, a) if a.len() == 1 && *f != Func::Abs => {
                 let a0 = a[0].clone();
-                let da = a0.dt();
-                let chain = |g: Expr| Bin('*', b(g), b(da.clone()));
+                let da = a0.diff(v);
                 match f {
-                    Func::Exp => chain(self.clone()),
-                    Func::Log => Bin('/', b(da.clone()), b(a0)),
-                    Func::Sqrt => Bin(
-                        '/',
-                        b(da.clone()),
-                        b(Bin('*', b(Num(2.0)), b(self.clone()))),
-                    ),
-                    Func::Sin => chain(Call(Func::Cos, vec![a0])),
-                    Func::Cos => Neg(b(chain(Call(Func::Sin, vec![a0])))),
-                    _ => Dt(self.clone()).into_fd(),
+                    Func::Exp => mul(self.clone(), da),
+                    Func::Log => Bin('/', b(da), b(a0)),
+                    Func::Sqrt => Bin('/', b(da), b(mul(Num(2.0), self.clone()))),
+                    Func::Sin => mul(Call(Func::Cos, vec![a0]), da),
+                    _ => Neg(b(mul(Call(Func::Sin, vec![a0]), da))),
                 }
             }
-            _ => Dt(self.clone()).into_fd(),
+            _ => self.difference(v),
         }
     }
-}
 
-/// A derivative the tree rules do not cover (powers in t, abs, min, max,
-/// ifelse): a central difference with a fixed step, still a pure function
-/// of (x, t).
-struct Dt(Expr);
-
-impl Dt {
-    fn into_fd(self) -> Expr {
-        // (f(t + h) - f(t - h)) / 2h with h = 1e-6, written as a tree.
+    /// A derivative the tree rules do not cover (varying exponents, abs,
+    /// min, max, ifelse): a central difference with a fixed step, still a
+    /// pure function of (x, t).
+    fn difference(&self, v: Var) -> Expr {
         let h = 1e-6;
-        let shift = |e: &Expr, s: f64| e.subst_t(s);
         Expr::Bin(
             '/',
             Box::new(Expr::Bin(
                 '-',
-                Box::new(shift(&self.0, h)),
-                Box::new(shift(&self.0, -h)),
+                Box::new(self.shift(v, h)),
+                Box::new(self.shift(v, -h)),
             )),
             Box::new(Expr::Num(2.0 * h)),
         )
     }
-}
 
-impl Expr {
-    fn subst_t(&self, s: f64) -> Expr {
+    fn shift(&self, v: Var, s: f64) -> Expr {
+        let moved = |e: Expr| Expr::Bin('+', Box::new(e), Box::new(Expr::Num(s)));
         match self {
-            Expr::T => Expr::Bin('+', Box::new(Expr::T), Box::new(Expr::Num(s))),
-            Expr::Num(_) | Expr::X(_) => self.clone(),
-            Expr::Neg(a) => Expr::Neg(Box::new(a.subst_t(s))),
-            Expr::Bin(o, a, b) => Expr::Bin(*o, Box::new(a.subst_t(s)), Box::new(b.subst_t(s))),
-            Expr::Call(f, a) => Expr::Call(*f, a.iter().map(|e| e.subst_t(s)).collect()),
+            Expr::T if v == Var::T => moved(Expr::T),
+            Expr::X(i) if v == Var::X(*i) => moved(Expr::X(*i)),
+            Expr::Num(_) | Expr::X(_) | Expr::T => self.clone(),
+            Expr::Neg(a) => Expr::Neg(Box::new(a.shift(v, s))),
+            Expr::Bin(o, a, b) => Expr::Bin(*o, Box::new(a.shift(v, s)), Box::new(b.shift(v, s))),
+            Expr::Call(f, a) => Expr::Call(*f, a.iter().map(|e| e.shift(v, s)).collect()),
         }
     }
+}
+
+/// What an expression is differentiated by.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Var {
+    X(usize),
+    T,
+}
+
+/// The value of an expression without x and t.
+fn constant(e: &Expr) -> Option<f64> {
+    let free = |v| !e.depends_on(v);
+    (free(Var::T) && (0..3).all(|i| free(Var::X(i)))).then(|| e.eval(&[0.0; 3], 0.0))
 }
 
 #[cfg(test)]
@@ -410,5 +440,28 @@ mod tests {
         let d = Expr::parse("t*t + sin(t) + 3*x").unwrap().dt();
         assert!((d.eval(&[0.0; 3], 0.5) - (1.0 + 0.5f64.cos())).abs() < 1e-12);
         assert!(!Expr::parse("x*y").unwrap().depends_on_t());
+    }
+
+    #[test]
+    fn gradients_match_differences() {
+        let p = [0.3, 0.7, 0.2];
+        for s in [
+            "sin(pi*x)*cos(y) + z",
+            "x^3*y^2/(1 + z)",
+            "pow(x + y, 2.5)",
+            "exp(-x*y) + sqrt(1 + x) + log(2 + y)",
+            "x^y",
+            "max(x, y)*x",
+        ] {
+            let e = Expr::parse(s).unwrap();
+            for i in 0..3 {
+                let (mut a, mut b) = (p, p);
+                a[i] += 1e-5;
+                b[i] -= 1e-5;
+                let fd = (e.eval(&a, 0.0) - e.eval(&b, 0.0)) / 2e-5;
+                let d = e.dx(i).eval(&p, 0.0);
+                assert!((d - fd).abs() < 1e-7, "{s} d{i}: {d} vs {fd}");
+            }
+        }
     }
 }

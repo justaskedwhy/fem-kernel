@@ -181,6 +181,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "runtime.panicked"            = { category = "internal", from = "D-052", meaning = "A kernel task panicked; caught and reported" }
 
 # ---------- Standard codes for module authors ----------
+"expect.failed"               = { category = "numerical", from = "D-104", meaning = "An [expect] check of the problem file did not hold" }
 "linalg.not_converged"        = { category = "numerical", from = "D-107", meaning = "Iterative linear solve hit its limit" }
 "linalg.singular"             = { category = "numerical", from = "D-107", meaning = "Matrix singular or factorization broke down" }
 "linalg.breakdown"            = { category = "numerical", from = "D-107", meaning = "Krylov breakdown" }

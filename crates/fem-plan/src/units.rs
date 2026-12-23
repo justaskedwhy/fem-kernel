@@ -3,7 +3,7 @@
 //! The kernel never converts a value between units (D-015): a quantity is
 //! its number and its unit, and units are only compared.
 
-use fem_schema::generated::problem::{Quantity, Units, UnitsSystem, Value};
+use fem_schema::generated::problem::{ExprText, Quantity, Units, UnitsSystem, Value};
 use fem_units::{Unit, UnitTable};
 
 use crate::expr::Expr;
@@ -59,6 +59,16 @@ impl Val {
             };
         }
         v
+    }
+}
+
+impl Val {
+    /// Its derivative along `x_i`.
+    pub fn dx(&self, i: usize) -> Val {
+        match self {
+            Val::Const(_, u) => Val::Const(0.0, *u),
+            Val::Expr(e, u) => Val::Expr(e.dx(i), *u),
+        }
     }
 }
 
@@ -170,18 +180,56 @@ impl UnitCtx {
                 Ok(Val::Const(x, u))
             }
             Value::Variant2 { units, value } => Ok(Val::Const(*value, self.unit(units)?)),
-            Value::Variant3 { expr, units } => {
-                let e = Expr::parse(expr).map_err(|e| format!("expr \"{expr}\": {e}"))?;
-                let u = match units {
-                    Some(u) => self.unit(u)?,
-                    None => Unit::ONE,
-                };
-                Ok(Val::Expr(e, u))
+            Value::Variant3 {
+                expr: ExprText::String(expr),
+                units,
+            } => {
+                let u = units.as_ref().map_or(Ok(Unit::ONE), |u| self.unit(u))?;
+                self.expression(expr, u)
             }
+            Value::Variant3 {
+                expr: ExprText::Array(_),
+                ..
+            } => Err("a list of expressions is a vector; one value is needed here".into()),
             Value::Variant4 { file, .. } => Err(format!(
                 "values from files ({file}) are read by the reference modules of M4; not supported yet"
             )),
         }
+    }
+
+    fn expression(&self, text: &str, unit: Unit) -> Result<Val, String> {
+        Expr::parse(text)
+            .map(|e| Val::Expr(e, unit))
+            .map_err(|e| format!("expr \"{text}\": {e}"))
+    }
+
+    /// How many components a value has: the length of a list of
+    /// expressions, else 1.
+    pub fn components(v: &Value) -> usize {
+        match v {
+            Value::Variant3 {
+                expr: ExprText::Array(a),
+                ..
+            } => a.len(),
+            _ => 1,
+        }
+    }
+
+    /// A value for each of `n` components: a list of expressions gives one
+    /// each, anything else is the same value for all.
+    pub fn values(&self, v: &Value, n: usize) -> Result<Vec<Val>, String> {
+        let Value::Variant3 {
+            expr: ExprText::Array(a),
+            units,
+        } = v
+        else {
+            return Ok(vec![self.value(v)?; n]);
+        };
+        if a.len() != n {
+            return Err(format!("{} expressions for {n} component(s)", a.len()));
+        }
+        let u = units.as_ref().map_or(Ok(Unit::ONE), |u| self.unit(u))?;
+        a.iter().map(|e| self.expression(e, u)).collect()
     }
 
     /// A time quantity as the number the run uses: divided by the time

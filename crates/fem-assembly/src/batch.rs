@@ -55,12 +55,16 @@ impl std::fmt::Debug for CoeffSource<'_> {
 }
 
 impl CoeffSource<'_> {
-    fn order(&self, block: usize) -> u8 {
+    /// Polynomial degree the coefficient counts with in the default
+    /// quadrature degree. A function counts one above the test functions,
+    /// so sampling it costs no order of convergence.
+    fn order(&self, block: usize, test: u8) -> u8 {
         match self {
             CoeffSource::Field { space, .. } => {
                 space.elements().get(block).map_or(0, |e| e.spec().order)
             }
-            _ => 0,
+            CoeffSource::Function { .. } => test + 1,
+            CoeffSource::Constant(_) => 0,
         }
     }
 }
@@ -438,7 +442,7 @@ pub(crate) fn eval(
     let pcoef = integral
         .coeffs
         .iter()
-        .map(|c| c.order(b))
+        .map(|c| c.order(b, ptest))
         .max()
         .unwrap_or(0);
     let degree = integral.degree.unwrap_or(ptest + ptrial + pcoef);

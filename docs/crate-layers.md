@@ -28,7 +28,12 @@ fem-plan, which owns the store (its API is scheduler-thread only, LLD 7).
 fem-assembly does not depend on fem-store either: an `AssemblyPlan` states the
 scratch bytes one block needs, and fem-plan reserves them.
 
+Outside the layers sit the reference modules in `modules/` and the crate they
+share, `fem-module-rt` (depends on fem-ids and fem-schema only). They are
+loaded through the C ABI like any other module, so no kernel crate depends on
+them. A module may use fem-units, fem-mesh and fem-space as plain libraries.
+
 `unsafe` code is denied workspace-wide and allowed only in fem-shm,
-fem-transport and fem-host's `abi` module (the T2 loader, D-019, D-088), each
-use with a `// SAFETY:` comment. The test modules (`src/bin`) may use it to
+fem-transport, fem-host's `abi` module (the T2 loader, D-019, D-088) and
+fem-module-rt's `abi` and `testing` modules (the other side of it), each use with a `// SAFETY:` comment. The test modules (`src/bin`) may use it to
 stand in for SDK code.

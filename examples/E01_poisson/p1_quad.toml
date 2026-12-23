@@ -1,0 +1,15 @@
+# E1 with P1 on quadrilaterals.
+schema = "fem.problem/1.0"
+include = ["problem.toml"]
+
+[mesher]
+params = { cell = "quad" }
+
+[fields.u]
+space = { degree = 1 }
+
+[expect.convergence]
+rate = { value = 2.0 }
+
+[expect.convergence.h1]
+rate = { value = 1.0 }

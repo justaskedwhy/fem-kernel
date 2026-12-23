@@ -82,7 +82,7 @@ pub enum MeshError {
         to: String,
     },
     /// Points without a length unit.
-    #[error("points must carry a length unit, found {found}")]
+    #[error("points must carry a length unit (or 1 in a nondimensional problem), found {found}")]
     Units {
         /// What was found.
         found: String,

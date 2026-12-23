@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use fem_host::{Host, ModuleRecord};
 use fem_ids::{codes, warnings};
-use fem_schema::generated::problem::{OutputTimes, ProblemFile, Slot};
+use fem_schema::generated::problem::{ConvergenceVary, OutputTimes, ProblemFile, Slot};
 use serde_json::{Map, Value as Json, json};
 
 use crate::diag::Diags;
@@ -27,6 +27,10 @@ pub const STAGES: [&str; 10] = [
     "postprocess",
     "write",
 ];
+
+/// Refines the mesh of a convergence study whose problem has no refine
+/// transform of its own.
+const REFINE: &str = "fem.ref.refine@*";
 
 /// One filled slot.
 #[derive(Clone, Debug)]
@@ -48,6 +52,10 @@ pub struct SlotUse {
 pub struct Pipeline {
     /// The mesher.
     pub mesher: Option<SlotUse>,
+    /// Mesh transforms, in order (D-097).
+    pub transforms: Vec<SlotUse>,
+    /// Refines the mesh from level to level of a convergence study.
+    pub refine: Option<SlotUse>,
     /// The time integrator (transient problems).
     pub integrator: Option<SlotUse>,
     /// Named linalg slots (D-118).
@@ -60,6 +68,8 @@ impl Pipeline {
     /// Every module in the pipeline.
     pub fn uses(&self) -> Vec<&SlotUse> {
         let mut v: Vec<&SlotUse> = self.mesher.iter().collect();
+        v.extend(self.transforms.iter());
+        v.extend(self.refine.iter());
         v.extend(self.integrator.iter());
         v.extend(self.linalg.values());
         v
@@ -150,12 +160,7 @@ fn slot(
 pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     // Sections whose stage needs modules that come with M4 (or later):
     // reported here rather than ignored.
-    let later: [(&str, bool, &str); 10] = [
-        (
-            "mesh_transform",
-            !doc.mesh_transform.is_empty(),
-            "mesh_transform modules",
-        ),
+    let later: [(&str, bool, &str); 9] = [
         (
             "form_transform",
             !doc.form_transform.is_empty(),
@@ -203,13 +208,6 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             );
         }
     }
-    if !doc.expect.is_empty() {
-        d.note(
-            codes::PLAN_PROBLEM,
-            "expect",
-            "[expect] checks need the probe postprocessor (M4); they are not evaluated in this run",
-        );
-    }
     let mut stages: Vec<(&'static str, String)> = Vec::new();
     let mesher = match &doc.mesher {
         Some(s) => slot(host, s, "mesher", "mesh", "mesher", d),
@@ -222,6 +220,37 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             None
         }
     };
+    let mut transforms = Vec::new();
+    for (k, t) in doc.mesh_transform.iter().enumerate() {
+        let name = format!("mesh_transform[{k}]");
+        transforms.extend(slot(host, t, &name, "mesh_transform", "mesh_transform", d));
+    }
+    // A convergence study refines with the problem's own refine transform,
+    // else with the reference module.
+    let study = doc.expect.as_ref().and_then(|e| e.convergence.as_ref());
+    let refine = study
+        .filter(|c| c.vary == ConvergenceVary::MeshRefine)
+        .and_then(|_| {
+            let own = transforms.iter().find(|t| {
+                let kinds = t.record.capability("kinds").and_then(Json::as_array);
+                kinds.is_some_and(|k| k.contains(&json!("refine")))
+            });
+            let name = "expect.convergence";
+            match own {
+                Some(t) => Some(SlotUse {
+                    slot: name.into(),
+                    ..t.clone()
+                }),
+                None => {
+                    let s = Slot {
+                        fallback: None,
+                        params: Map::new(),
+                        use_: REFINE.parse().expect("a module reference"),
+                    };
+                    slot(host, &s, name, "mesh_transform", "mesh_transform", d)
+                }
+            }
+        });
     let integrator = doc
         .time_integrator
         .as_ref()
@@ -247,7 +276,11 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         let by = match st {
             "problem" => "kernel (load, check, lower)".to_string(),
             "mesh" => who(&mesher).unwrap_or_else(|| "missing".into()),
-            "mesh_transform" => "none".into(),
+            "mesh_transform" if transforms.is_empty() => "none".into(),
+            "mesh_transform" => {
+                let l: Vec<String> = transforms.iter().map(|t| t.record.label()).collect();
+                l.join(", ")
+            }
             "function_space" => "kernel default (fem.ref.lagrange built in)".into(),
             "local_forms" => "kernel reference evaluator (D-030)".into(),
             "assemble" => "kernel (fem-assembly)".into(),
@@ -269,6 +302,8 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     }
     Pipeline {
         mesher,
+        transforms,
+        refine,
         integrator,
         linalg,
         stages,

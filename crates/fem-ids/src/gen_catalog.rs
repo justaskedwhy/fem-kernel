@@ -29,6 +29,8 @@ pub mod codes {
     pub const BATCH_TYPE_MISMATCH: ErrorCode = ErrorCode("batch.type_mismatch");
     /// Degree not supported for this cell
     pub const ELEMENT_UNSUPPORTED_DEGREE: ErrorCode = ErrorCode("element.unsupported_degree");
+    /// An [expect] check of the problem file did not hold
+    pub const EXPECT_FAILED: ErrorCode = ErrorCode("expect.failed");
     /// Compiled kernel differs from the reference evaluator
     pub const FORM_KERNEL_MISMATCH: ErrorCode = ErrorCode("form.kernel_mismatch");
     /// Opaque operator has no derivative and allow_fd is off
@@ -366,6 +368,12 @@ pub const ERRORS: &[CatalogEntry] = &[
         category: Some(Category::Unsupported),
         meaning: "Degree not supported for this cell",
         from: "D-107",
+    },
+    CatalogEntry {
+        code: codes::EXPECT_FAILED,
+        category: Some(Category::Numerical),
+        meaning: "An [expect] check of the problem file did not hold",
+        from: "D-104",
     },
     CatalogEntry {
         code: codes::FORM_KERNEL_MISMATCH,

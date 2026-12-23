@@ -3,3 +3,6 @@
 .fem/
 .DS_Store
 __pycache__/
+
+# Run folders of the examples.
+runs/

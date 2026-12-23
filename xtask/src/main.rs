@@ -3,6 +3,8 @@
 //! ```text
 //! cargo xtask gen     regenerate every generated file from schemas/
 //! cargo xtask check   fail if any generated file differs from what gen would write
+//! cargo xtask modules [--release] [--out DIR]
+//!                     build the reference modules and put them where `fem` finds them
 //! ```
 //!
 //! Generated files (never edit them by hand; edit the schema and run `gen`):
@@ -12,6 +14,8 @@
 //!
 //! CI runs `check`, so the committed code can never drift from the schemas
 //! (D-070, L-07).
+
+mod modules;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -63,6 +67,19 @@ const SCHEMAS: &[SchemaSpec] = &[
 fn main() -> ExitCode {
     let task = std::env::args().nth(1).unwrap_or_default();
     let root = workspace_root();
+    if task == "modules" {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        return match modules::stage(&root, &args) {
+            Ok(dir) => {
+                println!("reference modules are in {}", dir.display());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("xtask: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let files = match generate(&root) {
         Ok(f) => f,
         Err(e) => {
@@ -108,7 +125,7 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("usage: cargo xtask <gen|check>");
+            eprintln!("usage: cargo xtask <gen|check|modules>");
             ExitCode::FAILURE
         }
     }
