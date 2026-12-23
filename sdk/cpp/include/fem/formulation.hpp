@@ -63,6 +63,10 @@ public:
     view<const double, 3> coefficient(const std::string& name) const;
     view<const double, 4> grad_coefficient(const std::string& name) const;
 
+    /// What the module keeps at the quadrature points (`[[storage]]`, kind `qp_state`), as
+    /// of the last accepted solution: [cell][qp][component].
+    view<const double, 3> qp_state(const std::string& name) const;
+
 protected:
     struct Argument {
         std::string field;
@@ -109,7 +113,7 @@ public:
 /// Where element matrices and vectors go. Asked for the first time, they are zero.
 class LocalOut {
 public:
-    enum class Kind { any, matrix, vector, scalar };
+    enum class Kind { any, matrix, vector, scalar, state };
 
     /// Memory for `kind`, of the kernel, or of its own when `into` is empty.
     LocalOut(std::size_t cells, std::size_t rows, std::size_t cols, Kind kind = Kind::any, std::span<double> into = {});
@@ -120,18 +124,27 @@ public:
     view<double, 2> vectors(const std::string& unit = "1");
     /// One number per cell, for functionals.
     std::span<double> scalars();
+    /// The new values of a `qp_state` field of the module: [cell][qp][component]. They
+    /// start as the old ones; a field not asked for here keeps them.
+    view<double, 3> state(const std::string& name);
 
     /// Whether the kernel wants them now; computing what it does not want is
     /// allowed, but wasted.
     bool wants_matrices() const noexcept { return kind_ == Kind::any || kind_ == Kind::matrix; }
     bool wants_vectors() const noexcept { return kind_ == Kind::any || kind_ == Kind::vector; }
+    /// Once for each accepted solution, and never for an iteration or a rejected step.
+    bool wants_state() const noexcept { return kind_ == Kind::state; }
 
     /// What was asked for, as arrays; null otherwise.
     const Array* matrix_array() const noexcept { return m_.used ? &m_.array : nullptr; }
     const Array* vector_array() const noexcept { return v_.used ? &v_.array : nullptr; }
+    /// The new values by field.
+    std::map<std::string, Array> state_arrays() const;
 
     /// Where the memory comes from, instead of the heap.
     std::function<std::span<double>(std::size_t, const std::string&)> allocate;
+    /// Where the old values of `state` come from.
+    const CellBatch* batch = nullptr;
 
 private:
     struct Part {
@@ -146,6 +159,7 @@ private:
     Kind kind_;
     std::span<double> into_;
     Part m_, v_, s_;
+    std::map<std::string, Part> state_;
 };
 
 /// The base of formulation modules.

@@ -33,6 +33,7 @@ endfunction()
 
 add_both(probe modules/probe)
 add_both(services modules/services)
+add_both(history modules/history)
 add_both(diffusion ../examples/diffusion)
 add_both(backward_euler ../examples/backward_euler)
 if(Eigen3_FOUND)

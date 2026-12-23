@@ -41,3 +41,13 @@ def local(ctx, call):
 # Optional: @mod.local_facets for integrals over facets, and @mod.action, which applies
 # the element matrices to a vector without making them. The capabilities `facets` and
 # `action` in the manifest switch them on; `terms = ["dt", "rest"]` adds a time derivative.
+#
+# Optional: values the module keeps at the quadrature points, such as a plastic strain.
+# Declare each in the manifest:
+#     [[storage]]
+#     name = "alpha"
+#     kind = "qp_state"
+#     units = "1"
+# b["qp_state/alpha"] (c, q) then has the values of the last accepted solution. Once a new
+# solution is accepted, local is called with b.meta["out"] == "qp_state" and returns the new
+# ones: {"qp_state": {"alpha": new}}. Compute them only then, never in between.

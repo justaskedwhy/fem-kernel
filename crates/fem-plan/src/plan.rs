@@ -84,6 +84,19 @@ pub fn plan(
         })
         .ok()
     });
+    if let Some(m) = &formulation {
+        if !m.writes.is_empty() && !m.is_asked() {
+            d.warn(
+                codes::PLAN_PROBLEM,
+                "equations.use",
+                format!(
+                    "{} is not asked for new values of {}, because it has no term rest; they stay as they start",
+                    m.label,
+                    m.writes.join(", ")
+                ),
+            );
+        }
+    }
     let names = lower::Names {
         formulation,
         ops,

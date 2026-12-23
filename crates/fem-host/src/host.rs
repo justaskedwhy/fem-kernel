@@ -372,6 +372,17 @@ impl Host {
             .push(w);
     }
 
+    /// What `units_check` makes of a wrong unit: nothing, a warning, or
+    /// the error (D-015).
+    pub(crate) fn unit_mismatch(&self, e: ErrorObject) -> Result<(), ErrorObject> {
+        match self.cfg.units_check {
+            UnitsCheck::Off => {}
+            UnitsCheck::Error => return Err(e),
+            _ => self.warn(e),
+        }
+        Ok(())
+    }
+
     /// Warnings so far.
     pub fn warnings(&self) -> Vec<ErrorObject> {
         self.warnings
@@ -1122,10 +1133,7 @@ impl Host {
                     )
                     .with_module(module)
                     .with_detail("port", port.clone());
-                    if self.cfg.units_check == UnitsCheck::Error {
-                        return Err(e);
-                    }
-                    self.warn(e);
+                    self.unit_mismatch(e)?;
                 }
             }
         }

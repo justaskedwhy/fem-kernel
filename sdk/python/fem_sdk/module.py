@@ -358,6 +358,8 @@ class Session:
             if v is None:
                 continue
             port = ports[name.partition("[")[0]]
+            if port.name == "qp_state" and isinstance(v, Mapping):
+                v = self._state(call, v)
             if port.list and port.object and isinstance(v, (list, tuple)):
                 for i, x in enumerate(v):
                     outputs[f"{name}[{i}]" if i else name] = self._output(call, port, x)
@@ -375,6 +377,17 @@ class Session:
         if self.ctx.metrics:
             result["metrics"] = pxf._json(self.ctx.metrics)
         return result
+
+    def _state(self, call: Call, new: Mapping[str, Any]) -> list[pxf.Field]:
+        """New values at the quadrature points by field, in the units of the old ones."""
+        old = call.inputs.block
+        fields = []
+        for name, v in new.items():
+            if not isinstance(v, pxf.Field):
+                unit = old.units.get(f"qp_state/{name}", "1")
+                v = pxf.Field(v, {"name": name, "location": "qp"}, unit)
+            fields.append(v)
+        return fields
 
     def _output(self, call: Call, port: Port, v: Any) -> dict[str, Any]:
         from .batch import Pending

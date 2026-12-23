@@ -152,6 +152,9 @@ impl<'a> Block<'a> {
 pub fn run(a: &Allocator, c: &Call<'_>) -> Res<(serde_json::Value, Outs)> {
     let b = Block::new(c)?;
     let meta = c.input("block")?.meta();
+    if meta["out"] == "qp_state" && c.module == "test.counter" {
+        return counted(a, &b);
+    }
     let matrix = meta["out"] == "matrix";
     let name = |k: usize| meta["arguments"][k]["field"].as_str().unwrap_or_default();
     let mut values = match (c.module, c.op) {
@@ -164,6 +167,7 @@ pub fn run(a: &Allocator, c: &Call<'_>) -> Res<(serde_json::Value, Outs)> {
             Some(b.vector(|p, v| if right(p) { -g[p * 2 + v.c] * v.v } else { 0.0 }))
         }
         ("test.dg", op) => Some(dg(&b, matrix, op == "local_facets")?),
+        ("test.counter", _) => Some(counter(&b, matrix, meta["term"] == "dt")?),
         (m, _) if m.starts_with("test.heat") => Some(heat(&b, matrix, meta["term"] == "dt")?),
         _ => None,
     };
@@ -266,6 +270,62 @@ fn heat(b: &Block<'_>, matrix: bool, dt: bool) -> Res<Vec<f64>> {
     }
     let g = b.coefficient("u", "grads")?;
     Ok(b.vector(|p, v| k[p] * dot([g[p * 2], g[p * 2 + 1]], v.g)))
+}
+
+/// dt(u) = 1 + n, where `n` counts the accepted steps at every quadrature
+/// point and `last` is the solution and the time of the last one.
+fn counter(b: &Block<'_>, matrix: bool, dt: bool) -> Res<Vec<f64>> {
+    let config = &b.c.params["config"];
+    if matrix {
+        // The derivative of the rest is 0. This one is wrong, so that Newton
+        // takes many iterations, more of them when the step is long.
+        let wrong = config["tangent"].as_f64().unwrap_or(0.0);
+        let c = if dt { 1.0 } else { wrong };
+        return Ok(b.matrix(|_, u, v| c * u.v * v.v));
+    }
+    let n = b.c.numbers("block", "qp_state/n")?;
+    let last = b.c.numbers("block", "qp_state/last")?;
+    // What `last` must be after n steps of this length.
+    let step = config["step"].as_f64().unwrap_or(0.1);
+    let wrong = |p: usize| {
+        let (u, t) = (step * n[p] * (n[p] + 1.0) / 2.0, step * n[p]);
+        (last[p * 2] - u).abs() + (last[p * 2 + 1] - t).abs()
+    };
+    Ok(b.vector(|p, v| -(1.0 + n[p] + wrong(p)) * v.v))
+}
+
+/// The new values of its fields; `last` first, the other order than in the
+/// manifest.
+fn counted(a: &Allocator, b: &Block<'_>) -> Res<(serde_json::Value, Outs)> {
+    let bad = b.c.params["config"]["bad"].as_str().unwrap_or_default();
+    let u = b.coefficient("u", "values")?;
+    let t = b.c.input("block")?.meta()["time"].as_f64().unwrap_or(0.0);
+    let last: Vec<f64> = u.iter().flat_map(|u| [*u, t]).collect();
+    let mut n = b.c.numbers("block", "qp_state/n")?;
+    n.iter_mut().for_each(|n| *n += 1.0);
+    let (mut name, mut unit) = ("n", Unit::ONE);
+    match bad {
+        "state_nan" => n[0] = f64::NAN,
+        "state_size" => n.truncate(b.nc),
+        "state_name" => name = "m",
+        "state_twice" => name = "last",
+        "state_unit" => unit = "m".parse().expect("a unit"),
+        _ => {}
+    }
+    let field = |name: &str, shape: &[usize], unit: Unit, v: &[f64]| {
+        let meta = json!({"location": "qp", "name": name});
+        let o = Make::new::<types::Field>(a, meta);
+        o.f64("values", shape, unit, v).done()
+    };
+    let mut out = vec![(
+        "qp_state".to_string(),
+        field("last", &[b.nc, b.nq, 2], Unit::ONE, &last),
+    )];
+    if bad != "state_part" {
+        let shape = [b.nc, n.len() / b.nc];
+        out.push(("qp_state[1]".into(), field(name, &shape, unit, &n)));
+    }
+    Ok((json!({}), out))
 }
 
 /// E4: velocity u and pressure p. The two pressure functions give 0.

@@ -85,7 +85,7 @@ CellBatchMeta CellBatchMeta::parse(const json& j, const std::string& at) {
     f.maybe("coefficients", o.coefficients, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.need("dim", o.dim, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.need("gdim", o.gdim, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
-    f.maybe("out", o.out, [](const json& j, const std::string& at) { return get_choice(j, at, {"matrix", "vector"}); });
+    f.maybe("out", o.out, [](const json& j, const std::string& at) { return get_choice(j, at, {"matrix", "vector", "qp_state"}); });
     f.maybe("term", o.term, [](const json& j, const std::string& at) { return get_choice(j, at, {"dt2", "dt", "linear", "rest"}); });
     f.maybe("time", o.time, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     o.unknown = f.rest();

@@ -9,6 +9,7 @@
 
 use fem_form::{FormError, Shape, Symbols, WeakForm, parse_form};
 use fem_host::ModuleRecord;
+use fem_schema::generated::manifest::StorageKind;
 use fem_units::Unit;
 use serde_json::Value as Json;
 
@@ -31,6 +32,8 @@ pub struct ModuleForm {
     pub symmetric: bool,
     /// Cells in one call.
     pub block: usize,
+    /// The qp_state fields of its `[[storage]]`, which it writes (D-041).
+    pub writes: Vec<String>,
 }
 
 /// The names in the capability `terms`: the matrices of the second and first
@@ -80,7 +83,19 @@ impl ModuleForm {
                 Some(false) => cells.min(256),
                 _ => cells,
             } as usize,
+            writes: {
+                let own = m.manifest.storage.iter();
+                let own = own.filter(|s| s.kind == StorageKind::QpState);
+                own.map(|s| s.name.clone()).collect()
+            },
         })
+    }
+
+    /// Whether the kernel can ask it for new values at the quadrature
+    /// points: they come with the term that gets the solution. Without a
+    /// time derivative that is all of the equation.
+    pub fn is_asked(&self) -> bool {
+        self.terms.iter().any(|t| t == "rest")
     }
 
     /// The form with the structure of the module's equation.

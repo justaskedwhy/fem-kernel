@@ -237,6 +237,15 @@ pub struct Forms {
 }
 
 impl Forms {
+    /// The qp_state fields the formulation module writes.
+    pub fn written(&self) -> impl Iterator<Item = &PointDef> {
+        let of = |p: &&PointDef| {
+            let m = self.module.as_ref();
+            m.is_some_and(|m| m.writes.contains(&p.name))
+        };
+        self.points.iter().filter(of)
+    }
+
     /// The fields without those form_transform modules added: what to lower
     /// the forms with again.
     pub fn given(&self) -> Fields {

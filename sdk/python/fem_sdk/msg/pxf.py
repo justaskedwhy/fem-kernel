@@ -43,7 +43,7 @@ class CellBatchMeta(Open):
     coefficients: list[str] | None = None
     dim: Annotated[int, _F(ge=0)]
     gdim: Annotated[int, _F(ge=0)]
-    out: Literal["matrix", "vector"] | None = _F(default=None, description="What the kernel wants of it; both when absent")
+    out: Literal["matrix", "vector", "qp_state"] | None = _F(default=None, description="What the kernel wants of it; matrix and vector when absent. qp_state: once for each accepted solution, the new values of the fields the module declares in [[storage]]")
     term: Literal["dt2", "dt", "linear", "rest"] | None = _F(default=None, description="Which term of the equation the kernel wants (D-134)")
     time: float | None = None
 

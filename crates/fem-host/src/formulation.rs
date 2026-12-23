@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use fem_form::{
     BasisView, CellBatch, CoefView, FormError, KernelNeeds, LocalKernel, LocalOut, MeasureKind,
-    OutKind, Result, Shape,
+    OutKind, QpStateView, Result, Shape,
 };
 use fem_ids::codes;
 use fem_pxf::{DType, PxfBuilder, PxfObject, Slot, types};
@@ -27,6 +27,9 @@ pub struct FormulationInfo {
     pub points: Vec<String>,
     /// Coefficients of the kernel the module does not get.
     pub hidden: Vec<String>,
+    /// The fields at quadrature points the module writes, with their
+    /// components, in the order they have in `CellBatch::qp_state`.
+    pub writes: Vec<(String, usize)>,
     /// Unit of the coordinates.
     pub length: Unit,
     /// It has `action`.
@@ -203,7 +206,11 @@ impl ModuleKernel {
         let mut meta = json!({
             "cell_block": self.block, "cell_type": self.cell, "dim": dim, "gdim": gdim,
             "time": b.time, "term": self.term,
-            "out": if self.needs.out == OutKind::Matrix { "matrix" } else { "vector" },
+            "out": match self.needs.out {
+                _ if b.qp_state.is_some() => "qp_state",
+                OutKind::Matrix => "matrix",
+                _ => "vector",
+            },
             "arguments": args.into_iter().flatten().collect::<Vec<Value>>(),
             "coefficients": names.filter(mine).collect::<Vec<_>>(),
         });
@@ -299,6 +306,86 @@ impl ModuleKernel {
         Ok(())
     }
 
+    /// Has the module write the new values of its fields over the old ones
+    /// in `state`.
+    fn write_state(&self, b: &CellBatch<'_>, state: &QpStateView<'_>) -> Res<()> {
+        let batch = Arc::new(self.batch(b)?);
+        let spec = CallSpec::run("local")
+            .input("block", batch)
+            .output("qp_state", "Field[]?");
+        let turn = self.info.turn.lock();
+        let r = self.host.call(self.id, spec);
+        drop(turn);
+        let r = r?;
+        let mut done = Vec::new();
+        let fields = r
+            .outputs
+            .iter()
+            .filter(|(p, _)| p.split('[').next() == Some("qp_state"));
+        for (port, o) in fields {
+            if o.object_type() != "Field" {
+                return Err(self.wrong(format!(
+                    "output {port} of {} should be a Field, the module wrote {}",
+                    self.module,
+                    o.object_type()
+                )));
+            }
+            let name = o.meta()["name"].as_str().unwrap_or_default();
+            let mut at = 0;
+            let mut own = self.info.writes.iter().map(|(n, size)| {
+                at += size;
+                (n, at - size, *size)
+            });
+            let Some((_, first, size)) = own.find(|(n, ..)| *n == name) else {
+                return Err(self.wrong(format!(
+                    "{} returned new values of {name:?}, which is not a qp_state field of its [[storage]]",
+                    self.module
+                )));
+            };
+            if done.contains(&name) {
+                return Err(self.wrong(format!(
+                    "{} returned new values of {name} twice",
+                    self.module
+                )));
+            }
+            done.push(name);
+            let a = o.array("values").map_err(pxf)?;
+            let (unit, own) = (a.unit().unwrap_or(Unit::ONE), self.unit(name));
+            if unit != own {
+                let e = ErrorObject::new(
+                    codes::HOST_PORT_UNITS,
+                    format!(
+                        "{} returned {name} in {unit}, the field is in {own}",
+                        self.module
+                    ),
+                );
+                self.host.unit_mismatch(e.with_module(&self.module))?;
+            }
+            let v = a.to_vec::<f64>().map_err(pxf)?;
+            let n = b.n_cells * b.n_qp;
+            if v.len() != n * size {
+                return Err(self.wrong(format!(
+                    "{} returned {} numbers for {name}, the block needs {}",
+                    self.module,
+                    v.len(),
+                    n * size
+                )));
+            }
+            if v.iter().any(|v| !v.is_finite()) {
+                return Err(self.wrong(format!(
+                    "{} returned numbers for {name} that are not finite",
+                    self.module
+                )));
+            }
+            for (to, v) in state.values.chunks(state.size).zip(v.chunks(size)) {
+                for (to, v) in to[first..].iter().zip(v) {
+                    to.set(*v);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn check_symmetry(&self, nc: usize, out: &[f64]) -> Res<()> {
         let per = out.len() / nc.max(1);
         let n = (per as f64).sqrt() as usize;
@@ -327,6 +414,9 @@ impl LocalKernel for ModuleKernel {
     }
 
     fn eval(&self, b: &CellBatch<'_>, out: LocalOut<'_>) -> Result<()> {
+        if let Some(state) = &b.qp_state {
+            return self.write_state(b, state).map_err(form_err);
+        }
         match out {
             LocalOut::Matrix(o) => {
                 self.local(b, "matrices", o).map_err(form_err)?;

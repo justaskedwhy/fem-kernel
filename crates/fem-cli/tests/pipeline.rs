@@ -1108,6 +1108,69 @@ fn formulation_modules_take_the_place_of_the_weak_form() {
 }
 
 #[test]
+fn a_formulation_module_keeps_state_at_the_quadrature_points() {
+    let state = "[[storage]]\nname = \"n\"\nkind = \"qp_state\"\nunits = \"1\"\n\
+                 [[storage]]\nname = \"last\"\nkind = \"qp_state\"\nunits = \"1\"\nshape = [2]\n";
+    let caps = |terms: &str| format!("[capabilities]\nterms = [{terms}]\n{state}");
+    let p = Project::new()
+        .module("test.counter", "formulation", &caps("\"dt\", \"rest\""))
+        .module("test.heat_none", "formulation", &caps("\"dt\", \"linear\""));
+    let own = with(
+        COUNTER,
+        "[fields.n]\nkind = \"qp_state\"\nspace = { degree = 2 }\nunits = \"1\"\n",
+        "",
+    );
+    let slot = |id: &str, params: &str| {
+        let slot = format!("use = \"{id}@^0.1\"\nparams = {{ {params} }}");
+        with(&own, "weak_form = \"dt(u)*v*dx = (1 + n)*v*dx\"", &slot)
+    };
+
+    // Several Newton iterations in every step, each step counted once.
+    let counted = slot("test.counter", "tangent = 0.5");
+    let counted = with(&counted, "atol = 1e-12", "atol = 1e-6");
+    let steps = |name: &str| {
+        let r = p.path().join("runs").join(name).join("report.json");
+        let r: Value = serde_json::from_slice(&std::fs::read(r).unwrap()).unwrap();
+        r["steps"].as_u64().unwrap()
+    };
+    p.run("whole", &counted);
+    assert_eq!(steps("whole"), 5);
+    // Steps 1 to 4 are in the checkpoint, with what the module wrote.
+    let o = p.fem("rest", &counted, &["--resume", "whole"]);
+    assert!(o.status.success(), "{}", text(&o));
+
+    // Newton is too slow with dt = 0.1, so that step is rejected; ten steps
+    // half as long follow, and u = 0.05 (1 + 2 + ... + 10).
+    let halved = with(&counted, "tangent = 0.5", "tangent = 1.0, step = 0.05");
+    let halved = with(&halved, "order = 1", "order = 1, max_newton = 10");
+    let halved = with(&halved, "u = 1.5", "u = 2.75");
+    p.run("halved", &halved);
+    assert_eq!(steps("halved"), 10);
+
+    // A field it does not return keeps its values, n = 0 here.
+    let e = p.refused("part", &slot("test.counter", "bad = \"state_part\""));
+    assert!(e.contains("FAIL"), "{e}");
+    for (what, says) in [
+        ("state_nan", "not finite"),
+        ("state_size", "the block needs"),
+        ("state_name", "not a qp_state field of its [[storage]]"),
+        ("state_twice", "last twice"),
+        ("state_unit", "host.port_units"),
+    ] {
+        let e = p.refused("bad", &slot("test.counter", &format!("bad = \"{what}\"")));
+        assert!(e.contains(says), "{what}: {e}");
+    }
+
+    // Without the term rest it never sees the solution.
+    let o = p.fem("none", &slot("test.heat_none", ""), &[]);
+    let said = text(&o);
+    assert!(
+        said.contains("not asked for new values of n, last"),
+        "{said}"
+    );
+}
+
+#[test]
 fn formulation_modules_are_checked() {
     let p = Project::new()
         .module(

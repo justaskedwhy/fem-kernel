@@ -34,7 +34,7 @@ use fem_plan::units::Val;
 
 use crate::conditions::Conditions;
 use crate::files::Data;
-use crate::points::Held;
+use crate::points::{Held, Writer};
 
 type Res<T> = Result<T, ErrorObject>;
 
@@ -174,7 +174,7 @@ pub struct System {
     /// The qp_state fields.
     pub points: Vec<crate::points::PointField>,
     /// The fields kernels write, each with the part that does.
-    pub(crate) writers: Vec<(String, usize)>,
+    pub(crate) writers: Vec<Writer>,
     /// The last sum of named matrices, with its terms.
     last_sum: Mutex<Option<(Terms, CsrMatrix)>>,
 }
@@ -481,6 +481,7 @@ impl Operators {
             units: units.chain(files).collect(),
             points: forms.points.iter().map(|p| p.name.clone()).collect(),
             hidden,
+            writes: forms.written().map(|p| (p.name.clone(), p.ncomp)).collect(),
             length: mesh.length_unit(),
             action: m.action,
             symmetric: m.symmetric,

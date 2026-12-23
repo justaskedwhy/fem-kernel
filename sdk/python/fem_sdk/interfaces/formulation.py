@@ -33,7 +33,7 @@ class Formulation(Interface):
             required=True,
             params=[],
             inputs=(Port("block", ("CellBatch",), False, False, True),),
-            outputs=(Port("matrices", ("LocalMatrices",), False, True, True), Port("vectors", ("LocalVectors",), False, True, True),),
+            outputs=(Port("matrices", ("LocalMatrices",), False, True, True), Port("qp_state", ("Field",), True, True, True), Port("vectors", ("LocalVectors",), False, True, True),),
         ),
         "local_facets": Operation(
             "local_facets",
@@ -52,11 +52,11 @@ class Formulation(Interface):
     }
 
     def local(self, fn: F) -> F:
-        """One pair of a test and a trial field on one block of cells; the block's meta says which term and whether the kernel wants the matrix or the vector. All terms are on the left side of `... = 0`: the vector of `rest` is the residual at the given state (coefficients named like the unknowns), its matrix the derivative. A missing matrix is 0 between two fields.
+        """One pair of a test and a trial field on one block of cells; the block's meta says which term and whether the kernel wants the matrix or the vector. All terms are on the left side of `... = 0`: the vector of `rest` is the residual at the given state (coefficients named like the unknowns), its matrix the derivative. A missing matrix is 0 between two fields. After a solution is accepted, out = qp_state asks once for the new values of the qp_state fields of the module's [[storage]]: a Field per field, with its name, location qp and values (cells, points, ...); a missing one keeps its values. Only the term rest is asked.
 
         Required.
         Inputs: block (CellBatch).
-        Outputs: matrices (LocalMatrices?), vectors (LocalVectors?).
+        Outputs: matrices (LocalMatrices?), qp_state (Field[]?), vectors (LocalVectors?).
         """
         return self._operation("local", fn)
 

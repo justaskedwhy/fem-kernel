@@ -22,6 +22,7 @@ class FormulationLocalOutputs(Open):
     """Output ports of local."""
 
     matrices: OutputRef | None = None
+    qp_state: OutputRef | None = None
     vectors: OutputRef | None = None
 
 

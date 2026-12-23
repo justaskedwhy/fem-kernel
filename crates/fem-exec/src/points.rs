@@ -1,7 +1,8 @@
 //! qp_state fields (D-041): numbers the kernel keeps at the quadrature
 //! points of every cell. The store owns them, with a committed and a trial
 //! copy (fem-store). Forms read the committed values as known fields; a
-//! compiled kernel writes the new ones, once for each accepted solution.
+//! compiled kernel or a formulation module writes the new ones, once for
+//! each accepted solution.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
@@ -44,6 +45,15 @@ impl std::fmt::Debug for PointField {
             .field("len", &self.len)
             .finish()
     }
+}
+
+/// A kernel that writes qp_state fields.
+#[derive(Clone, Debug)]
+pub(crate) struct Writer {
+    /// The fields: one of a compiled kernel, all its own of a module.
+    fields: Vec<String>,
+    /// Its place among the parts of the operator.
+    part: usize,
 }
 
 /// The committed values of every qp_state field, for one assembly.
@@ -144,6 +154,9 @@ impl System {
         for m in bad {
             d.error(codes::PLAN_PROBLEM, "equations.weak_form", m);
         }
+        if let Err(e) = self.find_writers() {
+            d.object(&e, "equations");
+        }
         self
     }
 
@@ -183,8 +196,21 @@ impl System {
         }
     }
 
-    /// Which kernels write which field, after the kernels were compiled.
+    /// Which kernels write which field, once the kernels are there.
     pub(crate) fn find_writers(&mut self) -> Res<()> {
+        if self.forms.module.is_some() {
+            // Every integral of the module over the cells gets the whole
+            // solution, so one call for each block is enough.
+            let fields: Vec<String> = self.forms.written().map(|p| p.name.clone()).collect();
+            let mut parts = self.writing().into_iter().flat_map(|o| &o.parts);
+            let part = parts.position(|p| p.key.1 == MeasureKind::Dx);
+            let part = part.filter(|_| !fields.is_empty());
+            self.writers = part
+                .map(|part| Writer { fields, part })
+                .into_iter()
+                .collect();
+            return Ok(());
+        }
         let mut found: BTreeMap<String, usize> = BTreeMap::new();
         for (i, p) in self.writing().iter().flat_map(|o| &o.parts).enumerate() {
             for k in p.compiled.iter().flatten() {
@@ -199,7 +225,11 @@ impl System {
                 }
             }
         }
-        self.writers = found.into_iter().collect();
+        let one = |(name, part)| Writer {
+            fields: vec![name],
+            part,
+        };
+        self.writers = found.into_iter().map(one).collect();
         Ok(())
     }
 
@@ -226,16 +256,44 @@ impl System {
         let Some(op) = self.writing() else {
             return Ok(out);
         };
-        for (name, part) in &self.writers {
-            let f = self.points.iter().find(|f| f.def.name == *name);
-            let f = f.ok_or_else(|| wrong(format!("{name} is not a qp_state field")))?;
-            let old = f.read()?;
+        for w in &self.writers {
+            let of = |name: &String| {
+                let f = self.points.iter().find(|f| f.def.name == *name);
+                f.ok_or_else(|| wrong(format!("{name} is not a qp_state field")))
+            };
+            let fields = w.fields.iter().map(of).collect::<Res<Vec<_>>>()?;
+            // The numbers of all its fields side by side, point by point.
+            // The fields have the same points: the integral reads them all.
+            let size: usize = fields.iter().map(|f| f.def.ncomp).sum();
+            let Some(one) = fields.first() else { continue };
+            let points = one.len / one.def.ncomp;
+            let mut old = vec![0.0; points * size];
+            let mut start = 0;
+            for f in &fields {
+                let (n, v) = (f.def.ncomp, f.read()?);
+                for (to, v) in old.chunks_mut(size).zip(v.chunks(n)) {
+                    to[start..start + n].copy_from_slice(v);
+                }
+                start += n;
+            }
+            let first: Vec<usize> = one.first.iter().map(|k| k / one.def.ncomp * size).collect();
+            let view = Points {
+                size,
+                first: &first,
+                values: &old,
+            };
             let mut new = old.clone();
             self.with_integrals(&self.plans, &[(1.0, op)], at, |ints| {
-                let (plan, i) = &ints[*part];
-                fem_assembly::update_points(ctx, plan, i, f.view(&old), &mut new).map_err(asm)
+                let (plan, i) = &ints[w.part];
+                fem_assembly::update_points(ctx, plan, i, view, &mut new).map_err(asm)
             })?;
-            out.push((name.clone(), new));
+            let mut start = 0;
+            for f in &fields {
+                let n = f.def.ncomp;
+                let v = new.chunks(size).flat_map(|p| &p[start..start + n]);
+                out.push((f.def.name.clone(), v.copied().collect()));
+                start += n;
+            }
         }
         Ok(out)
     }

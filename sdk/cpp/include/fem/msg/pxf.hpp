@@ -104,7 +104,7 @@ struct CellBatchMeta {
     std::optional<std::vector<std::string>> coefficients{};
     std::int64_t dim{};
     std::int64_t gdim{};
-    /// What the kernel wants of it; both when absent
+    /// What the kernel wants of it; matrix and vector when absent. qp_state: once for each accepted solution, the new values of the fields the module declares in [[storage]]
     std::optional<std::string> out{};
     /// Which term of the equation the kernel wants (D-134)
     std::optional<std::string> term{};
