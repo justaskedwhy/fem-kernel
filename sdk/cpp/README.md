@@ -73,7 +73,7 @@ one, run `fem new --lang cpp <type> <publisher>.<name>`.
 | `ctx.alloc<double>({n, 3}, "K")` | memory shared with the kernel |
 | `ctx.scratch<double>(n)` | working memory that is reused from call to call |
 | `ctx.progress(0.5, "half way")`, `ctx.info(...)` | what the user sees |
-| `ctx.check_cancel()`, `ctx.stop_token()` | for long loops of your own: did the user stop the run? |
+| `ctx.check_cancel()` | in long loops of your own: ends the call when the user stopped the run or its time is over. Nothing else can stop a T2 module |
 
 Arrays are `std::mdspan`-style views: `x(c, q, d)`.
 

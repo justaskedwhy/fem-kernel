@@ -201,10 +201,13 @@ public:
     void info(const std::string& message) { log(Level::info, message); }
     void warn(const std::string& message) { log(Level::warn, message); }
 
-    /// Asks whether the user stopped the run; for loops of your own.
-    fem::stop_token stop_token() const { return link_.stop_token(); }
-    /// Throws `Cancelled` when the run was stopped. Service calls do this too.
+    /// Throws `Cancelled` when the call should stop: the user stopped the run, or its
+    /// time is over. Service calls do this too; call it in long loops of your own, at
+    /// least every second or so. Any thread of the module may.
     void check_cancel();
+    /// For code that takes a token. In T1 it is set when the kernel cancels the call; in
+    /// T2 only when `check_cancel` or a service call finds out.
+    fem::stop_token stop_token() const { return link_.stop_token(); }
 
     /// Cores granted to this module (D-091), for OpenMP, TBB or `std::thread`.
     int threads() const noexcept { return threads_; }

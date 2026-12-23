@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -68,6 +68,9 @@ pub struct HostConfig {
     pub batch_max_entries: usize,
     /// `$/cancel` grace (D-098); per module `[capabilities] cancel_grace_s`.
     pub cancel_grace: Duration,
+    /// The user's Ctrl-C, as in fem-plan's options: from 2 on, a running T2
+    /// call sees `is_cancelled`.
+    pub cancel: Option<Arc<AtomicU8>>,
     /// Shutdown grace; per module `[capabilities] shutdown_grace_s`.
     pub shutdown_grace: Duration,
     /// Re-hash shared inputs that are not OS-sealed after every call
@@ -90,6 +93,7 @@ impl HostConfig {
             max_depth: DEFAULT_MAX_DEPTH,
             batch_max_entries: DEFAULT_MAX_ENTRIES,
             cancel_grace: Duration::from_secs(2),
+            cancel: None,
             shutdown_grace: Duration::from_secs(5),
             hash_check: true,
             units_check: UnitsCheck::Error,
@@ -495,7 +499,8 @@ impl Host {
                         continue;
                     }
                     let sym = d.symbol.as_deref().unwrap_or("fem_module_open_v1");
-                    return Ok(Box::new(T2Handle::load(rec.id.clone(), &path, sym)?));
+                    let t2 = T2Handle::load(rec.id.clone(), &path, sym)?;
+                    return Ok(Box::new(t2.with_cancel(self.cfg.cancel.clone())));
                 }
                 Tier::T1 | Tier::T0 => {
                     if d.command.is_empty() {

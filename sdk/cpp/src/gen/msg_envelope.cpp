@@ -74,16 +74,16 @@ json BatchResult::to_json() const {
 }
 
 CancelParams CancelParams::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"call"}, false);
+    const Fields f(j, at, {"id"}, false);
     CancelParams o;
-    f.need("call", o.call, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.need("id", o.id, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     o.unknown = f.rest();
     return o;
 }
 
 json CancelParams::to_json() const {
     json o = write(unknown);
-    put(o, "call", call);
+    put(o, "id", id);
     return o;
 }
 

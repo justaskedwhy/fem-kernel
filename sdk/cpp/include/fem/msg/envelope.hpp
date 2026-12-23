@@ -82,7 +82,7 @@ struct BatchResult {
 };
 
 struct CancelParams {
-    std::int64_t call{};
+    std::int64_t id{};
     /// Fields this version does not know.
     json unknown = json::object();
 

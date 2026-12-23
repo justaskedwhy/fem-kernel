@@ -66,6 +66,14 @@ FEM_TEST(cancelling) {
     solve(k);
 }
 
+FEM_TEST(cancelling_a_loop_without_services) {
+    // In T1 the kernel sends a message, which test_transport checks.
+    if (!std::string(FEM_MODULE_FILE).ends_with(".so")) return;
+    auto k = probe("cancel_alone");
+    k.cancel = true;
+    FEM_CHECK_ERROR(solve(k), codes::runtime::cancelled);
+}
+
 FEM_TEST(progress_metrics_and_checkpoints) {
     auto k = probe("");
     k.call("setup", {{"matrix", one().csr()}});

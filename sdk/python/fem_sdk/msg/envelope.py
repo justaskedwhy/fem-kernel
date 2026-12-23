@@ -37,7 +37,7 @@ class BatchResult(Open):
 
 
 class CancelParams(Open):
-    call: Annotated[int, _F(ge=0)]
+    id: Annotated[int, _F(ge=0)]
 
 
 class ConfigureParams(Open):

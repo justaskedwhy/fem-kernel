@@ -70,6 +70,8 @@ void Link::cancel() {
     stop_.request_stop();
 }
 
+bool Link::cancelled() { return stop_token().stop_requested(); }
+
 stop_token Link::stop_token() const {
     const std::scoped_lock g(stop_lock_);
     return stop_.get_token();

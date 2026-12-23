@@ -64,6 +64,8 @@ public:
 
     /// Stops the running call. Any thread may ask.
     void cancel();
+    /// Whether the running call was stopped. Any thread may ask.
+    virtual bool cancelled();
     fem::stop_token stop_token() const;
     /// A new call begins: it is not cancelled.
     void begin();

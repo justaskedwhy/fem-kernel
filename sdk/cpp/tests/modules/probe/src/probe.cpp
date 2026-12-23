@@ -32,6 +32,9 @@ public:
         if (mode_ == "cancel") {
             for (int i = 0; i < 1000; ++i) ctx.check_cancel(), ctx.core().vector.norm(rhs);
         }
+        if (mode_ == "cancel_alone") {
+            for (;;) ctx.check_cancel();  // no service call
+        }
         if (mode_ == "own_vector") {
             // Memory of the module, copied for the kernel.
             out.solution(fem::Vector(std::vector<double>(b.begin(), b.end()), rhs.unit()));

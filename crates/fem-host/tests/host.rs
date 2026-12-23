@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use fem_host::plugs::{CompiledKernel, ModuleElement, ModuleOperator, vector};
 use fem_host::*;
@@ -538,6 +539,43 @@ fn the_hash_check_catches_a_module_writing_to_an_input() {
     } else {
         assert_eq!(e.code.as_str(), "host.input_modified", "{e:?}");
     }
+}
+
+/// D-098 for a library, which cannot be killed: it asks, and stops itself.
+#[test]
+fn a_t2_module_without_service_calls_stops_at_its_deadline_and_when_the_user_says_so() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    let env = Env::new();
+    let lib = t2_library(&env.root, "1.0");
+    let m = Mod {
+        id: "test.t2",
+        tier: "T2",
+        ..Mod::default()
+    };
+    write_module(&env.modules(), &m, Some(&lib));
+    let ctrl_c = Arc::new(AtomicU8::new(0));
+    let host = env.host(false, |c| c.cancel = Some(ctrl_c.clone()));
+    let t2 = host.start("test.t2@0.1", "t2", json!({})).unwrap();
+
+    let mut wait = CallSpec::run("wait");
+    wait.deadline = Some(Duration::from_millis(50));
+    let e = host.call(t2, wait).unwrap_err();
+    assert_eq!(e.code.as_str(), "transport.timeout", "{e:?}");
+
+    // The first Ctrl-C lets the step finish, the second one stops the call.
+    ctrl_c.store(1, Ordering::Relaxed);
+    let second = std::thread::spawn({
+        let ctrl_c = ctrl_c.clone();
+        move || {
+            std::thread::sleep(Duration::from_millis(50));
+            ctrl_c.store(2, Ordering::Relaxed);
+        }
+    });
+    let t0 = Instant::now();
+    let e = host.call(t2, CallSpec::run("wait")).unwrap_err();
+    assert_eq!(e.code.as_str(), "runtime.cancelled", "{e:?}");
+    assert!(t0.elapsed() >= Duration::from_millis(40));
+    second.join().unwrap();
 }
 
 #[test]

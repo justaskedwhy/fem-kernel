@@ -43,6 +43,14 @@ public:
         host().log(host().cx, level, params.value("message", "").c_str());
     }
 
+    /// Nobody tells a T2 module, so it asks.
+    bool cancelled() override {
+        if (Link::cancelled()) return true;
+        if (api == nullptr || api->is_cancelled(api->cx) == 0) return false;
+        cancel();
+        return true;
+    }
+
     std::pair<std::string, std::size_t> alloc(std::size_t bytes) override {
         fem_buffer b{};
         if (host().alloc(host().cx, bytes, &b) != 0)

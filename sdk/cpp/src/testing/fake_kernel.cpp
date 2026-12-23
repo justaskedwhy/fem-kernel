@@ -681,7 +681,7 @@ struct FakeKernel::Impl::Library final : Driver {
     }
 
     json call(const std::string& method, const json& params, const std::vector<fem_buffer>& bufs) {
-        const fem_host_api api{FEM_ABI_VERSION, this, service, batch, alloc, log, free_result};
+        const fem_host_api api{FEM_ABI_VERSION, this, service, batch, alloc, log, free_result, is_cancelled};
         const std::string text = params.dump();
         fem_result out{};
         pending = nullptr;
@@ -754,6 +754,7 @@ struct FakeKernel::Impl::Library final : Driver {
         static_cast<Library*>(cx)->kernel.logs.push_back({{"level", levels[std::clamp(level, 0, 4)]}, {"message", message}});
     }
     static void free_result(void*, fem_result* r) { *r = {}; }
+    static int is_cancelled(void* cx) { return static_cast<Library*>(cx)->kernel.outer.cancel ? 1 : 0; }
 
     Impl& kernel;
     void* lib = nullptr;

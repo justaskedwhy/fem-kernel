@@ -109,7 +109,7 @@ void Ctx::run(Batch& b) {
 }
 
 void Ctx::check_cancel() {
-    if (stop_token().stop_requested()) throw Cancelled();
+    if (link_.cancelled()) throw Cancelled();
 }
 
 void Ctx::progress(double fraction, const std::string& message) {

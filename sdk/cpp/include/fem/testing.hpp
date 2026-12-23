@@ -240,7 +240,8 @@ public:
 
     /// What `core.assemble.*` assembles.
     std::optional<System> system;
-    /// Set it to cancel the running call at its next service call.
+    /// Set it to cancel the calls that follow: at their next service call, or in tier T2
+    /// also at their next `check_cancel`.
     bool cancel = false;
 
     /// Runs one operation: `k.call("solve", {{"rhs", fem::Vector({1, 1}, "N")}})`.

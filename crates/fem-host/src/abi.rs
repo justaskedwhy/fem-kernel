@@ -7,18 +7,24 @@
 
 #![allow(unsafe_code)]
 
+use std::cell::UnsafeCell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use fem_ids::{ModuleId, codes};
 use fem_pxf::PxfObject;
 use fem_schema::ErrorObject;
 use fem_shm::Segment;
+use fem_transport::TransportError;
 use serde_json::{Value, json};
 
-use crate::handle::{Callbacks, ModuleHandle, Request, Response, Tier, port_params, shm_objref};
+use crate::handle::{
+    Callbacks, ModuleHandle, Request, Response, Tier, port_params, shm_objref, transport_error,
+};
 
 /// The ABI version this kernel speaks.
 pub const ABI_VERSION: u32 = 1;
@@ -67,6 +73,7 @@ type BatchFn = unsafe extern "C" fn(*mut c_void, *const c_char, *mut FemResult) 
 type AllocFn = unsafe extern "C" fn(*mut c_void, usize, *mut FemBuffer) -> i32;
 type LogFn = unsafe extern "C" fn(*mut c_void, i32, *const c_char);
 type FreeFn = unsafe extern "C" fn(*mut c_void, *mut FemResult);
+type CancelledFn = unsafe extern "C" fn(*mut c_void) -> i32;
 
 /// `fem_host_api`.
 #[repr(C)]
@@ -79,6 +86,7 @@ pub struct FemHostApi {
     alloc: AllocFn,
     log: LogFn,
     free_result: FreeFn,
+    is_cancelled: CancelledFn,
 }
 
 type CallFn = unsafe extern "C" fn(
@@ -112,7 +120,32 @@ struct Owned {
     _segments: Vec<Segment>,
 }
 
-/// One module call's callback frame, behind the `cx` pointer.
+/// When a call should stop: its deadline, or the user's second Ctrl-C.
+struct Stop {
+    deadline: Option<Instant>,
+    cancel: Option<Arc<AtomicU8>>,
+}
+
+impl Stop {
+    fn timed_out(&self) -> bool {
+        self.deadline.is_some_and(|d| Instant::now() >= d)
+    }
+
+    fn interrupted(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Relaxed) >= 2)
+    }
+}
+
+/// What the `cx` pointer points at. `stop` is only read, from any thread of
+/// the module; `frame` belongs to the thread that runs the call.
+struct CallCx<'a> {
+    stop: Stop,
+    frame: UnsafeCell<Frame<'a>>,
+}
+
+/// One module call's callback frame.
 struct Frame<'a> {
     cb: &'a mut dyn Callbacks,
     // Boxed so each result keeps its address: the module holds `owner`.
@@ -144,6 +177,8 @@ pub enum RawData<'a> {
 pub struct T2Handle {
     module: ModuleId,
     table: Mutex<FemModuleV1>,
+    /// See `HostConfig::cancel`.
+    cancel: Option<Arc<AtomicU8>>,
     // Keeps the code mapped; dropped last.
     _lib: libloading::Library,
 }
@@ -219,8 +254,15 @@ impl T2Handle {
         Ok(T2Handle {
             module,
             table: Mutex::new(table),
+            cancel: None,
             _lib: lib,
         })
+    }
+
+    /// Lets the user's Ctrl-C reach running calls (`HostConfig::cancel`).
+    pub fn with_cancel(mut self, cancel: Option<Arc<AtomicU8>>) -> T2Handle {
+        self.cancel = cancel;
+        self
     }
 
     fn invoke(
@@ -228,6 +270,7 @@ impl T2Handle {
         method: &str,
         params: &Value,
         bufs: &[FemBuffer],
+        deadline: Option<Duration>,
         cb: &mut dyn Callbacks,
     ) -> Result<(Value, Vec<Segment>), ErrorObject> {
         let table = self.table.try_lock().map_err(|_| {
@@ -237,25 +280,32 @@ impl T2Handle {
                 format!("module {} is busy: one call at a time (D-087)", self.module),
             )
         })?;
-        let mut frame = Frame {
-            cb,
-            owned: Vec::new(),
-            allocated: Vec::new(),
+        let cx = CallCx {
+            stop: Stop {
+                deadline: deadline.map(|d| Instant::now() + d),
+                cancel: self.cancel.clone(),
+            },
+            frame: UnsafeCell::new(Frame {
+                cb,
+                owned: Vec::new(),
+                allocated: Vec::new(),
+            }),
         };
         let api = FemHostApi {
             abi_version: ABI_VERSION,
-            cx: (&mut frame as *mut Frame<'_>).cast(),
+            cx: (&raw const cx).cast_mut().cast(),
             service: host_service,
             batch: host_batch,
             alloc: host_alloc,
             log: host_log,
             free_result: host_free,
+            is_cancelled: host_is_cancelled,
         };
         let m = CString::new(method).expect("method has no NUL");
         let p = CString::new(params.to_string()).expect("JSON has no NUL");
         let mut out = FemResult::empty();
         let call = table.call.expect("checked at load");
-        // SAFETY: every pointer is valid for the call: `api` and `frame`
+        // SAFETY: every pointer is valid for the call: `api` and `cx`
         // live on this stack frame, `bufs` points at live segments, and the
         // module state is used under the mutex.
         let rc = unsafe {
@@ -282,8 +332,13 @@ impl T2Handle {
             // SAFETY: hands the module its own result back, once.
             unsafe { free(table.state, &mut out) };
         }
-        let segments: Vec<Segment> = frame.allocated.drain(..).map(|(_, s)| s).collect();
-        drop(frame);
+        let CallCx { stop, frame } = cx;
+        let segments: Vec<Segment> = frame
+            .into_inner()
+            .allocated
+            .into_iter()
+            .map(|(_, s)| s)
+            .collect();
         let v: Value = if text.trim().is_empty() {
             json!({})
         } else {
@@ -299,6 +354,23 @@ impl T2Handle {
             let inner: ErrorObject = serde_json::from_value(v.clone()).unwrap_or_else(|_| {
                 ErrorObject::new(codes::HOST_MODULE_ERROR, format!("returned {rc}: {v}"))
             });
+            if inner.code.as_str() == codes::RUNTIME_CANCELLED.as_str() {
+                // The module did what it was asked to; the error is the reason.
+                if let (true, Some(d)) = (stop.timed_out(), deadline) {
+                    let e = TransportError::Timeout {
+                        module: self.module.clone(),
+                        after_s: d.as_secs_f64(),
+                    };
+                    return Err(transport_error(&self.module, &e));
+                }
+                if stop.interrupted() {
+                    return Err(err(
+                        &self.module,
+                        codes::RUNTIME_CANCELLED,
+                        format!("the user stopped the run during {method}"),
+                    ));
+                }
+            }
             return Err(ErrorObject::new(
                 codes::HOST_MODULE_ERROR,
                 format!("module {} failed: {}", self.module, inner.message),
@@ -340,7 +412,7 @@ impl T2Handle {
                 },
             })
             .collect();
-        self.invoke(method, params, &fb, cb).map(|(v, _)| v)
+        self.invoke(method, params, &fb, None, cb).map(|(v, _)| v)
     }
 }
 
@@ -396,7 +468,8 @@ impl ModuleHandle for T2Handle {
             }
         }
         let (_names, bufs) = segment_buffers(&segs, false);
-        let (result, allocated) = self.invoke(req.method, &Value::Object(params), &bufs, cb)?;
+        let (result, allocated) =
+            self.invoke(req.method, &Value::Object(params), &bufs, req.deadline, cb)?;
         let mut all = allocated;
         all.extend(cb.segments());
         all.extend(segs);
@@ -418,10 +491,11 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 }
 
 /// # Safety
-/// `cx` is the frame `invoke` passed in, still on its stack.
+/// `cx` is the [`CallCx`] `invoke` passed in, still on its stack, and this
+/// is the thread that runs the call.
 unsafe fn frame<'a>(cx: *mut c_void) -> &'a mut Frame<'a> {
     // SAFETY: see the function's contract.
-    unsafe { &mut *cx.cast::<Frame<'a>>() }
+    unsafe { &mut *(*cx.cast::<CallCx<'a>>()).frame.get() }
 }
 
 /// # Safety
@@ -558,6 +632,15 @@ unsafe extern "C" fn host_free(cx: *mut c_void, r: *mut FemResult) {
         let owner = unsafe { (*r).owner };
         f.owned
             .retain(|o| !std::ptr::eq(&**o as *const Owned, owner.cast::<Owned>()));
+    })
+}
+
+unsafe extern "C" fn host_is_cancelled(cx: *mut c_void) -> i32 {
+    guard(0, || {
+        // SAFETY: as in host_service, except that it may be another thread.
+        // It makes a shared reference to `stop` alone, which nothing writes.
+        let stop = unsafe { &(*cx.cast::<CallCx<'_>>()).stop };
+        i32::from(stop.timed_out() || stop.interrupted())
     })
 }
 
