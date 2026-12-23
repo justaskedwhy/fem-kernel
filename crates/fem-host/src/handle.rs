@@ -430,6 +430,7 @@ pub struct T0Handle {
     command: Vec<String>,
     calls_dir: PathBuf,
     state_dir: PathBuf,
+    env: Vec<(String, String)>,
     alloc: Arc<Allocator>,
     counter: std::sync::atomic::AtomicU64,
 }
@@ -441,6 +442,7 @@ impl T0Handle {
         module: ModuleId,
         command: Vec<String>,
         calls_dir: PathBuf,
+        env: Vec<(String, String)>,
         alloc: Arc<Allocator>,
     ) -> T0Handle {
         let state_dir = calls_dir.join(format!("{module}.state"));
@@ -450,6 +452,7 @@ impl T0Handle {
             command,
             calls_dir,
             state_dir,
+            env,
             alloc,
             counter: std::sync::atomic::AtomicU64::new(0),
         }
@@ -490,13 +493,15 @@ impl ModuleHandle for T0Handle {
             .map_err(|e| ErrorObject::new(codes::TRANSPORT_T0_FAILED, e.to_string()))?;
         let mut params = req.params;
         params.insert("method".into(), json!(req.method));
+        let mut env = self.env.clone();
+        env.push(("FEM_STATE_DIR".into(), self.state_dir.display().to_string()));
         let call = T0Call {
             command: self.command.clone(),
             dir,
             params: Value::Object(params),
             inputs: req.inputs.to_vec(),
             outputs: req.outputs.iter().map(|(p, _)| p.clone()).collect(),
-            env: vec![("FEM_STATE_DIR".into(), self.state_dir.display().to_string())],
+            env,
         };
         let out = block_on_io(self.rt.io(), fem_transport::t0::run(&call, &self.alloc))
             .map_err(|e| transport_error(&self.module, &e))?;

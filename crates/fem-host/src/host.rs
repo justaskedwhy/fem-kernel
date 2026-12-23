@@ -502,10 +502,11 @@ impl Host {
                         continue;
                     }
                     let command = resolve_command(&rec.root, &d.command);
+                    let mut env = vec![("FEM_MODULE_ROOT".into(), rec.root.display().to_string())];
+                    env.extend(python_path(&rec.root, &d.command));
                     if tier == Tier::T1 {
                         let grace =
                             cap_secs(rec, "cancel_grace_s").unwrap_or(self.cfg.cancel_grace);
-                        let env = vec![("FEM_MODULE_ROOT".into(), rec.root.display().to_string())];
                         return Ok(Box::new(T1Handle::spawn(
                             self.rt.clone(),
                             rec.id.clone(),
@@ -521,6 +522,7 @@ impl Host {
                         rec.id.clone(),
                         command,
                         calls_dir,
+                        env,
                         self.alloc.clone(),
                     )));
                 }
@@ -1152,6 +1154,21 @@ fn resolve_command(root: &Path, cmd: &[String]) -> Vec<String> {
         }
     }
     v
+}
+
+/// `python -m <package>` finds a package that lies in the module folder and is
+/// not installed: Python looks in `PYTHONPATH`, and the process runs in the run
+/// folder.
+fn python_path(root: &Path, cmd: &[String]) -> Option<(String, String)> {
+    let program = Path::new(cmd.first()?).file_name()?.to_str()?;
+    if !program.starts_with("python") {
+        return None;
+    }
+    let old = std::env::var_os("PYTHONPATH").unwrap_or_default();
+    let dirs = std::iter::once(root.to_path_buf())
+        .chain(std::env::split_paths(&old).filter(|p| !p.as_os_str().is_empty()));
+    let joined = std::env::join_paths(dirs).ok()?;
+    Some(("PYTHONPATH".into(), joined.into_string().ok()?))
 }
 
 fn cb_objects(objects: &Arc<Mutex<ObjTable>>, id: &str) -> Option<Arc<PxfObject>> {

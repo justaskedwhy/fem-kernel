@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fem_ids::{ModuleId, SegmentId};
-use fem_shm::Segment;
+use fem_shm::{Segment, WeakSegment};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader, Interest};
 use tokio::net::UnixStream;
@@ -116,7 +116,7 @@ pub struct ModuleProcess {
     max_frame: usize,
     next_id: u64,
     pending: Option<u64>,
-    shared: BTreeMap<SegmentId, String>,
+    shared: BTreeMap<SegmentId, (String, WeakSegment)>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
     logs: Vec<JoinHandle<()>>,
 }
@@ -130,7 +130,7 @@ fn capture<R: AsyncRead + Unpin + Send + 'static>(
     tokio::spawn(async move {
         let mut lines = BufReader::new(r).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            tracing::info!(target: "module", module = %module, stream, "{line}");
+            log_line(&module, stream, &line);
             if let Some(t) = &tail {
                 let mut t = t.lock().unwrap_or_else(|p| p.into_inner());
                 if t.len() == STDERR_TAIL {
@@ -140,6 +140,28 @@ fn capture<R: AsyncRead + Unpin + Send + 'static>(
             }
         }
     })
+}
+
+/// Writes a line of a module's output to the run log. The SDKs write one JSON
+/// object per record (level, message, logger, call) to stderr; anything else is
+/// an info line (D-049, D-081).
+fn log_line(module: &ModuleId, stream: &'static str, line: &str) {
+    let record = (stream == "stderr" && line.starts_with('{'))
+        .then(|| serde_json::from_str::<Value>(line).ok())
+        .flatten();
+    let field = |k: &str| record.as_ref()?.get(k)?.as_str();
+    let (Some(level), Some(text)) = (field("level"), field("message")) else {
+        tracing::info!(target: "module", module = %module, stream, "{line}");
+        return;
+    };
+    let logger = field("logger").unwrap_or_default();
+    match level {
+        "error" => tracing::error!(target: "module", module = %module, logger, "{text}"),
+        "warn" => tracing::warn!(target: "module", module = %module, logger, "{text}"),
+        "debug" => tracing::debug!(target: "module", module = %module, logger, "{text}"),
+        "trace" => tracing::trace!(target: "module", module = %module, logger, "{text}"),
+        _ => tracing::info!(target: "module", module = %module, logger, "{text}"),
+    }
 }
 
 impl ModuleProcess {
@@ -236,6 +258,7 @@ impl ModuleProcess {
         deadline: Option<Duration>,
         handler: &mut dyn Handler,
     ) -> Result<std::result::Result<Value, RpcError>> {
+        self.close_unused().await?;
         let id = self.next_id;
         self.next_id += 1;
         self.send(&Message::request(id, method, params)).await?;
@@ -302,6 +325,7 @@ impl ModuleProcess {
                     params,
                 } => {
                     let reply = handler.request(&method, params);
+                    self.close_unused().await?;
                     for seg in &reply.share {
                         self.share(seg).await?;
                     }
@@ -349,15 +373,31 @@ impl ModuleProcess {
         if sent < bytes.len() && !frame::write(&mut self.sock, &bytes[sent..]).await {
             return Err(self.closed().await);
         }
-        self.shared.insert(seg.id(), name);
+        self.shared.insert(seg.id(), (name, seg.downgrade()));
         Ok(())
     }
 
     /// Tells the module to unmap a segment (`$/segment_closed`).
     pub async fn close_segment(&mut self, id: SegmentId) -> Result<()> {
-        if let Some(name) = self.shared.remove(&id) {
+        if let Some((name, _)) = self.shared.remove(&id) {
             self.notify("$/segment_closed", json!({ "name": name }))
                 .await?;
+        }
+        Ok(())
+    }
+
+    /// Closes every shared segment the kernel no longer has. A module keeps
+    /// its own mapping of the memory, so without this the memory of old time
+    /// steps would stay in use as long as the process runs.
+    pub async fn close_unused(&mut self) -> Result<()> {
+        let gone: Vec<SegmentId> = self
+            .shared
+            .iter()
+            .filter(|(_, (_, seg))| !seg.is_alive())
+            .map(|(id, _)| *id)
+            .collect();
+        for id in gone {
+            self.close_segment(id).await?;
         }
         Ok(())
     }

@@ -1,0 +1,42 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "fem-sdk"
+description = "Write modules for the FEM kernel in Python"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+dynamic = ["version"]
+dependencies = [
+  "numpy>=1.24",
+  "pydantic>=2.5,<3",
+  "tomli>=2; python_version < '3.11'",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering",
+  # Not on any package index before a release decision.
+  "Private :: Do Not Upload",
+]
+
+[project.optional-dependencies]
+t0 = ["h5py>=3.9"]
+test = ["pytest>=8", "scipy>=1.11", "h5py>=3.9"]
+
+[tool.maturin]
+module-name = "fem_sdk._units"
+python-source = "."
+include = ["fem_sdk/templates/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"

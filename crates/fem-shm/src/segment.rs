@@ -129,6 +129,17 @@ pub struct ShareHandle {
     pub sealed: bool,
 }
 
+/// Knows whether a [`Segment`] still exists without keeping it alive.
+#[derive(Clone, Debug)]
+pub struct WeakSegment(std::sync::Weak<SegmentInner>);
+
+impl WeakSegment {
+    /// Whether any handle to the segment is left.
+    pub fn is_alive(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+}
+
 impl Segment {
     pub(crate) fn new(
         id: SegmentId,
@@ -189,6 +200,11 @@ impl Segment {
     /// Number of live references (handles plus guards), for diagnostics.
     pub fn ref_count(&self) -> usize {
         Arc::strong_count(&self.0)
+    }
+
+    /// A handle that does not keep the segment alive.
+    pub fn downgrade(&self) -> WeakSegment {
+        WeakSegment(Arc::downgrade(&self.0))
     }
 
     /// What a T1 module needs to map this memory. `None` for heap segments,

@@ -54,7 +54,7 @@ mod segment;
 pub use alloc::{Allocator, Backing, BackingKind, HugePages, NoopHook, ReleaseHook, SegmentSpec};
 pub use lease::{ReadGuard, WriteGuard};
 pub use registry::{LeaseArbiter, LeaseMode, LeaseRecord};
-pub use segment::{Segment, ShareHandle};
+pub use segment::{Segment, ShareHandle, WeakSegment};
 
 /// Re-exported so callers can name the element types a view accepts.
 pub use bytemuck::Pod;
