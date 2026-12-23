@@ -14,6 +14,7 @@ pub mod expr;
 pub mod graph;
 pub mod load;
 pub mod lower;
+mod mixed;
 pub mod plan;
 pub mod resolve;
 pub mod rewrite;

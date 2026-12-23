@@ -755,3 +755,26 @@ fn auxiliary_fields_join_the_system() {
     let e = p.refused("no_start", &two("", ""));
     assert!(e.contains("initial.n"), "{e}");
 }
+
+#[test]
+fn a_mixed_space_is_the_same_as_two_fields() {
+    let p = Project::new();
+    let e4 = example("E04_stokes/problem.toml");
+    let e4 = with(&e4, "levels = 4", "levels = 3");
+    let e4 = with(&e4, "tol = 0.1", "tol = 0.3");
+    let two = "[fields.u]\nspace = { degree = 2, components = 2 }\nunits = \"1\"\n\n\
+               [fields.p]\nspace = { degree = 1 }\nunits = \"1\"\n";
+    let one = "[fields.up]\nspace = { mixed = [{ degree = 2, components = \"vector\" }, \
+               { degree = 1 }] }\nunits = \"1\"\n";
+    let mixed = with(&e4, two, one);
+    let kernel = p.run("two", &e4);
+    same_errors(&kernel, &p.run("mixed", &mixed), 1e-15);
+
+    // Changed on the command line, the problem is written anew; its copy
+    // in the run folder still runs.
+    let o = p.fem("set", &mixed, &["--set", "meta.name=again"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let copy = p.path().join("runs/set/problem.toml");
+    let copy = std::fs::read_to_string(copy).unwrap();
+    same_errors(&kernel, &p.run("copy", &copy), 1e-15);
+}

@@ -407,13 +407,6 @@ pub fn field_defs(
 fn field_def(name: &str, f: &Field, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> FieldDef {
     let p = format!("fields.{name}");
     let sp = &f.space;
-    if !sp.mixed.is_empty() {
-        d.error(
-            codes::PLAN_PROBLEM,
-            &format!("{p}.space.mixed"),
-            "mixed spaces are not run by this kernel build: give each unknown its own [fields.<name>] table (the spaces of the fields may differ, e.g. degree 2 and 1 for Taylor-Hood)",
-        );
-    }
     let from_space = sp.components.map(|c| match c {
         SpaceComponents::Integer(n) => n.get() as usize,
         SpaceComponents::String(SpaceComponentsString::Vector) => gdim as usize,
