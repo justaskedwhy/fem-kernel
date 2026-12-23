@@ -6,6 +6,7 @@ resolver = "3"
 members = [
     "crates/fem-ids",
     "crates/fem-units",
+    "crates/fem-quadrature",
     "crates/fem-schema",
     "crates/fem-runtime",
     "crates/fem-shm",
@@ -47,6 +48,7 @@ repository = "https://github.com/justaskedwhy/fem-kernel"
 [workspace.dependencies]
 fem-ids = { path = "crates/fem-ids" }
 fem-units = { path = "crates/fem-units" }
+fem-quadrature = { path = "crates/fem-quadrature" }
 fem-schema = { path = "crates/fem-schema" }
 fem-runtime = { path = "crates/fem-runtime" }
 fem-shm = { path = "crates/fem-shm" }

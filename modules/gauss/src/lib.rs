@@ -6,7 +6,6 @@
 // Module errors are ErrorObjects, the wire type (D-096).
 #![allow(clippy::result_large_err)]
 
-use fem_assembly::quadrature;
 use fem_module_rt::{Cx, Module, Out, Reply, Res, bad_param};
 use serde_json::json;
 
@@ -39,7 +38,7 @@ impl Module for Gauss {
             .filter(|d| *d <= MAX_DEGREE)
             .ok_or_else(|| bad_param("degree", format!("0 to {MAX_DEGREE}")))?;
         let (dim, rule) = dim
-            .zip(quadrature::rule(cell, degree as u8))
+            .zip(fem_quadrature::rule(cell, degree as u8))
             .ok_or_else(|| bad_param("cell_type", format!("no rule for {cell:?}")))?;
         let points = rule.points.iter().flat_map(|p| p[..dim].to_vec()).collect();
         let n = rule.len();

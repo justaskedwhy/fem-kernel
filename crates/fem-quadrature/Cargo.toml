@@ -1,0 +1,12 @@
+[package]
+name = "fem-quadrature"
+description = "Gauss and collapsed Gauss quadrature rules on the built-in reference cells."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

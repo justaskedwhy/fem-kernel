@@ -917,6 +917,7 @@ dependencies = [
  "fem-ids",
  "fem-mesh",
  "fem-pxf",
+ "fem-quadrature",
  "fem-runtime",
  "fem-shm",
  "fem-space",
@@ -1076,6 +1077,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fem-quadrature"
+version = "0.0.0"
+
+[[package]]
 name = "fem-ref-bdf"
 version = "1.0.0"
 dependencies = [
@@ -1124,8 +1129,8 @@ dependencies = [
 name = "fem-ref-gauss"
 version = "1.0.0"
 dependencies = [
- "fem-assembly",
  "fem-module-rt",
+ "fem-quadrature",
  "serde_json",
 ]
 

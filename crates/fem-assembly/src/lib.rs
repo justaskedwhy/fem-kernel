@@ -24,7 +24,8 @@
 //! its masters; its right-hand side entry is its value `g`.
 
 pub mod csr;
-pub mod quadrature;
+
+pub use fem_quadrature as quadrature;
 
 mod batch;
 mod fold;

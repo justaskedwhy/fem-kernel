@@ -13,7 +13,7 @@ still empty (M2 onwards).
 
 | Path | What lives there |
 |---|---|
-| `crates/` | The 15 kernel crates, one folder each (see [docs/crate-layers.md](docs/crate-layers.md)) |
+| `crates/` | The 16 kernel crates, one folder each (see [docs/crate-layers.md](docs/crate-layers.md)) |
 | `schemas/` | Central JSON Schemas; Rust and SDK types are generated from them |
 | `catalog.toml` | Names everyone must agree on: services, error codes, module types |
 | `modules/` | Reference modules, each with its own `fem-module.toml` |
