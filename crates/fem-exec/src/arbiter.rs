@@ -1,4 +1,4 @@
-//! TaskArbiter: fem-plan's LeaseArbiter for kernel tasks (D-064, D-068).
+//! TaskArbiter: fem-exec's LeaseArbiter for kernel tasks (D-064, D-068).
 //!
 //! The scheduler asks for a task's leases before it runs the task; a lease
 //! that is not free now is not waited for here: the request joins a queue

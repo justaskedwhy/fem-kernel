@@ -1,18 +1,67 @@
-//! Phase 5, Graph: the task and resource graph of the run (D-058), its
-//! graph order (deterministic, by id) and the next-use ticks given to
-//! fem-store as spill hints (D-079). plan.json is its JSON form.
+//! Phase 5, Graph: the run as a flowchart (D-058, D-131). One box per
+//! pipeline slot and kernel stage, in graph order; arrows only point
+//! forward, and every branch is decided here: the graph has only the boxes
+//! this problem needs. fem-exec runs from it and from nothing else, and
+//! plan.json shows it.
+//!
+//! Edges follow from what the boxes read and write; `uses` gives the next
+//! use of every object for the spill hints (D-079); grants are the cores
+//! of each box (D-091).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
+use crate::expect::{Study, Vary};
 use crate::lower::Forms;
-use crate::resolve::{Pipeline, Times};
+use crate::resolve::{Pipeline, SlotUse, Times};
+
+/// The linalg slot of the kernel's own solves.
+const LINALG: &str = "default";
+
+/// Who decides whether a loop goes on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Control {
+    /// A module: the time integrator says dt and accepts or rejects the
+    /// step (D-103); fem-exec stops at the end time.
+    Module {
+        /// Its slot.
+        slot: String,
+    },
+    /// The kernel's Newton iteration (D-101).
+    Newton,
+    /// The levels of a convergence study.
+    StudyLevels,
+    /// The steps of a problem without time derivatives.
+    LoadSteps,
+}
+
+/// How often a checkpoint is due.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Every {
+    /// Every n steps.
+    Steps(u64),
+    /// Every so much time.
+    Time(f64),
+}
+
+/// When a box runs; without a guard, always.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Guard {
+    /// When the iteration reached output times; the box handles each.
+    OutputTimes,
+    /// When a checkpoint is due.
+    CheckpointEvery(Every),
+    /// On every level of a study but the first.
+    NextLevels,
+    /// On the last level of a study, whose outputs are the run's.
+    LastLevel,
+}
 
 /// What a node does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NodeKind {
-    /// Kernel work on the compute pool.
+    /// Kernel work; the name says which.
     Kernel,
     /// A module call through fem-host.
     Call {
@@ -21,44 +70,120 @@ pub enum NodeKind {
         /// Operation.
         method: String,
     },
-    /// A loop whose control is a module or a kernel default.
+    /// Several stages one module does in place (D-014).
+    Span {
+        /// Slot.
+        slot: String,
+    },
+    /// Repeats its body.
     Loop {
-        /// Who decides: continue, step size, stop.
-        control: String,
-        /// The body, in order.
-        body: Vec<Node>,
+        /// Who decides whether to go on.
+        control: Control,
+        /// The body.
+        body: TaskGraph,
+        /// Its state can be checkpointed after an iteration (the time
+        /// loop, D-099).
+        checkpoint: bool,
     },
 }
 
-/// One task.
+/// Position in graph order, one number per loop level: `6.1.2`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NodeId(pub Vec<u32>);
+
+impl std::fmt::Display for NodeId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let parts: Vec<String> = self.0.iter().map(u32::to_string).collect();
+        f.write_str(&parts.join("."))
+    }
+}
+
+/// One box.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
-    /// Id = position in graph order.
-    pub id: u32,
+    /// Place in graph order.
+    pub id: NodeId,
     /// Short name.
     pub name: String,
     /// Stage.
     pub stage: &'static str,
     /// Kind.
     pub kind: NodeKind,
-    /// Resources read.
+    /// Objects read.
     pub reads: Vec<String>,
-    /// Resources written.
+    /// Objects written.
     pub writes: Vec<String>,
+    /// Cores.
+    pub grant: usize,
+    /// Memory it is expected to need, when known.
+    pub bytes: Option<u64>,
+    /// All of these must hold for the box to run.
+    pub when: Vec<Guard>,
 }
 
-/// The task graph.
-#[derive(Clone, Debug, Default)]
+impl Node {
+    /// A box without a guard; its graph gives it an id and a grant.
+    pub fn new(
+        name: &str,
+        stage: &'static str,
+        kind: NodeKind,
+        reads: &[&str],
+        writes: &[&str],
+    ) -> Node {
+        let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
+        Node {
+            id: NodeId::default(),
+            name: name.into(),
+            stage,
+            kind,
+            reads: own(reads),
+            writes: own(writes),
+            grant: 1,
+            bytes: None,
+            when: vec![],
+        }
+    }
+}
+
+/// The boxes of the run, or of one loop.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TaskGraph {
     /// Nodes in graph order.
     pub nodes: Vec<Node>,
-    /// Data dependencies (from, to).
+    /// Which node (by position) must be done before which.
     pub edges: Vec<(u32, u32)>,
-    /// Resource -> ticks (node ids) at which it is used.
+    /// Object -> the nodes that need it, ascending.
     pub uses: BTreeMap<String, Vec<u32>>,
 }
 
+/// What the graph depends on.
+#[derive(Copy, Clone, Debug)]
+pub struct Inputs<'a> {
+    /// The modules.
+    pub pipe: &'a Pipeline,
+    /// The lowered forms.
+    pub forms: &'a Forms,
+    /// The time axis.
+    pub times: Option<&'a Times>,
+    /// The convergence study.
+    pub study: Option<&'a Study>,
+    /// The run goes on from a checkpoint.
+    pub resume: bool,
+    /// Cores to grant.
+    pub cores: usize,
+}
+
 impl TaskGraph {
+    /// The graph of these boxes, in this order, for a run on `cores` cores.
+    pub fn of(nodes: Vec<Node>, cores: usize) -> TaskGraph {
+        let mut g = TaskGraph {
+            nodes,
+            ..TaskGraph::default()
+        };
+        g.finish(&NodeId::default(), cores);
+        g
+    }
+
     fn push(
         &mut self,
         name: &str,
@@ -66,224 +191,341 @@ impl TaskGraph {
         kind: NodeKind,
         reads: &[&str],
         writes: &[&str],
+        when: &[Guard],
     ) {
-        let id = self.nodes.len() as u32;
-        self.nodes.push(Node {
-            id,
-            name: name.into(),
-            stage,
-            kind,
-            reads: reads.iter().map(|s| s.to_string()).collect(),
-            writes: writes.iter().map(|s| s.to_string()).collect(),
-        });
+        let mut n = Node::new(name, stage, kind, reads, writes);
+        n.when = when.to_vec();
+        self.nodes.push(n);
     }
 
-    fn finish(&mut self) {
-        // Edges: the last writer of each resource before a reader.
-        let mut last: BTreeMap<String, u32> = BTreeMap::new();
-        for n in &self.nodes {
+    fn kernel(&mut self, name: &str, stage: &'static str, reads: &[&str], writes: &[&str]) {
+        self.push(name, stage, NodeKind::Kernel, reads, writes, &[]);
+    }
+
+    fn call(&mut self, u: &SlotUse, method: &str, reads: &[&str], writes: &[&str], w: &[Guard]) {
+        let kind = NodeKind::Call {
+            slot: u.slot.clone(),
+            method: method.into(),
+        };
+        self.push(method, u.stage, kind, reads, writes, w);
+    }
+
+    /// A loop; it reads what its body needs from outside and writes what
+    /// its body writes.
+    fn repeat(&mut self, name: &str, stage: &'static str, control: Control, body: TaskGraph) {
+        let (mut reads, mut writes) = (Vec::new(), BTreeSet::new());
+        for n in &body.nodes {
             for r in &n.reads {
-                if let Some(&w) = last.get(r) {
-                    self.edges.push((w, n.id));
+                if !writes.contains(r) && !reads.contains(r) {
+                    reads.push(r.clone());
                 }
-                self.uses.entry(r.clone()).or_default().push(n.id);
+            }
+            writes.extend(n.writes.iter().cloned());
+        }
+        let checkpoint = matches!(control, Control::Module { .. });
+        let kind = NodeKind::Loop {
+            control,
+            body,
+            checkpoint,
+        };
+        self.push(name, stage, kind, &[], &[], &[]);
+        let n = self.nodes.last_mut().expect("just pushed");
+        n.reads = reads;
+        n.writes = writes.into_iter().collect();
+    }
+
+    /// Ids, edges, uses and grants, here and in the loops.
+    fn finish(&mut self, at: &NodeId, cores: usize) {
+        // The last writer of each object, and who read it since.
+        let mut last: BTreeMap<String, (Option<u32>, Vec<u32>)> = BTreeMap::new();
+        let mut edges = BTreeSet::new();
+        for (i, n) in self.nodes.iter_mut().enumerate() {
+            let i = i as u32;
+            n.id = at.clone();
+            n.id.0.push(i);
+            if let NodeKind::Loop { body, .. } = &mut n.kind {
+                body.finish(&n.id, cores);
+            }
+            for r in &n.reads {
+                let (writer, readers) = last.entry(r.clone()).or_default();
+                edges.extend(writer.map(|w| (w, i)));
+                readers.push(i);
             }
             for w in &n.writes {
-                last.insert(w.clone(), n.id);
-                self.uses.entry(w.clone()).or_default().push(n.id);
+                // A new value waits for those who read the old one.
+                let (writer, readers) = last.entry(w.clone()).or_default();
+                edges.extend(writer.iter().chain(&*readers).map(|&b| (b, i)));
+                (*writer, *readers) = (Some(i), vec![]);
+            }
+            for r in &n.reads {
+                self.uses.entry(r.clone()).or_default().push(i);
             }
         }
-        self.edges.sort();
-        self.edges.dedup();
+        self.edges = edges.into_iter().filter(|(a, b)| a != b).collect();
+        // Kernel boxes that can run at the same time share the cores.
+        let mut from = 0;
+        while from < self.nodes.len() {
+            let mut to = from + 1;
+            let kernel = |k: usize| self.nodes[k].kind == NodeKind::Kernel;
+            if kernel(from) {
+                let free = |k: usize| !self.before(k).any(|b| b >= from);
+                while to < self.nodes.len() && kernel(to) && free(to) {
+                    to += 1;
+                }
+            }
+            let n = to - from;
+            for (k, node) in self.nodes[from..to].iter_mut().enumerate() {
+                node.grant = (cores / n + usize::from(k < cores % n)).max(1);
+            }
+            from = to;
+        }
     }
 
-    /// The next tick after `now` at which `res` is used.
-    pub fn next_use(&self, res: &str, now: u32) -> Option<u32> {
-        self.uses.get(res)?.iter().copied().find(|&t| t > now)
+    /// The nodes that must be done before node `i`.
+    pub fn before(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        let to = i as u32;
+        let e = self.edges.iter().filter(move |e| e.1 == to);
+        e.map(|e| e.0 as usize)
+    }
+
+    /// The next node after `now` that needs `object`.
+    pub fn next_use(&self, object: &str, now: u32) -> Option<u32> {
+        self.uses.get(object)?.iter().copied().find(|&t| t > now)
+    }
+
+    /// The first node that needs `object`.
+    pub fn first_use(&self, object: &str) -> Option<u32> {
+        self.uses.get(object)?.first().copied()
+    }
+
+    /// Every node, those of the loops after their loop.
+    pub fn walk(&self) -> Vec<&Node> {
+        let mut out = Vec::new();
+        for n in &self.nodes {
+            out.push(n);
+            if let NodeKind::Loop { body, .. } = &n.kind {
+                out.extend(body.walk());
+            }
+        }
+        out
     }
 }
 
 /// The graph of a run.
-pub fn build(pipe: &Pipeline, forms: &Forms, times: Option<&Times>) -> TaskGraph {
+pub fn build(i: &Inputs<'_>) -> TaskGraph {
     let mut g = TaskGraph::default();
-    g.push(
-        "generate",
-        "mesh",
-        NodeKind::Call {
-            slot: "mesher".into(),
-            method: "generate".into(),
-        },
-        &["geometry"],
-        &["mesh"],
-    );
-    g.push(
-        "topology",
-        "mesh",
-        NodeKind::Kernel,
-        &["mesh"],
-        &["topology"],
-    );
-    g.push(
-        "space",
-        "function_space",
-        NodeKind::Kernel,
-        &["topology"],
-        &["space", "dofmap"],
-    );
-    g.push(
-        "constraints",
-        "bc",
-        NodeKind::Kernel,
-        &["space"],
-        &["constraints"],
-    );
-    g.push(
-        "kernels",
-        "local_forms",
-        NodeKind::Kernel,
-        &["space"],
-        &["kernels"],
-    );
-    g.push(
-        "plans",
-        "assemble",
-        NodeKind::Kernel,
-        &["space", "constraints", "kernels"],
-        &["plans", "pattern"],
-    );
-    match (&pipe.integrator, times) {
-        (Some(i), Some(_)) => {
-            g.push(
-                "initial",
-                "solve",
-                NodeKind::Kernel,
-                &["space", "constraints"],
-                &["state"],
-            );
-            g.push(
-                "init",
-                "solve",
-                NodeKind::Call {
-                    slot: i.slot.clone(),
-                    method: "init".into(),
-                },
-                &["time_system"],
-                &[],
-            );
-            let body = vec![
-                Node {
-                    id: 0,
-                    name: "step".into(),
-                    stage: "solve",
-                    kind: NodeKind::Call {
-                        slot: i.slot.clone(),
-                        method: "step".into(),
-                    },
-                    reads: vec!["state".into(), "pattern".into(), "plans".into()],
-                    writes: vec!["state_new".into()],
-                },
-                Node {
-                    id: 1,
-                    name: "commit".into(),
-                    stage: "solve",
-                    kind: NodeKind::Kernel,
-                    reads: vec!["state_new".into()],
-                    writes: vec!["state".into()],
-                },
-                Node {
-                    id: 2,
-                    name: "output".into(),
-                    stage: "write",
-                    kind: NodeKind::Kernel,
-                    reads: vec!["state".into()],
-                    writes: vec!["outputs".into()],
-                },
-                Node {
-                    id: 3,
-                    name: "checkpoint".into(),
-                    stage: "write",
-                    kind: NodeKind::Kernel,
-                    reads: vec!["state".into()],
-                    writes: vec!["checkpoint".into()],
-                },
-            ];
-            g.push(
-                "time_loop",
-                "solve",
-                NodeKind::Loop {
-                    control: i.record.label(),
-                    body,
-                },
-                &["state", "pattern", "plans"],
-                &["state", "outputs"],
-            );
-        }
-        _ => {
-            let _ = forms;
-            let body = vec![
-                Node {
-                    id: 0,
-                    name: "residual".into(),
-                    stage: "assemble",
-                    kind: NodeKind::Kernel,
-                    reads: vec!["state".into(), "plans".into()],
-                    writes: vec!["residual".into()],
-                },
-                Node {
-                    id: 1,
-                    name: "jacobian".into(),
-                    stage: "assemble",
-                    kind: NodeKind::Kernel,
-                    reads: vec!["state".into(), "pattern".into()],
-                    writes: vec!["jacobian".into()],
-                },
-                Node {
-                    id: 2,
-                    name: "solve".into(),
-                    stage: "solve",
-                    kind: NodeKind::Call {
-                        slot: "linalg.default".into(),
-                        method: "setup+solve".into(),
-                    },
-                    reads: vec!["jacobian".into(), "residual".into()],
-                    writes: vec!["state".into()],
-                },
-            ];
-            g.push(
-                "newton",
-                "solve",
-                NodeKind::Loop {
-                    control: "kernel Newton (D-101)".into(),
-                    body,
-                },
-                &["plans", "pattern"],
-                &["state"],
-            );
-            g.push(
-                "output",
-                "write",
-                NodeKind::Kernel,
-                &["state"],
-                &["outputs"],
-            );
+    let p = i.pipe;
+    if let Some(m) = &p.mesher {
+        g.call(m, "generate", &["geometry"], &["mesh"], &[]);
+    }
+    for t in &p.transforms {
+        g.call(t, "apply", &["mesh"], &["mesh"], &[]);
+    }
+    match i.study {
+        None => level(&mut g, i),
+        Some(s) => {
+            let mut b = TaskGraph::default();
+            let next = [Guard::NextLevels];
+            match (s.vary, &p.refine) {
+                (Vary::Dt, _) => {
+                    b.push("halve_dt", "solve", NodeKind::Kernel, &[], &["dt"], &next);
+                }
+                (_, Some(r)) => b.call(r, "apply", &["mesh"], &["mesh"], &next),
+                // Reported by `resolve`.
+                (_, None) => {}
+            }
+            level(&mut b, i);
+            g.repeat("levels", "solve", Control::StudyLevels, b);
         }
     }
-    g.push(
-        "report",
-        "write",
-        NodeKind::Kernel,
-        &["outputs"],
-        &["results.h5"],
+    g.kernel("report", "write", &["outputs", "levels"], &["results.h5"]);
+    TaskGraph::of(g.nodes, i.cores)
+}
+
+/// From the mesh to the measured solution: everything a study repeats.
+fn level(g: &mut TaskGraph, i: &Inputs<'_>) {
+    g.kernel("relower", "problem", &["mesh"], &["forms"]);
+    let mut elements = vec!["forms".to_string()];
+    let mut rules = Vec::new();
+    for f in &i.forms.fields {
+        let slots = i.pipe.spaces.get(&f.name);
+        if let Some(u) = slots.and_then(|s| s.element.as_ref()) {
+            let out = format!("element.{}", f.name);
+            g.call(u, "describe", &["forms"], &[&out], &[]);
+            elements.push(out);
+        }
+        if let Some(u) = slots.and_then(|s| s.quadrature.as_ref()) {
+            let out = format!("rules.{}", f.name);
+            g.call(u, "rule", &["forms"], &[&out], &[]);
+            rules.push(out);
+        }
+    }
+    g.kernel("topology", "mesh", &strs(&elements), &["topology"]);
+    let mut spaces = Vec::new();
+    for f in &i.forms.fields {
+        let own = format!("element.{}", f.name);
+        let mut reads = vec!["topology"];
+        reads.extend(elements.contains(&own).then_some(own.as_str()));
+        let out = format!("space.{}", f.name);
+        g.kernel(&out, "function_space", &reads, &[&out]);
+        spaces.push(out);
+    }
+    g.kernel("constraints", "bc", &strs(&spaces), &["constraints"]);
+    let mut reads = strs(&spaces);
+    reads.push("forms");
+    g.kernel("kernels", "local_forms", &reads, &["kernels"]);
+    let mut reads = strs(&spaces);
+    reads.extend(["constraints", "kernels"]);
+    reads.extend(strs(&rules));
+    g.kernel("plans", "assemble", &reads, &["plans", "pattern"]);
+    let system = ["plans", "pattern"];
+    match (i.forms.transient(), i.times) {
+        (true, Some(t)) => time_loop(g, i, t),
+        (true, None) => {
+            g.kernel("eigen_matrices", "assemble", &system, &["matrices"]);
+            if let Some(u) = i.pipe.linalg.get("eigen") {
+                g.call(u, "eigen", &["matrices"], &["modes"], &[]);
+            }
+            let out = ["state", "solution"];
+            g.kernel("commit_modes", "solve", &["modes"], &out);
+            outputs(g, i, &[]);
+        }
+        (false, Some(_)) => {
+            let out = ["state", "solution"];
+            g.kernel("load_start", "solve", &system, &out);
+            outputs(g, i, &[]);
+            let mut b = TaskGraph::default();
+            b.kernel("next_load", "solve", &["state"], &["state", "load"]);
+            newton(&mut b, i);
+            b.kernel("commit_load", "solve", &["state", "load"], &["solution"]);
+            outputs(&mut b, i, &[Guard::OutputTimes]);
+            g.repeat("load_steps", "solve", Control::LoadSteps, b);
+        }
+        (false, None) => {
+            g.kernel("guess", "solve", &system, &["state", "load"]);
+            newton(g, i);
+            g.kernel(
+                "commit_solution",
+                "solve",
+                &["state", "load"],
+                &["solution"],
+            );
+            outputs(g, i, &[]);
+        }
+    }
+    g.kernel("measure", "postprocess", &["state", "derived"], &["levels"]);
+}
+
+fn time_loop(g: &mut TaskGraph, i: &Inputs<'_>, t: &Times) {
+    let start = if i.resume { "resume" } else { "initial" };
+    let system = ["plans", "pattern"];
+    g.kernel(start, "solve", &system, &["state", "solution"]);
+    outputs(g, i, &[]);
+    // `resolve` reports a missing integrator.
+    let Some(u) = &i.pipe.integrator else {
+        return;
+    };
+    g.call(u, "init", &["plans", "state"], &["integrator"], &[]);
+    if i.resume {
+        let own = ["integrator"];
+        g.kernel("restore", "solve", &own, &own);
+    }
+    let mut b = TaskGraph::default();
+    let reads = ["state", "dt", "integrator", "plans", "pattern"];
+    b.call(u, "step", &reads, &["state_new", "integrator"], &[]);
+    let out = ["state", "dt", "solution"];
+    b.kernel("commit_step", "solve", &["state_new", "state", "dt"], &out);
+    outputs(&mut b, i, &[Guard::OutputTimes]);
+    let every = t.checkpoint_steps.map(Every::Steps);
+    if let Some(e) = every.or(t.checkpoint_every.map(Every::Time)) {
+        b.push(
+            "checkpoint",
+            "write",
+            NodeKind::Kernel,
+            &["state", "dt", "integrator"],
+            &["checkpoint"],
+            &[Guard::CheckpointEvery(e)],
+        );
+    }
+    let control = Control::Module {
+        slot: u.slot.clone(),
+    };
+    g.repeat("time_loop", "solve", control, b);
+}
+
+/// Newton's iteration on the whole form (D-101).
+fn newton(g: &mut TaskGraph, i: &Inputs<'_>) {
+    let mut b = TaskGraph::default();
+    b.kernel(
+        "residual",
+        "assemble",
+        &["state", "load", "plans"],
+        &["residual", "converged"],
     );
-    g.finish();
-    g
+    b.kernel(
+        "jacobian",
+        "assemble",
+        &["state", "load", "converged", "plans", "pattern"],
+        &["jacobian"],
+    );
+    if let Some(u) = i.pipe.linalg.get(LINALG) {
+        let reads = ["state", "jacobian", "residual"];
+        b.call(u, "solve", &reads, &["state"], &[]);
+    }
+    g.repeat("newton", "solve", Control::Newton, b);
+}
+
+/// From a solution to the store, the postprocessors and the writers.
+fn outputs(g: &mut TaskGraph, i: &Inputs<'_>, when: &[Guard]) {
+    let k = NodeKind::Kernel;
+    let out = ["fields", "outputs"];
+    g.push("output", "write", k.clone(), &["solution"], &out, when);
+    for u in &i.pipe.postprocessors {
+        g.call(u, "run", &["fields", "mesh"], &["derived", "outputs"], when);
+    }
+    if i.pipe.writers.is_empty() {
+        return;
+    }
+    let mut when = when.to_vec();
+    when.extend(i.study.map(|_| Guard::LastLevel));
+    let out = ["node_fields", "output_mesh", "outputs"];
+    g.push("node_fields", "write", k, &["fields", "mesh"], &out, &when);
+    for u in &i.pipe.writers {
+        g.call(
+            u,
+            "write",
+            &["node_fields", "output_mesh"],
+            &["files"],
+            &when,
+        );
+    }
+}
+
+fn strs(v: &[String]) -> Vec<&str> {
+    v.iter().map(String::as_str).collect()
+}
+
+fn guard_json(g: &Guard) -> Value {
+    match g {
+        Guard::OutputTimes => json!("output_times"),
+        Guard::CheckpointEvery(Every::Steps(n)) => json!({"checkpoint_every": {"steps": n}}),
+        Guard::CheckpointEvery(Every::Time(t)) => json!({"checkpoint_every": {"time": t}}),
+        Guard::NextLevels => json!("next_levels"),
+        Guard::LastLevel => json!("last_level"),
+    }
 }
 
 fn node_json(n: &Node) -> Value {
     let mut v = json!({
-        "id": n.id, "name": n.name, "stage": n.stage,
-        "reads": n.reads, "writes": n.writes,
+        "id": n.id.to_string(), "name": n.name, "stage": n.stage,
+        "reads": n.reads, "writes": n.writes, "grant": n.grant,
     });
+    if let Some(b) = n.bytes {
+        v["bytes"] = json!(b);
+    }
+    if !n.when.is_empty() {
+        v["when"] = n.when.iter().map(guard_json).collect();
+    }
     match &n.kind {
         NodeKind::Kernel => v["kind"] = json!("kernel"),
         NodeKind::Call { slot, method } => {
@@ -291,20 +533,106 @@ fn node_json(n: &Node) -> Value {
             v["slot"] = json!(slot);
             v["method"] = json!(method);
         }
-        NodeKind::Loop { control, body } => {
+        NodeKind::Span { slot } => {
+            v["kind"] = json!("span");
+            v["slot"] = json!(slot);
+        }
+        NodeKind::Loop {
+            control,
+            body,
+            checkpoint,
+        } => {
             v["kind"] = json!("loop");
-            v["control"] = json!(control);
-            v["body"] = Value::Array(body.iter().map(node_json).collect());
+            v["control"] = match control {
+                Control::Module { slot } => json!({"module": slot}),
+                Control::Newton => json!("newton"),
+                Control::StudyLevels => json!("study_levels"),
+                Control::LoadSteps => json!("load_steps"),
+            };
+            v["checkpoint"] = json!(checkpoint);
+            v["body"] = to_json(body);
         }
     }
     v
 }
 
-/// The graph as JSON, for plan.json.
+/// The graph as JSON, for plan.json; edges and uses name nodes by id.
 pub fn to_json(g: &TaskGraph) -> Value {
+    let id = |i: &u32| g.nodes[*i as usize].id.to_string();
+    let edges: Vec<Value> = g.edges.iter().map(|(a, b)| json!([id(a), id(b)])).collect();
+    let uses: BTreeMap<&String, Vec<String>> = g
+        .uses
+        .iter()
+        .map(|(k, v)| (k, v.iter().map(id).collect()))
+        .collect();
     json!({
         "nodes": g.nodes.iter().map(node_json).collect::<Vec<_>>(),
-        "edges": g.edges,
-        "uses": g.uses,
+        "edges": edges,
+        "uses": uses,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kernel(name: &str, reads: &[&str], writes: &[&str]) -> Node {
+        Node::new(name, "solve", NodeKind::Kernel, reads, writes)
+    }
+
+    #[test]
+    fn edges_follow_reads_and_writes() {
+        let g = TaskGraph::of(
+            vec![
+                kernel("a", &[], &["x"]),
+                kernel("b", &["x"], &["y"]),
+                kernel("c", &["x"], &["z"]),
+                // A new x waits for both readers of the old one.
+                kernel("d", &[], &["x"]),
+                kernel("e", &["x", "y"], &[]),
+            ],
+            4,
+        );
+        let want = [(0, 1), (0, 2), (0, 3), (1, 3), (1, 4), (2, 3), (3, 4)];
+        assert_eq!(g.edges, want);
+        assert_eq!(g.next_use("x", 0), Some(1));
+        assert_eq!(g.next_use("y", 1), Some(4));
+        assert_eq!(g.next_use("z", 2), None);
+    }
+
+    #[test]
+    fn boxes_that_can_overlap_share_the_cores() {
+        let nodes = || {
+            vec![
+                kernel("a", &[], &["x"]),
+                kernel("b", &["x"], &["y"]),
+                kernel("c", &["x"], &["z"]),
+                kernel("d", &["y", "z"], &[]),
+            ]
+        };
+        let grants = |cores| -> Vec<usize> {
+            let g = TaskGraph::of(nodes(), cores);
+            g.nodes.iter().map(|n| n.grant).collect()
+        };
+        assert_eq!(grants(5), [5, 3, 2, 5]);
+        assert_eq!(grants(1), [1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn ids_in_loops_are_dotted() {
+        let mut inner = TaskGraph::default();
+        inner.kernel("r", "solve", &["u", "a"], &["r"]);
+        inner.kernel("s", "solve", &["r"], &["u"]);
+        let mut g = TaskGraph::default();
+        g.kernel("a", "solve", &[], &["u", "a"]);
+        g.repeat("newton", "solve", Control::Newton, inner);
+        let g = TaskGraph::of(g.nodes, 2);
+        let ids: Vec<String> = g.walk().iter().map(|n| n.id.to_string()).collect();
+        assert_eq!(ids, ["0", "1", "1.0", "1.1"]);
+        assert_eq!(g.nodes[1].reads, ["u", "a"]);
+        assert_eq!(g.nodes[1].writes, ["r", "u"]);
+        let v = to_json(&g);
+        assert_eq!(v["nodes"][1]["control"], "newton");
+        assert_eq!(v["nodes"][1]["body"]["edges"], json!([["1.0", "1.1"]]));
+    }
 }

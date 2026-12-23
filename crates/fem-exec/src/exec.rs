@@ -1,36 +1,67 @@
-//! Phases 2 to 8 in order, and the scheduler: the mesh stage, the system,
-//! the stationary Newton loop or the time loop (D-099 to D-103), outputs,
-//! checkpoints and the report. One scheduler thread (the caller's) makes
-//! every module call and submits every kernel task (D-052, D-053).
+//! A run from the loaded problem on: plans it, runs the plan's graph and
+//! writes the record. The modules below hold what the boxes of the graph
+//! do. One scheduler thread (the caller's) makes every module call and
+//! submits every kernel task (D-052, D-053).
 
+mod build;
+mod checkpoint;
+mod outputs;
 mod solve;
+mod stages;
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use fem_host::{CallSpec, Host, HostConfig, ModulesLock, Registry, UnitsCheck, UpdatePolicy};
+use fem_host::{
+    CallSpec, Host, HostConfig, ModulesLock, Registry, SearchPath, UnitsCheck, UpdatePolicy,
+};
 use fem_ids::{ObjectId, codes, warnings};
 use fem_mesh::{Mesh, RefCellRegistry};
 use fem_pxf::PxfObject;
-use fem_runtime::{Determinism, Runtime, RuntimeConfig};
+use fem_runtime::{Affinity, Determinism, Runtime, RuntimeConfig};
 use fem_schema::ErrorObject;
-use fem_schema::generated::problem::ProblemFile;
+use fem_shm::HugePages;
 use fem_store::{Owner, Store, StoreConfig};
 use fem_units::Unit;
 use serde_json::{Value, json};
 
-use crate::diag::Diags;
-use crate::engine::{Engine, LinalgSlot, Res, store_err};
-use crate::expect::{ExpectResult, Expectations, Level, Quantity, Vary};
-use crate::load::Problem;
-use crate::lower::{self, Forms};
-use crate::resolve::{self, Pipeline, SlotUse, Times};
-use crate::runfolder::{RunFolder, rfc3339};
+use self::build::Build;
+use self::outputs::{Due, Written};
+use self::solve::{Loads, TimeLoop};
+use self::stages::NodeRuns;
+use crate::engine::{Engine, LinalgSlot, Newton, Res, store_err};
+use crate::expect::{ExpectResult, Level};
+use crate::sched::{Flow, Scheduler};
 use crate::system::System;
-use crate::units::{UnitCtx, Val};
 use crate::{Outcome, OutputRecord, PlanOptions, Status};
+use fem_plan::Plan;
+use fem_plan::diag::Diags;
+use fem_plan::expect::{Expectations, Quantity};
+use fem_plan::graph::{NodeId, TaskGraph};
+use fem_plan::load::{MemLimit, Problem, Settings};
+use fem_plan::lower::{self, Forms};
+use fem_plan::resolve::{Pipeline, SlotUse, Times};
+use fem_plan::runfolder::{RunFolder, rfc3339};
+use fem_plan::units::{UnitCtx, Val};
+
+fn asm_err(e: fem_assembly::AssemblyError) -> ErrorObject {
+    ErrorObject::new(e.code(), e.to_string())
+}
+
+fn pxf_err(e: fem_pxf::PxfError) -> ErrorObject {
+    ErrorObject::new(e.code(), e.to_string())
+}
+
+/// `port`, then `port[1]`, `port[2]`, ...: the objects of a list port.
+fn item(port: &str, k: usize) -> String {
+    match k {
+        0 => port.into(),
+        _ => format!("{port}[{k}]"),
+    }
+}
 
 /// One output kept in the store until the report (D-079: it may spill).
 struct Kept {
@@ -44,9 +75,11 @@ struct Kept {
 
 struct Run {
     opts: PlanOptions,
-    problem: Problem,
+    problem: Arc<Problem>,
+    /// What to run, in what order.
+    graph: Arc<TaskGraph>,
     folder: RunFolder,
-    ucx: UnitCtx,
+    ucx: Arc<UnitCtx>,
     host: Arc<Host>,
     eng: Arc<Engine>,
     pipe: Pipeline,
@@ -63,12 +96,45 @@ struct Run {
     expect_results: Vec<ExpectResult>,
     /// Eigenvalues of an eigenvalue problem.
     eigenvalues: Vec<f64>,
-    /// Scalars of the postprocessors, by output time.
-    scalars: Vec<(f64, BTreeMap<String, f64>)>,
+    /// Time and scalars of the postprocessors, by output number.
+    scalars: BTreeMap<usize, (f64, BTreeMap<String, f64>)>,
     /// Running postprocessors and writers, by slot name.
     started_slots: BTreeMap<String, fem_host::InstanceId>,
-    /// True on the level whose outputs are the run's outputs.
-    finest: bool,
+    /// How the run stands; the report takes it over.
+    status: Status,
+    /// The level of a convergence study, and the one after it.
+    level: usize,
+    next_level: usize,
+    /// dt0 of the first level.
+    first_dt: f64,
+    /// The mesh in the kernel's node ordering.
+    mesh: Option<Arc<PxfObject>>,
+    /// The system while its parts are made.
+    build: Build,
+    /// The solution of the stationary form, and its time.
+    u: Vec<f64>,
+    t: f64,
+    newton: Option<Newton>,
+    jac: Option<Arc<PxfObject>>,
+    loads: Loads,
+    /// K, M and the free dofs of an eigenvalue problem, then its modes.
+    matrices: Option<(Arc<PxfObject>, Arc<PxfObject>, Vec<i32>)>,
+    modes: Option<(Arc<PxfObject>, Vec<i32>)>,
+    time: Option<TimeLoop>,
+    /// Solutions to write, and the outputs the last `output` wrote.
+    due: Vec<Due>,
+    written: Vec<Written>,
+    /// Objects of the graph that are in the store now.
+    objects: BTreeMap<&'static str, Vec<ObjectId>>,
+    /// Outputs only the report still reads, not hinted yet.
+    settled: Vec<ObjectId>,
+    /// What every node cost.
+    nodes: BTreeMap<NodeId, NodeRuns>,
+    /// What the modules kept at the checkpoint resumed from, until they
+    /// have it back.
+    saved_modules: (PathBuf, Vec<Value>),
+    /// The run resumed from, when its results are unverified.
+    unverified_start: Option<String>,
     /// State and time at the end of the current level.
     last: Option<(Vec<f64>, f64)>,
     levels: Vec<Level>,
@@ -79,35 +145,41 @@ struct Run {
     stats: BTreeMap<&'static str, Value>,
 }
 
-/// The dimensions the mesh may have, likeliest first. The mesh itself says it
-/// in the end; before that a named shape or the mesher's `dims` do.
-fn mesher_dims(pipe: &Pipeline, doc: &ProblemFile) -> Vec<u8> {
-    match doc.geometry.get("shape").and_then(|s| s.as_str()) {
-        Some("interval") => return vec![1],
-        Some("square" | "rectangle") => return vec![2],
-        Some("cube" | "box") => return vec![3],
-        _ => {}
-    }
-    let of = |m: &SlotUse| -> Vec<u64> {
-        m.record
-            .capability("dims")
-            .and_then(|v| Some(v.as_array()?.iter().filter_map(Value::as_u64).collect()))
-            .unwrap_or_default()
+/// The runtime as `[runtime]` asks for it (D-071, D-072, D-094).
+fn runtime_config(s: &Settings) -> Result<RuntimeConfig, fem_runtime::RuntimeError> {
+    let mut rc = match s.threads {
+        Some(n) => RuntimeConfig::with_cores(n),
+        None => RuntimeConfig::auto(),
     };
-    let known = pipe.mesher.as_ref().map(of).unwrap_or_default();
-    let mut dims: Vec<u8> = [2u8, 3, 1]
-        .into_iter()
-        .filter(|d| known.is_empty() || known.contains(&u64::from(*d)))
-        .collect();
-    if dims.is_empty() {
-        dims.push(2);
+    rc.io_threads = s.io_threads.min(rc.cores.max(1)).max(1);
+    if s.deterministic {
+        let chunk = s.chunk.unwrap_or(fem_runtime::DEFAULT_CHUNK);
+        rc.determinism = Determinism::Full { chunk };
     }
-    dims
+    rc.affinity = Affinity::parse(&s.affinity)?;
+    rc.module_reserve = s.module_reserve;
+    Ok(rc)
+}
+
+/// The store as `[memory]` asks for it (D-065, D-074).
+fn store_config(s: &Settings, spill: PathBuf, cache: PathBuf) -> StoreConfig {
+    let mut sc = StoreConfig::new(spill, cache);
+    sc.limit = match s.budget {
+        MemLimit::Bytes(b) => b,
+        MemLimit::Percent(p) => fem_store::share_of_ram(p / 100.0),
+    };
+    sc.huge_pages = match s.huge_pages.as_str() {
+        "transparent" => HugePages::Transparent,
+        "reserved" => HugePages::Reserved,
+        _ => HugePages::Off,
+    };
+    sc.huge_pages_min = s.huge_pages_min;
+    sc
 }
 
 /// Runs the phases after Load. `dry` = `fem check`.
 pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) -> Outcome {
-    let file = crate::load::display_name(&problem.path);
+    let file = fem_plan::load::display_name(&problem.path);
     let mut d = Diags::new(&file, &problem.text);
     let started = rfc3339();
     let clock = Instant::now();
@@ -121,15 +193,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         }
     };
     // Runtime: one shared pool, two I/O threads (D-052, D-071, D-073).
-    let mut rc = match s.threads {
-        Some(n) => RuntimeConfig::with_cores(n),
-        None => RuntimeConfig::auto(),
-    };
-    rc.io_threads = s.io_threads.min(rc.cores.max(1)).max(1);
-    if s.deterministic {
-        rc.determinism = Determinism::Full { chunk: 1024 };
-    }
-    let rt = match Runtime::new(rc) {
+    let rt = match runtime_config(s).and_then(Runtime::new) {
         Ok(r) => r,
         Err(e) => {
             d.error(e.code(), "runtime", e.to_string());
@@ -137,8 +201,8 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         }
     };
     let project = opts.project();
-    let mut sc = StoreConfig::new(folder.path("spill"), project.join(".fem").join("cache"));
-    sc.limit = s.budget;
+    let cache = project.join(".fem").join("cache");
+    let sc = store_config(s, folder.path("spill"), cache);
     let store = match Store::new(sc) {
         Ok(st) => st,
         Err(e) => {
@@ -152,7 +216,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     // standard places.
     let mut extra = opts.module_dirs.clone();
     extra.extend(s.search_path.iter().cloned());
-    let sp = crate::tools::search_path(&project, &extra, opts.isolated);
+    let sp = SearchPath::of_project(&project, &extra, opts.isolated);
     let registry = match Registry::scan(&sp) {
         Ok(r) => r,
         Err(errs) => {
@@ -180,12 +244,14 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     hc.lock = lock;
     hc.update = UpdatePolicy::parse(&s.update).unwrap_or(UpdatePolicy::Locked);
     hc.batch_max_entries = s.batch_max_entries;
-    hc.threads = grant as u32;
+    // While a module computes the kernel waits, so it may use every core,
+    // the ones kept back for it included (D-094).
+    hc.threads = rt.config().cores as u32;
     hc.cancel = opts.cancel.clone();
     hc.units_check = match ucx.check {
-        crate::units::Check::Error => UnitsCheck::Error,
-        crate::units::Check::Warn => UnitsCheck::Warn,
-        crate::units::Check::Off => UnitsCheck::Off,
+        fem_plan::units::Check::Error => UnitsCheck::Error,
+        fem_plan::units::Check::Warn => UnitsCheck::Warn,
+        fem_plan::units::Check::Off => UnitsCheck::Off,
     };
     // Rates and times in the run's time unit.
     if let Some(e) = problem.doc.time.as_ref().and_then(|t| t.end.as_ref()) {
@@ -199,8 +265,21 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         d.object(&e, "");
     }
 
-    // Phase 2 and 3: resolve and check.
-    let pipe = resolve::resolve(&problem.doc, &host, &mut d);
+    // Phases 2 to 6.
+    let Some(plan) = fem_plan::plan(&problem, &host, &ucx, grant, &mut d) else {
+        return finish_failed(opts, problem, folder, d, started, dry);
+    };
+    let Plan {
+        pipe,
+        forms,
+        names,
+        times,
+        nonlinear,
+        expect,
+        graph,
+        json: plan,
+    } = plan;
+    let _ = eng.nonlinear.set(nonlinear);
     {
         let mut g = eng.linalg.lock().unwrap_or_else(|e| e.into_inner());
         for (n, u) in &pipe.linalg {
@@ -214,94 +293,11 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
                     setup: None,
                     setups: 0,
                     solves: 0,
+                    iterations: 0,
                 },
             );
         }
     }
-    // Phase 4: lower (for the mesher's dimension; lowered again on the
-    // real mesh).
-    let coeffs = lower::coefficients(&problem.doc, &ucx, &mut d);
-    let ops = lower::module_ops(host.registry(), &ucx);
-    let mut macros: Vec<(String, String)> = problem
-        .doc
-        .macros
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    for u in pipe.uses() {
-        macros.extend(
-            u.record
-                .manifest
-                .macros
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone())),
-        );
-    }
-    macros.sort();
-    let names = lower::Names { ops, macros };
-    // Lowered for the mesh's likely dimension now and again on the real mesh:
-    // the first dimension in which the forms make sense; if there is none,
-    // the messages of the first one.
-    let lower_in = |dim: u8| {
-        let mut d = Diags::new(&d.file, &d.text);
-        let fields = lower::field_defs(&problem.doc, &ucx, dim, &mut d);
-        let doc = &problem.doc;
-        let forms = lower::lower(doc, &ucx, &fields, &coeffs, &names, dim, dim, &mut d);
-        (d, fields, forms)
-    };
-    let dims = mesher_dims(&pipe, &problem.doc);
-    let first = lower_in(dims[0]);
-    let (tried, fields, forms) = if first.0.has_errors() {
-        let mut others = dims[1..].iter().map(|n| lower_in(*n));
-        others.find(|t| !t.0.has_errors()).unwrap_or(first)
-    } else {
-        first
-    };
-    for x in tried.list.0 {
-        d.list.push(x);
-    }
-    let Some(forms) = forms else {
-        return finish_failed(opts, problem, folder, d, started, dry);
-    };
-    let stepped = forms.stepped();
-    let times = resolve::times(&problem.doc, &ucx, stepped, &mut d);
-    let bc_varies = problem.doc.bc.iter().any(|b| {
-        b.value
-            .as_ref()
-            .and_then(|v| ucx.values(v, UnitCtx::components(v)).ok())
-            .is_some_and(|v| v.iter().any(Val::depends_on_t))
-    });
-    resolve::check_forms(
-        &problem.doc,
-        &ucx,
-        &pipe,
-        &forms,
-        times.as_ref(),
-        bc_varies,
-        &mut d,
-    );
-
-    let unknowns: Vec<_> = fields
-        .iter()
-        .map(|f| (f.name.clone(), f.unit, f.ncomp))
-        .collect();
-    let modules: Vec<String> = pipe
-        .postprocessors
-        .iter()
-        .map(|u| u.short().to_string())
-        .collect();
-    let expect = Expectations::read(
-        &problem.doc,
-        &ucx,
-        &unknowns,
-        &modules,
-        times.as_ref(),
-        &mut d,
-    );
-
-    // Phase 5 and 6: graph and reserve.
-    let graph = crate::graph::build(&pipe, &forms, times.as_ref());
-    let plan = plan_json(&problem, &pipe, &forms, times.as_ref(), &graph, &eng, s);
     let _ = folder.write(
         "plan.json",
         serde_json::to_string_pretty(&plan)
@@ -309,13 +305,15 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
             .as_bytes(),
     );
     for w in host.warnings() {
-        d.warn(crate::diag::static_code(&w.code), "", w.message.clone());
+        d.warn(fem_plan::diag::static_code(&w.code), "", w.message.clone());
     }
     let mut run = Run {
+        first_dt: times.as_ref().map_or(0.0, |t| t.dt0),
         opts,
-        problem,
+        problem: Arc::new(problem),
+        graph: Arc::new(graph),
         folder,
-        ucx,
+        ucx: Arc::new(ucx),
         host,
         eng,
         pipe,
@@ -327,9 +325,28 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         files: vec![],
         names,
         eigenvalues: vec![],
-        scalars: vec![],
+        scalars: BTreeMap::new(),
         started_slots: BTreeMap::new(),
-        finest: true,
+        status: Status::Ok,
+        level: 0,
+        next_level: 0,
+        mesh: None,
+        build: Build::default(),
+        saved_modules: Default::default(),
+        unverified_start: None,
+        u: vec![],
+        t: 0.0,
+        newton: None,
+        jac: None,
+        loads: Loads::default(),
+        matrices: None,
+        modes: None,
+        time: None,
+        due: vec![],
+        written: vec![],
+        objects: BTreeMap::new(),
+        settled: vec![],
+        nodes: BTreeMap::new(),
         expect,
         expect_results: vec![],
         last: None,
@@ -354,8 +371,9 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     if dry {
         return run.finish(Status::Planned, true);
     }
-    // Phase 7: execute.
-    let status = match run.execute() {
+    // Phase 7: execute, then phase 8: report, whatever happened.
+    let mut sched = Scheduler::new(run.eng.rt.clone());
+    run.status = match run.execute(&mut sched) {
         Ok(s) => s,
         Err(e) => {
             let st = Status::of_error(&e);
@@ -363,23 +381,15 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
             st
         }
     };
-    let status = match status {
-        Status::Ok => run.check_expectations(),
-        s => s,
-    };
-    run.host.shutdown_all();
-    // Phase 8: report.
-    let status = match run.write_results() {
-        Ok(()) => status,
-        Err(e) => {
-            run.errors.push(e);
-            if status == Status::Ok {
-                Status::KernelFailed
-            } else {
-                status
-            }
+    let g = run.graph.clone();
+    let last = g.nodes.len() - 1..g.nodes.len();
+    if let Err(e) = sched.run(&mut run, &g, last) {
+        run.errors.push(e);
+        if run.status == Status::Ok {
+            run.status = Status::KernelFailed;
         }
-    };
+    }
+    let status = run.status;
     run.finish(status, false)
 }
 
@@ -420,69 +430,10 @@ fn finish_failed(
         expect: vec![],
         plan: None,
         record: Some(rec),
+        unverified: vec![],
         outputs: vec![],
         steps: 0,
     }
-}
-
-fn plan_json(
-    problem: &Problem,
-    pipe: &Pipeline,
-    forms: &Forms,
-    times: Option<&Times>,
-    graph: &crate::graph::TaskGraph,
-    eng: &Engine,
-    s: &crate::load::Settings,
-) -> Value {
-    let system = |ts: &fem_form::TimeSystem| {
-        let atoms: Vec<Value> = ts
-            .atoms
-            .iter()
-            .map(|a| json!({"order": a.order, "terms": a.terms, "form": a.form.text()}))
-            .collect();
-        json!({"atoms": atoms, "rhs": ts.rhs.as_ref().map(|r| r.text()), "densities": ts.densities.len()})
-    };
-    let equations: Vec<Value> = forms
-        .eqs
-        .iter()
-        .map(
-            |e| json!({"field": e.key, "weak_form": e.form.text(), "time_system": system(&e.time)}),
-        )
-        .collect();
-    let fields: Vec<Value> = forms
-        .fields
-        .iter()
-        .map(|f| json!({"name": f.name, "components": f.ncomp, "degree": f.degree, "units": f.unit.canonical()}))
-        .collect();
-    json!({
-        "plan_version": 1,
-        "problem": {"path": problem.path.display().to_string(), "hash": problem.hash.to_hex()},
-        "stages": pipe.stages.iter().map(|(s, by)| json!({"stage": s, "by": by})).collect::<Vec<_>>(),
-        "modules": pipe.uses().iter().map(|u| json!({
-            "slot": u.slot, "stage": u.stage, "module": u.record.label(),
-            "hash": u.record.hash.to_hex(), "params": u.params,
-        })).collect::<Vec<_>>(),
-        "fields": fields,
-        "forms": {
-            "weak_form": forms.text(),
-            "jacobian": lower::jacobian_text(forms),
-            "equations": equations,
-            "orders": forms.orders,
-            "classical": forms.classical(),
-            "nonlinear": forms.nonlinear,
-        },
-        "time": times.map(|t| json!({
-            "start": t.start, "end": t.end, "dt0": t.dt0, "max_rejects": t.max_rejects,
-            "outputs": t.outputs, "every_steps": t.every_steps,
-            "checkpoint_every": t.checkpoint_every, "checkpoint_steps": t.checkpoint_steps,
-        })),
-        "graph": crate::graph::to_json(graph),
-        "memory": {
-            "budget": s.budget,
-            "estimate": "sized after the mesh stage (mesh size is known only then): pattern, state, outputs and kernel scratch are reserved before the solve starts",
-        },
-        "grants": {"cores_per_kernel_task": eng.grant, "scheduler_threads": 1, "io_threads": s.io_threads},
-    })
 }
 
 impl Run {
@@ -494,241 +445,47 @@ impl Run {
             .unwrap_or(0)
     }
 
-    fn execute(&mut self) -> Res<Status> {
-        let mut mesh = self.generate()?;
-        for t in self.pipe.transforms.clone() {
-            mesh = self.transform(&t, mesh)?;
+    /// Phase 7: everything in the graph but its last node, the report.
+    fn execute(&mut self, sched: &mut Scheduler) -> Res<Status> {
+        let g = self.graph.clone();
+        match sched.run(self, &g, 0..g.nodes.len() - 1)? {
+            Flow::Stop(s) => Ok(s),
+            _ => Ok(Status::Ok),
         }
-        let study = self.expect.study.clone();
-        let levels = study.as_ref().map_or(1, |s| s.levels);
-        let times = self.times.clone();
-        for k in 0..levels {
-            if k > 0 {
-                // The outputs of the finest level are the run's outputs.
-                for o in self.kept.drain(..) {
-                    let _ = self.eng.store().drop_ref(o.id);
-                }
-                self.steps = 0;
-                self.scalars.clear();
-                self.eng.close_histories();
-                match study.as_ref().map(|s| s.vary) {
-                    Some(Vary::Dt) => {
-                        if let (Some(t), Some(first)) = (&mut self.times, &times) {
-                            t.dt0 = first.dt0 / (1u64 << k) as f64;
-                        }
-                    }
-                    _ => {
-                        let r = self.pipe.refine.clone().expect("checked");
-                        mesh = self.transform(&r, mesh)?;
-                    }
-                }
-            }
-            let sys = match self.system(&mesh)? {
-                Some(s) => s,
-                None => return Ok(Status::PlanFailed),
-            };
-            self.finest = k + 1 == levels;
-            let status = match (self.forms.transient(), self.times.is_some()) {
-                (true, true) => self.time_loop(&sys)?,
-                (true, false) => self.eigen(&sys)?,
-                (false, true) => self.load_steps(&sys)?,
-                (false, false) => self.stationary(&sys)?,
-            };
-            if status != Status::Ok {
-                return Ok(status);
-            }
-            self.measure(&sys)?;
-        }
-        Ok(Status::Ok)
     }
 
-    /// Stage mesh: the mesher's mesh as an object.
-    fn generate(&mut self) -> Res<Arc<PxfObject>> {
-        let m = self.pipe.mesher.clone().expect("checked");
-        let id = self
-            .host
-            .start(&m.module_ref, "mesher", Value::Object(m.params.clone()))?;
-        let mut spec = CallSpec::run("generate")
-            .param("geometry", Value::Object(self.problem.doc.geometry.clone()));
-        spec.stage = Some(fem_ids::StageId::new("mesh"));
-        let out = self.host.call(id, spec)?;
-        let mesh = mesh_output(&out, &m, "mesh")?;
-        // Converted once, here (D-017).
-        let from = mesh.meta()["node_ordering"].as_str().unwrap_or("pxf-1");
-        if from == "pxf-1" {
-            return Ok(mesh);
-        }
-        fem_mesh::Orderings::builtin()
-            .convert(
-                &mesh,
-                from,
-                "pxf-1",
-                &RefCellRegistry::builtin(),
-                &self.eng.alloc,
-            )
-            .map(Arc::new)
-            .map_err(|e| {
-                ErrorObject::new(e.code(), e.to_string())
-                    .with_stage("mesh")
-                    .with_module(m.record.id.as_str())
-            })
+    /// Levels of the convergence study; 1 without one.
+    fn level_count(&self) -> usize {
+        self.expect.study.as_ref().map_or(1, |s| s.levels)
     }
 
-    /// Stage mesh_transform: one module over the mesh (D-097).
-    fn transform(&mut self, m: &SlotUse, mesh: Arc<PxfObject>) -> Res<Arc<PxfObject>> {
-        let id = self
-            .host
-            .start(&m.module_ref, &m.slot, Value::Object(m.params.clone()))?;
-        let mut spec = CallSpec::run("apply").input("mesh", mesh);
-        spec.stage = Some(fem_ids::StageId::new("mesh_transform"));
-        let out = self.host.call(id, spec)?;
-        mesh_output(&out, m, "mesh_transform")
-    }
-
-    /// The discretized system on a mesh; `None` after plan errors that
-    /// needed the mesh.
-    fn system(&mut self, mesh_obj: &PxfObject) -> Res<Option<Arc<System>>> {
-        let mesh = Mesh::from_pxf(
-            PxfObject::assemble(mesh_obj.header().clone(), mesh_obj.arrays().clone())
-                .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?,
-            &RefCellRegistry::builtin(),
-        )
-        .map_err(|e| {
-            let m = self.pipe.mesher.as_ref().expect("checked");
-            ErrorObject::new(e.code(), e.to_string())
-                .with_stage("mesh")
-                .with_module(m.record.id.as_str())
-        })?;
-        let mesh = Arc::new(mesh);
-        self.stats.insert("cells", json!(mesh.num_cells()));
-        if mesh.length_unit() != self.ucx.length_unit()
-            && self.ucx.check != crate::units::Check::Off
-        {
-            let msg = format!(
-                "the mesh is in {} but the problem's length unit is {} (D-015)",
-                mesh.length_unit().canonical(),
-                self.ucx.length_unit().canonical()
-            );
-            if self.ucx.check == crate::units::Check::Error {
-                return Err(ErrorObject::new(codes::UNITS_MISMATCH, msg).with_stage("mesh"));
-            }
-            self.host
-                .warn(ErrorObject::new(warnings::UNITS_MISMATCH, msg));
+    fn more_levels(&mut self) -> Flow {
+        if self.next_level == self.level_count() {
+            return Flow::EndLoop;
         }
-        // Lower again on the real dimensions, then the system.
-        let mut d = std::mem::take(&mut self.d);
-        let real = lower::field_defs(
-            &self.problem.doc,
-            &self.ucx,
-            mesh.gdim,
-            &mut Diags::default(),
-        );
-        for (planned, real) in self.forms.fields.iter().zip(&real) {
-            if planned.ncomp != real.ncomp {
-                d.error(
-                    codes::PLAN_PROBLEM,
-                    &format!("fields.{}", planned.name),
-                    format!(
-                        "the mesh is in {} dimensions but the problem was planned with {} \
-                         components; write components = {}",
-                        mesh.gdim, planned.ncomp, real.ncomp
-                    ),
-                );
+        self.level = self.next_level;
+        self.next_level += 1;
+        if self.level > 0 {
+            // The outputs of the finest level are the run's outputs.
+            for o in self.kept.drain(..) {
+                let _ = self.eng.store().drop_ref(o.id);
             }
+            self.objects.clear();
+            self.settled.clear();
+            self.written.clear();
+            self.time = None;
+            self.steps = 0;
+            self.scalars.clear();
+            self.eng.close_histories();
         }
-        let forms = lower::lower(
-            &self.problem.doc,
-            &self.ucx,
-            &self.forms.fields,
-            &self.forms.coeffs,
-            &self.names,
-            mesh.dim,
-            mesh.gdim,
-            &mut d,
-        );
-        let doc = self.problem.doc.clone();
-        let mut modules = Vec::new();
-        for f in &self.forms.fields {
-            let slots = self.pipe.spaces.get(&f.name);
-            modules.push(crate::plugs::space_modules(&self.host, slots, f, &mesh)?);
-        }
-        let host = self.host.clone();
-        let sys = forms.and_then(|f| {
-            let ucx = UnitCtx::new(doc.units.as_ref()).ok()?;
-            let mesh = mesh.clone();
-            let (tx, rx) = std::sync::mpsc::channel();
-            let r = self.eng.par("system", move |ctx| {
-                let mut d2 = Diags::default();
-                let s = System::build(ctx, mesh, f, modules, Some(&host), &doc, &ucx, &mut d2);
-                let _ = tx.send(d2);
-                Ok(s)
-            });
-            if let Ok(d2) = rx.recv() {
-                for x in d2.list.0 {
-                    d.list.push(x);
-                }
-            }
-            r.ok().flatten()
-        });
-        self.d = d;
-        let Some(mut sys) = sys else {
-            return Ok(None);
-        };
-        if self.d.has_errors() {
-            return Ok(None);
-        }
-        self.stats.insert("dofs", json!(sys.n()));
-        self.stats.insert("nnz", json!(sys.pattern.nnz()));
-        // A time loop also stores the matrices it applies in every step.
-        let kept = match sys.forms.stepped() {
-            true => sys.named.len() as u64 * (sys.pattern.nnz() as u64 * 12),
-            false => 0,
-        };
-        // Reserve (D-055): the pattern's values, a few vectors and the
-        // scratch of the largest plan must fit next to what is live.
-        let scratch: u64 = sys
-            .plans
-            .values()
-            .map(|p| p.scratch as u64)
-            .max()
-            .unwrap_or(0);
-        let need = sys.pattern.nnz() as u64 * 8 * 2 + sys.n() as u64 * 8 * 8 + scratch;
-        {
-            let mut st = self.eng.store();
-            // Without room for the stored matrices they are applied
-            // matrix-free (D-089): slower, but the run goes on.
-            sys.keep_named = st.reserve(need + kept, Owner::Kernel("solve")).is_ok();
-            if sys.forms.stepped() {
-                self.stats.insert("stored_matrices", json!(sys.keep_named));
-            }
-            if !sys.keep_named && kept > 0 {
-                tracing::warn!(
-                    target: "plan", bytes = kept,
-                    "the matrices of the time problem do not fit the memory budget; they are integrated again in every step, which is slower (raise --mem or [memory] budget)"
-                );
-            }
-            match st.reserve(need, Owner::Kernel("solve")) {
-                Ok(r) => drop(r),
-                Err(e) => {
-                    return Err(ErrorObject::new(
-                        codes::PLAN_BUDGET,
-                        format!(
-                            "the solve needs about {need} bytes, which does not fit the budget: {e}"
-                        ),
-                    )
-                    .with_hint("raise --mem or [memory] budget"));
-                }
-            }
-        }
-        let sys = Arc::new(sys);
-        *self.eng.sys.write().unwrap_or_else(|e| e.into_inner()) = Some(sys.clone());
-        Ok(Some(sys))
+        Flow::Next
     }
 
     /// Measures what `[expect]` asks for at the end of a level.
-    fn measure(&mut self, sys: &Arc<System>) -> Res<()> {
+    fn measure(&mut self) -> Res<Flow> {
+        let sys = &self.eng.system()?;
         let Some((u, t)) = self.last.take() else {
-            return Ok(());
+            return Ok(Flow::Next);
         };
         let mut values = BTreeMap::new();
         for q in self.expect.final_quantities() {
@@ -744,7 +501,7 @@ impl Run {
             values,
         });
         self.last = Some((u, t));
-        Ok(())
+        Ok(Flow::Next)
     }
 
     fn quantity(&self, sys: &Arc<System>, q: &Quantity, u: &[f64], t: f64) -> Res<f64> {
@@ -774,7 +531,7 @@ impl Run {
             Quantity::EnergyDrift => self.stat("energy_drift"),
             Quantity::EigenValue(k) => self.eigenvalues.get(*k).copied().unwrap_or(f64::NAN),
             Quantity::ErrorEigen => {
-                let exact = &self.expect.exact[crate::expect::EIGEN];
+                let exact = &self.expect.exact[fem_plan::expect::EIGEN];
                 let errors = exact.iter().enumerate().map(|(k, v)| {
                     let (want, got) = (v.at(&[], 0.0), self.eigenvalues.get(k));
                     got.map_or(f64::INFINITY, |g| ((g - want) / want).abs())
@@ -783,7 +540,7 @@ impl Run {
             }
             Quantity::Scalar(n) => self
                 .scalars
-                .iter()
+                .values()
                 .min_by(|a, b| (a.0 - t).abs().total_cmp(&(b.0 - t).abs()))
                 .and_then(|(_, m)| m.get(n))
                 .copied()
@@ -814,7 +571,7 @@ impl Run {
                 }
             }
         }
-        self.expect_results = self.expect.check(&self.levels, &at);
+        self.expect_results = crate::expect::check(&self.expect, &self.levels, &at);
         if self.expect.study.is_some() {
             let rows: Vec<Value> = self
                 .levels
@@ -868,6 +625,25 @@ impl Run {
         self.quantity(&sys, q, &u, t)
     }
 
+    /// Phase 8, which also ends a run that failed or was stopped.
+    fn report(&mut self) -> Res<Flow> {
+        if self.status == Status::Ok {
+            self.status = self.check_expectations();
+        }
+        self.host.shutdown_all();
+        self.write_results()?;
+        Ok(Flow::Next)
+    }
+
+    /// Why the results are unverified (D-023): modules without a passing
+    /// conformance record, or the run this one goes on from. Empty = they
+    /// are validated.
+    fn unverified(&self) -> Vec<String> {
+        let mut why = self.host.unverified();
+        why.extend(self.unverified_start.clone());
+        why
+    }
+
     /// results.h5: every output, one group each, read back from the store
     /// (spilled ones are mapped from their spill files).
     fn write_results(&mut self) -> Res<()> {
@@ -889,14 +665,20 @@ impl Run {
         }
         let items: Vec<_> = objs.iter().map(|(o, p)| (&**o, p.clone())).collect();
         fem_pxf::hdf5::append_all(&items, &path)
+            .and_then(|()| {
+                let valid = self.unverified().is_empty();
+                fem_pxf::hdf5::mark(&path, "validated", &valid.to_string())
+            })
             .map_err(|e| ErrorObject::new(e.code(), e.to_string()))
     }
 
-    fn finish(self, status: Status, dry: bool) -> Outcome {
+    fn finish(mut self, status: Status, dry: bool) -> Outcome {
         for w in self.eng.store().take_warnings() {
             self.host.warn(ErrorObject::new(w.code, w.message));
         }
         let warnings = self.host.warnings();
+        let unverified = self.unverified();
+        let valid = unverified.is_empty();
         let outputs: Vec<OutputRecord> = self
             .kept
             .iter()
@@ -942,9 +724,12 @@ impl Run {
                 .iter()
                 .map(|e| note(e.code.as_str(), &e.message, e.module.as_ref())),
         );
-        let (budget, peak) = {
+        let (budget, peak, spills) = {
             let st = self.eng.store();
-            (st.budget().limit(), st.budget().peak())
+            let named = |id| self.kept.iter().find(|k| k.id == id);
+            let names = st.spills().iter().filter_map(|id| named(*id));
+            let names: Vec<&str> = names.map(|k| k.name.as_str()).collect();
+            (st.budget().limit(), st.budget().peak(), json!(names))
         };
         let spill_dir = self.folder.path("spill");
         let spilled: u64 = std::fs::read_dir(&spill_dir)
@@ -1013,11 +798,12 @@ impl Run {
             "exit_code": status.exit_code(),
             "dry_run": dry,
             "dev": self.problem.settings.dev,
+            "validated": valid,
             "settings": settings,
             "modules": modules,
             "calls": calls,
             "steps": self.steps,
-            "outputs": outputs.iter().map(|o| json!({"path": format!("results.h5#/objects/{}", o.name), "step": o.step, "t": o.t, "hash": o.hash})).collect::<Vec<_>>(),
+            "outputs": outputs.iter().map(|o| json!({"path": format!("results.h5#/objects/{}", o.name), "step": o.step, "t": o.t, "hash": o.hash, "validated": valid})).collect::<Vec<_>>(),
             "memory": {"budget": budget, "peak": peak, "spilled": spilled},
             "expect": self.expect_results.iter().map(ExpectResult::to_json).collect::<Vec<_>>(),
             "warnings": warns,
@@ -1040,7 +826,12 @@ impl Run {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .map(|(k, s)| (k.clone(), json!({"setups": s.setups, "solves": s.solves})))
+            .map(|(k, s)| {
+                (
+                    k.clone(),
+                    json!({"setups": s.setups, "solves": s.solves, "iterations": s.iterations}),
+                )
+            })
             .collect::<serde_json::Map<_, _>>()
             .into();
         // The writers' files with their checksums (writer/1).
@@ -1050,17 +841,27 @@ impl Run {
             .map(|p| {
                 let bytes = std::fs::read(p).unwrap_or_default();
                 let path = p.strip_prefix(&self.folder.root).unwrap_or(p);
-                json!({"path": path.display().to_string(), "bytes": bytes.len(),
+                json!({"path": path.display().to_string(), "bytes": bytes.len(), "validated": valid,
                        "blake3": fem_ids::Hash256(*blake3::hash(&bytes).as_bytes()).to_hex()})
             })
             .collect();
+        // Declared topology is built up front, so this list is empty unless
+        // a declaration is missing (D-077).
+        if let Ok(sys) = self.eng.system() {
+            let late = sys.fields.first().map(|f| f.space.topology().undeclared());
+            let late = late.unwrap_or_default();
+            self.stats.insert("undeclared_topology", json!(late));
+        }
         let report = json!({
+            "validated": valid,
+            "unverified": unverified,
             "files": files,
             "status": status.name(),
             "wall_s": self.clock.elapsed().as_secs_f64(),
             "steps": self.steps,
-            "memory": {"budget": budget, "peak": peak, "spilled_bytes": spilled},
+            "memory": {"budget": budget, "peak": peak, "spilled_bytes": spilled, "spills": spills},
             "linalg": linalg,
+            "stages": self.node_report(),
             "stats": self.stats,
             "modules": modules,
             "warnings": warns,
@@ -1083,19 +884,60 @@ impl Run {
             expect: self.expect_results,
             plan: Some(self.plan),
             record: Some(rec),
+            unverified,
             outputs,
             steps: self.steps,
         }
     }
 }
 
-/// The `mesh` output of a mesher or a mesh transform.
-fn mesh_output(out: &fem_host::CallOutput, m: &SlotUse, stage: &str) -> Res<Arc<PxfObject>> {
-    out.output("mesh").cloned().ok_or_else(|| {
-        ErrorObject::new(
-            codes::HOST_PORT_TYPE,
-            format!("{} returned no mesh", m.record.label()),
-        )
-        .with_stage(stage)
-    })
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load(problem: &str, config: &str, mem: Option<u64>) -> Settings {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, c) = (dir.path().join("p.toml"), dir.path().join("config.toml"));
+        std::fs::write(&p, format!("schema = \"fem.problem/1.0\"\n{problem}")).unwrap();
+        std::fs::write(&c, config).unwrap();
+        let mut o = PlanOptions::new(&p);
+        o.config = Some(c);
+        o.mem = mem;
+        match fem_plan::load::load(&o) {
+            Ok(p) => p.settings,
+            Err(d) => panic!("{}", d.render()),
+        }
+    }
+
+    #[test]
+    fn settings_reach_the_runtime_and_the_allocator() {
+        let s = load(
+            "[runtime]\nthreads = 3\nio_threads = 1\naffinity = \"0-2\"\nmodule_reserve = 1\ndeterministic = true\ndeterministic_chunk = 7\n[memory]\nbudget = \"1 GiB\"\nhuge_pages = \"transparent\"\nhuge_pages_min = \"2 MiB\"\n",
+            "[runtime]\naffinity = \"compact\"\n",
+            Some(64 << 20),
+        );
+        let rt = Runtime::new(runtime_config(&s).unwrap()).unwrap();
+        assert_eq!(rt.config().affinity, Affinity::Compact);
+        assert_eq!(rt.config().module_reserve, 1);
+        assert_eq!(rt.config().determinism, Determinism::Full { chunk: 7 });
+        assert_eq!(rt.budget_cores(), 2);
+        let dir = tempfile::tempdir().unwrap();
+        let sc = store_config(&s, dir.path().join("spill"), dir.path().join("cache"));
+        let store = Store::new(sc).unwrap();
+        assert_eq!(store.budget().limit(), 64 << 20);
+        // The engine, the host and the store share this allocator.
+        let eng = Engine::new(rt, store, 2);
+        assert_eq!(eng.alloc.huge_pages(), (HugePages::Transparent, 2 << 20));
+        // Every one with its source (D-104).
+        let source = |key: &str| {
+            let x = s.list.iter().find(|x| x.key == key);
+            x.map(|x| x.source.name())
+        };
+        assert_eq!(source("runtime.affinity"), Some("config"));
+        assert_eq!(source("runtime.module_reserve"), Some("problem"));
+        assert_eq!(source("runtime.deterministic_chunk"), Some("problem"));
+        assert_eq!(source("memory.budget"), Some("flag"));
+        assert_eq!(source("memory.huge_pages"), Some("problem"));
+        assert_eq!(source("memory.huge_pages_min"), Some("problem"));
+    }
 }

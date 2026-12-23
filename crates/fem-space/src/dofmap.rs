@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use fem_mesh::{CellBlock, Csr, Topology};
+use fem_mesh::{CellBlock, Csr, Mesh, Topology, TopologyNeeds};
 use fem_pxf::{ArrayPath, ArrayRead, DType, PxfArray, PxfObject, PxfType, types};
 use fem_runtime::TaskCtx;
 use fem_shm::Allocator;
@@ -258,6 +258,24 @@ fn mismatch(msg: String) -> SpaceError {
 impl SpaceBuilder for DefaultSpace {
     fn name(&self) -> &str {
         "default function space"
+    }
+
+    fn needs(&self, mesh: &Mesh, elems: &BlockElements) -> TopologyNeeds {
+        let t = mesh.dim;
+        let with_dofs = |d: &u8| {
+            let mut specs = elems.iter().map(|e| e.spec());
+            specs.any(|s| s.dofs_per_entity[*d as usize] > 0)
+        };
+        let mut n = TopologyNeeds::of((0..t).filter(with_dofs).map(|d| (t, d)));
+        n.orientations = t >= 2;
+        let h1 = elems.iter().all(|e| e.spec().continuity == "H1");
+        if h1 && t >= 2 && mesh.has_hanging_faces() {
+            n.pairs.extend([(t, 1), (1, 0)]);
+            if t == 3 {
+                n.pairs.extend([(3, 2), (2, 0), (2, 1), (2, 3), (0, 2)]);
+            }
+        }
+        n
     }
 
     fn build(&self, ctx: &TaskCtx, topo: &Topology, elems: &BlockElements) -> Result<SpaceParts> {

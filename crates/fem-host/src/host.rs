@@ -68,7 +68,7 @@ pub struct HostConfig {
     pub batch_max_entries: usize,
     /// `$/cancel` grace (D-098); per module `[capabilities] cancel_grace_s`.
     pub cancel_grace: Duration,
-    /// The user's Ctrl-C, as in fem-plan's options: from 2 on, running calls
+    /// The user's Ctrl-C, as in fem-exec's options: from 2 on, running calls
     /// are stopped. T1 gets `$/cancel` and is killed after `cancel_grace`, T0
     /// is killed at once, T2 sees `is_cancelled`.
     pub cancel: Option<Arc<AtomicU8>>,
@@ -121,6 +121,16 @@ impl Instance {
     /// Its tier.
     pub fn tier(&self) -> Tier {
         self.handle.tier()
+    }
+
+    /// Whether it may keep something between calls: what the manifest says,
+    /// else its interface.
+    pub fn stateful(&self) -> bool {
+        let own = self.record.capability("stateful").and_then(Value::as_bool);
+        own.unwrap_or_else(|| {
+            let iface = fem_schema::iface::descriptor(&self.record.module_type());
+            iface.and_then(|i| i.stateful).unwrap_or(false)
+        })
     }
 
     /// The T2 library, for the compiled-kernel plug.
@@ -231,6 +241,7 @@ pub struct Host {
     next_call: AtomicU64,
     log: Mutex<Vec<CallLog>>,
     warnings: Mutex<Vec<ErrorObject>>,
+    unverified: Mutex<BTreeSet<String>>,
 }
 
 impl std::fmt::Debug for Host {
@@ -242,6 +253,9 @@ impl std::fmt::Debug for Host {
             .finish()
     }
 }
+
+/// The answer of a T1 or T2 module to `checkpoint`.
+const STATE_FILE: &str = "state.json";
 
 fn cap_secs(rec: &ModuleRecord, key: &str) -> Option<Duration> {
     rec.capability(key)
@@ -282,6 +296,7 @@ impl Host {
             next_call: AtomicU64::new(1),
             log: Mutex::new(Vec::new()),
             warnings: Mutex::new(Vec::new()),
+            unverified: Mutex::new(BTreeSet::new()),
         }
     }
 
@@ -310,11 +325,26 @@ impl Host {
         &self.arbiter
     }
 
+    /// Modules admitted without a passing conformance record, which only dev
+    /// mode does (D-023): what they made is unverified.
+    pub fn unverified(&self) -> Vec<String> {
+        let g = self.unverified.lock().unwrap_or_else(|e| e.into_inner());
+        g.iter().cloned().collect()
+    }
+
+    /// A list capability of a started module: the names in it.
+    pub fn capability_list(&self, id: InstanceId, key: &str) -> Vec<String> {
+        let inst = self.instance(id);
+        let list = inst.as_ref().and_then(|i| i.record.capability(key));
+        let names = list.and_then(Value::as_array).into_iter().flatten();
+        names.filter_map(Value::as_str).map(String::from).collect()
+    }
+
     fn read_instances(&self) -> std::sync::RwLockReadGuard<'_, Vec<Arc<Instance>>> {
         self.instances.read().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Adds a service provider (core.* from fem-plan, ext.* from modules).
+    /// Adds a service provider (core.* from fem-exec, ext.* from modules).
     pub fn register_service(&self, p: Arc<dyn ServiceProvider>) -> Result<(), ErrorObject> {
         self.services
             .write()
@@ -402,6 +432,8 @@ impl Host {
             .with_module(rec.id.as_str());
             w.cause = Some(Box::new(problem));
             self.warn(w);
+            let mut g = self.unverified.lock().unwrap_or_else(|e| e.into_inner());
+            g.insert(rec.label());
             Ok(())
         } else {
             Err(problem)
@@ -579,6 +611,60 @@ impl Host {
         Ok(names)
     }
 
+    /// Puts what an instance keeps between calls into `dir` (D-035, D-102).
+    /// `false` when it keeps nothing.
+    pub fn save_state(&self, id: InstanceId, dir: &Path) -> Result<bool, ErrorObject> {
+        let io = |e: std::io::Error| {
+            let m = format!("{}: {e}", dir.display());
+            ErrorObject::new(codes::STORE_CHECKPOINT, m)
+        };
+        let inst = self.known(id)?;
+        if let Some(t0) = inst.handle.as_any().downcast_ref::<T0Handle>() {
+            return t0.copy_state(dir, false).map_err(io);
+        }
+        let ask = CallSpec {
+            method: "checkpoint".into(),
+            ..CallSpec::default()
+        };
+        let state = match self.call(id, ask) {
+            Ok(out) => out.result,
+            Err(e) => {
+                let none = codes::MODULE_NOT_IMPLEMENTED.as_str();
+                let inner = e.cause.as_ref().map(|c| c.code.as_str());
+                return match e.code.as_str() == none || inner == Some(none) {
+                    true => Ok(false),
+                    false => Err(e),
+                };
+            }
+        };
+        let kept = |k: &str| state.get(k).is_some_and(|v| !v.is_null());
+        if !kept("data") && !kept("base64") {
+            return Ok(false);
+        }
+        std::fs::create_dir_all(dir).map_err(io)?;
+        std::fs::write(dir.join(STATE_FILE), state.to_string()).map_err(io)?;
+        Ok(true)
+    }
+
+    /// Gives an instance back what [`save_state`](Host::save_state) kept.
+    pub fn load_state(&self, id: InstanceId, dir: &Path) -> Result<(), ErrorObject> {
+        let bad = |e: &dyn std::fmt::Display| {
+            let m = format!("{}: {e}", dir.display());
+            ErrorObject::new(codes::STORE_CHECKPOINT, m)
+        };
+        let inst = self.known(id)?;
+        if let Some(t0) = inst.handle.as_any().downcast_ref::<T0Handle>() {
+            return t0.copy_state(dir, true).map(|_| ()).map_err(|e| bad(&e));
+        }
+        let text = std::fs::read_to_string(dir.join(STATE_FILE)).map_err(|e| bad(&e))?;
+        let give = CallSpec {
+            method: "restore".into(),
+            params: serde_json::from_str(&text).map_err(|e| bad(&e))?,
+            ..CallSpec::default()
+        };
+        self.call(id, give).map(|_| ())
+    }
+
     /// Stops every instance (polite shutdown, then kill after the grace).
     pub fn shutdown_all(&self) {
         let all = self.instances();
@@ -603,7 +689,7 @@ impl Host {
 
     // ------------------------------------------------------ calls
 
-    /// One call from fem-plan (depth 0). Objects the module got from
+    /// One call from fem-exec (depth 0). Objects the module got from
     /// services during the call are forgotten when it ends.
     pub fn call(&self, id: InstanceId, spec: CallSpec) -> Result<CallOutput, ErrorObject> {
         let tree = Tree {
@@ -687,15 +773,19 @@ impl Host {
             })
     }
 
+    fn known(&self, id: InstanceId) -> Result<Arc<Instance>, ErrorObject> {
+        self.instance(id).ok_or_else(|| {
+            ErrorObject::new(codes::HOST_SERVICE_MISSING, format!("no instance {}", id.0))
+        })
+    }
+
     fn call_in(
         &self,
         id: InstanceId,
         spec: CallSpec,
         tree: &Tree,
     ) -> Result<CallOutput, ErrorObject> {
-        let inst = self.instance(id).ok_or_else(|| {
-            ErrorObject::new(codes::HOST_SERVICE_MISSING, format!("no instance {}", id.0))
-        })?;
+        let inst = self.known(id)?;
         let what = match &spec.operation {
             Some(op) => format!("{}.{op}", inst.name),
             None => format!("{}.{}", inst.name, spec.method),
@@ -729,7 +819,7 @@ impl Host {
             }
         }
         if inst.tier() == Tier::T1 {
-            // A process can only map shared memory. fem-plan places T1
+            // A process can only map shared memory. fem-exec places T1
             // inputs there (D-055); anything else is copied once here.
             for (_, o) in spec.inputs.iter_mut() {
                 if fem_pxf::shm::segments(o)

@@ -15,9 +15,9 @@ use fem_units::Unit;
 use serde_json::{Value, json};
 
 use crate::engine::{Engine, Handle, Res, store_err};
-use crate::expr::Expr;
 use crate::system::{At, Op, System};
-use crate::units::Val;
+use fem_plan::expr::Expr;
+use fem_plan::units::Val;
 
 /// The names registered here.
 pub const NAMES: &[&str] = &[
@@ -480,22 +480,22 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             if sys.forms.transient() {
                 return Err(bad(
                     codes::FORM_UNSUPPORTED,
-                    "core.nonlinear.solve serves the stationary residual; time integrators build their Newton loop from core.assemble.* (M3)",
+                    "core.nonlinear.solve serves the stationary residual; time integrators build their Newton loop from core.assemble.*",
                 ));
             }
             let u = values(cx, &a["u"])?;
-            let (u, it, res, ok) = e.newton(
-                cx.host,
-                Some(cx),
-                &slot(&a),
-                u,
-                t_of(&a),
-                a["atol"].as_f64().unwrap_or(0.0),
-                a["rtol"].as_f64().unwrap_or(1e-10),
-                a["max_iters"].as_u64().unwrap_or(20) as u32,
-            )?;
-            let r = cx.put(e.vector(&u, sys.forms.state_unit())?);
-            Ok(json!({"ref": r, "converged": ok, "iterations": it, "residuals": res}))
+            // What the call leaves out comes from [nonlinear] (D-128).
+            let mut limits = e.newton_settings();
+            limits.atol = a["atol"].as_f64().unwrap_or(limits.atol);
+            limits.rtol = a["rtol"].as_f64().unwrap_or(limits.rtol);
+            if let Some(n) = a["max_iters"].as_u64() {
+                limits.max_iterations = u32::try_from(n).unwrap_or(u32::MAX);
+            }
+            let (n, ok) = e.newton(cx.host, Some(cx), &slot(&a), &u, t_of(&a), limits)?;
+            let r = cx.put(e.vector(&n.u, sys.forms.state_unit())?);
+            Ok(
+                json!({"ref": r, "converged": ok, "iterations": n.iterations(), "residuals": n.norms}),
+            )
         }),
     )?;
 

@@ -76,6 +76,16 @@ pub struct Forms {
 }
 
 impl Forms {
+    /// Every measure the equations integrate over.
+    pub fn measures(&self) -> impl Iterator<Item = &fem_form::Measure> {
+        self.eqs.iter().flat_map(|e| {
+            let atoms = e.time.atoms.iter().map(|a| &a.form);
+            let dens = e.time.densities.iter().map(|a| &a.form);
+            let all = atoms.chain(dens).chain(&e.time.rhs).chain([&e.form]);
+            all.flat_map(|f| f.terms.iter().map(|t| &t.measure))
+        })
+    }
+
     /// True when some term has a distributed order.
     pub fn has_densities(&self) -> bool {
         self.eqs.iter().any(|e| !e.time.densities.is_empty())
@@ -327,7 +337,9 @@ pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> Coeffs {
                 d.error(
                     codes::PLAN_PROBLEM,
                     &p,
-                    format!("order-weight coefficients (of = \"{of}\") need a distributed-order integrator (M4)"),
+                    format!(
+                        "order-weight coefficients (of = \"{of}\") are not run by this kernel build"
+                    ),
                 );
             }
         }

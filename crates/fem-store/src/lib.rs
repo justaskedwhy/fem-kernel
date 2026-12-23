@@ -35,7 +35,9 @@ mod history;
 mod stage;
 mod store;
 
-pub use budget::{Budget, Owner, Reservation, StoreHook, StoreWarning, default_limit};
+pub use budget::{
+    Budget, Owner, Reservation, StoreHook, StoreWarning, default_limit, share_of_ram,
+};
 pub use cache::CacheKey;
 pub use checkpoint::{MANIFEST, RestoreReport};
 pub use error::{Result, StoreError};

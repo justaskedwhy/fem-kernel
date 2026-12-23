@@ -95,6 +95,65 @@ fn e03_cooks_membrane() {
     example("E03_cooks_membrane");
 }
 
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let to = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &to);
+        } else {
+            std::fs::copy(e.path(), to).unwrap();
+        }
+    }
+}
+
+/// E3 with CG and multigrid: the kernel tells the module the rigid-body
+/// modes (D-025), and a copy of the module that does not ask for them
+/// needs many more iterations.
+#[test]
+fn e03_with_rigid_body_modes_in_multigrid() {
+    let dir = tempfile::tempdir().unwrap();
+    copy_dir(&root().join("examples/E03_cooks_membrane"), dir.path());
+    let f = dir.path().join("cg.toml");
+    let slot = "schema = \"fem.problem/1.0\"\ninclude = [\"problem.toml\"]\n[linalg.default]\n\
+                use = \"fem.ref.cg_amg@^1\"\nparams = { method = \"cg\", preconditioner = \"amg\" }\n";
+    std::fs::write(&f, slot).unwrap();
+    let plain = dir.path().join("modules");
+    copy_dir(modules(), &plain);
+    let ports = "aux_ports = [\"near_nullspace\", \"field_split\"]\n";
+    let mut cut = 0;
+    for e in std::fs::read_dir(&plain).unwrap().map(Result::unwrap) {
+        let m = e.path().join("fem-module.toml");
+        let old = std::fs::read_to_string(&m).unwrap();
+        if old.contains(ports) {
+            std::fs::write(&m, old.replace(ports, "")).unwrap();
+            cut += 1;
+        }
+    }
+    assert_eq!(cut, 1);
+    let iterations = |modules: &Path| {
+        let project = tempfile::tempdir().unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_fem"))
+            .env("FEM_BUILTIN_MODULES", modules)
+            .arg("run")
+            .arg(&f)
+            .args(["--out", "r", "--project"])
+            .arg(project.path())
+            .output()
+            .expect("fem runs");
+        assert!(o.status.success(), "{}", text(&o));
+        let r = std::fs::read(project.path().join("runs/r/report.json")).unwrap();
+        let r: serde_json::Value = serde_json::from_slice(&r).unwrap();
+        r["linalg"]["default"]["iterations"].as_u64().unwrap()
+    };
+    let (told, not) = (iterations(modules()), iterations(&plain));
+    println!("CG iterations: {told} with the modes, {not} without");
+    assert!(
+        told > 0 && 2 * told < not,
+        "{told} with the modes, {not} without"
+    );
+}
+
 #[test]
 fn e04_stokes() {
     example("E04_stokes");
@@ -163,7 +222,7 @@ fn e14_dg_poisson() {
 fn e06_heat_with_vtkhdf_files() {
     for (name, project) in example("E06_heat") {
         let run = project.path().join("runs/r");
-        let files = fem_plan::tools::view_files(&run).expect("files to view");
+        let files = fem_tools::view_files(&run).expect("files to view");
         assert_eq!(files.len(), 5, "{name}: {files:?}");
         for (k, f) in files.iter().enumerate() {
             let t = 0.025 * k as f64;
@@ -256,6 +315,107 @@ fn resume_goes_on_from_the_last_checkpoint() {
             calls.filter(|c| c["method"] == "run:step").count()
         };
         assert_eq!((steps(&rec("a")), steps(&rec(out))), (250, 50));
+    }
+}
+
+/// Ctrl-C, then `--resume`: bit for bit what a run without a break gives,
+/// with the integrators that keep a history (D-102).
+#[test]
+fn an_interrupted_run_goes_on_where_it_stopped() {
+    let modules = modules();
+    for (name, form, initial, integrator) in [
+        (
+            "bdf2",
+            "dt(u)*v*dx + inner(grad(u), grad(v))*dx = 0",
+            "",
+            "use = \"fem.ref.bdf@^1\"\nparams = { order = 2, adaptive = true }",
+        ),
+        (
+            "newmark",
+            "dt2(u)*v*dx + inner(grad(u), grad(v))*dx = 0",
+            "rate = 0",
+            "use = \"fem.ref.newmark@^1\"",
+        ),
+    ] {
+        let project = tempfile::tempdir().expect("a folder");
+        let f = project.path().join("problem.toml");
+        let problem = format!(
+            r#"
+schema = "fem.problem/1.0"
+[units]
+system = "nondimensional"
+[geometry]
+shape = "square"
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = {{ cells = 12, cell = "quad" }}
+[fields.u]
+space = {{ degree = 2 }}
+units = "1"
+[equations]
+weak_form = "{form}"
+[[bc]]
+field = "u"
+on = ["left", "right", "bottom", "top"]
+value = 0
+[initial.u]
+value = {{ expr = "sin(pi*x)*sin(pi*y)" }}
+{initial}
+[time]
+end = 0.4
+dt0 = 0.002
+[time_integrator]
+{integrator}
+[output]
+times = {{ every = 0.02 }}
+[checkpoint]
+every = {{ every_steps = 5 }}
+[linalg.default]
+use = "fem.ref.direct@^1"
+"#
+        );
+        std::fs::write(&f, problem).expect("written");
+        let run = |out: &str, resume: &[&str]| {
+            let mut c = Command::new(env!("CARGO_BIN_EXE_fem"));
+            c.env("FEM_BUILTIN_MODULES", modules)
+                .args(["run", "--out", out, "--project"])
+                .arg(project.path())
+                .arg(&f)
+                .args(resume);
+            c
+        };
+        let folder = |r: &str| project.path().join("runs").join(r);
+        let rec = |r: &str| -> serde_json::Value {
+            let text = std::fs::read(folder(r).join("run.json")).expect("run.json");
+            serde_json::from_slice(&text).expect("JSON")
+        };
+        let whole = run("whole", &[]).output().expect("fem runs");
+        assert!(whole.status.success(), "{name}: {}", text(&whole));
+
+        let mut cut = run("cut", &[]).spawn().expect("fem runs");
+        let begun = || {
+            let mut dirs = std::fs::read_dir(folder("cut").join("checkpoints")).ok()?;
+            dirs.next()
+        };
+        while begun().is_none() && cut.try_wait().expect("a child").is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let int = Command::new("kill")
+            .args(["-INT", &cut.id().to_string()])
+            .status();
+        assert!(int.expect("kill runs").success());
+        assert_eq!(cut.wait().expect("a child").code(), Some(130), "{name}");
+        let steps = |r: &str| rec(r)["steps"].as_u64().expect("steps");
+        assert!(steps("cut") > 4 && steps("cut") < steps("whole"), "{name}");
+
+        let rest = run("rest", &["--resume", "cut"]).output();
+        let rest = rest.expect("fem runs");
+        assert!(rest.status.success(), "{name}: {}", text(&rest));
+        assert_eq!(steps("rest"), steps("whole"), "{name}");
+        // Only built-in modules: the results are validated (D-023).
+        assert_eq!(rec("rest")["validated"], true, "{name}");
+        // Names, times and hashes of every output.
+        assert_eq!(rec("rest")["outputs"], rec("whole")["outputs"], "{name}");
     }
 }
 

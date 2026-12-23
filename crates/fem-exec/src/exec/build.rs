@@ -1,0 +1,383 @@
+//! From the mesher to the assembly plans: the boxes before the solve.
+
+use fem_mesh::Topology;
+use fem_space::FunctionSpace;
+use fem_store::Reservation;
+
+use super::*;
+use crate::sched::{Flow, Work};
+use crate::system::{self, DirichletBc, FieldSpace, Operators, SpaceModules};
+
+/// The system while its parts are made.
+#[derive(Default)]
+pub(super) struct Build {
+    mesh: Option<Arc<Mesh>>,
+    forms: Option<Forms>,
+    /// One per field.
+    modules: Vec<SpaceModules>,
+    topology: Option<Arc<Topology>>,
+    /// Stands for the part of the topology that is in plain memory.
+    keys: Option<Reservation>,
+    /// One per field.
+    spaces: Vec<Option<Arc<FunctionSpace>>>,
+    bcs: Option<Vec<DirichletBc>>,
+    operators: Option<Operators>,
+}
+
+fn not_yet(what: &str) -> ErrorObject {
+    ErrorObject::new(
+        codes::PLAN_PROBLEM,
+        format!("{what} is not there yet: the graph is in the wrong order"),
+    )
+}
+
+/// The `mesh` output of a mesher or a mesh transform.
+fn mesh_output(out: &fem_host::CallOutput, m: &SlotUse, stage: &str) -> Res<Arc<PxfObject>> {
+    out.output("mesh").cloned().ok_or_else(|| {
+        ErrorObject::new(
+            codes::HOST_PORT_TYPE,
+            format!("{} returned no mesh", m.record.label()),
+        )
+        .with_stage(stage)
+    })
+}
+
+impl Run {
+    /// Stage mesh: the mesher's mesh as an object.
+    pub(super) fn generate(&mut self, m: &SlotUse) -> Res<Flow> {
+        let id = self
+            .host
+            .start(&m.module_ref, &m.slot, Value::Object(m.params.clone()))?;
+        let mut spec = CallSpec::run("generate")
+            .param("geometry", Value::Object(self.problem.doc.geometry.clone()));
+        spec.stage = Some(fem_ids::StageId::new("mesh"));
+        let out = self.host.call(id, spec)?;
+        let mesh = mesh_output(&out, m, "mesh")?;
+        // Converted once, here (D-017).
+        let from = mesh.meta()["node_ordering"].as_str().unwrap_or("pxf-1");
+        self.mesh = Some(match from {
+            "pxf-1" => mesh,
+            _ => fem_mesh::Orderings::builtin()
+                .convert(
+                    &mesh,
+                    from,
+                    "pxf-1",
+                    &RefCellRegistry::builtin(),
+                    &self.eng.alloc,
+                )
+                .map(Arc::new)
+                .map_err(|e| {
+                    ErrorObject::new(e.code(), e.to_string())
+                        .with_stage("mesh")
+                        .with_module(m.record.id.as_str())
+                })?,
+        });
+        Ok(Flow::Next)
+    }
+
+    /// Stage mesh_transform: one module over the mesh (D-097).
+    pub(super) fn transform(&mut self, m: &SlotUse) -> Res<Flow> {
+        let mesh = self.mesh.take().ok_or_else(|| not_yet("the mesh"))?;
+        let id = self
+            .host
+            .start(&m.module_ref, &m.slot, Value::Object(m.params.clone()))?;
+        let mut spec = CallSpec::run("apply").input("mesh", mesh);
+        spec.stage = Some(fem_ids::StageId::new("mesh_transform"));
+        let out = self.host.call(id, spec)?;
+        self.mesh = Some(mesh_output(&out, m, "mesh_transform")?);
+        Ok(Flow::Next)
+    }
+
+    /// The forms once more, on the mesh's real dimensions: the one call
+    /// back into fem-plan.
+    pub(super) fn relower(&mut self) -> Res<Flow> {
+        let obj = self.mesh.as_ref().ok_or_else(|| not_yet("the mesh"))?;
+        let mesh = Mesh::from_pxf(
+            PxfObject::assemble(obj.header().clone(), obj.arrays().clone())
+                .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?,
+            &RefCellRegistry::builtin(),
+        )
+        .map_err(|e| {
+            let m = self.pipe.mesher.as_ref().expect("checked");
+            ErrorObject::new(e.code(), e.to_string())
+                .with_stage("mesh")
+                .with_module(m.record.id.as_str())
+        })?;
+        let mesh = Arc::new(mesh);
+        self.stats.insert("cells", json!(mesh.num_cells()));
+        if mesh.length_unit() != self.ucx.length_unit()
+            && self.ucx.check != fem_plan::units::Check::Off
+        {
+            let msg = format!(
+                "the mesh is in {} but the problem's length unit is {} (D-015)",
+                mesh.length_unit().canonical(),
+                self.ucx.length_unit().canonical()
+            );
+            if self.ucx.check == fem_plan::units::Check::Error {
+                return Err(ErrorObject::new(codes::UNITS_MISMATCH, msg).with_stage("mesh"));
+            }
+            self.host
+                .warn(ErrorObject::new(warnings::UNITS_MISMATCH, msg));
+        }
+        let mut unnoted = Diags::default();
+        let real = lower::field_defs(&self.problem.doc, &self.ucx, mesh.gdim, &mut unnoted);
+        for (planned, real) in self.forms.fields.iter().zip(&real) {
+            if planned.ncomp != real.ncomp {
+                self.d.error(
+                    codes::PLAN_PROBLEM,
+                    &format!("fields.{}", planned.name),
+                    format!(
+                        "the mesh is in {} dimensions but the problem was planned with {} \
+                         components; write components = {}",
+                        mesh.gdim, planned.ncomp, real.ncomp
+                    ),
+                );
+            }
+        }
+        let forms = lower::lower(
+            &self.problem.doc,
+            &self.ucx,
+            &self.forms.fields,
+            &self.forms.coeffs,
+            &self.names,
+            mesh.dim,
+            mesh.gdim,
+            &mut self.d,
+        );
+        let fields = self.forms.fields.len();
+        self.build = Build {
+            mesh: Some(mesh),
+            forms,
+            modules: vec![SpaceModules::default(); fields],
+            spaces: vec![None; fields],
+            ..Build::default()
+        };
+        Ok(self.checked())
+    }
+
+    /// The run ends as a failed plan once there are plan errors.
+    fn checked(&self) -> Flow {
+        match self.d.has_errors() {
+            true => Flow::Stop(Status::PlanFailed),
+            false => Flow::Next,
+        }
+    }
+
+    /// Takes over the messages of a pool task.
+    fn note(&mut self, d: Diags) -> Flow {
+        for x in d.list.0 {
+            self.d.list.push(x);
+        }
+        self.checked()
+    }
+
+    /// The field whose space names this module, by its place.
+    fn field_of(&self, u: &SlotUse) -> Res<usize> {
+        let slot = |s: &Option<SlotUse>| s.as_ref().is_some_and(|x| x.slot == u.slot);
+        let is = |f: &lower::FieldDef| {
+            let s = self.pipe.spaces.get(&f.name);
+            s.is_some_and(|s| slot(&s.element) || slot(&s.quadrature))
+        };
+        let i = self.forms.fields.iter().position(is);
+        i.ok_or_else(|| not_yet(&u.slot))
+    }
+
+    pub(super) fn element_module(&mut self, u: &SlotUse) -> Res<Flow> {
+        let i = self.field_of(u)?;
+        let mesh = self
+            .build
+            .mesh
+            .as_ref()
+            .ok_or_else(|| not_yet("the mesh"))?;
+        let e = crate::plugs::elements(&self.host, u, &self.forms.fields[i], mesh)?;
+        self.build.modules[i].elements = Some(e);
+        Ok(Flow::Next)
+    }
+
+    /// Starts the module; assembly asks it for each rule once.
+    pub(super) fn quadrature_module(&mut self, u: &SlotUse) -> Res<Flow> {
+        let i = self.field_of(u)?;
+        self.build.modules[i].rules = Some(crate::plugs::rules(&self.host, u)?);
+        Ok(Flow::Next)
+    }
+
+    /// The elements of every field and the topology they, the boundary
+    /// conditions and the integrals ask for: reserved in the budget, then
+    /// built before anything uses it (D-077).
+    pub(super) fn topology(&mut self) -> Res<Work<Run>> {
+        let mesh = self.build.mesh.clone().ok_or_else(|| not_yet("the mesh"))?;
+        for (def, m) in self.forms.fields.iter().zip(&mut self.build.modules) {
+            m.elements = system::elements(&mesh, def, m, &mut self.d);
+        }
+        if self.d.has_errors() {
+            return Ok(Work::here(|r: &mut Run| Ok(r.checked())));
+        }
+        let modules = self.build.modules.iter();
+        let elements: Vec<_> = modules.filter_map(|m| m.elements.clone()).collect();
+        let needs = system::topology_needs(&mesh, &elements, &self.forms, &self.problem.doc);
+        let failed = |e: fem_mesh::MeshError| ErrorObject::new(e.code(), e.to_string());
+        let bytes = needs.bytes(&mesh).map_err(failed)?;
+        let over = move |e: fem_store::StoreError| {
+            let m = format!("the mesh topology needs up to {bytes} bytes: {e}");
+            ErrorObject::new(codes::PLAN_BUDGET, m).with_hint("raise --mem or [memory] budget")
+        };
+        let mut promise = self.eng.with_store_ctx("topology", move |st, ctx| {
+            st.make_room(ctx, bytes).map_err(over)?;
+            st.reserve(bytes, Owner::Kernel("topology")).map_err(over)
+        })?;
+        let alloc = self.eng.alloc.clone();
+        Ok(Work::pool(
+            move |ctx| {
+                let t = Topology::with_allocator(mesh, alloc, false);
+                t.build_declared(ctx, &needs).map_err(failed)?;
+                // From here on the tables themselves count.
+                promise.claim(bytes);
+                Ok(Arc::new(t))
+            },
+            |r: &mut Run, t| {
+                let bytes = t.plain_bytes() as u64;
+                let keys = r.eng.store().reserve(bytes, Owner::Kernel("topology"));
+                r.build.keys = Some(keys.map_err(store_err)?);
+                r.build.topology = Some(t);
+                Ok(Flow::Next)
+            },
+        ))
+    }
+
+    /// The space of one field.
+    pub(super) fn space(&mut self, field: &str) -> Res<Work<Run>> {
+        let fields = &self.forms.fields;
+        let i = fields.iter().position(|f| f.name == field);
+        let i = i.ok_or_else(|| not_yet(field))?;
+        let b = &self.build;
+        let topo = b.topology.clone().ok_or_else(|| not_yet("the topology"))?;
+        let elements = b.modules[i].elements.clone();
+        let elements = elements.ok_or_else(|| not_yet("an element"))?;
+        let def = fields[i].clone();
+        Ok(Work::pool(
+            move |ctx| {
+                let mut d = Diags::default();
+                let s = system::space(ctx, &topo, elements, &def, &mut d);
+                Ok((s, d))
+            },
+            move |r: &mut Run, (s, d)| {
+                r.build.spaces[i] = s;
+                Ok(r.note(d))
+            },
+        ))
+    }
+
+    /// The fields with their spaces, once all are there.
+    fn field_spaces(&self) -> Vec<FieldSpace> {
+        let spaces = self.build.spaces.iter().flatten().cloned().collect();
+        system::join_spaces(&self.forms.fields, spaces, &self.build.modules)
+    }
+
+    /// The boundary conditions as values of dofs.
+    pub(super) fn constraints(&mut self) -> Work<Run> {
+        let (mesh, fields) = (self.build.mesh.clone(), self.field_spaces());
+        let (problem, ucx) = (self.problem.clone(), self.ucx.clone());
+        Work::pool(
+            move |ctx| {
+                let mesh = mesh.ok_or_else(|| not_yet("the mesh"))?;
+                let mut d = Diags::default();
+                let bcs = system::dirichlet(ctx, &mesh, &fields, &problem.doc, &ucx, &mut d);
+                Ok((bcs, d))
+            },
+            |r: &mut Run, (bcs, d)| {
+                r.build.bcs = Some(bcs);
+                Ok(r.note(d))
+            },
+        )
+    }
+
+    /// The operators as kernels.
+    pub(super) fn kernels(&mut self) -> Work<Run> {
+        let (mesh, fields) = (self.build.mesh.clone(), self.field_spaces());
+        let (forms, host) = (self.build.forms.clone(), self.host.clone());
+        Work::pool(
+            move |_| {
+                let mesh = mesh.ok_or_else(|| not_yet("the mesh"))?;
+                let forms = forms.ok_or_else(|| not_yet("the form"))?;
+                let mut d = Diags::default();
+                let ops = Operators::new(&mesh, &fields, &forms, Some(&host), &mut d);
+                Ok((ops, d))
+            },
+            |r: &mut Run, (ops, d)| {
+                r.build.operators = ops;
+                Ok(r.note(d))
+            },
+        )
+    }
+
+    /// The assembly plans, the pattern, and room for the solve.
+    pub(super) fn plans(&mut self) -> Work<Run> {
+        let fields = self.field_spaces();
+        let b = std::mem::take(&mut self.build);
+        Work::pool(
+            move |ctx| {
+                let mesh = b.mesh.ok_or_else(|| not_yet("the mesh"))?;
+                let forms = b.forms.ok_or_else(|| not_yet("the form"))?;
+                let bcs = b.bcs.ok_or_else(|| not_yet("the constraints"))?;
+                let ops = b.operators.ok_or_else(|| not_yet("the kernels"))?;
+                let mut d = Diags::default();
+                let s = System::new(ctx, mesh, fields, forms, bcs, ops, &mut d);
+                Ok((s, d))
+            },
+            |r: &mut Run, (s, d)| {
+                let flow = r.note(d);
+                match (s, flow) {
+                    (Some(s), Flow::Next) => r.reserve(s),
+                    (_, Flow::Next) => Ok(Flow::Stop(Status::PlanFailed)),
+                    (_, stop) => Ok(stop),
+                }
+            },
+        )
+    }
+
+    /// Reserves what the solve needs (D-055) and hands the system to the
+    /// services.
+    fn reserve(&mut self, mut sys: System) -> Res<Flow> {
+        self.stats.insert("dofs", json!(sys.n()));
+        self.stats.insert("nnz", json!(sys.pattern.nnz()));
+        // A time loop also stores the matrices it applies in every step.
+        let kept = match sys.forms.stepped() {
+            true => sys.named.len() as u64 * (sys.pattern.nnz() as u64 * 12),
+            false => 0,
+        };
+        // The pattern's values, a few vectors and the scratch of the
+        // largest plan must fit next to what is live.
+        let scratch = sys.plans.values().map(|p| p.scratch as u64).max();
+        let need = sys.pattern.nnz() as u64 * 8 * 2 + sys.n() as u64 * 8 * 8 + scratch.unwrap_or(0);
+        {
+            let mut st = self.eng.store();
+            // Without room for the stored matrices they are applied
+            // matrix-free (D-089): slower, but the run goes on.
+            sys.keep_named = st.reserve(need + kept, Owner::Kernel("solve")).is_ok();
+            if sys.forms.stepped() {
+                self.stats.insert("stored_matrices", json!(sys.keep_named));
+            }
+            if !sys.keep_named && kept > 0 {
+                tracing::warn!(
+                    target: "plan", bytes = kept,
+                    "the matrices of the time problem do not fit the memory budget; they are integrated again in every step, which is slower (raise --mem or [memory] budget)"
+                );
+            }
+            match st.reserve(need, Owner::Kernel("solve")) {
+                Ok(r) => drop(r),
+                Err(e) => {
+                    return Err(ErrorObject::new(
+                        codes::PLAN_BUDGET,
+                        format!(
+                            "the solve needs about {need} bytes, which does not fit the budget: {e}"
+                        ),
+                    )
+                    .with_hint("raise --mem or [memory] budget"));
+                }
+            }
+        }
+        self.eng.forget_aux();
+        *self.eng.sys.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(sys));
+        Ok(Flow::Next)
+    }
+}

@@ -143,6 +143,23 @@ json Modules::to_json() const {
     return o;
 }
 
+Nonlinear Nonlinear::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"atol", "max_iterations", "rtol"}, true);
+    Nonlinear o;
+    f.maybe("atol", o.atol, [](const json& j, const std::string& at) { return get_number(j, at, 0.0, {}); });
+    f.maybe("max_iterations", o.max_iterations, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
+    f.maybe("rtol", o.rtol, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    return o;
+}
+
+json Nonlinear::to_json() const {
+    json o = json::object();
+    put(o, "atol", atol);
+    put(o, "max_iterations", max_iterations);
+    put(o, "rtol", rtol);
+    return o;
+}
+
 OutputTimes3 OutputTimes3::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"every_steps"}, true);
     OutputTimes3 o;
@@ -603,7 +620,7 @@ json ProblemFileExpect::to_json() const {
 }
 
 ProblemFile ProblemFile::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"bc", "cell_type", "checkpoint", "coefficients", "constraint", "dev", "eigen", "equations", "expect", "failure", "fields", "form_compiler", "form_transform", "geometry", "include", "initial", "linalg", "macros", "memory", "mesh", "mesh_transform", "mesher", "meta", "modules", "monolithic", "output", "postprocessor", "runtime", "schema", "service_provider", "span", "time", "time_integrator", "units", "writer"}, true);
+    const Fields f(j, at, {"bc", "cell_type", "checkpoint", "coefficients", "constraint", "dev", "eigen", "equations", "expect", "failure", "fields", "form_compiler", "form_transform", "geometry", "include", "initial", "linalg", "macros", "memory", "mesh", "mesh_transform", "mesher", "meta", "modules", "monolithic", "nonlinear", "output", "postprocessor", "runtime", "schema", "service_provider", "span", "time", "time_integrator", "units", "writer"}, true);
     ProblemFile o;
     f.maybe("bc", o.bc, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Bc::parse(j, at); }); });
     f.maybe("cell_type", o.cell_type, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Slot::parse(j, at); }); });
@@ -630,6 +647,7 @@ ProblemFile ProblemFile::parse(const json& j, const std::string& at) {
     f.maybe("meta", o.meta, [](const json& j, const std::string& at) { return Meta::parse(j, at); });
     f.maybe("modules", o.modules, [](const json& j, const std::string& at) { return Modules::parse(j, at); });
     f.maybe("monolithic", o.monolithic, [](const json& j, const std::string& at) { return Span::parse(j, at); });
+    f.maybe("nonlinear", o.nonlinear, [](const json& j, const std::string& at) { return Nonlinear::parse(j, at); });
     f.maybe("output", o.output, [](const json& j, const std::string& at) { return Output::parse(j, at); });
     f.maybe("postprocessor", o.postprocessor, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Slot::parse(j, at); }); });
     f.maybe("runtime", o.runtime, [](const json& j, const std::string& at) { return Runtime::parse(j, at); });
@@ -670,6 +688,7 @@ json ProblemFile::to_json() const {
     put(o, "meta", meta);
     put(o, "modules", modules);
     put(o, "monolithic", monolithic);
+    put(o, "nonlinear", nonlinear);
     put(o, "output", output);
     put(o, "postprocessor", postprocessor);
     put(o, "runtime", runtime);

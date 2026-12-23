@@ -19,7 +19,7 @@
 #![allow(clippy::result_large_err)]
 
 use fem_mesh::{CellTypeId, RefCellRegistry};
-use fem_module_rt::{Cx, ErrorObject, Module, Out, Reply, Res, bad_param, codes, fail};
+use fem_module_rt::{Cx, ErrorObject, Module, Out, Reply, Res, Stop, bad_param, codes, fail};
 use fem_units::Unit;
 use serde_json::{Map, Value, json};
 
@@ -274,7 +274,13 @@ fn split(cell: CellTypeId) -> Vec<Vec<[usize; 3]>> {
 }
 
 /// Meshes `shape`; `cells` per axis, `order` 1 or 2.
-fn mesh(shape: &Shape, cells: [usize; 3], cell: CellTypeId, order: usize) -> Res<Out> {
+fn mesh(
+    shape: &Shape,
+    cells: [usize; 3],
+    cell: CellTypeId,
+    order: usize,
+    stop: Stop<'_>,
+) -> Res<Out> {
     let dim = shape.dim;
     let reg = RefCellRegistry::builtin();
     let rc = reg.get(cell);
@@ -293,6 +299,7 @@ fn mesh(shape: &Shape, cells: [usize; 3], cell: CellTypeId, order: usize) -> Res
     let mut points = Vec::with_capacity(3 * total);
     for k in 0..n[2] {
         for j in 0..n[1] {
+            stop.check()?;
             for i in 0..n[0] {
                 for (d, g) in [i, j, k].into_iter().enumerate() {
                     points.push(if d < dim {
@@ -333,6 +340,7 @@ fn mesh(shape: &Shape, cells: [usize; 3], cell: CellTypeId, order: usize) -> Res
     let mut conn = Vec::with_capacity(boxes * parts.len() * layout.len());
     for k in 0..nk {
         for j in 0..cells[1] {
+            stop.check()?;
             for i in 0..cells[0] {
                 let base = [i * order, j * order, k * order];
                 for p in &parts {
@@ -406,6 +414,7 @@ fn mesh(shape: &Shape, cells: [usize; 3], cell: CellTypeId, order: usize) -> Res
             };
             for k in range(2) {
                 for j in range(1) {
+                    stop.check()?;
                     for i in range(0) {
                         let base = [i * order, j * order, k * order];
                         for f in &facets {
@@ -491,7 +500,7 @@ impl Module for BoxMesher {
         if !(1..=2).contains(&order) {
             return Err(bad_param("order", "1 or 2"));
         }
-        Ok(Reply::new().output("mesh", mesh(&shape, cells, cell, order)?))
+        Ok(Reply::new().output("mesh", mesh(&shape, cells, cell, order, cx.stop())?))
     }
 }
 
@@ -642,5 +651,14 @@ mod tests {
             "{}",
             e.message
         );
+    }
+
+    #[test]
+    fn a_cancelled_call_ends() {
+        let mut m = Loaded::<BoxMesher>::new(json!({"cells": [4, 4]})).unwrap();
+        m.cancelled = true;
+        let g = json!({"shape": "square", "size": "1 m"});
+        let e = m.run("generate", json!({ "geometry": g }), vec![]);
+        assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
     }
 }

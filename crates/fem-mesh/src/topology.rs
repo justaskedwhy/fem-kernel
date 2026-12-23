@@ -10,8 +10,9 @@
 //! Vertices are numbered by sorting the point indices that are cell
 //! vertices (high-order nodes are points but not vertices).
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use fem_ids::warnings;
 use fem_pxf::{ArrayRead, DType, PxfArray};
@@ -221,11 +222,99 @@ pub struct HangingFace {
     pub vertices: Vec<i32>,
 }
 
+/// The tables a run needs, declared before it starts (D-077).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TopologyNeeds {
+    /// `(from, to)` for [`Topology::connectivity`].
+    pub pairs: BTreeSet<(u8, u8)>,
+    /// [`Topology::orientations`].
+    pub orientations: bool,
+    /// [`Topology::facet_map`].
+    pub facet_map: bool,
+}
+
+impl TopologyNeeds {
+    /// Only these connectivities.
+    pub fn of(pairs: impl IntoIterator<Item = (u8, u8)>) -> TopologyNeeds {
+        TopologyNeeds {
+            pairs: pairs.into_iter().collect(),
+            ..TopologyNeeds::default()
+        }
+    }
+
+    /// What either of the two needs.
+    pub fn merge(&mut self, other: TopologyNeeds) {
+        self.pairs.extend(other.pairs);
+        self.orientations |= other.orientations;
+        self.facet_map |= other.facet_map;
+    }
+
+    /// At most this many bytes of tables, to reserve before they are built.
+    /// How many entities are shared is known only afterwards, so an entity
+    /// counts once per cell it is on where its number matters. The keys
+    /// ([`Topology::plain_bytes`]) are left out: this way they would count
+    /// several times over.
+    pub fn bytes(&self, mesh: &Mesh) -> Result<u64> {
+        let t = mesh.dim;
+        // Per dimension: entities of every cell, and the most vertices one
+        // has.
+        let (mut on_cells, mut corners) = ([0u64; 4], [1u64; 4]);
+        let blocks = mesh.blocks();
+        mesh.for_each_cell(|b, c, v| {
+            on_cells[0] += v.len() as u64;
+            let fixed = matches!(blocks[b], CellBlock::Fixed { .. });
+            if fixed && c > 0 {
+                return;
+            }
+            let n = if fixed { blocks[b].len() as u64 } else { 1 };
+            for d in 1..t {
+                let local = local_entities(mesh, b, c, v.len(), d);
+                on_cells[d as usize] += n * local.len() as u64;
+                let most = local.iter().map(|e| e.len() as u64).max().unwrap_or(0);
+                corners[d as usize] = corners[d as usize].max(most);
+            }
+        })?;
+        let cells = mesh.num_cells() as u64;
+        let table = |rows: u64, entries: u64| (rows + 1) * 8 + entries * 4;
+        let from_cells = |d: u8| table(cells, on_cells[d as usize]);
+        // Tables other tables are made from are kept as well.
+        let mut pairs = self.pairs.clone();
+        for &(a, b) in &self.pairs {
+            pairs.extend([a, b].iter().filter(|d| **d < t).map(|d| (t, *d)));
+            if a > b && a < t && b > 0 {
+                pairs.insert((a, t));
+            } else if a < b && b < t {
+                pairs.insert((b, a));
+            }
+        }
+        if self.facet_map && t > 0 {
+            pairs.extend([(t, t - 1), (t - 1, t)]);
+        }
+        pairs.insert((t, 0));
+        let mut sum = 0;
+        for (a, b) in pairs {
+            let (na, nb) = (on_cells[a as usize % 4], on_cells[b as usize % 4]);
+            sum += match (a, b) {
+                (a, b) if a == t => from_cells(b),
+                (_, b) if b == t => table(na, na),
+                // A face has as many edges as corners.
+                (a, b) if a > b => table(na, na * corners[a as usize]),
+                (_, b) => table(na, nb * corners[b as usize]),
+            };
+        }
+        if self.orientations {
+            let faces = if t == 3 { on_cells[2] } else { 0 };
+            sum += cells * 4 + faces * 2;
+        }
+        Ok(sum)
+    }
+}
+
 /// Derived connectivity of one mesh (LLD `Topology`).
 #[derive(Debug)]
 pub struct Topology {
     mesh: Arc<Mesh>,
-    alloc: Allocator,
+    alloc: Arc<Allocator>,
     shared: bool,
     tdim: u8,
     base: OnceLock<Arc<Base>>,
@@ -236,6 +325,7 @@ pub struct Topology {
     hanging: OnceLock<Arc<Vec<HangingEdge>>>,
     hanging_faces: OnceLock<Arc<Vec<HangingFace>>>,
     declared_done: AtomicBool,
+    undeclared: Mutex<Vec<String>>,
 }
 
 #[derive(Debug)]
@@ -290,10 +380,14 @@ impl Topology {
     /// Topology whose tables come from `alloc` (fem-store's, so the budget
     /// sees them), in shared memory when `shared` so fem-host can pass them
     /// to T1 modules (D-121).
-    pub fn with_allocator(mesh: Arc<Mesh>, alloc: Allocator, shared: bool) -> Topology {
+    pub fn with_allocator(
+        mesh: Arc<Mesh>,
+        alloc: impl Into<Arc<Allocator>>,
+        shared: bool,
+    ) -> Topology {
         Topology {
             tdim: mesh.dim,
-            alloc,
+            alloc: alloc.into(),
             shared,
             mesh,
             base: OnceLock::new(),
@@ -304,6 +398,7 @@ impl Topology {
             hanging: OnceLock::new(),
             hanging_faces: OnceLock::new(),
             declared_done: AtomicBool::new(false),
+            undeclared: Mutex::new(Vec::new()),
         }
     }
 
@@ -324,24 +419,31 @@ impl Topology {
 
     /// Builds what the plan declared (D-077), then marks the topology so
     /// that anything built later logs `mesh.topology_jit`.
-    pub fn build_declared(
-        &self,
-        ctx: &TaskCtx,
-        pairs: &[(u8, u8)],
-        orientations: bool,
-    ) -> Result<()> {
-        for &(f, t) in pairs {
+    pub fn build_declared(&self, ctx: &TaskCtx, needs: &TopologyNeeds) -> Result<()> {
+        for &(f, t) in &needs.pairs {
             self.connectivity(ctx, f, t)?;
         }
-        if orientations {
+        if needs.orientations {
             self.orientations(ctx)?;
+        }
+        if needs.facet_map {
+            self.facet_map(ctx)?;
         }
         self.declared_done.store(true, Ordering::Release);
         Ok(())
     }
 
+    /// What was built during the run because nothing had declared it.
+    pub fn undeclared(&self) -> Vec<String> {
+        let list = self.undeclared.lock();
+        list.unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     fn jit(&self, what: &str) {
         if self.declared_done.load(Ordering::Acquire) {
+            let list = self.undeclared.lock();
+            let mut list = list.unwrap_or_else(|e| e.into_inner());
+            list.push(what.to_string());
             tracing::warn!(
                 target: "mesh.topology_jit",
                 code = %warnings::MESH_TOPOLOGY_JIT,
@@ -489,11 +591,13 @@ impl Topology {
         } else if from == t {
             self.entities(ctx, to)?.cells.clone()
         } else if to == 0 {
+            self.jit(&format!("({from}, 0)"));
             Arc::new(
                 CsrVec::from_rows(self.entities(ctx, from)?.keys.iter())
                     .into_csr(&self.alloc, self.shared)?,
             )
         } else if from < to {
+            self.jit(&format!("({from}, {to})"));
             let n = self.count(ctx, from)?;
             Arc::new(
                 self.connectivity(ctx, to, from)?
@@ -615,6 +719,7 @@ impl Topology {
         if let Some(f) = self.facet_map.get() {
             return Ok(f.clone());
         }
+        self.jit("facet map");
         let t = self.tdim;
         let fd = t.saturating_sub(1);
         let base = self.base()?.clone();
@@ -857,14 +962,21 @@ impl Topology {
         Ok(self.hanging_faces.get_or_init(|| h).clone())
     }
 
+    /// Bytes of what was built so far and is not in segments of the
+    /// allocator: the sorted vertex keys.
+    pub fn plain_bytes(&self) -> usize {
+        let base = self.base.get().map_or(0, |b| b.vertex_points.len() * 8);
+        let keys = self.entities.iter().filter_map(OnceLock::get);
+        let keys = keys.map(|e| e.keys.len() * std::mem::size_of::<Key>());
+        base + keys.sum::<usize>()
+    }
+
     /// Bytes held by everything built so far.
     pub fn nbytes(&self) -> usize {
-        let mut n = self
-            .base
-            .get()
-            .map_or(0, |b| b.cell_vertices.nbytes() + b.vertex_points.len() * 8);
+        let mut n = self.plain_bytes();
+        n += self.base.get().map_or(0, |b| b.cell_vertices.nbytes());
         for e in self.entities.iter().filter_map(OnceLock::get) {
-            n += e.cells.nbytes() + e.keys.len() * std::mem::size_of::<Key>();
+            n += e.cells.nbytes();
         }
         for row in &self.conn {
             for c in row.iter().filter_map(OnceLock::get) {

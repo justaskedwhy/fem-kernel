@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use fem_mesh::{Mesh, RefCellRegistry, Topology};
+use fem_mesh::{Mesh, RefCellRegistry, Topology, TopologyNeeds};
 use fem_pxf::{DType, PxfBuilder, types};
 use fem_runtime::{Runtime, RuntimeConfig, TaskMode, TaskSpec};
 use fem_shm::{Allocator, NoopHook};
@@ -77,8 +77,9 @@ fn bench(c: &mut Criterion) {
             };
             rt.submit(spec, move |ctx| {
                 let t = Topology::new(mesh);
-                t.build_declared(ctx, &[(3, 1), (3, 2), (2, 3)], true)
-                    .unwrap();
+                let mut needs = TopologyNeeds::of([(3, 1), (3, 2), (2, 3)]);
+                needs.orientations = true;
+                t.build_declared(ctx, &needs).unwrap();
                 Ok(t.nbytes())
             })
             .wait()

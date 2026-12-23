@@ -23,7 +23,7 @@ pub enum TaskMode {
     },
 }
 
-/// What fem-plan's scheduler hands over with each task.
+/// What fem-exec's scheduler hands over with each task.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct TaskSpec {
     /// The task's id (issued in resource-graph order, D-054).
@@ -48,7 +48,7 @@ pub enum TaskError {
         message: String,
     },
     /// The task's own error, carried as a code and a message. fem-runtime
-    /// cannot see fem-schema's ErrorObject (same layer); fem-plan rebuilds it.
+    /// cannot see fem-schema's ErrorObject (same layer); fem-exec rebuilds it.
     #[error("[{code}] {message}")]
     Failed {
         /// The task's error code.

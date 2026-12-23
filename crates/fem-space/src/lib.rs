@@ -12,7 +12,7 @@
 //! Every builder's output passes the same checks ([`check`]) before it
 //! becomes an immutable [`FunctionSpace`]. Assembly sees only the dof map,
 //! extraction, constraints and geometry map, never which builder made
-//! them. L2 projection is not here: it needs assembly (fem-plan).
+//! them. L2 projection is not here: it needs assembly (fem-exec).
 
 mod constraints;
 mod dofmap;

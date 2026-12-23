@@ -1,0 +1,757 @@
+//! The solve stage: stationary problems, load steps, eigenvalue problems
+//! and the time loop (D-099 to D-103). Each function is one box of the
+//! graph; the solution goes to `due`, from where the output boxes take it.
+
+use fem_host::{CallOutput, InstanceId};
+use fem_plan::resolve::INITIAL;
+use fem_store::{StateSet, StepStage};
+
+use super::*;
+use crate::engine::{Newton, NewtonStep};
+use crate::sched::{Flow, Work};
+use crate::system::At;
+
+/// The time loop between two of its nodes.
+pub(super) struct TimeLoop {
+    /// The kernel owns the state: steps read the committed slots, the new
+    /// state goes into the scratch slots, accepting swaps them (D-101).
+    pub state: StateSet,
+    pub t: f64,
+    pub dt: f64,
+    /// The next of the requested output times.
+    pub next_out: usize,
+    /// Time and step of the last checkpoint.
+    pub last_checkpoint: (f64, u64),
+    pub checkpoints: Vec<std::path::PathBuf>,
+    /// Two times closer than this are the same.
+    pub tol: f64,
+    rejects: u64,
+    pub integrator: Option<InstanceId>,
+    /// What `step` gave, until `commit_step` takes it.
+    step: Option<(StepStage, CallOutput)>,
+    /// The integrator ended the run.
+    stopped: bool,
+    /// The energy at the start and its largest relative change, when asked
+    /// for.
+    energy: Option<(f64, f64)>,
+}
+
+/// The load loop.
+#[derive(Default)]
+pub(super) struct Loads {
+    k: u64,
+    n: u64,
+    next_out: usize,
+}
+
+/// Where a time loop starts: at the initial data, or at a checkpoint.
+pub(super) struct Start {
+    pub states: Vec<Vec<f64>>,
+    pub t: f64,
+    pub dt: f64,
+    pub next_out: usize,
+}
+
+fn no_loop() -> ErrorObject {
+    ErrorObject::new(codes::PLAN_PROBLEM, "a step outside of the time loop")
+}
+
+fn blame(e: ErrorObject, m: &SlotUse) -> ErrorObject {
+    e.with_module(m.record.id.as_str())
+}
+
+impl Run {
+    // ------------------------------------------------------------ initial data
+
+    /// The `k`-th entry of `[initial.<field>]` (0 = value, 1 = rate, ...)
+    /// per component, and whether to interpolate it; `None` when not given.
+    fn initial_data(&self, field: &lower::FieldDef, k: usize) -> Option<(Vec<Val>, bool)> {
+        let ini = self.problem.doc.initial.get(&field.name)?;
+        let v = ini.extra.get(INITIAL[k])?;
+        let v = self.ucx.values(v, field.ncomp).ok()?;
+        let interp = serde_json::to_value(ini.method).ok() == Some(json!("interpolate"));
+        Some((v, interp))
+    }
+
+    /// Initial data of every field: projected (default) or interpolated,
+    /// with the constraint values at `t` (D-036). What is not given is 0.
+    fn initial_state(&self, sys: &Arc<System>, k: usize, t: f64, project: bool) -> Res<Vec<f64>> {
+        let mut u = vec![0.0; sys.n()];
+        for (i, f) in sys.fields.iter().enumerate() {
+            let Some((v, interp)) = self.initial_data(&f.def, k) else {
+                continue;
+            };
+            let x = if interp || !project {
+                sys.interpolate(i, &v, t)?
+            } else {
+                self.project(sys, i, v, t, k as u8)?
+            };
+            u[f.range()].copy_from_slice(&x);
+        }
+        sys.apply_constraints(&u, t, k as u8, false)
+    }
+
+    fn project(&self, sys: &Arc<System>, i: usize, v: Vec<Val>, t: f64, k: u8) -> Res<Vec<f64>> {
+        let s = sys.clone();
+        let (a, b) = self
+            .eng
+            .par("project", move |ctx| s.projection_system(ctx, i, &v, t, k))?;
+        let a = a
+            .to_pxf(&self.eng.alloc, Unit::ONE, true)
+            .map_err(asm_err)?;
+        let b = self.eng.vector(&b, Unit::ONE)?;
+        let (x, _) = self
+            .eng
+            .linalg_solve(&self.host, None, "default", &Arc::new(a), b, None)?;
+        fem_assembly::vector_from_pxf(&x).map_err(asm_err)
+    }
+
+    /// Initial values that contradict the boundary values are an error
+    /// (D-036).
+    fn check_initial(&self, sys: &System, t0: f64) -> Res<()> {
+        let given: Vec<Option<Vec<Val>>> = sys
+            .fields
+            .iter()
+            .map(|f| self.initial_data(&f.def, 0).map(|v| v.0))
+            .collect();
+        let at = |f: usize, c: usize, x: &[f64; 3]| given[f].as_ref().map(|v| v[c].at(x, t0));
+        match sys.constraint_mismatch(&at, t0) {
+            None => Ok(()),
+            Some((field, x, a, b)) => Err(ErrorObject::new(
+                codes::PLAN_INITIAL_CONDITIONS,
+                format!("the initial value {a} of {field} does not match the boundary value {b} at {x:?}, t = {t0} (D-036)"),
+            )
+            .with_stage("solve")),
+        }
+    }
+
+    // ------------------------------------------------------------ stationary
+
+    /// The start of a stationary solve.
+    pub(super) fn guess(&mut self) -> Res<Flow> {
+        let sys = self.eng.system()?;
+        let start = self.problem.doc.time.as_ref().and_then(|x| x.start.clone());
+        let t = start.and_then(|q| self.ucx.time(&q).ok());
+        self.t = t.map_or(0.0, |x| x.0);
+        self.u = self.initial_state(&sys, 0, self.t, false)?;
+        Ok(Flow::Next)
+    }
+
+    pub(super) fn commit_solution(&mut self) -> Res<Flow> {
+        self.due.push(Due::now(self.u.clone(), self.t, 0));
+        self.last = Some((std::mem::take(&mut self.u), self.t));
+        Ok(Flow::Next)
+    }
+
+    /// Newton on the whole form at the current time.
+    pub(super) fn begin_newton(&mut self) -> Res<()> {
+        let u = std::mem::take(&mut self.u);
+        let set = self.eng.newton_settings();
+        self.newton = Some(Newton::new(self.eng.system()?, &u, self.t, set)?);
+        Ok(())
+    }
+
+    fn newton(&mut self) -> Res<&mut Newton> {
+        let none = || ErrorObject::new(codes::PLAN_PROBLEM, "no Newton iteration is running");
+        self.newton.as_mut().ok_or_else(none)
+    }
+
+    pub(super) fn residual(&mut self) -> Res<Work<Run>> {
+        let job = self.newton()?.residual();
+        Ok(Work::pool(job, |r: &mut Run, v| {
+            let t = r.t;
+            let n = r.newton()?;
+            match n.check(v) {
+                NewtonStep::Converged => return Ok(Flow::EndLoop),
+                NewtonStep::GoesOn => return Ok(Flow::Next),
+                NewtonStep::GivesUp => {}
+            }
+            let (it, norms) = (n.iterations(), n.norms.clone());
+            r.end_newton();
+            Err(ErrorObject::new(
+                codes::NONLINEAR_NOT_CONVERGED,
+                format!(
+                    "Newton did not converge in {it} iterations at t = {t} (residuals {norms:?})"
+                ),
+            )
+            .with_stage("solve")
+            .with_hint("raise [nonlinear] max_iterations, loosen its rtol or atol, or start closer with [initial] or load steps"))
+        }))
+    }
+
+    pub(super) fn jacobian(&mut self) -> Res<Work<Run>> {
+        let alloc = self.eng.alloc.clone();
+        let job = self.newton()?.jacobian(&alloc);
+        Ok(Work::pool(job, |r: &mut Run, a| {
+            r.jac = Some(a);
+            Ok(Flow::Next)
+        }))
+    }
+
+    pub(super) fn newton_update(&mut self, u: &SlotUse) -> Res<Flow> {
+        let slot = u.slot.strip_prefix("linalg.").unwrap_or(&u.slot);
+        let (eng, host) = (self.eng.clone(), self.host.clone());
+        let none = || ErrorObject::new(codes::PLAN_PROBLEM, "no Jacobian to solve with");
+        let a = self.jac.take().ok_or_else(none)?;
+        self.newton()?.update(&eng, &host, None, slot, a)?;
+        Ok(Flow::Next)
+    }
+
+    /// The iterate is the solution; notes how it went.
+    pub(super) fn end_newton(&mut self) {
+        let Some(n) = self.newton.take() else {
+            return;
+        };
+        let most = self.stats.get("newton_iterations").and_then(Value::as_u64);
+        let most = most.unwrap_or(0).max(u64::from(n.iterations()));
+        self.stats.insert("newton_iterations", json!(most));
+        self.stats.insert("newton_residuals", json!(n.norms));
+        self.u = Arc::unwrap_or_clone(n.u);
+    }
+
+    // ------------------------------------------------------------ load steps
+
+    /// A problem without time derivatives but with `[time]` end and dt0:
+    /// solved at each time, starting from the last solution.
+    pub(super) fn load_start(&mut self) -> Res<Flow> {
+        let sys = self.eng.system()?;
+        let times = self.times.clone().expect("stepped");
+        self.t = times.start;
+        self.u = self.initial_state(&sys, 0, self.t, false)?;
+        self.due.push(Due::now(self.u.clone(), self.t, 0));
+        let n = ((times.end - times.start) / times.dt0 - 1e-9).ceil();
+        self.loads = Loads {
+            k: 0,
+            n: n.max(1.0) as u64,
+            next_out: 1,
+        };
+        Ok(Flow::Next)
+    }
+
+    pub(super) fn more_loads(&mut self) -> Flow {
+        if self.loads.k == self.loads.n {
+            let end = self.times.as_ref().map_or(self.t, |t| t.end);
+            self.last = Some((std::mem::take(&mut self.u), end));
+            return Flow::EndLoop;
+        }
+        match self.cancelled() {
+            0 => Flow::Next,
+            _ => Flow::Stop(Status::Interrupted),
+        }
+    }
+
+    pub(super) fn next_load(&mut self) -> Res<Flow> {
+        let times = self.times.as_ref().expect("stepped");
+        let l = &mut self.loads;
+        l.k += 1;
+        self.t = match l.k == l.n {
+            true => times.end,
+            false => times.start + l.k as f64 * times.dt0,
+        };
+        Ok(Flow::Next)
+    }
+
+    pub(super) fn commit_load(&mut self) -> Res<Flow> {
+        self.written.clear();
+        let times = self.times.as_ref().expect("stepped");
+        let (k, t) = (self.loads.k, self.t);
+        self.steps = k;
+        // An output time between two steps is written at the later one.
+        let due = times.outputs[self.loads.next_out..]
+            .iter()
+            .take_while(|&&o| o <= t + 1e-9 * times.dt0)
+            .count();
+        self.loads.next_out += due;
+        if due > 0 || times.every_steps.is_some_and(|e| k % e == 0) {
+            self.due.push(Due::now(self.u.clone(), t, k));
+        }
+        Ok(Flow::Next)
+    }
+
+    // ------------------------------------------------------------ eigenvalues
+
+    /// `K` and `M` of `K phi = lambda M phi` on the free dofs (D-117).
+    pub(super) fn eigen_matrices(&mut self) -> Res<Work<Run>> {
+        let sys = self.eng.system()?;
+        let cons = sys.constraints(0.0, 0);
+        if cons
+            .rhs
+            .as_ref()
+            .is_some_and(|r| r.iter().any(|v| *v != 0.0))
+        {
+            return Err(ErrorObject::new(
+                codes::PLAN_PROBLEM,
+                "the boundary values of an eigenvalue problem must be 0",
+            )
+            .with_stage("solve"));
+        }
+        let alloc = self.eng.alloc.clone();
+        Ok(Work::pool(
+            move |ctx| {
+                let reduced = |order: f64| {
+                    let name = sys.forms.op_name(order);
+                    let a = sys.matrix(ctx, &[(1.0, sys.named(&name)?)], At::time(0.0))?;
+                    let cons = sys.constraints(0.0, 0);
+                    fem_assembly::reduced_system(&a, None, &cons).map_err(asm_err)
+                };
+                let object = |a: &fem_assembly::CsrMatrix, unit| {
+                    let a = a.to_pxf(&alloc, unit, true);
+                    a.map(Arc::new).map_err(asm_err)
+                };
+                let atoms = &sys.forms.eqs[0].time.atoms;
+                let (mass, stiffness) = (atoms[0].form.unit, atoms[1].form.unit);
+                let (k, m) = (reduced(0.0)?, reduced(sys.forms.max_order)?);
+                let pair = (object(&k.kff, stiffness)?, object(&m.kff, mass)?);
+                Ok((pair, k.free))
+            },
+            |r: &mut Run, ((k, m), free)| {
+                r.matrices = Some((k, m, free));
+                Ok(Flow::Next)
+            },
+        ))
+    }
+
+    /// The modes; `[eigen]` was checked at plan time.
+    pub(super) fn eigen(&mut self, u: &SlotUse) -> Res<Flow> {
+        let bad = |m: &str| ErrorObject::new(codes::PLAN_PROBLEM, m).with_stage("solve");
+        let (k, m, free) = self.matrices.take().ok_or_else(|| bad("no matrices"))?;
+        let table = self.problem.doc.eigen.clone().expect("an [eigen] table");
+        let mut params = serde_json::Map::new();
+        params.insert("nev".into(), json!(table.nev.map_or(6, |n| n.get())));
+        let which = table.which.map_or("smallest".into(), |w| w.to_string());
+        params.insert("which".into(), json!(which));
+        if let Some(q) = &table.target {
+            let (t, _) = self.ucx.quantity(q).map_err(|e| bad(&e))?;
+            params.insert("target".into(), json!(t));
+        }
+        let slot = u.slot.strip_prefix("linalg.").unwrap_or(&u.slot);
+        let (r, report) = self
+            .eng
+            .linalg_eigen(&self.host, None, slot, k, Some(m), &params)?;
+        self.stats.insert("eigen", report);
+        self.modes = Some((r, free));
+        Ok(Flow::Next)
+    }
+
+    /// Mode `k` is output `k`, with its eigenvalue in place of the time.
+    pub(super) fn commit_modes(&mut self) -> Res<Flow> {
+        let sys = self.eng.system()?;
+        let none = || ErrorObject::new(codes::PLAN_PROBLEM, "no eigenvectors");
+        let (r, free) = self.modes.take().ok_or_else(none)?;
+        let values: Vec<[f64; 2]> = r
+            .array("values")
+            .and_then(|a| a.to_vec())
+            .map_err(pxf_err)?;
+        let vectors: Vec<[f64; 2]> = match r.get("vectors") {
+            Some(a) => a.to_vec().map_err(pxf_err)?,
+            None => vec![],
+        };
+        let nev = values.len();
+        if nev == 0 || vectors.len() != nev * free.len() {
+            return Err(ErrorObject::new(
+                codes::HOST_PORT_TYPE,
+                "linalg.eigen returned no eigenvectors",
+            ));
+        }
+        self.eigenvalues = values.iter().map(|v| v[0]).collect();
+        self.stats.insert("eigenvalues", json!(self.eigenvalues));
+        for j in 0..nev {
+            let mut u = vec![0.0; sys.n()];
+            for (i, &d) in free.iter().enumerate() {
+                u[d as usize] = vectors[i * nev + j][0];
+            }
+            let u = sys.apply_constraints(&u, 0.0, 0, false)?;
+            if j == 0 {
+                self.last = Some((u.clone(), values[0][0]));
+            }
+            self.due.push(Due::now(u, values[j][0], j as u64));
+        }
+        Ok(Flow::Next)
+    }
+
+    // ------------------------------------------------------------ time loop
+
+    /// `u'^T M u' / 2 + u^T K u / 2` (`u^T M u / 2` for first order).
+    fn energy(&self, sys: &Arc<System>, states: &[Vec<f64>]) -> Res<f64> {
+        let part = |name: String, x: &[f64]| -> Res<f64> {
+            if !sys.named.contains_key(&name) {
+                return Ok(0.0);
+            }
+            let (s, v) = (sys.clone(), x.to_vec());
+            let y = self.eng.par("energy", move |ctx| {
+                s.named_action(ctx, &[(1.0, &name)], &v, 0.0)
+            })?;
+            Ok(0.5 * x.iter().zip(&y).map(|(a, b)| a * b).sum::<f64>())
+        };
+        let mass = sys.forms.op_name(sys.forms.max_order);
+        match states {
+            [u, v, ..] => Ok(part(mass, v)? + part(sys.forms.op_name(0.0), u)?),
+            _ => part(mass, &states[0]),
+        }
+    }
+
+    /// The next level of a study in time steps: half the last one's.
+    pub(super) fn halve_dt(&mut self) -> Res<Flow> {
+        if let Some(t) = &mut self.times {
+            t.dt0 = self.first_dt / (1u64 << self.level) as f64;
+        }
+        Ok(Flow::Next)
+    }
+
+    /// The initial data, as the start of the loop.
+    pub(super) fn initial(&mut self) -> Res<Flow> {
+        let sys = self.eng.system()?;
+        let times = self.times.clone().expect("transient");
+        let t = times.start;
+        self.check_initial(&sys, t)?;
+        let states = (0..sys.forms.states())
+            .map(|k| self.initial_state(&sys, k, t, true))
+            .collect::<Res<Vec<_>>>()?;
+        self.due.push(Due::now(states[0].clone(), t, 0));
+        self.start_loop(Start {
+            states,
+            t,
+            dt: times.dt0,
+            next_out: 1,
+        })
+    }
+
+    pub(super) fn start_loop(&mut self, s: Start) -> Res<Flow> {
+        let sys = self.eng.system()?;
+        let times = self.times.as_ref().expect("transient");
+        let (count, bytes) = (s.states.len(), sys.n() * 8);
+        let state = self.eng.with_store_ctx("state", move |st, ctx| {
+            StateSet::new(st, ctx, count, bytes, &Owner::Kernel("state")).map_err(store_err)
+        })?;
+        for (slot, u) in state.committed().iter().zip(&s.states) {
+            Engine::write_slot(slot, u)?;
+        }
+        let energy = match self.expect.measures(&Quantity::EnergyDrift) {
+            true => Some((self.energy(&sys, &s.states)?, 0.0)),
+            false => None,
+        };
+        self.time = Some(TimeLoop {
+            state,
+            t: s.t,
+            dt: s.dt,
+            next_out: s.next_out,
+            last_checkpoint: (s.t, self.steps),
+            checkpoints: vec![],
+            tol: 1e-12 * (times.end - times.start).abs().max(1.0),
+            rejects: 0,
+            integrator: None,
+            step: None,
+            stopped: false,
+            energy,
+        });
+        Ok(Flow::Next)
+    }
+
+    pub(super) fn init_integrator(&mut self, m: &SlotUse) -> Res<Flow> {
+        let sys = self.eng.system()?;
+        let l = self.time.as_ref().ok_or_else(no_loop)?;
+        let end = self.times.as_ref().expect("transient").end;
+        let params = Value::Object(m.params.clone());
+        let id = self.host.start(&m.module_ref, &m.slot, params)?;
+        let mut init = CallSpec::run("init")
+            .param("t0", json!(l.t))
+            .param("t_end", json!(end))
+            .input("system", self.time_system(&sys)?);
+        init.stage = Some(fem_ids::StageId::new("solve"));
+        self.host.call(id, init)?;
+        self.time.as_mut().ok_or_else(no_loop)?.integrator = Some(id);
+        Ok(Flow::Next)
+    }
+
+    /// Before a step: the end time, the integrator's own stop, Ctrl-C.
+    pub(super) fn more_steps(&mut self) -> Res<Flow> {
+        let l = self.time.as_ref().ok_or_else(no_loop)?;
+        let end = self.times.as_ref().expect("transient").end;
+        if l.stopped || l.t >= end - l.tol {
+            return Ok(Flow::EndLoop);
+        }
+        match self.cancelled() {
+            0 => return Ok(Flow::Next),
+            1 => self.checkpoint()?,
+            _ => {}
+        }
+        Ok(Flow::Stop(Status::Interrupted))
+    }
+
+    /// One call of the integrator; the kernel never changes dt (D-103).
+    pub(super) fn step(&mut self, m: &SlotUse) -> Res<Flow> {
+        let unit = self.eng.system()?.forms.state_unit();
+        let l = self.time.as_ref().ok_or_else(no_loop)?;
+        let times = self.times.as_ref().expect("transient");
+        let t_next_output = times.outputs.get(l.next_out).copied().unwrap_or(times.end);
+        let mut spec = CallSpec::run("step")
+            .param("t", json!(l.t))
+            .param("dt", json!(l.dt))
+            .param("t_next_output", json!(t_next_output))
+            .param("t_end", json!(times.end));
+        for (k, slot) in l.state.committed().iter().enumerate() {
+            let v = self.eng.vector(&Engine::read_slot(slot)?, unit)?;
+            spec = spec.input(&item("state", k), v);
+        }
+        spec.stage = Some(fem_ids::StageId::new("solve"));
+        let id = l
+            .integrator
+            .ok_or_else(|| blame(ErrorObject::new(codes::PLAN_PROBLEM, "not initialized"), m))?;
+        let stage = self.eng.store().begin_step().map_err(store_err)?;
+        match self.host.call(id, spec) {
+            Ok(out) => {
+                self.time.as_mut().ok_or_else(no_loop)?.step = Some((stage, out));
+                Ok(Flow::Next)
+            }
+            Err(e) => {
+                self.discard(stage);
+                let _ = self.checkpoint();
+                Err(e)
+            }
+        }
+    }
+
+    fn discard(&self, stage: StepStage) {
+        stage.discard(&mut self.eng.store());
+        self.eng.take_emitted();
+    }
+
+    /// Accepts or rejects the step, as the integrator says (D-099).
+    pub(super) fn commit_step(&mut self) -> Res<Flow> {
+        self.written.clear();
+        let m = self.pipe.integrator.clone().expect("checked");
+        let l = self.time.as_mut().ok_or_else(no_loop)?;
+        let (stage, out) = l.step.take().ok_or_else(no_loop)?;
+        let r = out.result.get("result").unwrap_or(&out.result);
+        let dt_next = r["dt_next"].as_f64();
+        let mut flow = Flow::Next;
+        match r["status"].as_str().unwrap_or_default() {
+            s @ ("accepted" | "stop") => {
+                self.accept(&m, stage, &out, r["dt_taken"].as_f64())?;
+                let l = self.time.as_mut().ok_or_else(no_loop)?;
+                l.dt = dt_next.unwrap_or(l.dt);
+                l.stopped = s == "stop";
+                if l.stopped {
+                    let why = r.get("reason").cloned().unwrap_or(Value::Null);
+                    self.stats.insert("stopped_by_integrator", why);
+                    return Ok(Flow::Next);
+                }
+            }
+            "rejected" => {
+                let max = self.times.as_ref().expect("transient").max_rejects;
+                l.rejects += 1;
+                l.dt = dt_next.unwrap_or(l.dt * 0.5);
+                let (n, t) = (l.rejects, l.t);
+                self.discard(stage);
+                if n > max {
+                    return Err(blame(
+                        ErrorObject::new(
+                            codes::STEP_REJECTED_TOO_OFTEN,
+                            format!(
+                                "{} rejected {n} steps in a row at t = {t} ([time] max_rejects = {max})",
+                                m.record.label(),
+                            ),
+                        ),
+                        &m,
+                    ));
+                }
+                flow = Flow::EndIteration;
+            }
+            other => {
+                let e = format!(
+                    "{} returned status \"{other}\"; expected accepted, rejected or stop",
+                    m.record.label()
+                );
+                self.discard(stage);
+                return Err(blame(ErrorObject::new(codes::STEP_BAD_STATUS, e), &m));
+            }
+        }
+        let dt = self.time.as_ref().ok_or_else(no_loop)?.dt;
+        if dt <= 0.0 || !dt.is_finite() {
+            return Err(blame(
+                ErrorObject::new(
+                    codes::STEP_BAD_STATUS,
+                    format!("dt_next = {dt} is not a positive number"),
+                ),
+                &m,
+            ));
+        }
+        Ok(flow)
+    }
+
+    /// The new state becomes the committed one, and the outputs the step
+    /// reached are due.
+    fn accept(
+        &mut self,
+        m: &SlotUse,
+        stage: StepStage,
+        out: &CallOutput,
+        taken: Option<f64>,
+    ) -> Res<()> {
+        let sys = self.eng.system()?;
+        let l = self.time.as_mut().ok_or_else(no_loop)?;
+        let end = self.times.as_ref().expect("transient").end;
+        let (t, taken) = (l.t, taken.unwrap_or(l.dt));
+        let t_new = t + taken;
+        let take = |l: &TimeLoop| {
+            if t_new > end + l.tol {
+                return Err(ErrorObject::new(
+                    codes::STEP_PAST_END,
+                    format!(
+                        "{} stepped to t = {t_new}, past t_end = {end} (D-103)",
+                        m.record.label(),
+                    ),
+                ));
+            }
+            for (k, slot) in l.state.scratch().iter().enumerate() {
+                let port = item("state_new", k);
+                let o = out.output(&port).ok_or_else(|| {
+                    ErrorObject::new(codes::HOST_PORT_TYPE, format!("step returned no {port}"))
+                })?;
+                let v = fem_assembly::vector_from_pxf(o).map_err(asm_err)?;
+                if v.len() != sys.n() {
+                    return Err(ErrorObject::new(
+                        codes::HOST_PORT_TYPE,
+                        format!("{port} has {} values for {} dofs", v.len(), sys.n()),
+                    ));
+                }
+                Engine::write_slot(slot, &v)?;
+            }
+            Ok(())
+        };
+        if let Err(e) = take(l) {
+            self.discard(stage);
+            return Err(blame(e, m));
+        }
+        self.eng.with_store_ctx("commit", move |st, ctx| {
+            stage.commit(st, ctx).map_err(store_err)
+        })?;
+        l.state.swap();
+        l.rejects = 0;
+        l.t = t_new;
+        self.steps += 1;
+        for (te, ue) in self.eng.take_emitted() {
+            self.due.push(Due::now(ue, te, self.steps));
+        }
+        self.track_energy(&sys)?;
+        self.outputs_reached(m, t, taken)
+    }
+
+    fn track_energy(&mut self, sys: &Arc<System>) -> Res<()> {
+        let l = self.time.as_ref().ok_or_else(no_loop)?;
+        let Some((e0, most)) = l.energy else {
+            return Ok(());
+        };
+        let slots = l.state.committed().iter();
+        let now = slots.map(Engine::read_slot).collect::<Res<Vec<_>>>()?;
+        let drift = most.max(((self.energy(sys, &now)? - e0) / e0).abs());
+        self.stats.insert("energy_drift", json!(drift));
+        self.time.as_mut().ok_or_else(no_loop)?.energy = Some((e0, drift));
+        Ok(())
+    }
+
+    /// Outputs in (t, t + taken] (D-103).
+    fn outputs_reached(&mut self, m: &SlotUse, t: f64, taken: f64) -> Res<()> {
+        let exact = m.record.capability("output").and_then(Value::as_str) == Some("exact");
+        let times = self.times.as_ref().expect("transient");
+        let l = self.time.as_mut().ok_or_else(no_loop)?;
+        let (t_new, tol) = (l.t, l.tol);
+        while let Some(&o) = times.outputs.get(l.next_out) {
+            if o > t_new + tol {
+                break;
+            }
+            let new = Engine::read_slot(&l.state.committed()[0])?;
+            let u = if (o - t_new).abs() <= tol {
+                new
+            } else if exact {
+                return Err(blame(
+                    ErrorObject::new(
+                        codes::STEP_OUTPUT_TIME_MISSED,
+                        format!(
+                            "{} declares output = \"exact\" but stepped from {t} to {t_new} over output time {o}",
+                            m.record.label()
+                        ),
+                    ),
+                    m,
+                ));
+            } else {
+                // After the swap the scratch slots hold the old state.
+                let old = Engine::read_slot(&l.state.scratch()[0])?;
+                if times.interpolate {
+                    let w = (o - t) / taken;
+                    let mix = old.iter().zip(&new).map(|(a, b)| a + w * (b - a));
+                    mix.collect()
+                } else {
+                    let (u, ts) = match o - t < t_new - o {
+                        true => (old, t),
+                        false => (new, t_new),
+                    };
+                    self.host.warn(ErrorObject::new(
+                        warnings::OUTPUT_SNAPPED,
+                        format!("output at t = {o} written from the step at t = {ts} (off_grid = snap, D-103)"),
+                    ));
+                    u
+                }
+            };
+            self.due.push(Due::now(u, o, self.steps));
+            l.next_out += 1;
+        }
+        if times.every_steps.is_some_and(|n| self.steps % n == 0) {
+            let u = Engine::read_slot(&l.state.committed()[0])?;
+            self.due.push(Due::now(u, t_new, self.steps));
+        }
+        Ok(())
+    }
+
+    pub(super) fn end_steps(&mut self) -> Res<()> {
+        let l = self.time.as_ref().ok_or_else(no_loop)?;
+        self.last = Some((Engine::read_slot(&l.state.committed()[0])?, l.t));
+        Ok(())
+    }
+
+    /// The `TimeSystem/1.0` object integrators read (D-033).
+    fn time_system(&self, sys: &System) -> Res<Arc<PxfObject>> {
+        let f = &sys.forms;
+        let text = |order: f64| -> String {
+            let atoms = f.eqs.iter().flat_map(|e| &e.time.atoms);
+            let of = atoms.filter(|a| a.order == order).map(|a| a.form.text());
+            of.collect::<Vec<_>>().join("; ")
+        };
+        let atoms: Vec<Value> = f
+            .orders
+            .iter()
+            .map(|&o| json!({"order": o, "matrix": f.op_name(o), "form": text(o)}))
+            .collect();
+        let densities: Vec<Value> = f
+            .eqs
+            .iter()
+            .flat_map(|e| &e.time.densities)
+            .map(|d| {
+                let kind = match d.kind {
+                    fem_form::DensityForm::Separable => "separable",
+                    fem_form::DensityForm::Term => "term",
+                };
+                json!({"range": [d.range.0, d.range.1], "form": kind, "term": d.form.text()})
+            })
+            .collect();
+        let split = crate::aux_inputs::split(sys);
+        let mut meta = json!({
+            "atoms": atoms,
+            "densities": densities,
+            "classical": f.classical(),
+            "max_order": f.max_order,
+            "initial": f.states(),
+            "field_split": split,
+            "constraints": {"constrained": sys.constrained().len(), "time_varying": sys.constraints_vary()},
+        });
+        let rest = f.eqs.iter().filter_map(|e| e.time.rhs.as_ref());
+        let rest: Vec<String> = rest.map(|r| r.text()).collect();
+        if !rest.is_empty() {
+            meta["rhs"] = json!({"nonlinear": f.nonlinear, "form": rest.join("; ")});
+        }
+        fem_pxf::PxfBuilder::of::<fem_pxf::types::TimeSystem>(&self.eng.alloc, meta)
+            .finish()
+            .map(Arc::new)
+            .map_err(pxf_err)
+    }
+}

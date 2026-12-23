@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use csr::Csr;
 use factor::{Factor, Method};
-use fem_module_rt::{Cx, Module, Out, Reply, Res, bad_param, codes, fail};
+use fem_module_rt::{Cx, Module, Out, Reply, Res, Stop, bad_param, codes, fail};
 use serde_json::{Value, json};
 
 /// Relative residual above which the matrix counts as singular.
@@ -26,17 +26,18 @@ pub struct Direct {
 
 /// Solves `A x = b`; gives x and the relative residual after each
 /// refinement step.
-fn solve(f: &Factor, b: &[f64]) -> (Vec<f64>, Vec<f64>) {
+fn solve(f: &Factor, b: &[f64], stop: Stop<'_>) -> Res<(Vec<f64>, Vec<f64>)> {
     let norm = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
     let nb = norm(b);
     let mut x = b.to_vec();
     if nb == 0.0 {
-        return (x, vec![0.0]);
+        return Ok((x, vec![0.0]));
     }
     f.apply(&mut x);
     let mut history: Vec<f64> = Vec::new();
     let mut r = vec![0.0; b.len()];
     loop {
+        stop.check()?;
         f.a.mul(&x, &mut r);
         for (r, b) in r.iter_mut().zip(b) {
             *r = b - *r;
@@ -45,7 +46,7 @@ fn solve(f: &Factor, b: &[f64]) -> (Vec<f64>, Vec<f64>) {
         history.push(rel);
         let better = history.len() < 2 || rel < 0.5 * history[history.len() - 2];
         if rel.is_nan() || rel <= 1e-14 || !better || history.len() > 3 {
-            return (x, history);
+            return Ok((x, history));
         }
         f.apply(&mut r);
         for (x, d) in x.iter_mut().zip(&r) {
@@ -70,7 +71,7 @@ impl Module for Direct {
             "setup" => {
                 let a = Csr::read(cx.input("matrix")?)?;
                 let old = self.factor.take();
-                self.factor = Some(Factor::new(a, self.method, old)?);
+                self.factor = Some(Factor::new(a, self.method, old, cx.stop())?);
                 Ok(Reply::new())
             }
             "solve" => {
@@ -87,7 +88,7 @@ impl Module for Direct {
                         format!("rhs has {} entries, the matrix {} rows", b.len(), f.a.n),
                     ));
                 }
-                let (x, history) = solve(f, b);
+                let (x, history) = solve(f, b, cx.stop())?;
                 let last = *history.last().expect("at least one residual");
                 if !last.is_finite() || last > BAD_RESIDUAL {
                     return Err(fail(
@@ -268,5 +269,25 @@ mod tests {
                 e.message
             );
         }
+    }
+
+    #[test]
+    fn a_cancelled_call_ends() {
+        let mut m = Loaded::<Direct>::new(json!({})).unwrap();
+        let a = matrix(12, true);
+        m.cancelled = true;
+        let e = m.run("setup", json!({}), vec![("matrix", csr(&a, true))]);
+        assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
+        // The module goes on after it.
+        m.cancelled = false;
+        m.run("setup", json!({}), vec![("matrix", csr(&a, true))])
+            .unwrap();
+        m.cancelled = true;
+        let e = m.run(
+            "solve",
+            json!({}),
+            vec![("rhs", Out::vector(vec![1.0; 12]))],
+        );
+        assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
     }
 }

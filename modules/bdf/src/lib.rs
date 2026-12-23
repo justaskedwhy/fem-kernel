@@ -115,6 +115,7 @@ impl Bdf {
         let mut x = constrain(cx, &guess, t1, 0)?;
         let mut done = false;
         for _ in 0..self.newton.max {
+            cx.stop().check()?;
             let rate: Vec<f64> = x
                 .iter()
                 .zip(&base)
@@ -336,5 +337,18 @@ mod tests {
         m.run("init", json!({}), system("K")).unwrap();
         let e = m.run("init", json!({}), system("m")).unwrap_err();
         assert_eq!(e.code.as_str(), codes::UNITS_MISMATCH.0);
+    }
+
+    #[test]
+    fn a_cancelled_call_ends() {
+        let mut m = Loaded::<Bdf>::new(json!({})).unwrap();
+        let mut s = square();
+        let system = vec![("system", s.time_system())];
+        m.run("init", json!({"t0": 0.0, "t_end": 1.0}), system)
+            .unwrap();
+        m.cancelled = true;
+        let p = json!({"t": 0.0, "dt": 0.1, "t_next_output": 1.0, "t_end": 1.0});
+        let e = s.step(&mut m, p, &[vec![1.0]]);
+        assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
     }
 }

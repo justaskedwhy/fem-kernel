@@ -42,7 +42,7 @@ A **crate** is Rust's unit of compilation, like a library or package. A
 `Cargo.toml` and shares one `Cargo.lock` (exact dependency versions) and one
 `target/` build folder.
 
-CI runs the same build, test, fmt and clippy steps on Linux and macOS for every
+CI runs the same build, test, fmt and clippy steps on Linux for every
 pull request. Warnings fail the build.
 
 ## Supported platforms

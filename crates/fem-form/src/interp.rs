@@ -606,7 +606,8 @@ impl RefKernel {
         }
         if out == OutKind::Scalar {
             return Err(unsupported(
-                "the reference evaluator does not evaluate functionals (scalar output) yet".into(),
+                "functionals (scalar output) are not supported yet by the reference evaluator"
+                    .into(),
             ));
         }
         let measure = form.terms[terms[0]].measure.kind;

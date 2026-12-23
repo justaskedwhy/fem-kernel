@@ -1,6 +1,6 @@
 [package]
 name = "fem-plan"
-description = "Planner, resource graph, scheduler, loops, time system and run folder."
+description = "Planner: loads, resolves, checks and lowers a problem, resource graph and run folder."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,35 +8,16 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
-# The fem-host test module, for this crate's tests only (not installed).
-[[bin]]
-name = "fem-plan-test-module"
-path = "src/bin/test_module.rs"
-test = false
-doc = false
-
 [dependencies]
-gix.workspace = true
-tempfile.workspace = true
 fem-ids.workspace = true
 fem-units.workspace = true
 fem-schema.workspace = true
-fem-runtime.workspace = true
-fem-shm.workspace = true
 fem-pxf.workspace = true
-fem-mesh.workspace = true
-fem-store.workspace = true
-fem-space.workspace = true
 fem-form.workspace = true
 fem-host.workspace = true
-fem-assembly.workspace = true
 blake3.workspace = true
-fem-transport.workspace = true
 serde_json.workspace = true
 toml.workspace = true
-tracing.workspace = true
-
-[dev-dependencies]
 
 [lints]
 workspace = true

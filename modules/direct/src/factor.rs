@@ -6,7 +6,7 @@ use faer::prelude::ReborrowMut;
 use faer::sparse::linalg::solvers::{Llt, Lu, SymbolicLlt, SymbolicLu};
 use faer::sparse::{SparseColMatRef, SymbolicSparseColMatRef};
 use faer::{ColMut, Side};
-use fem_module_rt::{ErrorObject, Res, codes, fail};
+use fem_module_rt::{ErrorObject, Res, Stop, codes, fail};
 
 use crate::csr::Csr;
 
@@ -67,8 +67,10 @@ impl std::fmt::Debug for Factor {
 
 impl Factor {
     /// Factorizes; reuses the symbolic part of `old` when the nonzeros are
-    /// the same.
-    pub fn new(a: Csr, method: Method, old: Option<Factor>) -> Res<Factor> {
+    /// the same. `stop` is asked between the symbolic and numeric parts;
+    /// faer cannot be interrupted within one.
+    pub fn new(a: Csr, method: Method, old: Option<Factor>, stop: Stop<'_>) -> Res<Factor> {
+        stop.check()?;
         if method == Method::Cholesky || (method == Method::Auto && a.spd) {
             let sym = match old {
                 Some(Factor {
@@ -79,6 +81,7 @@ impl Factor {
                 _ => SymbolicLlt::try_new(transposed(&a)?.symbolic(), Side::Lower)
                     .map_err(|e| singular("symbolic Cholesky", e))?,
             };
+            stop.check()?;
             match Llt::try_new_with_symbolic(sym.clone(), transposed(&a)?, Side::Lower) {
                 Ok(f) => {
                     return Ok(Factor {
@@ -94,7 +97,7 @@ impl Factor {
                     ));
                 }
                 // The hint was wrong: LU still works.
-                Err(_) => return Factor::new(a, Method::Lu, None),
+                Err(_) => return Factor::new(a, Method::Lu, None, stop),
             }
         }
         let sym = match old {
@@ -106,6 +109,7 @@ impl Factor {
             _ => SymbolicLu::try_new(transposed(&a)?.symbolic())
                 .map_err(|e| singular("symbolic LU", e))?,
         };
+        stop.check()?;
         let f = Lu::try_new_with_symbolic(sym.clone(), transposed(&a)?)
             .map_err(|e| singular("LU", e))?;
         Ok(Factor {

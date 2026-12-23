@@ -9,14 +9,13 @@ use fem_assembly::quadrature::Rule;
 use fem_host::plugs::ModuleElement;
 use fem_host::{CallSpec, Host, InstanceId};
 use fem_mesh::Mesh;
-use fem_schema::ErrorObject;
 use fem_space::Element;
 use serde_json::{Value, json};
 
 use crate::engine::Res;
-use crate::lower::FieldDef;
-use crate::resolve::{SlotUse, SpaceSlots};
-use crate::system::SpaceModules;
+use crate::system::Elements;
+use fem_plan::lower::FieldDef;
+use fem_plan::resolve::SlotUse;
 
 /// Quadrature rules from a quadrature/1 module, each asked for once.
 struct ModuleRules {
@@ -76,32 +75,21 @@ fn start(host: &Host, u: &SlotUse) -> Res<InstanceId> {
     host.start(&u.module_ref, &u.slot, Value::Object(u.params.clone()))
 }
 
-/// Starts the element and quadrature modules of a field on a mesh.
-pub fn space_modules(
-    host: &Arc<Host>,
-    slots: Option<&SpaceSlots>,
-    def: &FieldDef,
-    mesh: &Mesh,
-) -> Res<SpaceModules> {
-    let mut out = SpaceModules::default();
-    if let Some(u) = slots.and_then(|s| s.element.as_ref()) {
-        let id = start(host, u)?;
-        let elements = mesh
-            .blocks()
-            .iter()
-            .map(|b| {
-                let e = ModuleElement::new(host.clone(), id, b.cell_name(), def.degree)?;
-                Ok(Arc::new(e.blocked(def.ncomp)) as Arc<dyn Element>)
-            })
-            .collect::<Result<_, ErrorObject>>()?;
-        out.elements = Some(elements);
-    }
-    if let Some(u) = slots.and_then(|s| s.quadrature.as_ref()) {
-        out.rules = Some(Arc::new(ModuleRules {
-            host: host.clone(),
-            id: start(host, u)?,
-            known: Mutex::default(),
-        }));
-    }
-    Ok(out)
+/// Starts the element module of a field: one element per cell block.
+pub fn elements(host: &Arc<Host>, u: &SlotUse, def: &FieldDef, mesh: &Mesh) -> Res<Elements> {
+    let id = start(host, u)?;
+    let one = |b: &fem_mesh::CellBlock| {
+        let e = ModuleElement::new(host.clone(), id, b.cell_name(), def.degree)?;
+        Ok(Arc::new(e.blocked(def.ncomp)) as Arc<dyn Element>)
+    };
+    mesh.blocks().iter().map(one).collect()
+}
+
+/// Starts the quadrature module of a field.
+pub fn rules(host: &Arc<Host>, u: &SlotUse) -> Res<Arc<dyn RuleSource>> {
+    Ok(Arc::new(ModuleRules {
+        host: host.clone(),
+        id: start(host, u)?,
+        known: Mutex::default(),
+    }))
 }

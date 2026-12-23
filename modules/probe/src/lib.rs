@@ -14,7 +14,7 @@
 #![allow(clippy::result_large_err)]
 
 use fem_mesh::{RefCell, RefCellRegistry};
-use fem_module_rt::{Cx, ErrorObject, Module, Obj, Reply, Res, bad_param, codes, fail};
+use fem_module_rt::{Cx, ErrorObject, Module, Obj, Reply, Res, Stop, bad_param, codes, fail};
 use fem_space::{BasisTable, Element, Lagrange};
 use fem_units::Unit;
 use serde_json::{Map, Value, json};
@@ -270,12 +270,13 @@ impl Module for Probe {
             }
             let mut x = [0.0; 3];
             x[..gdim].copy_from_slice(p);
-            let (b, c, xi, first) = find(&blocks, dim, coords, &x).ok_or_else(|| {
-                bad_param(
-                    &format!("points[{k}]"),
-                    format!("{p:?} lies outside the mesh"),
-                )
-            })?;
+            let (b, c, xi, first) =
+                find(&blocks, dim, coords, &x, cx.stop())?.ok_or_else(|| {
+                    bad_param(
+                        &format!("points[{k}]"),
+                        format!("{p:?} lies outside the mesh"),
+                    )
+                })?;
             let d = dofs.cell(first + c);
             let phi = blocks[b].basis(d.len(), xi)?;
             for s in 0..nc {
@@ -295,18 +296,23 @@ impl Module for Probe {
     }
 }
 
-/// The first cell that holds `p`: block, cell in it, reference point, and
-/// the number of cells in the blocks before.
+/// A cell: block, cell in it, reference point, and the number of cells in
+/// the blocks before.
+type Found = (usize, usize, [f64; 3], usize);
+
+/// The first cell that holds `p`.
 fn find(
     blocks: &[Block<'_>],
     dim: usize,
     coords: &[f64],
     p: &[f64; 3],
-) -> Option<(usize, usize, [f64; 3], usize)> {
+    stop: Stop<'_>,
+) -> Res<Option<Found>> {
     let mut t = BasisTable::default();
     let mut first = 0;
     for (b, blk) in blocks.iter().enumerate() {
         for (c, nodes) in blk.conn.chunks_exact(blk.nodes).enumerate() {
+            stop.at(c)?;
             let at = |n: &i32| {
                 let n = *n as usize * 3;
                 [coords[n], coords[n + 1], coords[n + 2]]
@@ -326,13 +332,13 @@ fn find(
             let x: Vec<[f64; 3]> = nodes.iter().map(at).collect();
             if let Some(xi) = blk.locate(dim, &x, p, &mut t) {
                 if outside(&blk.refcell.name, &xi) <= EDGE {
-                    return Some((b, c, xi, first));
+                    return Ok(Some((b, c, xi, first)));
                 }
             }
         }
         first += blk.conn.len() / blk.nodes;
     }
-    None
+    Ok(None)
 }
 
 fem_module_rt::export_module!(Probe);
@@ -409,5 +415,15 @@ mod tests {
             let e = run(p, 1, vec![0.0; 5]).unwrap_err();
             assert!(e.message.contains(why), "{}", e.message);
         }
+    }
+
+    #[test]
+    fn a_cancelled_call_ends() {
+        let mut m = Loaded::<Probe>::new(json!({"points": [["1 m", "0.5 m"]]})).unwrap();
+        m.cancelled = true;
+        let u = Out::new("Solution", json!({})).f64("values", &[5], Some("1"), vec![0.0; 5]);
+        let inputs = vec![("solution", u), ("mesh", mesh()), ("space", space(1))];
+        let e = m.run("run", json!({"field": "u"}), inputs);
+        assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
     }
 }

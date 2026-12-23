@@ -258,6 +258,11 @@ pub fn default_limit() -> u64 {
     physical_ram().map(|r| r / 10 * 6).unwrap_or(4 << 30)
 }
 
+/// A share of the physical RAM in bytes, for a budget given in percent.
+pub fn share_of_ram(share: f64) -> u64 {
+    (default_limit() as f64 / 0.6 * share) as u64
+}
+
 #[cfg(target_os = "linux")]
 fn physical_ram() -> Option<u64> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;

@@ -92,7 +92,7 @@ macro_rules! numeric_id {
 }
 
 numeric_id!(
-    /// A kernel task, issued by fem-plan's scheduler and run by fem-runtime.
+    /// A kernel task, issued by fem-exec's scheduler and run by fem-runtime.
     TaskId,
     u32
 );

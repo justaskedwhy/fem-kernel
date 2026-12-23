@@ -19,6 +19,8 @@ members = [
     "crates/fem-host",
     "crates/fem-assembly",
     "crates/fem-plan",
+    "crates/fem-exec",
+    "crates/fem-tools",
     "crates/fem-cli",
     "crates/fem-module-rt",
     "crates/fem-reference-capi",
@@ -64,6 +66,8 @@ fem-form = { path = "crates/fem-form" }
 fem-host = { path = "crates/fem-host" }
 fem-assembly = { path = "crates/fem-assembly" }
 fem-plan = { path = "crates/fem-plan" }
+fem-exec = { path = "crates/fem-exec" }
+fem-tools = { path = "crates/fem-tools" }
 # Shared by the reference modules in modules/, not part of the kernel.
 fem-module-rt = { path = "crates/fem-module-rt" }
 
@@ -162,7 +166,7 @@ opt-level = 2
 [profile.dev.package.fem-ref-direct]
 opt-level = 2
 
-[profile.dev.package.fem-plan]
+[profile.dev.package.fem-exec]
 opt-level = 2
 
 [profile.dev.package.fem-ref-cg-amg]

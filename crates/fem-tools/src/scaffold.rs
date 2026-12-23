@@ -307,7 +307,7 @@ mod tests {
                 let b = read(&sdk(Language::Cpp).join(ty).join("manifest.toml")).unwrap();
                 assert_eq!(a, b, "{ty}: one manifest for both languages");
             }
-            let path = crate::tools::search_path(tmp.path(), &[tmp.path().into()], true);
+            let path = fem_host::SearchPath::of_project(tmp.path(), &[tmp.path().into()], true);
             let found = fem_host::Registry::scan(&path).unwrap();
             assert_eq!(found.modules().count(), 14);
         }

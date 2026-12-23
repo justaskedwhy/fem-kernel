@@ -13,8 +13,8 @@ mod precond;
 use std::time::Instant;
 
 use csr::Csr;
-use fem_module_rt::{Cx, Module, Out, Reply, Res, bad_param, codes, fail};
-use precond::Precond;
+use fem_module_rt::{Cx, Module, Out, Reply, Res, Stop, bad_param, codes, fail};
+use precond::{Near, Precond};
 use serde_json::{Value, json};
 
 #[derive(Clone, Debug)]
@@ -69,7 +69,15 @@ fn residual(a: &Csr, b: &[f64], x: &[f64]) -> Vec<f64> {
 
 /// Preconditioned CG from `x`, until the residual norm is `goal`; gives
 /// the residual norms.
-fn cg(a: &Csr, m: &Precond, b: &[f64], x: &mut [f64], goal: f64, max: usize) -> Res<Vec<f64>> {
+fn cg(
+    a: &Csr,
+    m: &Precond,
+    b: &[f64],
+    x: &mut [f64],
+    goal: f64,
+    max: usize,
+    stop: Stop<'_>,
+) -> Res<Vec<f64>> {
     let n = b.len();
     let mut history = vec![norm(&residual(a, b, x))];
     let (mut z, mut ap) = (vec![0.0; n], vec![0.0; n]);
@@ -82,6 +90,7 @@ fn cg(a: &Csr, m: &Precond, b: &[f64], x: &mut [f64], goal: f64, max: usize) -> 
         let mut rz = dot(&r, &z);
         let before = history[history.len() - 1];
         while history.len() <= max {
+            stop.check()?;
             a.mul(&p, &mut ap);
             let pap = dot(&p, &ap);
             if pap.is_nan() || pap <= 0.0 || rz <= 0.0 {
@@ -119,6 +128,7 @@ fn cg(a: &Csr, m: &Precond, b: &[f64], x: &mut [f64], goal: f64, max: usize) -> 
 }
 
 /// GMRES with right preconditioning, restarted every `restart` steps.
+#[allow(clippy::too_many_arguments)]
 fn gmres(
     a: &Csr,
     m: &Precond,
@@ -127,7 +137,8 @@ fn gmres(
     goal: f64,
     max: usize,
     restart: usize,
-) -> Vec<f64> {
+    stop: Stop<'_>,
+) -> Res<Vec<f64>> {
     let n = b.len();
     let mut r = residual(a, b, x);
     let mut history = vec![norm(&r)];
@@ -140,6 +151,7 @@ fn gmres(
         let mut g = vec![beta];
         let mut z = vec![0.0; n];
         while h.len() < restart && history.len() <= max {
+            stop.check()?;
             let k = h.len();
             m.apply(&v[k], &mut z);
             let mut w = vec![0.0; n];
@@ -203,7 +215,33 @@ fn gmres(
             break;
         }
     }
-    history
+    Ok(history)
+}
+
+/// What the kernel says about the matrix (D-025), as far as it does.
+fn near(cx: &Cx<'_>, n: usize) -> Res<Near> {
+    let mut near = Near::constant(n);
+    if let Some(o) = cx.input_opt("near_nullspace") {
+        let v = o.f64("values")?;
+        if n == 0 || v.is_empty() || v.len() % n != 0 {
+            return Err(fail(
+                codes::HOST_PORT_TYPE,
+                format!("near_nullspace has {} values for {n} dofs", v.len()),
+            ));
+        }
+        near = near.with_modes(v.len() / n, v);
+    }
+    if let Some(o) = cx.input_opt("field_split") {
+        let get = |f: &Value, k: &str| f[k].as_u64().unwrap_or(1) as usize;
+        let fields = o.meta()["fields"].as_array();
+        let blocks: Vec<_> = fields
+            .into_iter()
+            .flatten()
+            .map(|f| (get(f, "start"), get(f, "size"), get(f, "block_size")))
+            .collect();
+        near = near.with_blocks(&blocks);
+    }
+    Ok(near)
 }
 
 impl Module for CgAmg {
@@ -241,8 +279,10 @@ impl Module for CgAmg {
                     m => m == "cg",
                 };
                 let m = match (self.set.precond.as_str(), cg) {
-                    ("amg", _) | ("auto", true) => Precond::amg(&a, self.set.strength)?,
-                    ("ilu0", _) | ("auto", false) => Precond::ilu0(&a)?,
+                    ("amg", _) | ("auto", true) => {
+                        Precond::amg(&a, near(cx, a.n)?, self.set.strength, cx.stop())?
+                    }
+                    ("ilu0", _) | ("auto", false) => Precond::ilu0(&a, cx.stop())?,
                     ("jacobi", _) => Precond::jacobi(&a)?,
                     _ => Precond::None,
                 };
@@ -278,9 +318,18 @@ impl Module for CgAmg {
                     x.fill(0.0);
                     vec![0.0]
                 } else if *use_cg {
-                    cg(a, m, b, &mut x, goal, s.max_iterations)?
+                    cg(a, m, b, &mut x, goal, s.max_iterations, cx.stop())?
                 } else {
-                    gmres(a, m, b, &mut x, goal, s.max_iterations, s.restart)
+                    gmres(
+                        a,
+                        m,
+                        b,
+                        &mut x,
+                        goal,
+                        s.max_iterations,
+                        s.restart,
+                        cx.stop(),
+                    )?
                 };
                 let last = history[history.len() - 1];
                 let method = if *use_cg {
@@ -375,6 +424,87 @@ mod tests {
         Ok(r)
     }
 
+    /// Bilinear quads in plane strain on an `n x n` grid, the left side
+    /// held; and its rigid-body modes.
+    fn elastic(n: usize) -> (Csr, Out, Out) {
+        let (nn, g) = (n + 1, 0.5 / 3f64.sqrt());
+        let size = 2 * nn * nn;
+        let mut rows = vec![std::collections::BTreeMap::new(); size];
+        for e in 0..n * n {
+            let (i, j) = (e % n, e / n);
+            let node = [(i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1)].map(|(i, j)| j * nn + i);
+            for q in 0..4 {
+                let (x, y) = (
+                    0.5 + if q % 2 == 0 { -g } else { g },
+                    0.5 + if q < 2 { -g } else { g },
+                );
+                let d = [[y - 1.0, x - 1.0], [1.0 - y, -x], [-y, 1.0 - x], [y, x]];
+                for (r, s, a, b) in (0..64).map(|k| (k / 16, k / 4 % 4, k / 2 % 2, k % 2)) {
+                    let same = f64::from(a == b) * (d[r][0] * d[s][0] + d[r][1] * d[s][1]);
+                    let v = d[r][b] * d[s][a] + same + d[r][a] * d[s][b];
+                    let (row, col) = (2 * node[r] + a, 2 * node[s] + b);
+                    let held = |k: usize| k / 2 % nn == 0;
+                    if !held(row) && !held(col) {
+                        *rows[row].entry(col).or_insert(0.0) += 0.25 * v;
+                    } else if row == col {
+                        rows[row].insert(col, 1.0);
+                    }
+                }
+            }
+        }
+        let mut a = Csr {
+            n: size,
+            indptr: vec![0],
+            spd: true,
+            ..Csr::default()
+        };
+        for r in rows {
+            a.indices.extend(r.keys());
+            a.data.extend(r.values());
+            a.indptr.push(a.indices.len());
+        }
+        let modes = (0..size).flat_map(|d| {
+            let (x, y) = ((d / 2 % nn) as f64, (d / 2 / nn) as f64);
+            let turn = if d % 2 == 0 { -y } else { x };
+            [
+                f64::from(d % 2 == 0),
+                f64::from(d % 2 == 1),
+                turn / n as f64,
+            ]
+        });
+        let modes =
+            Out::new("Array", json!({})).f64("values", &[size, 3], Some("1"), modes.collect());
+        let field = json!({"field": "u", "start": 0, "size": size, "block_size": 2});
+        let split = Out::new("FieldSplit", json!({ "fields": [field] }));
+        (a, modes, split)
+    }
+
+    #[test]
+    fn rigid_body_modes_make_elasticity_cheaper() {
+        let run = |n: usize, told: bool| {
+            let (a, modes, split) = elastic(n);
+            let mut m = Loaded::<CgAmg>::new(json!({})).unwrap();
+            let mut ports = vec![("matrix", port(&a))];
+            if told {
+                ports.extend([("near_nullspace", modes), ("field_split", split)]);
+            }
+            m.run("setup", json!({}), ports).unwrap();
+            let b = (0..a.n).map(|i| f64::from(i % 2 == 1)).collect();
+            iterations(
+                &m.run("solve", json!({}), vec![("rhs", Out::vector(b))])
+                    .unwrap(),
+            )
+        };
+        let told: Vec<u64> = [16, 32, 64].iter().map(|&n| run(n, true)).collect();
+        let plain: Vec<u64> = [16, 32, 64].iter().map(|&n| run(n, false)).collect();
+        assert!(
+            told.iter().zip(&plain).all(|(t, p)| t < p),
+            "{told:?} {plain:?}"
+        );
+        assert!(told[2] <= told[0] + 6, "{told:?}");
+        assert!(3 * told[2] < 2 * plain[2], "{told:?} {plain:?}");
+    }
+
     fn iterations(r: &Answer) -> u64 {
         let rep = r.output("report");
         assert_eq!(rep.meta()["converged"], true, "{}", rep.meta());
@@ -451,5 +581,23 @@ mod tests {
         let p = json!({"method": "cg", "preconditioner": "none"});
         let e = solve(&a, p).unwrap_err();
         assert_eq!(e.code.as_str(), codes::LINALG_BREAKDOWN.0);
+    }
+
+    #[test]
+    fn a_cancelled_call_ends() {
+        for (wind, method) in [(0.0, "cg"), (1.0, "gmres")] {
+            let a = grid(32, [1.0, 1.0], wind);
+            let mut m = Loaded::<CgAmg>::new(json!({ "method": method })).unwrap();
+            m.cancelled = true;
+            let e = m.run("setup", json!({}), vec![("matrix", port(&a))]);
+            assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
+            m.cancelled = false;
+            m.run("setup", json!({}), vec![("matrix", port(&a))])
+                .unwrap();
+            m.cancelled = true;
+            let b = Out::vector(vec![1.0; a.n]);
+            let e = m.run("solve", json!({}), vec![("rhs", b)]);
+            assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
+        }
     }
 }

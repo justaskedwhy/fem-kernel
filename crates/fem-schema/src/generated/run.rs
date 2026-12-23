@@ -251,6 +251,13 @@ pub struct Output {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub t: ::std::option::Option<f64>,
+    #[doc = "As that of the run"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub validated: ::std::option::Option<bool>,
 }
 #[doc = "`OutputHash`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -310,7 +317,7 @@ impl<'de> ::serde::Deserialize<'de> for OutputHash {
             })
     }
 }
-#[doc = "run.json: the record of one run in its run folder runs/<timestamp>_<hash>/ (D-061, D-091). Written by fem-plan at the start of execution and rewritten at the end; `fem report` reads it. Enough to replay any call: module versions and hashes, parameters, input hashes (spec, Determinism)."]
+#[doc = "run.json: the record of one run in its run folder runs/<timestamp>_<hash>/ (D-061, D-091). Written by fem-exec at the start of execution and rewritten at the end; `fem report` reads it. Enough to replay any call: module versions and hashes, parameters, input hashes (spec, Determinism)."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RunRecord {
@@ -382,6 +389,13 @@ pub struct RunRecord {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub steps: ::std::option::Option<u64>,
+    #[doc = "false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub validated: ::std::option::Option<bool>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<Note>,
 }

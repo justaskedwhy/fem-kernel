@@ -101,6 +101,23 @@ pub fn append(obj: &PxfObject, path: &Path, opts: &H5Options) -> Result<()> {
     append_all(&[(obj, opts.clone())], path)
 }
 
+/// Marks a file with a text attribute on its root group, replacing an
+/// older one of that name.
+pub fn mark(path: &Path, name: &str, value: &str) -> Result<()> {
+    let file = open(path, h5::file::OpenMode::Append).map_err(h5err)?;
+    if file.attr_names().map_err(h5err)?.iter().any(|n| n == name) {
+        file.delete_attr(name).map_err(h5err)?;
+    }
+    put_attr(&file, name, value)?;
+    file.close().map_err(h5err)
+}
+
+/// The text attribute `name` of a file's root group.
+pub fn marked(path: &Path, name: &str) -> Result<Option<String>> {
+    let file = open(path, h5::file::OpenMode::Read).map_err(h5err)?;
+    get_attr(&file, name)
+}
+
 /// Adds several objects in one open of the file (each with its own
 /// options, e.g. its group name), creating the file when needed. Every
 /// HDF5 handle is dropped before the file closes, so it closes at once.

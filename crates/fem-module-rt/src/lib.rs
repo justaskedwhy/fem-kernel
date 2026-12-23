@@ -47,6 +47,51 @@ pub trait Module: Default + Send + 'static {
 
     /// One operation of the module's interface.
     fn run(&mut self, operation: &str, cx: &mut Cx<'_>) -> Res<Reply>;
+
+    /// Private state a resumed run needs, as `{"data": ..}` or
+    /// `{"base64": ".."}`; empty when there is none (D-035).
+    fn checkpoint(&mut self) -> Res<Value> {
+        Ok(Value::Object(Map::new()))
+    }
+
+    /// Takes back what [`checkpoint`](Module::checkpoint) gave.
+    fn restore(&mut self, _state: &Value) -> Res<()> {
+        Ok(())
+    }
+}
+
+/// Asks the kernel whether a long loop should end. Copied into the loops
+/// of a module, so that a call ends well within the 2 s the conformance
+/// tests allow.
+#[derive(Copy, Clone)]
+pub struct Stop<'a>(Option<&'a dyn HostCalls>);
+
+impl std::fmt::Debug for Stop<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Stop")
+    }
+}
+
+impl Stop<'_> {
+    /// Never stops, for tests of a loop alone.
+    pub const NEVER: Stop<'static> = Stop(None);
+
+    /// `runtime.cancelled` when the kernel wants the call to end.
+    pub fn check(self) -> Res<()> {
+        match self.0 {
+            Some(h) if h.is_cancelled() => Err(fail(
+                codes::RUNTIME_CANCELLED,
+                "the kernel asked the call to end",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// [`check`](Stop::check) in step `i` of a loop of cheap steps: every
+    /// 1024th one asks.
+    pub fn at(self, i: usize) -> Res<()> {
+        if i % 1024 == 0 { self.check() } else { Ok(()) }
+    }
 }
 
 /// An error with a code of the catalog.
@@ -151,6 +196,11 @@ impl<'a> Cx<'a> {
     /// Gives an object to the kernel in a service argument.
     pub fn share(&self, out: Out) -> Res<Value> {
         Ok(json!({ "header": out.write(self.host)? }))
+    }
+
+    /// The check for long loops.
+    pub fn stop(&self) -> Stop<'a> {
+        Stop(Some(self.host))
     }
 
     /// Logs at info level.

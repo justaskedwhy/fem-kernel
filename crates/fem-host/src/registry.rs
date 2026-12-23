@@ -124,6 +124,20 @@ impl SearchPath {
         SearchPath { dirs }
     }
 
+    /// The search path of a project (D-087): [`standard`](Self::standard),
+    /// or only `extra` and `<project>/modules` when `isolated` (tests).
+    pub fn of_project(project: &Path, extra: &[PathBuf], isolated: bool) -> SearchPath {
+        if !isolated {
+            return SearchPath::standard(project, extra);
+        }
+        let mut dirs: Vec<_> = extra
+            .iter()
+            .map(|p| (resolve(project, p), Origin::Extra))
+            .collect();
+        dirs.push((project.join("modules"), Origin::Project));
+        SearchPath { dirs }
+    }
+
     /// Exactly these folders, each searched as `origin`.
     pub fn only(dirs: &[PathBuf], origin: Origin) -> SearchPath {
         SearchPath {
@@ -305,8 +319,10 @@ impl Registry {
             let Ok(rd) = std::fs::read_dir(dir) else {
                 continue;
             };
+            // A folder of modules, or a module itself (`[dev] modules`).
             let mut subs: Vec<PathBuf> = rd
                 .filter_map(|e| e.ok().map(|e| e.path()))
+                .chain([dir.clone()])
                 .filter(|p| p.join(MANIFEST_FILE).is_file())
                 .collect();
             subs.sort();

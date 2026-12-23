@@ -30,6 +30,8 @@ impl Module for Gauss {
         if operation != "rule" {
             return Err(fem_module_rt::no_operation(operation));
         }
+        // The largest rule takes milliseconds: one check is enough.
+        cx.stop().check()?;
         let cell = cx.param("cell_type").as_str().unwrap_or_default();
         let dim = CELLS.iter().find(|c| c.0 == cell).map(|c| c.1);
         let degree = cx
@@ -132,5 +134,13 @@ mod tests {
         ] {
             assert!(m.run("rule", p, vec![]).is_err());
         }
+    }
+
+    #[test]
+    fn a_cancelled_call_ends() {
+        let mut m = Loaded::<Gauss>::new(json!({})).unwrap();
+        m.cancelled = true;
+        let e = m.run("rule", json!({"cell_type": "hex", "degree": 2}), vec![]);
+        assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
     }
 }

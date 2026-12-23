@@ -1,11 +1,11 @@
-//! fem-plan end to end: problem files through every phase, with the test
+//! fem-exec end to end: problem files through every phase, with the test
 //! module as mesher, linalg (T1 and T0) and backward-Euler integrator.
 
 use std::path::{Path, PathBuf};
 
-use fem_plan::{PlanOptions, Status};
+use fem_exec::{PlanOptions, Status};
 
-const BIN: &str = env!("CARGO_BIN_EXE_fem-plan-test-module");
+const BIN: &str = env!("CARGO_BIN_EXE_fem-exec-test-module");
 
 const BE_SERVICES: &[&str] = &[
     "core.constraints.apply",
@@ -129,7 +129,7 @@ fn results(dir: &Path) -> Vec<(String, Vec<f64>)> {
 fn poisson_runs_and_is_exact() {
     let p = Project::new();
     let f = p.problem("poisson.toml", POISSON);
-    let out = fem_plan::run(p.opts(&f));
+    let out = fem_exec::run(p.opts(&f));
     assert_eq!(out.status, Status::Ok, "{}", out.render());
     let dir = out.run_dir.clone().unwrap();
     for f in [
@@ -171,7 +171,7 @@ fn poisson_with_a_t0_solver() {
         "poisson.toml",
         &POISSON.replace("test.direct@", "test.direct0@"),
     );
-    let out = fem_plan::run(p.opts(&f));
+    let out = fem_exec::run(p.opts(&f));
     assert_eq!(out.status, Status::Ok, "{}", out.render());
     let r = results(out.run_dir.as_ref().unwrap());
     assert!((r[0].1[2] - 0.125).abs() < 1e-12);
@@ -181,7 +181,7 @@ fn poisson_with_a_t0_solver() {
 fn check_is_a_dry_run() {
     let p = Project::new();
     let f = p.problem("poisson.toml", POISSON);
-    let out = fem_plan::check(p.opts(&f));
+    let out = fem_exec::check(p.opts(&f));
     assert_eq!(out.status, Status::Planned, "{}", out.render());
     let dir = out.run_dir.unwrap();
     assert!(dir.join("plan.json").exists());
@@ -242,7 +242,7 @@ use = "test.direct@^0.1"
 fn heat_time_loop() {
     let p = Project::new();
     let f = p.problem("heat.toml", HEAT);
-    let out = fem_plan::run(p.opts(&f));
+    let out = fem_exec::run(p.opts(&f));
     assert_eq!(out.status, Status::Ok, "{}", out.render());
     assert_eq!(out.steps, 4);
     let r = results(out.run_dir.as_ref().unwrap());
@@ -274,12 +274,12 @@ fn record(dir: &Path) -> serde_json::Value {
 #[test]
 fn an_integrator_may_use_terms_outputs_and_expressions() {
     let p = Project::new();
-    let plain = fem_plan::run(p.opts(&p.problem("a.toml", HEAT)));
+    let plain = fem_exec::run(p.opts(&p.problem("a.toml", HEAT)));
     let more = HEAT.replace(
         "use = \"test.be@^0.1\"",
         "use = \"test.be@^0.1\"\nparams = { more_services = true }",
     );
-    let more = fem_plan::run(p.opts(&p.problem("b.toml", &more)));
+    let more = fem_exec::run(p.opts(&p.problem("b.toml", &more)));
     assert_eq!(more.status, Status::Ok, "{}", more.render());
     let (a, b) = (
         results(plain.run_dir.as_ref().unwrap()),
@@ -295,7 +295,7 @@ fn an_integrator_may_use_terms_outputs_and_expressions() {
 fn tiny_budget_spills_and_gives_identical_results() {
     let p = Project::new();
     let f = p.problem("heat.toml", &heat_many());
-    let full = fem_plan::run(p.opts(&f));
+    let full = fem_exec::run(p.opts(&f));
     assert_eq!(full.status, Status::Ok, "{}", full.render());
     let want = results(full.run_dir.as_ref().unwrap());
     assert_eq!(want.len(), 101);
@@ -307,7 +307,7 @@ fn tiny_budget_spills_and_gives_identical_results() {
     for pct in [90u64, 80, 70, 60, 50, 40, 30] {
         let mut o = p.opts(&f);
         o.mem = Some(peak * pct / 100);
-        let out = fem_plan::run(o);
+        let out = fem_exec::run(o);
         if out.status != Status::Ok {
             break;
         }
@@ -331,15 +331,80 @@ fn tiny_budget_spills_and_gives_identical_results() {
     assert!(want.last().unwrap().1.iter().any(|v| *v > 0.01));
 }
 
+fn report(dir: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(dir.join("report.json")).unwrap()).unwrap()
+}
+
+/// What is needed last spills first (D-079): old outputs wait for the
+/// report, the mesh the writer gets goes into every output. By age alone
+/// the mesh, one of the first objects, would go before most outputs.
+#[test]
+fn spilling_follows_the_next_use_in_the_graph() {
+    let p = Project::new();
+    module(&p.root, "test.writer", "writer", "T1", &[], "");
+    let text = heat_many() + "\n[[writer]]\nuse = \"test.writer@^0.1\"\n";
+    let f = p.problem("heat.toml", &text);
+    let full = fem_exec::run(p.opts(&f));
+    assert_eq!(full.status, Status::Ok, "{}", full.render());
+    let peak = record(full.run_dir.as_ref().unwrap())["memory"]["peak"].as_u64();
+    let mut o = p.opts(&f);
+    o.mem = peak.map(|p| p * 7 / 10);
+    let out = fem_exec::run(o);
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    let r = report(out.run_dir.as_ref().unwrap());
+    let spills = r["memory"]["spills"].as_array().unwrap();
+    let spills: Vec<&str> = spills.iter().map(|s| s.as_str().unwrap()).collect();
+    assert!(spills.len() > 10, "{spills:?}");
+    assert!(!spills.contains(&"mesh_vtk"), "{spills:?}");
+    // Among outputs the older goes first.
+    let numbers = spills.iter().map(|s| s.rsplit('_').next().unwrap());
+    assert!(numbers.is_sorted(), "{spills:?}");
+}
+
+/// The graph in plan.json is what runs: every box shows up in the report,
+/// with the cores plan.json grants it.
+#[test]
+fn the_graph_of_the_plan_is_what_runs() {
+    let p = Project::new();
+    let mut o = p.opts(&p.problem("heat.toml", HEAT));
+    o.threads = Some(2);
+    let out = fem_exec::run(o);
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    let (plan, r) = (out.plan.unwrap(), report(out.run_dir.as_ref().unwrap()));
+    assert_eq!(plan["plan_version"], 2);
+    let key = |v: &serde_json::Value| (v["id"].clone(), v["name"].clone(), v["cores"].clone());
+    let want: Vec<_> = plan["grants"]["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(key)
+        .collect();
+    let stages = r["stages"].as_array().unwrap();
+    let got: Vec<_> = stages.iter().map(key).collect();
+    assert_eq!(want, got);
+    let of = |n: &str| stages.iter().find(|s| s["name"] == n).unwrap();
+    assert_eq!(of("generate")["runs"], 1);
+    assert_eq!(of("step")["runs"], 4);
+    assert_eq!(of("step")["id"].as_str().unwrap().matches('.').count(), 1);
+    // The two outputs after the first one.
+    assert_eq!(stages.last().unwrap()["name"], "report");
+    let out: Vec<_> = stages.iter().filter(|s| s["name"] == "output").collect();
+    assert_eq!((&out[0]["runs"], &out[1]["runs"]), (&1.into(), &2.into()));
+    // Constraints and kernels need the space only: they share the cores.
+    assert_eq!(of("constraints")["cores"], 1);
+    assert_eq!(of("kernels")["cores"], 1);
+    assert_eq!(of("plans")["cores"], 2);
+}
+
 /// Too small a budget for the stored matrices of a time problem: they are
 /// applied matrix-free instead (D-089), with the same result.
 #[test]
 fn matrices_that_do_not_fit_the_budget_are_applied_matrix_free() {
     let p = Project::new();
     let f = p.problem("heat.toml", &heat_many());
-    let full = fem_plan::run(p.opts(&f));
+    let full = fem_exec::run(p.opts(&f));
     assert_eq!(full.status, Status::Ok, "{}", full.render());
-    let stats_of = |out: &fem_plan::Outcome| -> serde_json::Value {
+    let stats_of = |out: &fem_exec::Outcome| -> serde_json::Value {
         let report = out.run_dir.as_ref().unwrap().join("report.json");
         let r: serde_json::Value = serde_json::from_slice(&std::fs::read(report).unwrap()).unwrap();
         r["stats"].clone()
@@ -354,7 +419,7 @@ fn matrices_that_do_not_fit_the_budget_are_applied_matrix_free() {
     );
     let mut o = p.opts(&f);
     o.mem = Some(nnz * 8 * 2 + n * 8 * 8 + 2 * nnz * 12);
-    let small = fem_plan::run(o);
+    let small = fem_exec::run(o);
     assert_eq!(small.status, Status::Ok, "{}", small.render());
     let dir = small.run_dir.as_ref().unwrap();
     assert_eq!(stats_of(&small)["stored_matrices"], false);
@@ -379,7 +444,7 @@ fn one_and_four_threads_agree_bit_for_bit() {
         let mut o = p.opts(&f);
         o.threads = Some(t);
         o.deterministic = true;
-        let out = fem_plan::run(o);
+        let out = fem_exec::run(o);
         assert_eq!(out.status, Status::Ok, "{}", out.render());
         runs.push(results(out.run_dir.as_ref().unwrap()));
     }
@@ -394,7 +459,7 @@ fn one_and_four_threads_agree_bit_for_bit() {
 fn fails_with(text: &str, code: &str, words: &str) {
     let p = Project::new();
     let f = p.problem("bad.toml", text);
-    let out = fem_plan::check(p.opts(&f));
+    let out = fem_exec::check(p.opts(&f));
     assert_eq!(out.status, Status::PlanFailed, "{}", out.render());
     let r = out.render();
     assert!(r.contains(code), "{code} missing in:\n{r}");
@@ -429,6 +494,93 @@ fn plan_errors_say_what_is_wrong() {
     );
 }
 
+/// The keys of `[nonlinear]` reach Newton (D-128), and a wrong one is
+/// shown where it stands.
+#[test]
+fn nonlinear_settings() {
+    let nonlinear = POISSON.replace(
+        "inner(grad(u), grad(v))*dx = f*v*dx",
+        "(1 + u^2)*inner(grad(u), grad(v))*dx = 40*f*v*dx",
+    );
+    let run = |keys: &str| {
+        let p = Project::new();
+        let f = p.problem("n.toml", &format!("{nonlinear}\n[nonlinear]\n{keys}\n"));
+        (fem_exec::run(p.opts(&f)), p)
+    };
+    let iterations = |keys: &str| {
+        let (out, _project) = run(keys);
+        assert_eq!(out.status, Status::Ok, "{}", out.render());
+        let r = report(out.run_dir.as_ref().unwrap());
+        r["stats"]["newton_iterations"].as_u64().unwrap()
+    };
+    let full = iterations("");
+    let loose = iterations("rtol = 1e-2");
+    assert!(loose < full, "{loose} {full}");
+    assert_eq!(iterations("rtol = 1e-300\natol = 1e6"), 0);
+    let (out, _) = run("max_iterations = 1");
+    assert_eq!(out.status, Status::KernelFailed, "{}", out.render());
+    assert!(out.render().contains("nonlinear.not_converged"));
+    let plan = run("atol = 0.5\nrtol = 0.5").0.plan.unwrap();
+    assert_eq!(
+        plan["nonlinear"],
+        serde_json::json!({"rtol": 0.5, "atol": 0.5, "max_iterations": 25})
+    );
+    for (keys, words) in [
+        ("rtol = 0", "rtol"),
+        ("rtol = -1e-3", "rtol"),
+        ("atol = -1.0", "atol"),
+        ("max_iterations = 0", "max_iterations"),
+        ("max_iter = 5", "max_iter"),
+    ] {
+        let (out, _) = run(keys);
+        assert_eq!(out.status, Status::PlanFailed, "{keys}");
+        let r = out.render();
+        let line = nonlinear.lines().count() + 3;
+        assert!(
+            r.contains(words) && r.contains(&format!("n.toml:{line}:")),
+            "{r}"
+        );
+    }
+    fails_with(
+        &format!("{HEAT}\n[nonlinear]\nrtol = 1e-8\n"),
+        "plan.problem",
+        "stationary",
+    );
+}
+
+/// A solver may only ask for inputs the kernel has (D-025).
+#[test]
+fn unknown_solver_inputs_are_plan_errors() {
+    let p = Project::new();
+    let caps = "[capabilities]\naux_ports = [\"dof_coords\", \"magic\"]\n";
+    module(&p.root, "test.direct", "linalg", "T1", &[], caps);
+    let out = fem_exec::check(p.opts(&p.problem("a.toml", POISSON)));
+    assert_eq!(out.status, Status::PlanFailed);
+    let r = out.render();
+    assert!(r.contains("magic") && r.contains("near_nullspace"), "{r}");
+}
+
+/// Dev mode may run modules nobody checked; every result says so (D-023).
+#[test]
+fn unchecked_modules_mark_the_results() {
+    let p = Project::new();
+    let f = p.problem("p.toml", &heat_many());
+    let mut opts = p.opts(&f);
+    opts.dev = false;
+    assert_eq!(fem_exec::run(opts).status, Status::PlanFailed);
+    let out = fem_exec::run(p.opts(&f));
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    assert!(out.unverified.iter().any(|m| m.contains("test.be")));
+    let dir = out.run_dir.unwrap();
+    let r = record(&dir);
+    assert_eq!(r["validated"], false);
+    let outputs = r["outputs"].as_array().unwrap();
+    assert!(!outputs.is_empty() && outputs.iter().all(|o| o["validated"] == false));
+    assert_eq!(report(&dir)["validated"], false);
+    let mark = fem_pxf::hdf5::marked(&dir.join("results.h5"), "validated");
+    assert_eq!(mark.unwrap().as_deref(), Some("false"));
+}
+
 /// `[eigen]` is checked before anything runs (D-126).
 #[test]
 fn eigen_tables_are_checked() {
@@ -456,7 +608,7 @@ fn eigen_tables_are_checked() {
             &[],
             "[capabilities]\nops = [\"eigen\"]\neigen_which = [\"smallest\", \"target\"]\n",
         );
-        let out = fem_plan::check(p.opts(&p.problem("bad.toml", text)));
+        let out = fem_exec::check(p.opts(&p.problem("bad.toml", text)));
         let r = out.render();
         if code.is_empty() {
             return assert_eq!(out.status, Status::Planned, "{r}");
@@ -568,7 +720,7 @@ w = { expr = ["x", "x*(1 - x)"], units = "1" }
 fn several_fields_make_one_system() {
     let p = Project::new();
     let f = p.problem("coupled.toml", COUPLED);
-    let out = fem_plan::run(p.opts(&f));
+    let out = fem_exec::run(p.opts(&f));
     assert_eq!(out.status, Status::Ok, "{}", out.render());
     let r = results(out.run_dir.as_ref().unwrap());
     let names: Vec<&str> = r.iter().map(|r| r.0.as_str()).collect();
@@ -582,7 +734,7 @@ fn load_steps_follow_a_changing_boundary_value() {
     let text = POISSON.replace("value = 0\n", "value = { expr = \"t\", units = \"1\" }\n")
         + "\n[time]\nend = \"1 s\"\ndt0 = \"0.25 s\"\n[output]\ntimes = { every = \"0.5 s\" }\n";
     let f = p.problem("steps.toml", &text);
-    let out = fem_plan::run(p.opts(&f));
+    let out = fem_exec::run(p.opts(&f));
     assert_eq!(out.status, Status::Ok, "{}", out.render());
     assert_eq!(out.steps, 4);
     let r = results(out.run_dir.as_ref().unwrap());
@@ -592,11 +744,27 @@ fn load_steps_follow_a_changing_boundary_value() {
 
 #[test]
 fn an_interrupted_run_resumes_to_the_same_result() {
+    interrupt_and_resume(&heat_many());
+}
+
+/// What only the module knows goes into the checkpoint as well (D-035):
+/// this integrator's steps depend on how many it took.
+#[test]
+fn a_resumed_module_has_its_state_back() {
+    let counting = "use = \"test.be@^0.1\"\nparams = { counting = true }";
+    let run = interrupt_and_resume(&heat_many().replace("use = \"test.be@^0.1\"", counting));
+    let calls = run["calls"].as_array().unwrap().clone();
+    let at = |m: &str| calls.iter().position(|c| c["method"] == m).unwrap();
+    assert!(at("run:init") < at("restore") && at("restore") < at("run:step"));
+}
+
+/// Gives the run.json of the resumed run.
+fn interrupt_and_resume(problem: &str) -> serde_json::Value {
     use std::sync::atomic::{AtomicU8, Ordering};
     let p = Project::new();
-    let text = heat_many() + "\n[checkpoint]\nevery = { every_steps = 10 }\n";
+    let text = problem.to_string() + "\n[checkpoint]\nevery = { every_steps = 10 }\n";
     let f = p.problem("heat.toml", &text);
-    let full = fem_plan::run(p.opts(&f));
+    let full = fem_exec::run(p.opts(&f));
     assert_eq!(full.status, Status::Ok, "{}", full.render());
 
     // Ctrl-C after the first checkpoint.
@@ -605,7 +773,7 @@ fn an_interrupted_run_resumes_to_the_same_result() {
     let cancel = std::sync::Arc::new(AtomicU8::new(0));
     o.cancel = Some(cancel.clone());
     let cut = std::thread::spawn(move || {
-        let s = fem_plan::Session::open(o).map_err(|e| e.render()).unwrap();
+        let s = fem_exec::Session::open(o).map_err(|e| e.render()).unwrap();
         s.run()
     });
     let started = || -> Option<bool> {
@@ -630,7 +798,7 @@ fn an_interrupted_run_resumes_to_the_same_result() {
     let mut o = p.opts(&f);
     o.runs_dir = Some(p.root.join("cut"));
     o.resume = Some(PathBuf::new());
-    let rest = fem_plan::run(o);
+    let rest = fem_exec::run(o);
     assert_eq!(rest.status, Status::Ok, "{}", rest.render());
     assert_eq!(rest.steps, full.steps);
     let want = results(full.run_dir.as_ref().unwrap());
@@ -643,6 +811,7 @@ fn an_interrupted_run_resumes_to_the_same_result() {
             "{n}"
         );
     }
+    record(rest.run_dir.as_ref().unwrap())
 }
 
 /// Diffusion with a full, unsymmetric matrix. With u given at the left and
@@ -680,9 +849,36 @@ fn a_matrix_is_a_list_of_rows() {
     .enumerate()
     {
         let f = p.problem(&format!("k{k}.toml"), &anisotropic(kappa));
-        let out = fem_plan::run(p.opts(&f));
+        let out = fem_exec::run(p.opts(&f));
         assert_eq!(out.status, Status::Ok, "{kappa}: {}", out.render());
     }
+}
+
+#[test]
+fn topology_is_declared_and_counts_in_the_budget() {
+    let p = Project::new();
+    let f = p.problem("poisson.toml", POISSON);
+    let out = fem_exec::run(p.opts(&f));
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    let stats = &report(out.run_dir.as_ref().unwrap())["stats"];
+    assert_eq!(stats["undeclared_topology"], serde_json::json!([]));
+    // A budget the mesh fits and its topology does not.
+    let mut o = p.opts(&f);
+    o.mem = Some(1500);
+    let out = fem_exec::run(o);
+    assert_eq!(out.status, Status::OutOfMemory);
+    let text = out.render();
+    assert!(text.contains("the mesh topology needs up to"), "{text}");
+}
+
+#[test]
+fn output_fields_must_exist() {
+    let p = Project::new();
+    let text = format!("{POISSON}\n[output]\nfields = [\"u\", \"w\"]\n");
+    let out = fem_exec::check(p.opts(&p.problem("fields.toml", &text)));
+    assert_eq!(out.status, Status::PlanFailed);
+    let text = out.render();
+    assert!(text.contains("`w` is not a field"), "{text}");
 }
 
 #[test]
@@ -706,7 +902,7 @@ fn lists_that_do_not_fit_are_plan_errors() {
     .enumerate()
     {
         let f = p.problem(&format!("bad{k}.toml"), &anisotropic(kappa));
-        let out = fem_plan::check(p.opts(&f));
+        let out = fem_exec::check(p.opts(&f));
         assert_eq!(out.status, Status::PlanFailed, "{kappa}");
         let text = out.render();
         assert!(text.contains(why), "{kappa}: {text}");

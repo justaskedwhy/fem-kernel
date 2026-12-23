@@ -29,6 +29,9 @@ pub struct Elements {
 
 type Res<T> = Result<T, String>;
 
+/// Reading stopped because the kernel asked for it.
+const STOPPED: &str = "reading was stopped";
+
 /// Reads numbers in either encoding.
 struct Reader<'a> {
     data: &'a [u8],
@@ -116,8 +119,17 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Reads a file. `nodes_of` gives the nodes per element of a type.
-pub fn parse(data: &[u8], nodes_of: &dyn Fn(i32) -> Option<usize>) -> Res<Msh> {
+/// Reads a file. `nodes_of` gives the nodes per element of a type; `stop`
+/// is asked every few thousand nodes or elements whether to give up.
+pub fn parse(
+    data: &[u8],
+    nodes_of: &dyn Fn(i32) -> Option<usize>,
+    stop: &dyn Fn() -> bool,
+) -> Res<Msh> {
+    let go_on = |i: usize| match i % 4096 == 0 && stop() {
+        true => Err(STOPPED.to_string()),
+        false => Ok(()),
+    };
     let mut r = Reader {
         data,
         at: 0,
@@ -199,7 +211,8 @@ pub fn parse(data: &[u8], nodes_of: &dyn Fn(i32) -> Option<usize>) -> Res<Msh> {
                     let extra = if r.int()? != 0 { dim } else { 0 };
                     let n = r.count(4)?;
                     let tags = (0..n).map(|_| r.size()).collect::<Res<Vec<_>>>()?;
-                    for tag in tags {
+                    for (i, tag) in tags.into_iter().enumerate() {
+                        go_on(i)?;
                         let x = [r.real()?, r.real()?, r.real()?];
                         for _ in 0..extra {
                             r.real()?;
@@ -216,7 +229,8 @@ pub fn parse(data: &[u8], nodes_of: &dyn Fn(i32) -> Option<usize>) -> Res<Msh> {
                     let k = nodes_of(ty).ok_or_else(|| format!("element type {ty} is not read"))?;
                     let n = r.count(2 * (k + 1))?;
                     let mut nodes = Vec::with_capacity(n * k);
-                    for _ in 0..n {
+                    for i in 0..n {
+                        go_on(i)?;
                         r.size()?;
                         for _ in 0..k {
                             nodes.push(r.size()?);

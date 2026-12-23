@@ -6,7 +6,7 @@
 //! inputs where the OS has no seals (D-065), dev mode (D-023, D-116) and
 //! the plugs that let modules stand in for kernel traits.
 //!
-//! The usual flow, as fem-plan drives it:
+//! The usual flow, as fem-exec drives it:
 //!
 //! ```no_run
 //! # use fem_host::*;

@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use fem_mesh::{CellTypeId, NodeLayout, RefCellRegistry};
-use fem_module_rt::{Cx, ErrorObject, Module, Obj, Out, Reply, Res, bad_param, codes, fail};
+use fem_module_rt::{Cx, ErrorObject, Module, Obj, Out, Reply, Res, Stop, bad_param, codes, fail};
 use serde_json::{Value, json};
 
 /// The module.
@@ -281,7 +281,8 @@ fn split_block(
     reg: &RefCellRegistry,
     points: &mut Vec<f64>,
     known: &mut Points,
-) -> (Block, usize) {
+    stop: Stop<'_>,
+) -> Res<(Block, usize)> {
     let layout = reg.get(b.cell).layout(b.order).expect("orders 1 and 2");
     let own: Vec<Vec<u8>> = layout
         .points
@@ -296,7 +297,8 @@ fn split_block(
     let ways = splits(b.cell, layout);
     let kids = ways[0].nodes.len() / b.nodes;
     let mut conn = Vec::with_capacity(b.conn.len() * kids);
-    for c in b.conn.chunks(b.nodes) {
+    for (i, c) in b.conn.chunks(b.nodes).enumerate() {
+        stop.at(i)?;
         let vs: Vec<i32> = layout.vertex_nodes.iter().map(|&n| c[n as usize]).collect();
         for (n, w) in c.iter().zip(&own) {
             known.entry(key(&vs, w)).or_insert(*n);
@@ -346,18 +348,18 @@ fn split_block(
             .flat_map(|&t| std::iter::repeat_n(t, kids))
             .collect()
     });
-    (
+    Ok((
         Block {
             conn,
             tags,
             ..b.clone()
         },
         kids,
-    )
+    ))
 }
 
 /// One level: the finer grid and the parent of each of its cells.
-fn refine(g: &Grid, reg: &RefCellRegistry) -> Res<(Grid, Vec<i32>)> {
+fn refine(g: &Grid, reg: &RefCellRegistry, stop: Stop<'_>) -> Res<(Grid, Vec<i32>)> {
     let mut points = g.points.clone();
     let mut known = Points::new();
     let mut parent = Vec::new();
@@ -365,7 +367,7 @@ fn refine(g: &Grid, reg: &RefCellRegistry) -> Res<(Grid, Vec<i32>)> {
     let mut cells = Vec::new();
     for b in &g.cells {
         let n = b.conn.len() / b.nodes;
-        let (b, kids) = split_block(b, reg, &mut points, &mut known);
+        let (b, kids) = split_block(b, reg, &mut points, &mut known, stop)?;
         parent.extend((first..first + n).flat_map(|c| std::iter::repeat_n(c as i32, kids)));
         first += n;
         cells.push(b);
@@ -373,8 +375,8 @@ fn refine(g: &Grid, reg: &RefCellRegistry) -> Res<(Grid, Vec<i32>)> {
     let facets = g
         .facets
         .iter()
-        .map(|b| split_block(b, reg, &mut points, &mut known).0)
-        .collect();
+        .map(|b| split_block(b, reg, &mut points, &mut known, stop).map(|b| b.0))
+        .collect::<Res<_>>()?;
     if points.len() / 3 > i32::MAX as usize {
         return Err(unsupported(
             "the refined mesh has more than 2^31 - 1 points".into(),
@@ -423,7 +425,7 @@ impl Module for Refine {
         let coarse: usize = g.cells.iter().map(|b| b.conn.len() / b.nodes).sum();
         let mut parent: Vec<i32> = (0..coarse as i32).collect();
         for _ in 0..self.levels {
-            let (finer, p) = refine(&g, &reg)?;
+            let (finer, p) = refine(&g, &reg, cx.stop())?;
             parent = p.iter().map(|&c| parent[c as usize]).collect();
             g = finer;
         }
@@ -558,5 +560,14 @@ mod tests {
             )
             .unwrap_err();
         assert!(e.message.contains("wedge"), "{}", e.message);
+    }
+
+    #[test]
+    fn a_cancelled_call_ends() {
+        let mut m = Loaded::<Refine>::new(json!({})).unwrap();
+        m.cancelled = true;
+        let mesh = one(CellTypeId::QUAD, 1, |x| x);
+        let e = m.run("apply", json!({}), vec![("mesh", mesh)]);
+        assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
     }
 }
