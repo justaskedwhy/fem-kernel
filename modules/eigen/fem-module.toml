@@ -1,0 +1,52 @@
+manifest_version = 1
+
+[module]
+id = "fem.ref.eigen"
+version = "1.0.0"
+type = "linalg"
+license = "Apache-2.0"
+language = "rust"
+description = "Eigenvalues of A x = lambda B x for symmetric A and positive definite B, by shift-invert Lanczos with sparse factorizations (faer)."
+
+[interface]
+implements = ["linalg/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_eigen.so"
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_eigen.dylib"
+
+[capabilities]
+ops = ["eigen"]
+matrix_kinds = ["symmetric", "spd"]
+eigen_which = ["smallest", "largest", "target"]
+
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.nev]
+description = "Eigenvalues wanted; default 6"
+type = "integer"
+minimum = 1
+
+[parameters.properties.which]
+description = "smallest (default), largest, or target: the ones closest to target"
+type = "string"
+enum = ["smallest", "largest", "target"]
+
+[parameters.properties.target]
+type = "number"
+
+[parameters.properties.rtol]
+description = "Residual |A x - lambda B x| to reach, relative to |A x| + |lambda B x|; default 1e-9"
+type = "number"
+exclusiveMinimum = 0
+
+[parameters.properties.max_subspace]
+description = "Largest Krylov space of one run; default 20 nev + 100"
+type = "integer"
+minimum = 2

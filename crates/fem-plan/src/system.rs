@@ -276,6 +276,9 @@ fn lagrange(mesh: &Mesh, f: &FieldDef, d: &mut Diags) -> Option<Vec<Arc<dyn Elem
     Some(elements)
 }
 
+/// The value given for (field, component) at a point, if there is one.
+pub type Given<'a> = dyn Fn(usize, usize, &[f64; 3]) -> Option<f64> + 'a;
+
 impl System {
     /// Builds the system on a fresh mesh. Errors are plan-time errors that
     /// needed the mesh (tags, constraint match, ...). `modules` has one
@@ -558,7 +561,7 @@ impl System {
     /// `t`: field, point, given, wanted.
     pub fn constraint_mismatch(
         &self,
-        given: &dyn Fn(usize, usize, &[f64; 3]) -> Option<f64>,
+        given: &Given<'_>,
         t: f64,
     ) -> Option<(String, [f64; 3], f64, f64)> {
         for bc in &self.bcs {

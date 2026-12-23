@@ -189,13 +189,28 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
     if d.has_errors() {
         return Err(d);
     }
-    let doc = match check_toml::<ProblemFile>(&file, &text) {
+    let mut doc = match check_toml::<ProblemFile>(&file, &text) {
         Ok(doc) => doc,
         Err(diags) => {
             d.extend(diags);
             return Err(d);
         }
     };
+    // Files a mesher reads: absolute, and there (D-097).
+    if let Some(files) = doc.geometry.get_mut("files").and_then(|f| f.as_array_mut()) {
+        for (k, f) in files.iter_mut().enumerate() {
+            let Some(p) = f.as_str().map(|p| dir.join(p)) else {
+                continue;
+            };
+            match std::fs::canonicalize(&p) {
+                Ok(p) => *f = p.display().to_string().into(),
+                Err(e) => {
+                    let key = format!("geometry.files[{k}]");
+                    d.error(codes::PLAN_PROBLEM, &key, format!("{}: {e}", p.display()));
+                }
+            }
+        }
+    }
     let merged: Table = text.parse().unwrap_or_default();
     let settings = settings(opts, &merged, &dir, &mut d);
     if d.has_errors() {

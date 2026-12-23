@@ -1,0 +1,30 @@
+manifest_version = 1
+
+[module]
+id = "fem.ref.vtkhdf"
+version = "1.0.0"
+type = "writer"
+license = "Apache-2.0"
+language = "rust"
+description = "One VTKHDF unstructured grid per output time. Coordinates and fields are links into the run's results.h5, so nothing is stored twice."
+
+[interface]
+implements = ["writer/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_vtkhdf.so"
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_vtkhdf.dylib"
+
+[capabilities]
+formats = ["vtkhdf"]
+node_ordering = "vtk"
+time_series = false
+links_run_file = true
+
+[parameters]
+type = "object"
+additionalProperties = false

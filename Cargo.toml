@@ -23,6 +23,15 @@ members = [
     "modules/box_mesher",
     "modules/refine",
     "modules/direct",
+    "modules/gauss",
+    "modules/lagrange_dg",
+    "modules/cg_amg",
+    "modules/eigen",
+    "modules/bdf",
+    "modules/newmark",
+    "modules/probe",
+    "modules/vtkhdf",
+    "modules/gmsh",
     "xtask",
 ]
 # Fuzz targets build separately with cargo-fuzz (nightly).

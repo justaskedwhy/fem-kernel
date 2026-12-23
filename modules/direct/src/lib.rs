@@ -4,11 +4,13 @@
 // Module errors are ErrorObjects, the wire type (D-096).
 #![allow(clippy::result_large_err)]
 
+mod csr;
 mod factor;
 
 use std::time::Instant;
 
-use factor::{Csr, Factor, Method};
+use csr::Csr;
+use factor::{Factor, Method};
 use fem_module_rt::{Cx, Module, Out, Reply, Res, bad_param, codes, fail};
 use serde_json::{Value, json};
 
@@ -20,6 +22,36 @@ const BAD_RESIDUAL: f64 = 1e-6;
 pub struct Direct {
     method: Method,
     factor: Option<Factor>,
+}
+
+/// Solves `A x = b`; gives x and the relative residual after each
+/// refinement step.
+fn solve(f: &Factor, b: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let norm = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let nb = norm(b);
+    let mut x = b.to_vec();
+    if nb == 0.0 {
+        return (x, vec![0.0]);
+    }
+    f.apply(&mut x);
+    let mut history: Vec<f64> = Vec::new();
+    let mut r = vec![0.0; b.len()];
+    loop {
+        f.a.mul(&x, &mut r);
+        for (r, b) in r.iter_mut().zip(b) {
+            *r = b - *r;
+        }
+        let rel = norm(&r) / nb;
+        history.push(rel);
+        let better = history.len() < 2 || rel < 0.5 * history[history.len() - 2];
+        if rel.is_nan() || rel <= 1e-14 || !better || history.len() > 3 {
+            return (x, history);
+        }
+        f.apply(&mut r);
+        for (x, d) in x.iter_mut().zip(&r) {
+            *x += d;
+        }
+    }
 }
 
 impl Module for Direct {
@@ -55,7 +87,7 @@ impl Module for Direct {
                         format!("rhs has {} entries, the matrix {} rows", b.len(), f.a.n),
                     ));
                 }
-                let (x, history) = f.solve(b);
+                let (x, history) = solve(f, b);
                 let last = *history.last().expect("at least one residual");
                 if !last.is_finite() || last > BAD_RESIDUAL {
                     return Err(fail(

@@ -1,0 +1,79 @@
+manifest_version = 1
+
+[module]
+id = "fem.ref.newmark"
+version = "1.0.0"
+type = "time_integrator"
+license = "Apache-2.0"
+language = "rust"
+description = "Newmark's method (average acceleration by default) and explicit central differences for M u'' + C u' + K u + f(t, u) = 0."
+
+[interface]
+implements = ["time_integrator/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_newmark.so"
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_newmark.dylib"
+
+[requires.services]
+"core.assemble.combination" = "^1"
+"core.assemble.rhs" = "^1"
+"core.assemble.jacobian" = "^1"
+"core.linalg.solve" = "^1"
+"core.constraints.apply" = "^1"
+"core.history.open" = "^1"
+"core.history.info" = "^1"
+"core.history.append" = "^1"
+"core.history.read" = "^1"
+"core.history.drop_oldest" = "^1"
+"core.assemble.lumped" = "^1"
+
+[capabilities]
+accepts = { max_order = 2, densities = false, nonlinear_rhs = true, time_varying_constraints = true }
+adaptive_dt = false
+output = "grid"
+
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.method]
+description = "newmark (default, implicit) or central_difference (explicit, lumped mass; the step must stay below the stability limit)"
+type = "string"
+enum = ["newmark", "central_difference"]
+
+[parameters.properties.beta]
+description = "Newmark beta; default 0.25 (average acceleration)"
+type = "number"
+exclusiveMinimum = 0
+maximum = 0.5
+
+[parameters.properties.gamma]
+description = "Newmark gamma; default 0.5 (no numerical damping)"
+type = "number"
+minimum = 0
+maximum = 1
+
+[parameters.properties.lumping]
+description = "central_difference: hrz (default, positive for every order) or row_sum"
+type = "string"
+enum = ["hrz", "row_sum"]
+
+[parameters.properties.output]
+description = "exact (default): shorten steps to end on output times; grid: let the kernel interpolate or snap"
+type = "string"
+enum = ["exact", "grid"]
+
+[parameters.properties.newton_rtol]
+description = "Nonlinear problems: size of the last Newton update relative to the state; default 1e-10"
+type = "number"
+exclusiveMinimum = 0
+
+[parameters.properties.max_newton]
+description = "Newton iterations before the step is rejected and halved; default 12"
+type = "integer"
+minimum = 1

@@ -10,7 +10,8 @@ use serde_json::{Map, Value, json};
 use crate::abi::{FemBuffer, FemHostApi, FemModuleV1, FemResult, HostCalls, open};
 use crate::{ErrorObject, Module, Obj, Out, Res};
 
-/// Answers the module's service calls.
+/// Answers the module's service calls. Vectors go both ways as
+/// `{"vector": [..]}` in place of an object.
 pub type Services<'s> = &'s mut dyn FnMut(&str, Value) -> Res<Value>;
 
 /// Aligned bytes the kernel would hold in a segment.
@@ -41,8 +42,56 @@ impl Segment {
 
 struct Kernel<'s> {
     segments: Vec<Segment>,
-    results: Vec<CString>,
+    results: Vec<(CString, Vec<FemBuffer>)>,
     services: Services<'s>,
+}
+
+impl Kernel<'_> {
+    /// Objects the module shared, as plain numbers.
+    fn unwrap_vectors(&self, v: &mut Value) {
+        if v.get("header").is_some() {
+            let segs = &self.segments;
+            let find = |n: &str| {
+                let s = segs.iter().find(|s| s.name.to_string_lossy() == n)?;
+                Some(&bytemuck::cast_slice(&s.data)[..s.len])
+            };
+            let o = Obj::decode(&v["header"], &find).expect("a readable object");
+            *v = json!({ "vector": o.f64("values").expect("a vector") });
+            return;
+        }
+        match v {
+            Value::Array(a) => a.iter_mut().for_each(|v| self.unwrap_vectors(v)),
+            Value::Object(m) => m.values_mut().for_each(|v| self.unwrap_vectors(v)),
+            _ => {}
+        }
+    }
+
+    /// The other way round for an answer.
+    fn wrap_vector(&mut self, v: &mut Value) -> Vec<FemBuffer> {
+        let Some(x) = v.get("vector").map(numbers) else {
+            return vec![];
+        };
+        let store = Store(Default::default());
+        let header = Out::vector(x).write(&store).expect("a header");
+        let mut segs = store.0.into_inner();
+        for s in &mut segs {
+            // A name of its own among all buffers of the call.
+            let name = format!("fem-{:x}", 0x10_0000 + self.segments.len());
+            let text = header
+                .to_string()
+                .replace(&*s.name.to_string_lossy(), &name);
+            s.name = CString::new(name).expect("no NUL");
+            *v = json!({"ref": "obj:0", "header": serde_json::from_str::<Value>(&text).unwrap()});
+        }
+        let bufs = segs.iter_mut().map(|s| s.buffer(0)).collect();
+        self.segments.extend(segs);
+        bufs
+    }
+}
+
+fn numbers(v: &Value) -> Vec<f64> {
+    let v = v.as_array().map(Vec::as_slice).unwrap_or_default();
+    v.iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect()
 }
 
 /// Stores test objects in [`Segment`]s.
@@ -86,14 +135,19 @@ unsafe extern "C" fn service(
     // SAFETY: the module calls back with the pointers of its call.
     unsafe {
         let k = kernel(cx);
-        let args = serde_json::from_str(&CStr::from_ptr(args).to_string_lossy()).unwrap();
-        let (rc, v) = match (k.services)(&CStr::from_ptr(name).to_string_lossy(), args) {
+        let mut args = serde_json::from_str(&CStr::from_ptr(args).to_string_lossy()).unwrap();
+        k.unwrap_vectors(&mut args);
+        let (rc, mut v) = match (k.services)(&CStr::from_ptr(name).to_string_lossy(), args) {
             Ok(v) => (0, v),
             Err(e) => (1, serde_json::to_value(e).unwrap()),
         };
-        k.results.push(CString::new(v.to_string()).unwrap());
+        let bufs = k.wrap_vector(&mut v);
+        k.results.push((CString::new(v.to_string()).unwrap(), bufs));
+        let (json, bufs) = k.results.last().unwrap();
         let mut r = FemResult::empty();
-        r.json = k.results.last().unwrap().as_ptr();
+        r.json = json.as_ptr();
+        r.bufs = bufs.as_ptr();
+        r.nbufs = bufs.len();
         out.write(r);
         rc
     }
@@ -274,6 +328,219 @@ impl<M: Module> Drop for Loaded<M> {
             // SAFETY: the state `open` made, closed once.
             unsafe { close(self.table.state) }
         }
+    }
+}
+
+/// A small dense `M u'' + C u' + K u + f(t, u) = 0` that answers the
+/// services time integrators call.
+#[derive(Default)]
+pub struct Dense {
+    /// Matrices by name, row by row.
+    pub ops: std::collections::BTreeMap<String, Vec<Vec<f64>>>,
+    /// The rest `f` and its derivative by `u`.
+    pub rest: Option<Rest>,
+    /// Entries of the module's one history, oldest first.
+    pub history: Vec<Vec<f64>>,
+    /// Linear solves so far.
+    pub solves: usize,
+}
+
+/// `(t, u) -> (f, df/du)`.
+pub type Rest = Box<dyn Fn(f64, &[f64]) -> (Vec<f64>, Vec<Vec<f64>>)>;
+
+impl std::fmt::Debug for Dense {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Dense").field("ops", &self.ops).finish()
+    }
+}
+
+impl Dense {
+    /// The `TimeSystem` of these matrices.
+    pub fn time_system(&self) -> Out {
+        let order = |n: &str| match (n, self.ops.contains_key("C")) {
+            ("K", _) => 0,
+            ("M", true) => 2,
+            _ => 1,
+        };
+        let top = if self.ops.contains_key("C") { 2 } else { 1 };
+        let atoms: Vec<Value> = self
+            .ops
+            .keys()
+            .map(|n| json!({"order": order(n), "matrix": n}))
+            .collect();
+        let mut meta =
+            json!({"atoms": atoms, "densities": [], "classical": true, "max_order": top});
+        if self.rest.is_some() {
+            meta["rhs"] = json!({"nonlinear": true, "form": "f"});
+        }
+        Out::new("TimeSystem", meta)
+    }
+
+    fn matrix(&self, v: &Value) -> Vec<Vec<f64>> {
+        match v.as_str() {
+            Some(n) => self.ops[n].clone(),
+            None => panic!("not a matrix: {v}"),
+        }
+    }
+
+    /// Answers one service call.
+    pub fn answer(&mut self, name: &str, a: &Value) -> Res<Value> {
+        let vec = |v: &Value| numbers(&v["vector"]);
+        let mul = |m: &[Vec<f64>], x: &[f64]| -> Vec<f64> {
+            m.iter()
+                .map(|r| r.iter().zip(x).map(|(a, b)| a * b).sum())
+                .collect()
+        };
+        let t = a["t"].as_f64().unwrap_or(0.0);
+        let keep = |ops: &mut std::collections::BTreeMap<_, _>, m: Vec<Vec<f64>>| {
+            let id = format!("obj:{}", ops.len() + 1);
+            ops.insert(id.clone(), m);
+            Ok(json!({ "ref": id }))
+        };
+        match name {
+            "core.assemble.combination" => {
+                let n = self.ops.values().next().map_or(0, Vec::len);
+                let mut s = vec![vec![0.0; n]; n];
+                for term in a["terms"].as_array().into_iter().flatten() {
+                    let c = term[0].as_f64().unwrap_or(0.0);
+                    for (s, r) in s.iter_mut().zip(self.matrix(&term[1])) {
+                        for (s, v) in s.iter_mut().zip(r) {
+                            *s += c * v;
+                        }
+                    }
+                }
+                if a["mode"] == "action" {
+                    return Ok(json!({"vector": mul(&s, &vec(&a["x"]))}));
+                }
+                keep(&mut self.ops, s)
+            }
+            "core.assemble.rhs" => {
+                let u = vec(&a["u"]);
+                let f = self.rest.as_ref();
+                Ok(json!({"vector": f.map_or(vec![0.0; u.len()], |f| f(t, &u).0)}))
+            }
+            "core.assemble.jacobian" => {
+                let j = self.rest.as_ref().expect("a rest")(t, &vec(&a["u"])).1;
+                keep(&mut self.ops, j)
+            }
+            "core.assemble.lumped" => {
+                let m = self.matrix(&a["op"]);
+                let d: Vec<f64> = m.iter().map(|r| r.iter().sum()).collect();
+                Ok(json!({ "vector": d }))
+            }
+            "core.linalg.solve" => {
+                self.solves += 1;
+                let (mut m, mut b) = (self.matrix(&a["a"]), vec(&a["b"]));
+                let n = b.len();
+                // Gauss-Jordan; test systems need no pivoting.
+                for c in 0..n {
+                    let pivot = m[c].clone();
+                    for r in (0..n).filter(|r| *r != c) {
+                        let f = m[r][c] / pivot[c];
+                        for (x, p) in m[r].iter_mut().zip(&pivot) {
+                            *x -= f * p;
+                        }
+                        b[r] -= f * b[c];
+                    }
+                }
+                let x: Vec<f64> = (0..n).map(|r| b[r] / m[r][r]).collect();
+                Ok(json!({ "vector": x }))
+            }
+            "core.constraints.apply" => Ok(a["x"].clone()),
+            "core.vector.norm" => {
+                let (x, r) = (vec(&a["x"]), vec(&a["ref"]));
+                let (at, rt) = (a["atol"].as_f64(), a["rtol"].as_f64());
+                let (at, rt) = (at.unwrap_or(0.0), rt.unwrap_or(0.0));
+                let s = x
+                    .iter()
+                    .zip(&r)
+                    .map(|(x, r)| (x / (at + rt * r.abs())).powi(2));
+                Ok(json!({"value": (s.sum::<f64>() / x.len() as f64).sqrt()}))
+            }
+            "core.history.open" => Ok(json!({"handle": "h1"})),
+            "core.history.info" => Ok(json!({"entries": self.history.len()})),
+            "core.history.append" => {
+                self.history.push(vec(&a["x"]));
+                Ok(json!({}))
+            }
+            "core.history.drop_oldest" => {
+                self.history.drain(..a["n"].as_u64().unwrap_or(0) as usize);
+                Ok(json!({}))
+            }
+            "core.history.read" => {
+                let k = a["k"].as_u64().unwrap_or(0) as usize;
+                Ok(json!({"vector": self.history[self.history.len() - 1 - k]}))
+            }
+            _ => panic!("unexpected service {name}"),
+        }
+    }
+
+    /// Runs one step; gives the new states and the `result`.
+    pub fn step<M: Module>(
+        &mut self,
+        m: &mut Loaded<M>,
+        params: Value,
+        states: &[Vec<f64>],
+    ) -> Res<(Vec<Vec<f64>>, Value)> {
+        let port = |p: &str, k: usize| match k {
+            0 => p.to_string(),
+            _ => format!("{p}[{k}]"),
+        };
+        let names: Vec<String> = (0..states.len()).map(|k| port("state", k)).collect();
+        let inputs = names.iter().zip(states);
+        let inputs = inputs.map(|(n, s)| (n.as_str(), Out::vector(s.clone())));
+        // A rejected step keeps nothing it put into the history.
+        let before = self.history.clone();
+        let r = m.run_with("step", params, inputs.collect(), &mut |n, a| {
+            self.answer(n, &a)
+        })?;
+        let result = r.json["result"].clone();
+        if result["status"] != "accepted" {
+            self.history = before;
+            return Ok((states.to_vec(), result));
+        }
+        let new = (0..states.len())
+            .map(|k| {
+                r.output(&port("state_new", k))
+                    .f64("values")
+                    .map(<[f64]>::to_vec)
+            })
+            .collect::<Res<_>>()?;
+        Ok((new, result))
+    }
+
+    /// `init`, then steps from 0 to `end` starting with `dt`; gives the
+    /// final states and the number of steps taken and rejected.
+    pub fn integrate<M: Module>(
+        &mut self,
+        params: Value,
+        mut states: Vec<Vec<f64>>,
+        end: f64,
+        mut dt: f64,
+    ) -> Res<(Vec<Vec<f64>>, usize, usize)> {
+        let mut m = Loaded::<M>::new(params)?;
+        let sys = self.time_system();
+        m.run(
+            "init",
+            json!({"t0": 0.0, "t_end": end}),
+            vec![("system", sys)],
+        )?;
+        let (mut t, mut n, mut rejected) = (0.0, 0, 0);
+        while t < end * (1.0 - 1e-12) {
+            let p = json!({"t": t, "dt": dt, "t_next_output": end, "t_end": end});
+            let (new, r) = self.step(&mut m, p, &states)?;
+            if r["status"] == "accepted" {
+                t += r["dt_taken"].as_f64().unwrap_or(dt);
+                states = new;
+                n += 1;
+            } else {
+                rejected += 1;
+                assert!(rejected < 1000, "too many rejected steps");
+            }
+            dt = r["dt_next"].as_f64().unwrap_or(dt);
+        }
+        assert!((t - end).abs() < 1e-9 * end, "stopped at {t}");
+        Ok((states, n, rejected))
     }
 }
 

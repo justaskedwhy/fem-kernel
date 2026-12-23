@@ -319,6 +319,10 @@ pub struct Names {
     pub macros: Vec<(String, String)>,
 }
 
+/// One equation as written: its key, its text, and the test functions'
+/// names with their fields.
+type Row = (String, String, Vec<(String, String)>);
+
 /// Phase 4 for one dimension pair.
 #[allow(clippy::too_many_arguments)]
 pub fn lower(
@@ -364,7 +368,7 @@ pub fn lower(
     // (key, text, test function -> field) of each equation.
     let taken = |n: &str| fields.iter().any(|f| f.name == n) || coeffs.contains_key(n);
     let free: Vec<&str> = TEST_NAMES.into_iter().filter(|n| !taken(n)).collect();
-    let mut rows: Vec<(String, String, Vec<(String, String)>)> = Vec::new();
+    let mut rows: Vec<Row> = Vec::new();
     match &eq.weak_form {
         EquationsWeakForm::String(s) => {
             let tests = match fields {

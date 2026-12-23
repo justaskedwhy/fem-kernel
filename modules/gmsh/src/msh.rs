@@ -1,0 +1,262 @@
+//! The `.msh` 4.1 file format, text and binary:
+//! <https://gmsh.info/doc/texinfo/gmsh.html#MSH-file-format>.
+
+use std::collections::BTreeMap;
+
+/// What a mesh file holds, without interpretation.
+#[derive(Debug, Default, PartialEq)]
+pub struct Msh {
+    /// Names of physical groups by (dimension, number).
+    pub names: BTreeMap<(i32, i32), String>,
+    /// Physical groups of each entity, by (dimension, entity).
+    pub groups: BTreeMap<(i32, i32), Vec<i32>>,
+    /// Node numbers and coordinates, in file order.
+    pub nodes: Vec<(u64, [f64; 3])>,
+    /// Elements, block by block.
+    pub blocks: Vec<Elements>,
+}
+
+/// Elements of one type on one entity.
+#[derive(Debug, Default, PartialEq)]
+pub struct Elements {
+    pub dim: i32,
+    pub entity: i32,
+    /// Gmsh's element type.
+    pub ty: i32,
+    /// Nodes of all elements, one after the other.
+    pub nodes: Vec<u64>,
+}
+
+type Res<T> = Result<T, String>;
+
+/// Reads numbers in either encoding.
+struct Reader<'a> {
+    data: &'a [u8],
+    at: usize,
+    binary: bool,
+}
+
+impl<'a> Reader<'a> {
+    /// The rest of the current line.
+    fn line(&mut self) -> Option<&'a str> {
+        let rest = self.data.get(self.at..).filter(|r| !r.is_empty())?;
+        let n = rest.iter().position(|b| *b == b'\n').unwrap_or(rest.len());
+        self.at += n + 1;
+        Some(std::str::from_utf8(&rest[..n]).unwrap_or("").trim())
+    }
+
+    fn word(&mut self) -> Res<&'a str> {
+        let rest = &self.data[self.at.min(self.data.len())..];
+        let skip = rest.iter().take_while(|b| b.is_ascii_whitespace()).count();
+        let len = rest[skip..]
+            .iter()
+            .take_while(|b| !b.is_ascii_whitespace())
+            .count();
+        let w = &rest[skip..skip + len];
+        if w.is_empty() {
+            return Err("the file ends too early".into());
+        }
+        self.at += skip + len;
+        std::str::from_utf8(w).map_err(|e| e.to_string())
+    }
+
+    fn bytes<const N: usize>(&mut self) -> Res<[u8; N]> {
+        let b = self.data.get(self.at..self.at + N);
+        self.at += N;
+        b.and_then(|b| b.try_into().ok())
+            .ok_or_else(|| "the file ends too early".into())
+    }
+
+    fn parse<T: std::str::FromStr>(&mut self) -> Res<T> {
+        let w = self.word()?;
+        w.parse().map_err(|_| format!("{w:?} is not a number"))
+    }
+
+    fn int(&mut self) -> Res<i32> {
+        match self.binary {
+            true => self.bytes().map(i32::from_le_bytes),
+            false => self.parse(),
+        }
+    }
+
+    /// A `size_t`.
+    fn size(&mut self) -> Res<u64> {
+        match self.binary {
+            true => self.bytes().map(u64::from_le_bytes),
+            false => self.parse(),
+        }
+    }
+
+    /// `n` sizes nobody needs.
+    fn skip(&mut self, n: usize) -> Res<()> {
+        (0..n).try_for_each(|_| self.size().map(drop))
+    }
+
+    /// A count of things that take at least `bytes` bytes each, so that a
+    /// broken file cannot ask for more memory than its size justifies.
+    fn count(&mut self, bytes: usize) -> Res<usize> {
+        let n = self.size()? as usize;
+        let left = self.data.len().saturating_sub(self.at);
+        if n.checked_mul(bytes).is_none_or(|b| b > left + 1) {
+            return Err(format!("a count of {n} does not fit in the file"));
+        }
+        Ok(n)
+    }
+
+    fn real(&mut self) -> Res<f64> {
+        match self.binary {
+            true => self.bytes().map(f64::from_le_bytes),
+            false => self.parse(),
+        }
+    }
+
+    fn ints(&mut self) -> Res<Vec<i32>> {
+        let n = self.count(1)?;
+        (0..n).map(|_| self.int()).collect()
+    }
+}
+
+/// Reads a file. `nodes_of` gives the nodes per element of a type.
+pub fn parse(data: &[u8], nodes_of: &dyn Fn(i32) -> Option<usize>) -> Res<Msh> {
+    let mut r = Reader {
+        data,
+        at: 0,
+        binary: false,
+    };
+    let mut out = Msh::default();
+    let mut version = None;
+    let mut binary = false;
+    while let Some(line) = r.line() {
+        let Some(section) = line.strip_prefix('$') else {
+            continue;
+        };
+        if section != "MeshFormat" && version.is_none() {
+            return Err("the file does not start with $MeshFormat".into());
+        }
+        // Numbers are binary only inside these sections.
+        r.binary = binary && ["Entities", "Nodes", "Elements"].contains(&section);
+        match section {
+            "MeshFormat" => {
+                let (v, kind, size): (String, i32, i32) = (r.parse()?, r.parse()?, r.parse()?);
+                if v != "4.1" {
+                    return Err(format!(
+                        "the format is {v}, only 4.1 is read; save with gmsh -format msh41"
+                    ));
+                }
+                binary = kind == 1;
+                if binary {
+                    r.line();
+                    if size != 8 || i32::from_le_bytes(r.bytes()?) != 1 {
+                        return Err(
+                            "binary files need 8-byte sizes and little-endian numbers".into()
+                        );
+                    }
+                }
+                version = Some(v);
+            }
+            "PhysicalNames" => {
+                let n: usize = r.parse()?;
+                r.line();
+                for _ in 0..n {
+                    let l = r.line().ok_or("$PhysicalNames ends too early")?;
+                    let bad = || format!("{l:?} is not a physical name");
+                    let mut w = l.splitn(3, ' ');
+                    let mut int = || w.next().and_then(|w| w.parse::<i32>().ok());
+                    let key = int().zip(int()).ok_or_else(bad)?;
+                    let name = w.next().ok_or_else(bad)?.trim().trim_matches('"');
+                    out.names.insert(key, name.to_string());
+                }
+            }
+            "Entities" => {
+                let mut counts = [0; 4];
+                for c in &mut counts {
+                    *c = r.count(4)?;
+                }
+                for (dim, n) in counts.into_iter().enumerate() {
+                    for _ in 0..n {
+                        let tag = r.int()?;
+                        for _ in 0..if dim == 0 { 3 } else { 6 } {
+                            r.real()?;
+                        }
+                        let groups = r.ints()?;
+                        if dim > 0 {
+                            r.ints()?;
+                        }
+                        if !groups.is_empty() {
+                            out.groups.insert((dim as i32, tag), groups);
+                        }
+                    }
+                }
+            }
+            "Nodes" => {
+                let blocks = r.count(1)?;
+                let total = r.count(4)?;
+                r.skip(2)?;
+                out.nodes.reserve(total);
+                for _ in 0..blocks {
+                    let dim = r.int()?;
+                    r.int()?;
+                    let extra = if r.int()? != 0 { dim } else { 0 };
+                    let n = r.count(4)?;
+                    let tags = (0..n).map(|_| r.size()).collect::<Res<Vec<_>>>()?;
+                    for tag in tags {
+                        let x = [r.real()?, r.real()?, r.real()?];
+                        for _ in 0..extra {
+                            r.real()?;
+                        }
+                        out.nodes.push((tag, x));
+                    }
+                }
+            }
+            "Elements" => {
+                let blocks = r.count(1)?;
+                r.skip(3)?;
+                for _ in 0..blocks {
+                    let (dim, entity, ty) = (r.int()?, r.int()?, r.int()?);
+                    let k = nodes_of(ty).ok_or_else(|| format!("element type {ty} is not read"))?;
+                    let n = r.count(2 * (k + 1))?;
+                    let mut nodes = Vec::with_capacity(n * k);
+                    for _ in 0..n {
+                        r.size()?;
+                        for _ in 0..k {
+                            nodes.push(r.size()?);
+                        }
+                    }
+                    out.blocks.push(Elements {
+                        dim,
+                        entity,
+                        ty,
+                        nodes,
+                    });
+                }
+            }
+            "PartitionedEntities" => {
+                return Err(
+                    "partitioned files are not read; save one file without partitions".into(),
+                );
+            }
+            // Skipped up to its end.
+            _ => {
+                let end = format!("$End{section}");
+                loop {
+                    match r.line() {
+                        Some(l) if l == end => break,
+                        Some(_) => {}
+                        None => return Err(format!("${section} has no end")),
+                    }
+                }
+                continue;
+            }
+        }
+        r.binary = false;
+        let end = r.word().unwrap_or_default();
+        if end != format!("$End{section}") {
+            return Err(format!("${section} ends with {end:?}"));
+        }
+        r.line();
+    }
+    if version.is_none() {
+        return Err("this is not a Gmsh file".into());
+    }
+    Ok(out)
+}

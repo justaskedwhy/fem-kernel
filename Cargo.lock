@@ -807,12 +807,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "fem-ref-bdf"
+version = "1.0.0"
+dependencies = [
+ "fem-module-rt",
+ "fem-units",
+ "serde_json",
+]
+
+[[package]]
 name = "fem-ref-box-mesher"
 version = "1.0.0"
 dependencies = [
  "fem-mesh",
  "fem-module-rt",
  "fem-units",
+ "serde_json",
+]
+
+[[package]]
+name = "fem-ref-cg-amg"
+version = "1.0.0"
+dependencies = [
+ "fem-module-rt",
  "serde_json",
 ]
 
@@ -826,12 +843,80 @@ dependencies = [
 ]
 
 [[package]]
+name = "fem-ref-eigen"
+version = "1.0.0"
+dependencies = [
+ "faer",
+ "fem-module-rt",
+ "serde_json",
+]
+
+[[package]]
+name = "fem-ref-gauss"
+version = "1.0.0"
+dependencies = [
+ "fem-assembly",
+ "fem-module-rt",
+ "serde_json",
+]
+
+[[package]]
+name = "fem-ref-gmsh"
+version = "1.0.0"
+dependencies = [
+ "fem-mesh",
+ "fem-module-rt",
+ "fem-units",
+ "serde_json",
+]
+
+[[package]]
+name = "fem-ref-lagrange-dg"
+version = "1.0.0"
+dependencies = [
+ "fem-mesh",
+ "fem-module-rt",
+ "fem-space",
+ "serde_json",
+]
+
+[[package]]
+name = "fem-ref-newmark"
+version = "1.0.0"
+dependencies = [
+ "fem-module-rt",
+ "serde_json",
+]
+
+[[package]]
+name = "fem-ref-probe"
+version = "1.0.0"
+dependencies = [
+ "fem-mesh",
+ "fem-module-rt",
+ "fem-space",
+ "fem-units",
+ "serde_json",
+]
+
+[[package]]
 name = "fem-ref-refine"
 version = "1.0.0"
 dependencies = [
  "fem-mesh",
  "fem-module-rt",
  "serde_json",
+]
+
+[[package]]
+name = "fem-ref-vtkhdf"
+version = "1.0.0"
+dependencies = [
+ "fem-mesh",
+ "fem-module-rt",
+ "hdf5-metno",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

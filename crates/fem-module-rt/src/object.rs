@@ -171,6 +171,11 @@ impl<'a> Obj<'a> {
     pub fn i64(&self, path: &str) -> Res<&'a [i64]> {
         self.typed(path, DType::I64)
     }
+
+    /// A complex array (eigen results only).
+    pub fn c128(&self, path: &str) -> Res<&'a [[f64; 2]]> {
+        self.typed(path, DType::C128)
+    }
 }
 
 enum Data {

@@ -1,0 +1,19 @@
+[package]
+name = "fem-ref-cg-amg"
+description = "Reference iterative linear solver: CG and GMRES with Jacobi, ILU(0) or algebraic multigrid."
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+fem-module-rt.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

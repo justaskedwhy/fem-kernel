@@ -1,0 +1,65 @@
+manifest_version = 1
+
+[module]
+id = "fem.ref.cg_amg"
+version = "1.0.0"
+type = "linalg"
+license = "Apache-2.0"
+language = "rust"
+description = "CG and restarted GMRES, preconditioned with Jacobi, ILU(0) or smoothed-aggregation algebraic multigrid."
+
+[interface]
+implements = ["linalg/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_cg_amg.so"
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_cg_amg.dylib"
+
+[capabilities]
+ops = ["solve"]
+matrix_kinds = ["general", "symmetric", "spd"]
+reuses_setup = true
+
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.method]
+description = "auto (default): CG when the kernel marks the matrix positive definite, else GMRES"
+type = "string"
+enum = ["auto", "cg", "gmres"]
+
+[parameters.properties.preconditioner]
+description = "auto (default): AMG with CG, ILU(0) with GMRES"
+type = "string"
+enum = ["auto", "amg", "ilu0", "jacobi", "none"]
+
+[parameters.properties.rtol]
+description = "Residual norm to reach, relative to the right-hand side; default 1e-10"
+type = "number"
+exclusiveMinimum = 0
+
+[parameters.properties.atol]
+description = "Residual norm that is always small enough; default 0"
+type = "number"
+minimum = 0
+
+[parameters.properties.max_iterations]
+description = "Default 1000"
+type = "integer"
+minimum = 1
+
+[parameters.properties.restart]
+description = "GMRES iterations between restarts; default 50"
+type = "integer"
+minimum = 1
+
+[parameters.properties.strength]
+description = "AMG: a neighbour is strong when |a_ij| > strength * sqrt(a_ii a_jj); default 0.08, halved on every level"
+type = "number"
+minimum = 0
+maximum = 1
