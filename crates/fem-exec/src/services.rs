@@ -765,7 +765,11 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         "core.output.emit",
         Box::new(|e, cx, a| {
             let u = values(cx, &a["u"])?;
-            check_len(&*e.system()?, &u, "u")?;
+            // A module that replaces the solve runs before there is a
+            // system; what it emits is checked with its solution.
+            if let Ok(sys) = e.system() {
+                check_len(&*sys, &u, "u")?;
+            }
             e.emitted
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())

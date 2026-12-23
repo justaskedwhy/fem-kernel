@@ -10,7 +10,7 @@ const InterfaceSpec& spec() {
         "monolithic",
         "monolithic/1.0",
         {
-            {"run", true, {{"mesh", "Mesh", false, true, true}, {"params", "Params", false, false, false}}, {{"mesh", "Mesh", false, true, true}, {"solution", "Solution", false, false, true}}},
+            {"run", true, {{"mesh", "Mesh", false, true, true}, {"params", "Params", false, false, false}}, {{"mesh", "Mesh", false, true, true}, {"solution", "Solution", true, false, true}}},
         }};
     return s;
 }

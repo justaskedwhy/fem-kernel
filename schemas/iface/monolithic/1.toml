@@ -8,11 +8,17 @@ checks = [
   "the objects at the span boundary are validated, not its inside",
 ]
 
+# params: problem = the problem file, level = 0 or the level of a
+# convergence study, whose mesh is already refined.
+# solution: one per field, in the order of their names, with one row per
+# mesh node. mesh: needed when the module replaces the mesh stages.
+# A module that steps through time calls core.output.emit for the times
+# before the last; u holds the same values, field after field.
 [[operation]]
 name     = "run"
 required = true
 inputs   = { params = "Params", mesh = "Mesh?" }
-outputs  = { solution = "Solution", mesh = "Mesh?" }
+outputs  = { solution = "Solution[]", mesh = "Mesh?" }
 services = ["core.output.emit"]
 
 [capabilities]

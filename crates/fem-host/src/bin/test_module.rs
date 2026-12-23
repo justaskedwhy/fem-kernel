@@ -245,6 +245,8 @@ fn dense(m: &PxfObject) -> (usize, Vec<f64>) {
 /// What the operations need from their tier.
 trait Env {
     fn service(&mut self, method: &str, params: Value) -> Res<Value>;
+    /// An object as an argument for a service.
+    fn object(&mut self, o: &PxfObject) -> Res<Value>;
     /// The segment name of an input, for leases.
     fn input_segment(&self, port: &str) -> Option<String>;
     fn tamper(&mut self, port: &str) -> Res<()>;
@@ -274,6 +276,13 @@ fn run(
     let a = heap();
     let mut with = params.clone();
     with["config"] = st.config.clone();
+    // Some of the slot's params come from another module.
+    if let Some(name) = st.config["ask"].as_str() {
+        let more = env.service(name, json!({}))?;
+        for (k, v) in more["params"].as_object().into_iter().flatten() {
+            with["config"][k] = v.clone();
+        }
+    }
     let call = pipeline::Call {
         module: &st.module,
         op: &op,
@@ -281,6 +290,10 @@ fn run(
         inputs,
     };
     if let Some(done) = pipeline::run(&a, &mut st.memory, &call) {
+        for (t, u) in std::mem::take(&mut st.memory.emit) {
+            let u = env.object(&u)?;
+            env.service("core.output.emit", json!({"t": t, "u": u}))?;
+        }
         return done;
     }
     let input = |p: &str| inputs.get(p).ok_or_else(|| fail(format!("no input {p}")));
@@ -427,6 +440,7 @@ fn run(
                 None => (json!({"depth": 0}), vec![]),
             }
         }
+        (_, "params") => (json!({"params": st.config}), vec![]),
         (_, "double") => {
             let y: Vec<f64> = values(input("x")?, "values")
                 .iter()
@@ -615,6 +629,10 @@ impl Env for T1 {
         self.wait(&id)
     }
 
+    fn object(&mut self, o: &PxfObject) -> Res<Value> {
+        Ok(json!({"type": o.header().object_type, "header": self.export(o)?}))
+    }
+
     fn input_segment(&self, port: &str) -> Option<String> {
         self.input_names.get(port).cloned()
     }
@@ -768,6 +786,9 @@ struct T0 {
 impl Env for T0 {
     fn service(&mut self, method: &str, _params: Value) -> Res<Value> {
         Err(fail(format!("T0 modules cannot call services ({method})")))
+    }
+    fn object(&mut self, _o: &PxfObject) -> Res<Value> {
+        Err(fail("T0 modules cannot call services"))
     }
     fn input_segment(&self, _port: &str) -> Option<String> {
         None

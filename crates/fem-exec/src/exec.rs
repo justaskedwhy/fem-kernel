@@ -7,6 +7,7 @@ mod build;
 mod checkpoint;
 mod outputs;
 mod solve;
+mod span;
 mod stages;
 
 use std::collections::BTreeMap;
@@ -121,6 +122,8 @@ struct Run {
     matrices: Option<(Arc<PxfObject>, Arc<PxfObject>, Vec<i32>)>,
     modes: Option<(Arc<PxfObject>, Vec<i32>)>,
     time: Option<TimeLoop>,
+    /// What a module that replaces the solve gave, one per field.
+    solved: Vec<Arc<PxfObject>>,
     /// Solutions to write, and the outputs the last `output` wrote.
     due: Vec<Due>,
     written: Vec<Written>,
@@ -342,6 +345,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         matrices: None,
         modes: None,
         time: None,
+        solved: vec![],
         due: vec![],
         written: vec![],
         objects: BTreeMap::new(),

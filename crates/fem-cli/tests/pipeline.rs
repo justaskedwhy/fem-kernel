@@ -61,6 +61,8 @@ impl Project {
     /// Runs a problem that must fail; gives what it said.
     fn refused(&self, name: &str, problem: &str) -> String {
         let o = self.fem(name, problem, &[]);
+        // Its folder, so that a test can refuse several problems.
+        let _ = std::fs::remove_dir_all(self.path().join("runs").join(name));
         assert!(!o.status.success(), "{name} ran:\n{}", text(&o));
         text(&o)
     }
@@ -360,4 +362,154 @@ fn form_compilers_are_checked_and_cached() {
     let r = p.run("e4", &(e4.clone() + &slot(1.0)));
     assert_eq!(r["stats"]["compiled_kernels"]["reference"], 0);
     same_errors(&p.run("e4_kernel", &e4), &r, 1e-9);
+}
+
+#[test]
+fn one_module_replaces_several_stages() {
+    let span = |list: &str| format!("[span]\nreplaces = [{list}]\n");
+    let p = Project::new()
+        .module("test.whole", "monolithic", "")
+        .module(
+            "test.whole_files",
+            "monolithic",
+            &span(
+                "\"mesh\", \"mesh_transform\", \"function_space\", \"local_forms\", \
+                 \"assemble\", \"bc\", \"solve\", \"postprocess\", \"write\"",
+            ),
+        )
+        .module(
+            "test.whole_mid",
+            "monolithic",
+            &span("\"function_space\", \"local_forms\", \"assemble\", \"bc\", \"solve\""),
+        );
+    let e1 = example("E01_poisson/problem.toml");
+    let e1 = with(&e1, "levels = 5", "levels = 4");
+    let kernel = p.run("kernel", &e1);
+
+    // The module's own mesh, refined by the kernel for the next levels;
+    // then the kernel's mesh.
+    let r = p.run(
+        "whole",
+        &(e1.clone() + "[monolithic]\nuse = \"test.whole@^0.1\"\n"),
+    );
+    same_errors(&kernel, &r, 0.02);
+    let r = p.run(
+        "mid",
+        &(e1.clone() + "[[span]]\nuse = \"test.whole_mid@^0.1\"\n"),
+    );
+    same_errors(&kernel, &r, 0.02);
+    let written = |name: &str| p.path().join("runs").join(name).join("output").exists();
+    assert!(written("mid"));
+
+    // Up to its own output.
+    let file = p.path().join("mine");
+    let files = format!(
+        "[[span]]\nuse = \"test.whole_files@^0.1\"\nparams = {{ file = \"{}\" }}\n",
+        file.display()
+    );
+    let r = p.run("files", &(e1.clone() + &files));
+    same_errors(&kernel, &r, 0.02);
+    assert!(file.exists() && !written("files"));
+
+    // What comes out is checked.
+    let wrong = |params: &str| {
+        let t = format!("[monolithic]\nuse = \"test.whole@^0.1\"\nparams = {{ {params} }}\n");
+        p.refused("wrong", &(e1.clone() + &t))
+    };
+    let e = wrong("rows = 3");
+    assert!(e.contains("one per mesh node and component are 25"), "{e}");
+    let e = wrong("ordering = \"nobody\"");
+    assert!(e.contains("nobody"), "{e}");
+    // And so is the range.
+    let range = |list: &str| {
+        let t = format!("[[span]]\nuse = \"test.whole@^0.1\"\nreplaces = [{list}]\n");
+        p.refused("range", &(e1.clone() + &t))
+    };
+    let e = range("\"function_space\", \"solve\"");
+    assert!(e.contains("must follow each other"), "{e}");
+    let e = range("\"mesh\", \"mesh_transform\", \"function_space\"");
+    assert!(e.contains("only has the outputs mesh and solution"), "{e}");
+    let twice =
+        "[monolithic]\nuse = \"test.whole@^0.1\"\n[[span]]\nuse = \"test.whole_mid@^0.1\"\n";
+    let e = p.refused("twice", &(e1.clone() + twice));
+    assert!(
+        e.contains("plan.span") && e.contains("the same stage"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_module_with_its_own_time_loop_emits_its_states() {
+    let emits = "[requires.services]\n\"core.output.emit\" = \"^1\"\n";
+    let p = Project::new().module("test.whole", "monolithic", emits);
+    let whole = "[monolithic]\nuse = \"test.whole@^0.1\"\nparams = { steps = 3 }\n";
+    let own = with(WAVE, "use_\n", "value = 0\n");
+    let own = with(&own, "x*t^2\" }", "x*t\" }") + whole;
+    let r = p.run("steps", &own);
+    let run = std::fs::read(p.path().join("runs/steps/run.json")).unwrap();
+    let run: Value = serde_json::from_slice(&run).unwrap();
+    let t: Vec<f64> = run["outputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["t"].as_f64().unwrap())
+        .collect();
+    assert_eq!(t, [1.0, 2.0, 3.0], "{r}");
+}
+
+#[test]
+fn modules_ask_each_other_through_the_kernel() {
+    let ask = |v: &str| {
+        format!(
+            "[requires.services]\n\"core.output.emit\" = \"^1\"\n\
+             \"ext.test.provider.run.params\" = \"{v}\"\n"
+        )
+    };
+    let gives =
+        |name: &str| format!("[[provides.service]]\nname = \"{name}\"\nversion = \"1.2\"\n");
+    let p = Project::new()
+        .module("test.scale", "form_transform", &ask("^1.0"))
+        .module("test.whole", "monolithic", &ask("^1.2"))
+        .module("test.newer", "monolithic", &ask("^2"))
+        // Any type can provide.
+        .module(
+            "test.provider",
+            "postprocessor",
+            &gives("ext.test.provider.run.params"),
+        )
+        .module(
+            "test.thief",
+            "writer",
+            &gives("ext.test.provider.run.params"),
+        );
+    let provider = |params: &str| {
+        format!("[[service_provider]]\nuse = \"test.provider@^0.1\"\nparams = {{ {params} }}\n")
+    };
+    let asks = "params = { ask = \"ext.test.provider.run.params\", term = 0 }\n";
+
+    // While planning: twice the stiffness, half the solution.
+    let e1 = example("E01_poisson/problem.toml");
+    let e1 = &e1[..e1.find("[expect.").unwrap()];
+    let transform = format!("[[form_transform]]\nuse = \"test.scale@^0.1\"\n{asks}");
+    let half = "[expect]\n\"max.u\" = { value = 0.5, atol = 0.03 }\n";
+    let half = format!("{transform}{}{half}", provider("factor = 2.0"));
+    p.run(
+        "plan",
+        &with(&format!("{e1}{half}"), "cells = 4", "cells = 16"),
+    );
+
+    // While running.
+    let own = with(WAVE, "use_\n", "value = 0\n");
+    let own = with(&own, "x*t^2\" }", "x*t\" }");
+    let whole = |m: &str| format!("{own}[monolithic]\nuse = \"test.{m}@^0.1\"\n{asks}");
+    p.run("run", &(whole("whole") + &provider("steps = 3")));
+
+    let e = p.refused("none", &whole("whole"));
+    assert!(e.contains("plan.service_missing"), "{e}");
+    assert!(e.contains("[[service_provider]]"), "{e}");
+    let e = p.refused("newer", &(whole("newer") + &provider("steps = 3")));
+    assert!(e.contains("^2") && e.contains("the run has 1.2"), "{e}");
+    let thief = "[[service_provider]]\nuse = \"test.thief@^0.1\"\n";
+    let e = p.refused("thief", &(whole("whole") + thief));
+    assert!(e.contains("start with ext.test.thief."), "{e}");
 }

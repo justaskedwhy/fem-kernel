@@ -424,6 +424,20 @@ impl Operators {
     }
 }
 
+impl Operators {
+    /// For a system that a module solved: nothing to assemble.
+    pub fn none() -> Operators {
+        let empty = |out| Op { parts: vec![], out };
+        Operators {
+            named: BTreeMap::new(),
+            residual: empty(OutKind::Vector),
+            jacobian: empty(OutKind::Matrix),
+            rhs: None,
+            rhs_jacobian: None,
+        }
+    }
+}
+
 impl System {
     /// Puts the parts together: the assembly plans and the pattern of
     /// every matrix. Errors are plan-time errors that needed the mesh.

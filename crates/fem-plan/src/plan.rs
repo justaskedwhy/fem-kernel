@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use fem_host::Host;
+use fem_ids::codes;
 use fem_schema::generated::problem::ProblemFile;
 use serde_json::{Value, json};
 
@@ -118,6 +119,13 @@ pub fn plan(
         bc_varies,
         d,
     );
+    if let Some(s) = pipe.solver().filter(|_| problem.resume) {
+        let m = format!(
+            "{} solves on its own, so there is no checkpoint to go on from",
+            s.slot.record.label()
+        );
+        d.error(codes::PLAN_SPAN, &s.slot.slot, m);
+    }
     let nonlinear = resolve::newton(&problem.doc, &forms, d);
 
     let unknowns: Vec<_> = fields

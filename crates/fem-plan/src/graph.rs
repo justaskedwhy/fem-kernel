@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::expect::{Study, Vary};
 use crate::lower::Forms;
-use crate::resolve::{Pipeline, SlotUse, Times};
+use crate::resolve::{Pipeline, SlotUse, SpanUse, Times};
 
 /// The linalg slot of the kernel's own solves.
 const LINALG: &str = "default";
@@ -198,6 +198,14 @@ impl TaskGraph {
         self.nodes.push(n);
     }
 
+    /// A module in place of several stages.
+    fn span(&mut self, s: &SpanUse, reads: &[&str], writes: &[&str]) {
+        let kind = NodeKind::Span {
+            slot: s.slot.slot.clone(),
+        };
+        self.push(&s.slot.slot, s.slot.stage, kind, reads, writes, &[]);
+    }
+
     fn kernel(&mut self, name: &str, stage: &'static str, reads: &[&str], writes: &[&str]) {
         self.push(name, stage, NodeKind::Kernel, reads, writes, &[]);
     }
@@ -318,6 +326,14 @@ pub fn build(i: &Inputs<'_>) -> TaskGraph {
     if let Some(m) = &p.mesher {
         g.call(m, "generate", &["geometry"], &["mesh"], &[]);
     }
+    for s in p.spans.iter().filter(|s| !s.replaces("solve")) {
+        let from = if s.replaces("mesh") {
+            "geometry"
+        } else {
+            "mesh"
+        };
+        g.span(s, &[from], &["mesh"]);
+    }
     for t in &p.transforms {
         g.call(t, "apply", &["mesh"], &["mesh"], &[]);
     }
@@ -344,6 +360,9 @@ pub fn build(i: &Inputs<'_>) -> TaskGraph {
 
 /// From the mesh to the measured solution: everything a study repeats.
 fn level(g: &mut TaskGraph, i: &Inputs<'_>) {
+    if let Some(s) = i.pipe.solver() {
+        return solved(g, i, s);
+    }
     g.kernel("relower", "problem", &["mesh"], &["forms"]);
     let mut elements = vec!["forms".to_string()];
     let mut rules = Vec::new();
@@ -425,6 +444,29 @@ fn level(g: &mut TaskGraph, i: &Inputs<'_>) {
             outputs(g, i, &[]);
         }
     }
+    g.kernel("measure", "postprocess", &["state", "derived"], &["levels"]);
+}
+
+/// The same with a module that does the solve and what comes before it.
+/// The spaces are those of its mesh, for the stages after it.
+fn solved(g: &mut TaskGraph, i: &Inputs<'_>, s: &SpanUse) {
+    let first = s.replaces("mesh") && i.study.is_none();
+    let from = if first { "geometry" } else { "mesh" };
+    match s.replaces("mesh_transform") {
+        true => g.span(s, &[from], &["mesh", "solved"]),
+        false => g.span(s, &[from], &["solved"]),
+    }
+    g.kernel("relower", "problem", &["mesh"], &["forms"]);
+    g.kernel("topology", "mesh", &["forms"], &["topology"]);
+    let mut reads = vec!["solved".to_string()];
+    for f in &i.forms.fields {
+        let out = format!("space.{}", f.name);
+        g.kernel(&out, "function_space", &["topology"], &[&out]);
+        reads.push(out);
+    }
+    let out = ["state", "solution"];
+    g.kernel("commit_solved", "solve", &strs(&reads), &out);
+    outputs(g, i, &[]);
     g.kernel("measure", "postprocess", &["state", "derived"], &["levels"]);
 }
 

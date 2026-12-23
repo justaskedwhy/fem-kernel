@@ -125,8 +125,13 @@ impl Run {
         if let Some(id) = self.started_slots.get(&u.slot) {
             return Ok(*id);
         }
-        let params = Value::Object(u.params.clone());
-        let id = self.host.start(&u.module_ref, &u.slot, params)?;
+        let id = match self.host.providing(&u.slot) {
+            Some(id) => id?,
+            None => {
+                let params = Value::Object(u.params.clone());
+                self.host.start(&u.module_ref, &u.slot, params)?
+            }
+        };
         self.started_slots.insert(u.slot.clone(), id);
         Ok(id)
     }

@@ -48,6 +48,11 @@ impl Stages for Run {
                 _ => return Err(missing()),
             });
         }
+        if let NodeKind::Span { slot } = &node.kind {
+            let s = self.pipe.spans.iter().find(|s| s.slot.slot == *slot);
+            let s = s.cloned().ok_or_else(missing)?;
+            return Ok(Work::here(move |r: &mut Run| r.span(&s)));
+        }
         if let Some(f) = node.name.strip_prefix("space.") {
             return self.space(f, None);
         }
@@ -74,6 +79,7 @@ impl Stages for Run {
             "commit_modes" => Work::here(Run::commit_modes),
             "output" => Work::here(Run::output),
             "node_fields" => Work::here(Run::node_fields),
+            "commit_solved" => return self.commit_solved(),
             "measure" => Work::here(Run::measure),
             "report" => Work::here(Run::report),
             _ => return Err(missing()),

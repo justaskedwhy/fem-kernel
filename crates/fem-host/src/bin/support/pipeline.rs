@@ -46,6 +46,8 @@ pub struct Memory {
     /// Points and cells of the mesh the last space was built on.
     points: Vec<f64>,
     cells: Vec<Vec<i32>>,
+    /// States to hand to `core.output.emit`, with their times.
+    pub emit: Vec<(f64, PxfObject)>,
 }
 
 /// The numbers of an array.
@@ -113,6 +115,7 @@ pub fn run(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Option<Res<(Value, Ou
         "values" => one("values", bc_values(a, c)),
         "constraints" => one("constraints", bc_rows(a, c)),
         "compile" => one("library", compile(a, c)),
+        "run" if c.module.starts_with("test.whole") => Some(whole(a, m, c)),
         "transform" => one("form", scaled_term(a, c)),
         _ => None,
     }
@@ -230,6 +233,126 @@ fn scaled_term(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
         None => json!({"op": "mul", "args": [{"const": conf["factor"]}, term.clone()]}),
     };
     Ok(Make::new::<types::WeakForm>(a, form).done())
+}
+
+// ------------------------------------------------------------ everything
+
+/// `-laplace(u) = 2 pi^2 sin(pi x) sin(pi y)` with P1 triangles on the unit
+/// square, u = 0 on its boundary: mesh, assembly and solve, nothing of it
+/// from the kernel. With `steps` in its params it returns `u = t x`
+/// instead, for t = 1, 2, ..., and emits all but the last.
+fn whole(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Res<(Value, Outs)> {
+    let conf = &c.params["config"];
+    let (points, cells) = match c.inputs.contains_key("mesh") {
+        true => (
+            c.numbers("mesh", "points")?,
+            c.indices("mesh", "blocks/0/connectivity")?,
+        ),
+        false => {
+            let n = conf["cells"].as_u64().unwrap_or(4) as usize;
+            let mut points = Vec::new();
+            let mut cells = Vec::new();
+            for j in 0..=n {
+                for i in 0..=n {
+                    points.extend([i as f64 / n as f64, j as f64 / n as f64, 0.0]);
+                }
+            }
+            for j in 0..n {
+                for i in 0..n {
+                    let p = (j * (n + 1) + i) as i32;
+                    let up = p + n as i32 + 1;
+                    cells.extend([p, p + 1, up + 1, p, up + 1, up]);
+                }
+            }
+            (points, cells)
+        }
+    };
+    let n = points.len() / 3;
+    let u = |t: f64| points.chunks(3).map(move |p| t * p[0]).collect::<Vec<_>>();
+    let state = |t: f64, v: &[f64]| {
+        let shape = [conf["rows"].as_u64().unwrap_or(n as u64) as usize];
+        Make::new::<types::Solution>(a, json!({"time": t}))
+            .f64("values", &shape, Unit::ONE, &v[..shape[0]])
+            .done()
+    };
+    let solution = match conf["steps"].as_u64() {
+        Some(steps) => {
+            let all = 1..steps;
+            m.emit = all
+                .map(|k| (k as f64, state(k as f64, &u(k as f64))))
+                .collect();
+            state(steps as f64, &u(steps as f64))
+        }
+        None => state(0.0, &poisson(&points, &cells)),
+    };
+    if let Some(file) = conf["file"].as_str() {
+        std::fs::write(file, format!("{n} nodes")).map_err(|e| fail(e.to_string()))?;
+    }
+    let meta = json!({
+        "dim": 2, "gdim": 2, "cell_blocks": [{"cell_type": "tri"}],
+        "node_ordering": conf["ordering"].as_str().unwrap_or("vtk"),
+    });
+    let mesh = Make::new::<types::Mesh>(a, meta)
+        .f64("points", &[n, 3], Unit::ONE, &points)
+        .i32("blocks/0/connectivity", &[cells.len() / 3, 3], &cells)
+        .done();
+    let outs = vec![("solution".into(), solution), ("mesh".into(), mesh)];
+    Ok((json!({}), outs))
+}
+
+fn poisson(points: &[f64], cells: &[i32]) -> Vec<f64> {
+    use std::f64::consts::PI;
+    let n = points.len() / 3;
+    let at = |v: i32| (points[3 * v as usize], points[3 * v as usize + 1]);
+    let inside = |v: usize| {
+        let (x, y) = at(v as i32);
+        [x, 1.0 - x, y, 1.0 - y].iter().all(|d| *d > 1e-9)
+    };
+    let mut k: Vec<BTreeMap<usize, f64>> = vec![BTreeMap::new(); n];
+    let mut b = vec![0.0; n];
+    for c in cells.chunks(3) {
+        let p = [at(c[0]), at(c[1]), at(c[2])];
+        let edge = |i: usize| {
+            let (q, r) = (p[(i + 1) % 3], p[(i + 2) % 3]);
+            (q.1 - r.1, r.0 - q.0)
+        };
+        let g = [edge(0), edge(1), edge(2)];
+        let area = (g[0].0 * g[1].1 - g[0].1 * g[1].0).abs() / 2.0;
+        for i in 0..3 {
+            for j in 0..3 {
+                let v = (g[i].0 * g[j].0 + g[i].1 * g[j].1) / (4.0 * area);
+                *k[c[i] as usize].entry(c[j] as usize).or_default() += v;
+                // The middle of an edge has half of each of its ends.
+                if i != j {
+                    let (x, y) = ((p[i].0 + p[j].0) / 2.0, (p[i].1 + p[j].1) / 2.0);
+                    let f = 2.0 * PI * PI * (PI * x).sin() * (PI * y).sin();
+                    b[c[i] as usize] += area / 3.0 * f / 2.0;
+                }
+            }
+        }
+    }
+    // Conjugate gradients on the inner nodes.
+    let keep = |v: &mut Vec<f64>| (0..n).filter(|i| !inside(*i)).for_each(|i| v[i] = 0.0);
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    keep(&mut b);
+    let (mut x, mut r, mut p) = (vec![0.0; n], b.clone(), b.clone());
+    let (mut rr, stop) = (dot(&r, &r), 1e-24 * dot(&b, &b));
+    while rr > stop {
+        let row = |r: &BTreeMap<usize, f64>| r.iter().map(|(j, v)| v * p[*j]).sum();
+        let mut q: Vec<f64> = k.iter().map(row).collect();
+        keep(&mut q);
+        let s = rr / dot(&p, &q);
+        for i in 0..n {
+            x[i] += s * p[i];
+            r[i] -= s * q[i];
+        }
+        let new = dot(&r, &r);
+        for i in 0..n {
+            p[i] = r[i] + new / rr * p[i];
+        }
+        rr = new;
+    }
+    x
 }
 
 /// Builds `kernel.c` around the form with the C compiler. The slot's params

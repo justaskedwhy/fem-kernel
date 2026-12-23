@@ -115,11 +115,40 @@ pub struct Pipeline {
     pub postprocessors: Vec<SlotUse>,
     /// Writers, in order.
     pub writers: Vec<SlotUse>,
+    /// Modules that replace several stages (D-014), in stage order.
+    pub spans: Vec<SpanUse>,
+    /// Modules with services for the others (D-029).
+    pub providers: Vec<SlotUse>,
     /// Stage -> what fills it, for plan.json.
     pub stages: Vec<(&'static str, String)>,
 }
 
+/// A module that replaces several stages in place (D-014).
+#[derive(Clone, Debug)]
+pub struct SpanUse {
+    /// The module, in slot `monolithic` or `span[k]`.
+    pub slot: SlotUse,
+    /// First and last stage replaced, by place in [`STAGES`].
+    pub stages: (usize, usize),
+}
+
+fn place(stage: &str) -> Option<usize> {
+    STAGES.iter().position(|s| *s == stage)
+}
+
+impl SpanUse {
+    /// It does the work of this stage.
+    pub fn replaces(&self, stage: &str) -> bool {
+        place(stage).is_some_and(|p| (self.stages.0..=self.stages.1).contains(&p))
+    }
+}
+
 impl Pipeline {
+    /// The span that replaces the solve, whose solution the run takes.
+    pub fn solver(&self) -> Option<&SpanUse> {
+        self.spans.iter().find(|s| s.replaces("solve"))
+    }
+
     /// Every module in the pipeline.
     pub fn uses(&self) -> Vec<&SlotUse> {
         let mut v: Vec<&SlotUse> = self.mesher.iter().collect();
@@ -135,6 +164,8 @@ impl Pipeline {
         v.extend(self.bcs.iter());
         v.extend(self.postprocessors.iter());
         v.extend(self.writers.iter());
+        v.extend(self.spans.iter().map(|s| &s.slot));
+        v.extend(self.providers.iter());
         v
     }
 }
@@ -164,6 +195,9 @@ pub struct Times {
     pub interpolate: bool,
 }
 
+/// A slot that takes modules of every type.
+const ANY: &str = "";
+
 fn slot(
     host: &Host,
     s: &Slot,
@@ -179,7 +213,7 @@ fn slot(
         match host.registry().resolve(r.as_str()) {
             Ok(rec) => {
                 let rec = Arc::new(rec.clone());
-                if rec.module_type() != ty {
+                if ty != ANY && rec.module_type() != ty {
                     d.error(
                         codes::PLAN_PORT_MISMATCH,
                         &format!("{name}.use"),
@@ -225,20 +259,11 @@ fn slot(
 pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     // Sections this build does not run yet are reported, not ignored
     // (docs/deferred.md).
-    let later: [(&str, bool, &str); 4] = [
-        ("monolithic", doc.monolithic.is_some(), "monolithic modules"),
-        ("span", !doc.span.is_empty(), "multi-stage spans"),
-        (
-            "cell_type",
-            !doc.cell_type.is_empty(),
-            "registered cell types",
-        ),
-        (
-            "service_provider",
-            !doc.service_provider.is_empty(),
-            "service_provider modules",
-        ),
-    ];
+    let later: [(&str, bool, &str); 1] = [(
+        "cell_type",
+        !doc.cell_type.is_empty(),
+        "registered cell types",
+    )];
     for (key, present, what) in later {
         if present {
             d.error(
@@ -256,7 +281,12 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         }
     }
     let mut stages: Vec<(&'static str, String)> = Vec::new();
+    let providers = providers(doc, host, d);
+    let spans = spans(doc, host, d);
+    let by_span = |stage: &str| spans.iter().find(|s| s.replaces(stage));
+    let kept = |stage: &str| by_span(stage).is_none();
     let mesher = match &doc.mesher {
+        _ if !kept("mesh") => None,
         Some(s) => slot(host, s, "mesher", "mesh", "mesher", d),
         None => {
             d.error(
@@ -269,6 +299,9 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     };
     let mut transforms = Vec::new();
     for (k, t) in doc.mesh_transform.iter().enumerate() {
+        if !kept("mesh_transform") {
+            break;
+        }
         let name = format!("mesh_transform[{k}]");
         transforms.extend(slot(host, t, &name, "mesh_transform", "mesh_transform", d));
     }
@@ -301,13 +334,15 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     let form_compiler = doc
         .form_compiler
         .as_ref()
+        .filter(|_| kept("local_forms"))
         .and_then(|s| slot(host, s, "form_compiler", "local_forms", "form_compiler", d));
     let integrator = doc
         .time_integrator
         .as_ref()
+        .filter(|_| kept("solve"))
         .and_then(|s| slot(host, s, "time_integrator", "solve", "time_integrator", d));
     let mut linalg = BTreeMap::new();
-    let mut names: Vec<&String> = doc.linalg.keys().collect();
+    let mut names: Vec<&String> = doc.linalg.keys().filter(|_| kept("solve")).collect();
     names.sort();
     for n in names {
         let key = format!("linalg.{n}");
@@ -316,7 +351,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             linalg.insert(n.clone(), u);
         }
     }
-    if !linalg.contains_key("default") && !doc.linalg.contains_key("default") {
+    if kept("solve") && !linalg.contains_key("default") && !doc.linalg.contains_key("default") {
         d.error(
             codes::PLAN_MODULE_MISSING,
             "linalg",
@@ -324,7 +359,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         );
     }
     let mut spaces = BTreeMap::new();
-    for (f, def) in &doc.fields {
+    for (f, def) in doc.fields.iter().filter(|_| kept("function_space")) {
         let mut one = |r: &Option<fem_schema::generated::problem::ModuleRef>, ty: &'static str| {
             let s = module_slot(r.as_ref()?.as_str());
             slot(
@@ -350,7 +385,9 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     let mut bcs = Vec::new();
     for (k, bc) in doc.bc.iter().enumerate() {
         let name = format!("bc[{k}]");
-        let Some(m) = &bc.use_ else { continue };
+        let Some(m) = bc.use_.as_ref().filter(|_| kept("bc")) else {
+            continue;
+        };
         if bc.value.is_some() {
             let msg = "give a value or a module in `use`, not both";
             d.error(codes::PLAN_PROBLEM, &name, msg);
@@ -364,6 +401,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     for (k, c) in doc.constraint.iter().enumerate() {
         let name = format!("constraint[{k}]");
         match c.kind {
+            _ if !kept("bc") => {}
             ConstraintKind::Periodic if c.pairs.is_empty() => {
                 let msg = "a periodic constraint needs pairs of boundary tags: pairs = [[\"left\", \"right\"]]";
                 d.error(codes::PLAN_PROBLEM, &name, msg);
@@ -378,8 +416,13 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         }
     }
     let mut each = |list: &[Slot], stage: &'static str, ty: &str| -> Vec<SlotUse> {
+        let used = |_: &(usize, &Slot)| kept(stage);
         let named = |(k, s): (usize, &Slot)| slot(host, s, &format!("{ty}[{k}]"), stage, ty, d);
-        list.iter().enumerate().filter_map(named).collect()
+        list.iter()
+            .enumerate()
+            .filter(used)
+            .filter_map(named)
+            .collect()
     };
     let form_transforms = each(&doc.form_transform, "problem", "form_transform");
     let postprocessors = each(&doc.postprocessor, "postprocess", "postprocessor");
@@ -396,6 +439,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     let who = |s: &Option<SlotUse>| s.as_ref().map(|u| u.record.label());
     for st in STAGES {
         let by = match st {
+            _ if !kept(st) => who(&by_span(st).map(|s| s.slot.clone())).unwrap_or_default(),
             "problem" if form_transforms.is_empty() => "kernel (load, check, lower)".into(),
             "problem" => format!("kernel, with {}", list(&form_transforms)),
             "mesh" => who(&mesher).unwrap_or_else(|| "missing".into()),
@@ -450,7 +494,127 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         bcs,
         postprocessors,
         writers,
+        spans,
+        providers,
         stages,
+    }
+}
+
+/// `[[service_provider]]`: their services are there for every module of
+/// the run, each other included (D-029). None starts before it is asked.
+fn providers(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Vec<SlotUse> {
+    let list = doc.service_provider.iter().enumerate();
+    let list: Vec<_> = list
+        .map(|(k, s)| (format!("service_provider[{k}]"), s))
+        .collect();
+    for (name, s) in &list {
+        let mut all = std::iter::once(&s.use_).chain(s.fallback.iter());
+        let found = all.find_map(|r| Some((r, host.registry().resolve(r.as_str()).ok()?)));
+        // `slot` reports a module that is not there.
+        let Some((r, rec)) = found else { continue };
+        let params = Json::Object(s.params.clone());
+        match host.register_provider(rec, r.as_str(), name, params) {
+            Ok(names) if names.is_empty() => {
+                let m = format!("{} has no [[provides.service]]", rec.label());
+                d.error(codes::PLAN_SERVICE_MISSING, &format!("{name}.use"), m);
+            }
+            Ok(_) => {}
+            Err(e) => d.object(&e, &format!("{name}.use")),
+        }
+    }
+    let named = list.iter();
+    named
+        .filter_map(|(name, s)| slot(host, s, name, "problem", ANY, d))
+        .collect()
+}
+
+/// `[monolithic]` and `[[span]]`: which stages each module replaces, and
+/// whether the ports of `monolithic/1` can stand in for them (D-014).
+fn spans(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Vec<SpanUse> {
+    let whole = doc.monolithic.iter().map(|s| ("monolithic".to_string(), s));
+    let parts = doc.span.iter().enumerate();
+    let parts = parts.map(|(k, s)| (format!("span[{k}]"), s));
+    let mut out: Vec<SpanUse> = Vec::new();
+    for (name, s) in whole.chain(parts) {
+        let given = Slot {
+            fallback: None,
+            params: s.params.clone(),
+            use_: s.use_.clone(),
+        };
+        let Some(mut u) = slot(host, &given, &name, "mesh", "monolithic", d) else {
+            continue;
+        };
+        let own = u.record.manifest.span.as_ref();
+        let own = own.map(|s| s.replaces.clone()).unwrap_or_default();
+        let list = match (s.replaces.is_empty(), own.is_empty()) {
+            (false, _) => s.replaces.clone(),
+            (true, false) => own.clone(),
+            // The widest span.
+            (true, true) if name == "monolithic" => {
+                STAGES[1..=7].iter().map(|s| s.to_string()).collect()
+            }
+            (true, true) => vec![],
+        };
+        let lbl = u.record.label();
+        let stages = if !own.is_empty() && list != own {
+            Err(format!("{lbl} replaces {}", own.join(", ")))
+        } else {
+            range(&list)
+        };
+        let stages = match stages {
+            Ok(r) => r,
+            Err(e) => {
+                d.error(codes::PLAN_SPAN, &format!("{name}.replaces"), e);
+                continue;
+            }
+        };
+        if let Some(o) = out
+            .iter()
+            .find(|o| o.stages.0 <= stages.1 && stages.0 <= o.stages.1)
+        {
+            let e = format!("{name} and {} replace the same stage", o.slot.slot);
+            d.error(codes::PLAN_SPAN, &format!("{name}.replaces"), e);
+            continue;
+        }
+        u.stage = STAGES[stages.0];
+        out.push(SpanUse { slot: u, stages });
+    }
+    out.sort_by_key(|s| s.stages);
+    out
+}
+
+/// First and last of these stages, if one module can replace them.
+fn range(list: &[String]) -> Result<(usize, usize), String> {
+    let mut at = Vec::new();
+    for s in list {
+        let p = place(s).ok_or_else(|| {
+            let all = STAGES.join(", ");
+            format!("{s} is not a stage; the stages are {all}")
+        })?;
+        at.push(p);
+    }
+    let (Some(&from), Some(&to)) = (at.first(), at.last()) else {
+        return Err("name the stages the module replaces: replaces = [\"mesh\", ...]".into());
+    };
+    if at.windows(2).any(|w| w[1] != w[0] + 1) {
+        return Err("the stages must follow each other, in the order of the pipeline".into());
+    }
+    // `run` reads a mesh and gives a mesh and a solution, nothing else.
+    match (STAGES[from], STAGES[to]) {
+        ("problem", _) => Err("the kernel reads the problem itself; start at mesh".into()),
+        ("mesh" | "mesh_transform", "mesh" | "mesh_transform") => Ok((from, to)),
+        ("mesh" | "mesh_transform" | "function_space", "solve" | "postprocess" | "write") => {
+            Ok((from, to))
+        }
+        ("mesh" | "mesh_transform" | "function_space", last) => Err(format!(
+            "a module that ends at {last} would have to give what the stage after it needs, and \
+             monolithic/1 only has the outputs mesh and solution: end at mesh_transform, or go on \
+             to solve"
+        )),
+        (first, _) => Err(format!(
+            "a module that starts at {first} would need more than the mesh, the only input of \
+             monolithic/1: start at function_space or before"
+        )),
     }
 }
 
@@ -649,7 +813,22 @@ pub fn check_forms(
     if let Some(e) = &doc.eigen {
         check_eigen(doc, e, ucx, pipe, forms, d);
     }
+    if let Some(s) = pipe.solver() {
+        let at = &s.slot.slot;
+        let who = s.slot.record.label();
+        if forms.eigen {
+            let m = format!("{who} replaces the solve, and monolithic/1 returns no eigenvalues");
+            d.error(codes::PLAN_SPAN, at, m);
+        }
+        if !pipe.form_transforms.is_empty() {
+            let m = format!(
+                "{who} gets the problem as it is written, so a [[form_transform]] has no effect on it"
+            );
+            d.error(codes::PLAN_SPAN, at, m);
+        }
+    }
     match (&pipe.integrator, transient) {
+        _ if pipe.solver().is_some() => {}
         (_, true) if forms.eigen => {}
         (None, true) => {
             d.error(

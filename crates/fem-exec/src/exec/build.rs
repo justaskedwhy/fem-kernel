@@ -12,8 +12,8 @@ use crate::system::{self, FieldSpace, Operators, SpaceModules};
 /// The system while its parts are made.
 #[derive(Default)]
 pub(super) struct Build {
-    mesh: Option<Arc<Mesh>>,
-    forms: Option<Forms>,
+    pub(super) mesh: Option<Arc<Mesh>>,
+    pub(super) forms: Option<Forms>,
     /// One per field.
     modules: Vec<SpaceModules>,
     topology: Option<Arc<Topology>>,
@@ -27,7 +27,7 @@ pub(super) struct Build {
     operators: Option<Operators>,
 }
 
-fn not_yet(what: &str) -> ErrorObject {
+pub(super) fn not_yet(what: &str) -> ErrorObject {
     ErrorObject::new(
         codes::PLAN_PROBLEM,
         format!("{what} is not there yet: the graph is in the wrong order"),
@@ -35,7 +35,11 @@ fn not_yet(what: &str) -> ErrorObject {
 }
 
 /// The `mesh` output of a mesher or a mesh transform.
-fn mesh_output(out: &fem_host::CallOutput, m: &SlotUse, stage: &str) -> Res<Arc<PxfObject>> {
+pub(super) fn mesh_output(
+    out: &fem_host::CallOutput,
+    m: &SlotUse,
+    stage: &str,
+) -> Res<Arc<PxfObject>> {
     out.output("mesh").cloned().ok_or_else(|| {
         ErrorObject::new(
             codes::HOST_PORT_TYPE,
@@ -56,10 +60,16 @@ impl Run {
         spec.stage = Some(fem_ids::StageId::new("mesh"));
         let out = self.host.call(id, spec)?;
         let mesh = mesh_output(&out, m, "mesh")?;
-        // Converted once, here (D-017).
+        self.mesh = Some(self.own_ordering(mesh, m)?);
+        Ok(Flow::Next)
+    }
+
+    /// The mesh in the kernel's node ordering: converted once, where it
+    /// comes in (D-017).
+    pub(super) fn own_ordering(&self, mesh: Arc<PxfObject>, m: &SlotUse) -> Res<Arc<PxfObject>> {
         let from = mesh.meta()["node_ordering"].as_str().unwrap_or("pxf-1");
-        self.mesh = Some(match from {
-            "pxf-1" => mesh,
+        match from {
+            "pxf-1" => Ok(mesh),
             _ => fem_mesh::Orderings::builtin()
                 .convert(
                     &mesh,
@@ -73,9 +83,8 @@ impl Run {
                     ErrorObject::new(e.code(), e.to_string())
                         .with_stage("mesh")
                         .with_module(m.record.id.as_str())
-                })?,
-        });
-        Ok(Flow::Next)
+                }),
+        }
     }
 
     /// Stage mesh_transform: one module over the mesh (D-097).
@@ -101,10 +110,12 @@ impl Run {
             &RefCellRegistry::builtin(),
         )
         .map_err(|e| {
-            let m = self.pipe.mesher.as_ref().expect("checked");
-            ErrorObject::new(e.code(), e.to_string())
-                .with_stage("mesh")
-                .with_module(m.record.id.as_str())
+            let e = ErrorObject::new(e.code(), e.to_string()).with_stage("mesh");
+            let span = self.pipe.spans.first().map(|s| &s.slot);
+            match self.pipe.mesher.as_ref().or(span) {
+                Some(m) => e.with_module(m.record.id.as_str()),
+                None => e,
+            }
         })?;
         let mesh = Arc::new(mesh);
         self.stats.insert("cells", json!(mesh.num_cells()));
@@ -136,6 +147,9 @@ impl Run {
                     ),
                 );
             }
+        }
+        if self.pipe.solver().is_some() {
+            self.nodal_fields(&mesh)?;
         }
         let forms = lower::lower(
             &self.problem.doc,
@@ -284,7 +298,7 @@ impl Run {
     }
 
     /// The fields with their spaces, once all are there.
-    fn field_spaces(&self) -> Vec<FieldSpace> {
+    pub(super) fn field_spaces(&self) -> Vec<FieldSpace> {
         let spaces = self.build.spaces.iter().flatten().cloned().collect();
         system::join_spaces(&self.forms.fields, spaces, &self.build.modules)
     }

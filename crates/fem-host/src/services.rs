@@ -138,6 +138,10 @@ impl ServiceCtx<'_> {
 pub trait ServiceProvider: Send + Sync {
     /// Its name.
     fn name(&self) -> &ServiceName;
+    /// The version of a service that is not one of the kernel's.
+    fn version(&self) -> Option<&str> {
+        None
+    }
     /// Serves one request. Objects in `args` are already `obj:<n>` ids.
     fn call(&self, cx: &ServiceCtx<'_>, args: Value) -> Result<Value, ErrorObject>;
 }
@@ -249,7 +253,11 @@ impl ServiceTable {
             if ALWAYS_ALLOWED.contains(&name.as_str()) {
                 continue;
             }
-            if !self.map.contains_key(name) {
+            let Some(by) = self.map.get(name) else {
+                let hint = match name.starts_with("ext.") {
+                    true => "add a [[service_provider]] whose module provides it",
+                    false => "it is not a service of this kernel",
+                };
                 errs.push(
                     ErrorObject::new(
                         codes::PLAN_SERVICE_MISSING,
@@ -259,12 +267,19 @@ impl ServiceTable {
                         ),
                     )
                     .with_module(rec.id.as_str())
+                    .with_hint(hint)
                     .with_detail("service", name.clone()),
                 );
                 continue;
-            }
-            if let Some(spec) = fem_schema::services::spec(name) {
-                let have = semver::Version::parse(&format!("{}.0", spec.version)).ok();
+            };
+            let core = fem_schema::services::spec(name).map(|s| s.version.to_string());
+            if let Some(version) = by.version().map(str::to_string).or(core) {
+                // 1, 1.0 and 1.0.0 are the same version.
+                let mut full = version.clone();
+                while full.split('.').count() < 3 {
+                    full += ".0";
+                }
+                let have = semver::Version::parse(&full).ok();
                 let req = semver::VersionReq::parse(want).ok();
                 if let (Some(have), Some(req)) = (have, req) {
                     if !req.matches(&have) {
@@ -272,9 +287,8 @@ impl ServiceTable {
                             ErrorObject::new(
                                 codes::PLAN_SERVICE_MISSING,
                                 format!(
-                                    "{} requires {name} {want}, the kernel has {}",
-                                    rec.label(),
-                                    spec.version
+                                    "{} requires {name} {want}, the run has {version}",
+                                    rec.label()
                                 ),
                             )
                             .with_module(rec.id.as_str()),
