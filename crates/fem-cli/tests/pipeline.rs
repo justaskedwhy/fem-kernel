@@ -301,3 +301,63 @@ fn form_transforms_rewrite_the_form() {
     let said = p.refused("units", &(m + &slot(bad)));
     assert!(said.contains("form.units"), "{said}");
 }
+
+/// The folder of the reference evaluator's library.
+fn reference_library() -> String {
+    let out = Command::new(env!("CARGO"))
+        .current_dir(root())
+        .args(["build", "-p", "fem-reference-capi"])
+        .output()
+        .expect("cargo runs");
+    assert!(out.status.success(), "{}", text(&out));
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).parent().unwrap();
+    target.join("debug").display().to_string()
+}
+
+#[test]
+fn form_compilers_are_checked_and_cached() {
+    let caps = "[capabilities]\nmax_order = 2\nkernels = [\"cell\", \"facet\"]\n";
+    let p = Project::new().module("test.compiler", "form_compiler", caps);
+    let log = p.path().join("builds");
+    let builds = || {
+        let l = std::fs::read_to_string(&log).unwrap_or_default();
+        l.lines().count()
+    };
+    let slot = |scale: f64| {
+        format!(
+            "[form_compiler]\nuse = \"test.compiler@^0.1\"\n\
+             params = {{ scale = {scale:?}, reference = \"{}\", log = \"{}\" }}\n",
+            reference_library(),
+            log.display()
+        )
+    };
+    let e1 = with(
+        &example("E01_poisson/problem.toml"),
+        "levels = 5",
+        "levels = 3",
+    );
+    let kernel = p.run("e1", &e1);
+    let r = p.run("e1_compiled", &(e1.clone() + &slot(1.0)));
+    same_errors(&kernel, &r, 1e-12);
+    // Load, residual and Jacobian, once for all levels.
+    let made = builds();
+    assert!((1..=4).contains(&made), "{made} builds");
+    assert_eq!(r["stats"]["compiled_kernels"]["reference"], 0);
+    // The next run finds them.
+    p.run("e1_again", &(e1.clone() + &slot(1.0)));
+    assert_eq!(builds(), made);
+
+    // A kernel that is wrong is not used.
+    let r = p.run("e1_wrong", &(e1 + &slot(1.001)));
+    same_errors(&kernel, &r, 1e-12);
+    assert_eq!(r["stats"]["compiled_kernels"]["compiled"], 0);
+    let warned = r["warnings"].to_string();
+    assert!(warned.contains("form.compiler_fallback"), "{warned}");
+
+    let e4 = example("E04_stokes/problem.toml");
+    let e4 = with(&e4, "levels = 4", "levels = 3");
+    let e4 = with(&e4, "tol = 0.1", "tol = 0.3");
+    let r = p.run("e4", &(e4.clone() + &slot(1.0)));
+    assert_eq!(r["stats"]["compiled_kernels"]["reference"], 0);
+    same_errors(&p.run("e4_kernel", &e4), &r, 1e-9);
+}

@@ -950,6 +950,7 @@ dependencies = [
 name = "fem-cli"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "clap",
  "fem-exec",
  "fem-host",

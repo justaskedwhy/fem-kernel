@@ -2,6 +2,9 @@
 //! conditions, form transforms. The module id picks the variant.
 
 use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::Path;
+use std::process::Command;
 
 use fem_pxf::{DType, PxfBuilder, PxfObject, PxfType, types};
 use fem_shm::Allocator;
@@ -109,6 +112,7 @@ pub fn run(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Option<Res<(Value, Ou
         "extract" => one("local", extract(a, c)),
         "values" => one("values", bc_values(a, c)),
         "constraints" => one("constraints", bc_rows(a, c)),
+        "compile" => one("library", compile(a, c)),
         "transform" => one("form", scaled_term(a, c)),
         _ => None,
     }
@@ -226,6 +230,65 @@ fn scaled_term(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
         None => json!({"op": "mul", "args": [{"const": conf["factor"]}, term.clone()]}),
     };
     Ok(Make::new::<types::WeakForm>(a, form).done())
+}
+
+/// Builds `kernel.c` around the form with the C compiler. The slot's params
+/// say where the reference evaluator's library is (`reference`) and give a
+/// `scale` for a kernel that is wrong. It counts its builds in `log`.
+fn compile(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
+    let io = |e: std::io::Error| fail(e.to_string());
+    let conf = |k: &str| c.params["config"][k].as_str().unwrap_or_default();
+    let dir = Path::new(c.params["dir"].as_str().unwrap_or_default());
+    let form = c.input("form")?.meta();
+    let head = json!({
+        "weak_form": form, "basis": c.params["basis"], "coefficients": c.params["coefficients"],
+    })
+    .to_string();
+    // As a C text, without the closing brace.
+    let head = json!(head[..head.len() - 1]).to_string();
+    let source = format!("#define FORM {head}\n{}", include_str!("kernel.c"));
+    let (src, lib) = (dir.join("kernel.c"), dir.join("kernel.so"));
+    std::fs::write(&src, source).map_err(io)?;
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let reference = conf("reference");
+    let ok = Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()))
+        .args(["-shared", "-fPIC", "-O1", "-o"])
+        .arg(&lib)
+        .arg(&src)
+        .arg(format!(
+            "-DSCALE={}",
+            c.params["config"]["scale"].as_f64().unwrap_or(1.0)
+        ))
+        .arg(format!("-I{}", here.join("fem-host/include").display()))
+        .arg(format!(
+            "-I{}",
+            here.join("fem-reference-capi/include").display()
+        ))
+        .arg(format!("-L{reference}"))
+        .arg(format!("-Wl,-rpath,{reference}"))
+        .arg("-lfem_reference_capi")
+        .status()
+        .map_err(io)?;
+    if !ok.success() {
+        return Err(fail("the C compiler failed"));
+    }
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(conf("log"));
+    writeln!(log.map_err(io)?, "{}", lib.display()).map_err(io)?;
+    let bytes = std::fs::read(&lib).map_err(io)?;
+    let meta = json!({
+        "library": lib.display().to_string(),
+        "hash": blake3::hash(&bytes).to_hex().as_str(),
+        "form": c.input("form")?.content_hash().to_hex(),
+        "target": "cpu",
+        "kernels": [{
+            "name": "kernel.eval", "out": c.params["out"],
+            "measure": form["terms"][0]["measure"]["kind"],
+        }],
+    });
+    Ok(Make::new::<types::CompiledFormulation>(a, meta).done())
 }
 
 // ------------------------------------------------------------ conditions

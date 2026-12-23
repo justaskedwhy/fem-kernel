@@ -47,7 +47,7 @@ mod time;
 #[cfg(test)]
 mod tests;
 
-pub use check::crosscheck;
+pub use check::{Sample, crosscheck};
 pub use diff::derivative;
 pub use error::{FormError, Result, Span};
 pub use eval::{eval_scalar, gamma};

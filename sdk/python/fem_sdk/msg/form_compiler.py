@@ -33,6 +33,10 @@ class FormCompilerCompileParams(Open):
     call: int | None = None
     stage: str | None = None
     cores: int | None = None
+    basis: list[str] | None = None
+    coefficients: list[str] | None = None
+    dir: str | None = None
+    out: str | None = None
     targets: list[str] | None = None
     inputs: FormCompilerCompileInputs
 

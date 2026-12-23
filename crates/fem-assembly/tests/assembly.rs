@@ -156,6 +156,7 @@ fn integral<'a>(
 ) -> Integral<'a> {
     Integral {
         kernel: k,
+        compiled: &[],
         test: sp,
         trial: Some(sp),
         coeffs,
@@ -310,6 +311,7 @@ fn combination_action_and_scalar() {
                 &AssemblyPlan::new(ctx, &sp, MeasureKind::Dx, &[], None, 3).unwrap(),
                 Integral {
                     kernel: &Area::new(),
+                    compiled: &[],
                     test: &sp,
                     trial: None,
                     coeffs: &[],

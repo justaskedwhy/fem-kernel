@@ -101,6 +101,8 @@ pub struct Pipeline {
     pub refine: Option<SlotUse>,
     /// Weak-form rewrites, in order (D-028).
     pub form_transforms: Vec<SlotUse>,
+    /// Compiles the kernels (D-030).
+    pub form_compiler: Option<SlotUse>,
     /// The time integrator (transient problems).
     pub integrator: Option<SlotUse>,
     /// Named linalg slots (D-118).
@@ -124,6 +126,7 @@ impl Pipeline {
         v.extend(self.transforms.iter());
         v.extend(self.refine.iter());
         v.extend(self.form_transforms.iter());
+        v.extend(self.form_compiler.iter());
         v.extend(self.integrator.iter());
         v.extend(self.linalg.values());
         for s in self.spaces.values() {
@@ -222,12 +225,7 @@ fn slot(
 pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     // Sections this build does not run yet are reported, not ignored
     // (docs/deferred.md).
-    let later: [(&str, bool, &str); 5] = [
-        (
-            "form_compiler",
-            doc.form_compiler.is_some(),
-            "form_compiler modules (the reference evaluator runs every form)",
-        ),
+    let later: [(&str, bool, &str); 4] = [
         ("monolithic", doc.monolithic.is_some(), "monolithic modules"),
         ("span", !doc.span.is_empty(), "multi-stage spans"),
         (
@@ -300,6 +298,10 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
                 ),
             }
         });
+    let form_compiler = doc
+        .form_compiler
+        .as_ref()
+        .and_then(|s| slot(host, s, "form_compiler", "local_forms", "form_compiler", d));
     let integrator = doc
         .time_integrator
         .as_ref()
@@ -412,7 +414,10 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
                     false => format!("kernel, with {}", list(&own)),
                 }
             }
-            "local_forms" => "kernel reference evaluator (D-030)".into(),
+            "local_forms" => match who(&form_compiler) {
+                Some(c) => format!("{c}, checked against the kernel's reference evaluator"),
+                None => "kernel reference evaluator (D-030)".into(),
+            },
             "assemble" => "kernel (fem-assembly)".into(),
             "bc" if bcs.is_empty() => "kernel default (Dirichlet values)".into(),
             "bc" => format!("kernel, with {}", list(&bcs)),
@@ -438,6 +443,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         transforms,
         refine,
         form_transforms,
+        form_compiler,
         integrator,
         linalg,
         spaces,

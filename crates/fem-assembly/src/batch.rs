@@ -57,7 +57,7 @@ impl CoeffSource<'_> {
     /// Polynomial degree the coefficient counts with in the default
     /// quadrature degree. A function counts one above the test functions,
     /// so sampling it costs no order of convergence.
-    fn order(&self, block: usize, test: u8) -> u8 {
+    pub(crate) fn order(&self, block: usize, test: u8) -> u8 {
         match self {
             CoeffSource::Field { space, .. } => {
                 space.elements().get(block).map_or(0, |e| e.spec().order)
@@ -401,19 +401,7 @@ pub(crate) fn eval(
     let b = work.block as usize;
     let topo = test.topology();
     let rc = refcell_of(topo, work.block)?;
-    let ptest = test.elements()[b].spec().order;
-    let ptrial = if needs.out == OutKind::Matrix {
-        trial.elements()[b].spec().order
-    } else {
-        0
-    };
-    let pcoef = integral
-        .coeffs
-        .iter()
-        .map(|c| c.order(b, ptest))
-        .max()
-        .unwrap_or(0);
-    let degree = integral.degree.unwrap_or(ptest + ptrial + pcoef);
+    let degree = integral.degree_on(b);
 
     // Reference points of both sides.
     let (plus, minus, weights, fref) = match work.measure {
@@ -629,8 +617,14 @@ pub(crate) fn eval(
         OutKind::Vector => LocalOut::Vector(&mut out),
         OutKind::Scalar => LocalOut::Scalar(&mut out),
     };
-    integral
-        .kernel
+    let compiled = integral.compiled.get(b).and_then(Option::as_ref);
+    // A compiled kernel is checked with one cell type on both sides.
+    let same = work.minus.as_ref().is_none_or(|m| m.block == work.block);
+    let kernel = match compiled.filter(|_| same) {
+        Some(k) => k.as_ref(),
+        None => integral.kernel,
+    };
+    kernel
         .eval(&batch, lo)
         .map_err(|e| kernel_err(&work.cells, e))?;
     let per = len / nc.max(1);

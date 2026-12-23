@@ -113,6 +113,8 @@ pub type Result<T> = std::result::Result<T, AssemblyError>;
 pub struct Integral<'a> {
     /// The kernel (reference evaluator or compiled, chosen by fem-plan).
     pub kernel: &'a dyn fem_form::LocalKernel,
+    /// Compiled kernels to use in its place, by cell block (D-030).
+    pub compiled: &'a [Option<std::sync::Arc<dyn fem_form::LocalKernel>>],
     /// Test space (rows).
     pub test: &'a FunctionSpace,
     /// Trial space (columns); `None` for vectors and scalars.
@@ -163,7 +165,20 @@ impl Integral<'_> {
         }
     }
 
-    fn rule(&self, cell: &str, degree: u8) -> Result<quadrature::Rule> {
+    /// The quadrature degree on one cell block.
+    pub fn degree_on(&self, block: usize) -> u8 {
+        let order = |s: &FunctionSpace| s.elements()[block].spec().order;
+        let test = order(self.test);
+        let trial = match self.kernel.needs().out {
+            fem_form::OutKind::Matrix => order(self.trial.unwrap_or(self.test)),
+            _ => 0,
+        };
+        let coef = self.coeffs.iter().map(|c| c.order(block, test)).max();
+        self.degree.unwrap_or(test + trial + coef.unwrap_or(0))
+    }
+
+    /// The rule on a reference cell.
+    pub fn rule(&self, cell: &str, degree: u8) -> Result<quadrature::Rule> {
         match self.rules {
             Some(r) => r.rule(cell, degree).map_err(AssemblyError::SpaceMismatch),
             None => quadrature::rule(cell, degree).ok_or_else(|| {

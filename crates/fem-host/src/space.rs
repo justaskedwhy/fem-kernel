@@ -15,14 +15,14 @@ use fem_pxf::{DType, PxfBuilder, PxfObject};
 use fem_runtime::TaskCtx;
 use fem_schema::ErrorObject;
 use fem_space::{
-    BlockElements, CellMap, CellMapKind, Constraints, DofMap, Element, Extraction, FunctionSpace,
-    GeomTable, GeometryMap, Result, SpaceBuilder, SpaceError, SpaceParts,
+    BlockElements, CellMap, CellMapKind, Constraints, DofMap, Extraction, FunctionSpace, GeomTable,
+    GeometryMap, Result, SpaceBuilder, SpaceError, SpaceParts,
 };
 use fem_units::Unit;
 use serde_json::{Value, json};
 
 use crate::host::{CallOutput, CallSpec, Host, InstanceId};
-use crate::plugs::{array, space_err, vector};
+use crate::plugs::{array, element_spec, space_err, vector};
 
 fn pxf(e: fem_pxf::PxfError) -> SpaceError {
     SpaceError::Pxf(e)
@@ -94,22 +94,6 @@ impl ModuleSpace {
         i.is_some_and(|i| i.record.capability(key).and_then(Value::as_bool) == Some(true))
     }
 
-    /// `ElementSpec/1.0` of an element.
-    fn spec_of(&self, e: &dyn Element) -> Result<PxfObject> {
-        let alloc = self.module.host.allocator();
-        let mut b = PxfBuilder::of::<fem_pxf::types::ElementSpec>(alloc, e.spec().to_json());
-        if let Some(f) = e.functionals() {
-            let dim = e.refcell().dim as usize;
-            let flat: Vec<f64> = f.points.iter().flat_map(|p| p[..dim].to_vec()).collect();
-            let shape = [f.points.len(), dim];
-            let s = b
-                .array("ref_dof_points", DType::F64, &shape, Some(Unit::ONE))
-                .map_err(pxf)?;
-            b.fill_from(s, &flat).map_err(pxf)?;
-        }
-        b.finish().map_err(pxf)
-    }
-
     fn extraction(&self, o: &PxfObject) -> Result<Option<Extraction>> {
         let need = |path: &str| {
             let m = format!("extraction without the array {path}");
@@ -169,7 +153,7 @@ impl SpaceBuilder for ModuleSpace {
             .input("mesh", Arc::new(src))
             .output("parts", "SpaceParts");
         for (k, e) in elems.iter().enumerate() {
-            let s = self.spec_of(e.as_ref())?;
+            let s = element_spec(self.module.host.allocator(), e.as_ref()).map_err(pxf)?;
             spec = spec.input(&format!("elements[{k}]"), Arc::new(s));
         }
         let out = self.module.call(spec)?;

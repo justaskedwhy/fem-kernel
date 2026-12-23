@@ -387,6 +387,9 @@ fn level(g: &mut TaskGraph, i: &Inputs<'_>) {
     reads.extend(["constraints", "kernels"]);
     reads.extend(strs(&rules));
     g.kernel("plans", "assemble", &reads, &["plans", "pattern"]);
+    if let Some(u) = &i.pipe.form_compiler {
+        g.call(u, "compile", &["plans", "kernels"], &["plans"], &[]);
+    }
     let system = ["plans", "pattern"];
     match (i.forms.transient(), i.times) {
         (true, Some(t)) => time_loop(g, i, t),

@@ -674,27 +674,6 @@ fn a_t2_kernel_that_disagrees_with_the_reference_evaluator_is_rejected() {
     let env = Env::new();
     let good = t2_library(&env.root, "1.0");
     let bad = t2_library(&env.root, "1.01");
-    write_module(
-        &env.modules(),
-        &Mod {
-            id: "test.good",
-            ty: "form_compiler",
-            tier: "T2",
-            ..Mod::default()
-        },
-        Some(&good),
-    );
-    write_module(
-        &env.modules(),
-        &Mod {
-            id: "test.bad",
-            ty: "form_compiler",
-            tier: "T2",
-            ..Mod::default()
-        },
-        Some(&bad),
-    );
-    let host = env.host(false, |_| {});
     let mut syms = Symbols::new(2, 2);
     syms.trial("u", 1, fem_units::Unit::ONE).test("v", "u");
     let form = parse_form("u*v*dx", &syms).unwrap();
@@ -744,8 +723,8 @@ fn a_t2_kernel_that_disagrees_with_the_reference_evaluator_is_rejected() {
         minus: None,
         qp_state: None,
     };
-    let gi = host.start("test.good@0.1", "good", json!({})).unwrap();
-    let k = CompiledKernel::new(host.clone(), gi, &reference, &batch, 1e-12).unwrap();
+    let id = || fem_ids::ModuleId::new("test.compiler");
+    let k = CompiledKernel::open(id(), &good, &reference, &batch, 1e-12).unwrap();
     let mut out = vec![0.0; 16];
     k.eval(&batch, fem_form::LocalOut::Matrix(&mut out))
         .unwrap();
@@ -753,8 +732,7 @@ fn a_t2_kernel_that_disagrees_with_the_reference_evaluator_is_rejected() {
         (out.iter().sum::<f64>() - 1.0).abs() < 1e-12,
         "mass matrix sums to the area"
     );
-    let bi = host.start("test.bad@0.1", "bad", json!({})).unwrap();
-    let e = CompiledKernel::new(host.clone(), bi, &reference, &batch, 1e-6).unwrap_err();
+    let e = CompiledKernel::open(id(), &bad, &reference, &batch, 1e-6).unwrap_err();
     assert_eq!(e.code.as_str(), "form.kernel_mismatch");
 }
 

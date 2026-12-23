@@ -28,17 +28,17 @@ class FormCompiler(Interface):
         "compile": Operation(
             "compile",
             required=True,
-            params=["targets"],
+            params=["basis", "coefficients", "dir", "out", "targets"],
             inputs=(Port("elements", ("ElementSpec",), True, False, True), Port("form", ("WeakForm",), False, False, True), Port("rule", ("QuadratureRule",), False, False, True),),
             outputs=(Port("library", ("CompiledFormulation",), False, False, True),),
         ),
     }
 
     def compile(self, fn: F) -> F:
-        """The compile operation.
+        """One integral on one cell type. elements[i] belongs to field basis[i]; kernel.eval calls them basis<i> and the coefficients coef<i>, in these orders. dir is a folder to write the library to.
 
         Required.
-        Params: targets (string[]).
+        Params: basis (string[]), coefficients (string[]), dir (string), out (string), targets (string[]).
         Inputs: elements (ElementSpec[]), form (WeakForm), rule (QuadratureRule).
         Outputs: library (CompiledFormulation).
         """

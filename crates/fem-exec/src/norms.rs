@@ -127,6 +127,7 @@ pub fn errors(
         ];
         let integral = Integral {
             kernel: &kernel,
+            compiled: &[],
             test: space,
             trial: None,
             coeffs: &coeffs,

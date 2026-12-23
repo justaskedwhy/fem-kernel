@@ -13,7 +13,8 @@ checks = [
 name     = "compile"
 required = true
 inputs   = { form = "WeakForm", elements = "ElementSpec[]", rule = "QuadratureRule" }
-params   = { targets = "string[]" }
+params   = { targets = "string[]", out = "string", basis = "string[]", coefficients = "string[]", dir = "string" }
+summary  = "One integral on one cell type. elements[i] belongs to field basis[i]; kernel.eval calls them basis<i> and the coefficients coef<i>, in these orders. dir is a folder to write the library to"
 outputs  = { library = "CompiledFormulation" }
 services = ["core.cache.get", "core.cache.put"]
 

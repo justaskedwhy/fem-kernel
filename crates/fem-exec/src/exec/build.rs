@@ -404,6 +404,46 @@ impl Run {
         )
     }
 
+    /// Has the kernels compiled (D-030).
+    pub(super) fn compile(&mut self, u: &SlotUse) -> Res<Work<Run>> {
+        let id = self
+            .host
+            .start(&u.module_ref, &u.slot, Value::Object(u.params.clone()))?;
+        let c = crate::compile::Compiler::new(
+            self.host.clone(),
+            id,
+            u.record.clone(),
+            Value::Object(u.params.clone()),
+            self.eng.clone(),
+            self.folder
+                .path("modules")
+                .join("form_compiler")
+                .join("kernels"),
+        );
+        let sys = self
+            .eng
+            .sys
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let sys = sys.ok_or_else(|| not_yet("the system"))?;
+        let mut sys = Arc::into_inner(sys).ok_or_else(|| not_yet("the system for itself"))?;
+        Ok(Work::pool(
+            move |_| {
+                let n = sys.compile(&c)?;
+                Ok((sys, n))
+            },
+            |r: &mut Run, (sys, n)| {
+                let kernels = json!({
+                    "compiled": n.compiled, "cached": n.cached, "reference": n.reference,
+                });
+                r.stats.insert("compiled_kernels", kernels);
+                *r.eng.sys.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(sys));
+                Ok(Flow::Next)
+            },
+        ))
+    }
+
     /// Reserves what the solve needs (D-055) and hands the system to the
     /// services.
     fn reserve(&mut self, mut sys: System) -> Res<Flow> {

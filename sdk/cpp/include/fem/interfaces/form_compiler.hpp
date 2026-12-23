@@ -14,6 +14,10 @@ const InterfaceSpec& spec();
 /// The inputs of `compile`.
 struct CompileIn : In {
     using In::In;
+    std::vector<std::string> basis() const { return param<std::vector<std::string>>("basis", {}); }
+    std::vector<std::string> coefficients() const { return param<std::vector<std::string>>("coefficients", {}); }
+    std::string dir() const { return param<std::string>("dir", {}); }
+    std::string out() const { return param<std::string>("out", {}); }
     std::vector<std::string> targets() const { return param<std::vector<std::string>>("targets", {}); }
     /// `elements`: ElementSpec[].
     std::vector<fem::ElementSpec> elements() const { return In::list<fem::ElementSpec>("elements"); }
@@ -35,7 +39,7 @@ struct CompileOut : Out {
 /// The base of form_compiler modules: WeakForm to batched compiled kernels.
 class FormCompiler : public Module {
 public:
-    /// The compile operation. Required.
+    /// One integral on one cell type. elements[i] belongs to field basis[i]; kernel.eval calls them basis<i> and the coefficients coef<i>, in these orders. dir is a folder to write the library to. Required.
     /// Inputs: elements (ElementSpec[]), form (WeakForm), rule (QuadratureRule).
     /// Outputs: library (CompiledFormulation).
     virtual void compile(Ctx& ctx, const form_compiler::CompileIn& in, form_compiler::CompileOut& out) = 0;

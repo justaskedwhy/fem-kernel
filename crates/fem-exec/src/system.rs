@@ -93,8 +93,12 @@ pub struct Part {
     pub key: PlanKey,
     /// Trial field (matrices only).
     pub trial: Option<usize>,
+    /// Its terms.
+    pub form: WeakForm,
     /// The kernel.
     pub kernel: RefKernel,
+    /// What the form compiler made of it, by cell block (D-030).
+    pub compiled: Vec<Option<Arc<dyn LocalKernel>>>,
 }
 
 /// An operator: a matrix or vector form split into parts.
@@ -213,7 +217,15 @@ impl Splitter<'_> {
                 let eval = fem_host::plugs::ModuleOperator::new(host.clone(), &op)?;
                 kernel = kernel.with_op(&op, Arc::new(eval));
             }
-            parts.push(Part { key, trial, kernel });
+            let mut own = form.clone();
+            own.terms = terms.iter().map(|&i| form.terms[i].clone()).collect();
+            parts.push(Part {
+                key,
+                trial,
+                form: own,
+                kernel,
+                compiled: vec![],
+            });
         }
         Ok(())
     }
@@ -523,6 +535,33 @@ impl System {
         })
     }
 
+    /// Has every kernel compiled (D-030). The reference evaluator stays for
+    /// what the compiler does not take or gets wrong.
+    pub fn compile(&mut self, c: &crate::compile::Compiler) -> Res<crate::compile::Counts> {
+        let zero = vec![0.0; self.n()];
+        let mut counts = crate::compile::Counts::default();
+        let mut done = Vec::new();
+        for op in self.ops() {
+            let at = At {
+                u: Some(&zero),
+                ..At::time(self.conditions.start)
+            };
+            let made = self.with_integrals(&self.plans, &[(1.0, op)], at, |ints| {
+                let each = op.parts.iter().zip(ints);
+                Ok(each
+                    .map(|(p, (_, i))| c.part(p, i, &mut counts))
+                    .collect::<Vec<_>>())
+            })?;
+            done.push(made);
+        }
+        for (op, made) in self.ops_mut().zip(done) {
+            for (p, k) in op.parts.iter_mut().zip(made) {
+                p.compiled = k;
+            }
+        }
+        Ok(counts)
+    }
+
     fn place(&self, test: usize, trial: Option<usize>) -> Place {
         Place {
             row: self.fields[test].start as i32,
@@ -537,6 +576,15 @@ impl System {
             .chain([&self.residual, &self.jacobian])
             .chain(self.rhs.iter())
             .chain(self.rhs_jacobian.iter())
+    }
+
+    /// The same, in the same order.
+    fn ops_mut(&mut self) -> impl Iterator<Item = &mut Op> {
+        self.named
+            .values_mut()
+            .chain([&mut self.residual, &mut self.jacobian])
+            .chain(self.rhs.iter_mut())
+            .chain(self.rhs_jacobian.iter_mut())
     }
 
     /// Dofs of the whole system.
@@ -748,6 +796,7 @@ impl System {
                 let test = &self.fields[p.key.0];
                 let i = Integral {
                     kernel: &p.kernel,
+                    compiled: &p.compiled,
                     test: &test.space,
                     trial: p.trial.map(|j| &*self.fields[j].space),
                     coeffs: s,
@@ -946,6 +995,7 @@ impl System {
         }];
         let integral = |kernel, trial, coeffs| Integral {
             kernel,
+            compiled: &[],
             test: space,
             trial,
             coeffs,

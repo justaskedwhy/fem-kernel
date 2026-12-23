@@ -5,18 +5,25 @@
 //!
 //! The request is JSON: the form and its symbols, all dimensionless, and one
 //! batch as in [`fem_form::CellBatch`]. The reply is the list of values.
+//!
+//! With `weak_form` instead of `form` it is what a form_compiler was given
+//! (the `WeakForm/1.0` meta, `basis` and `coefficients`) and what its
+//! library gets in `kernel.eval` (`params` and the read-only `buffers` by
+//! name), so that a test can build a compiler that is right by definition.
 
 #![allow(unsafe_code)]
 
+use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char};
 use std::panic::catch_unwind;
 
 use fem_form::{
-    BasisView, CellBatch, CoefView, GeomView, LocalKernel, LocalOut, OutKind, RefKernel, Symbols,
-    parse_form,
+    BasisView, CellBatch, CoefView, GeomView, LocalKernel, LocalOut, OutKind, RefKernel, Shape,
+    SideView, Symbols, parse_form,
 };
 use fem_units::Unit;
 use serde::Deserialize;
+use serde_json::Value;
 
 /// A coefficient at the quadrature points.
 #[derive(Debug, Deserialize)]
@@ -57,6 +64,34 @@ struct Request {
     time: f64,
 }
 
+/// A form as a compiler gets it, and one `kernel.eval` call.
+#[derive(Debug, Deserialize)]
+struct Compiled {
+    weak_form: Value,
+    basis: Vec<String>,
+    coefficients: Vec<String>,
+    params: Params,
+    buffers: HashMap<String, Vec<f64>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Params {
+    n_cells: usize,
+    n_qp: usize,
+    gdim: usize,
+    dim: usize,
+    out: String,
+    time: f64,
+    basis: Vec<Basis>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Basis {
+    ndofs: usize,
+    block: usize,
+    dim: usize,
+}
+
 fn small(n: usize, what: &str) -> Result<u8, String> {
     match n {
         1..=3 => Ok(n as u8),
@@ -64,7 +99,115 @@ fn small(n: usize, what: &str) -> Result<u8, String> {
     }
 }
 
+fn out_kind(name: &str) -> Result<OutKind, String> {
+    match name {
+        "matrix" => Ok(OutKind::Matrix),
+        "vector" => Ok(OutKind::Vector),
+        other => Err(format!("out = {other} must be matrix or vector")),
+    }
+}
+
+/// The kernel of the whole form on one batch.
+fn run(k: &RefKernel, batch: &CellBatch<'_>) -> Result<Vec<f64>, String> {
+    let len = k.needs().out_len(batch).map_err(|e| e.to_string())?;
+    let mut v = vec![0.0; len];
+    let o = match k.needs().out {
+        OutKind::Matrix => LocalOut::Matrix(&mut v),
+        _ => LocalOut::Vector(&mut v),
+    };
+    k.eval(batch, o).map_err(|e| e.to_string())?;
+    Ok(v)
+}
+
+fn eval_compiled(r: &Compiled) -> Result<Vec<f64>, String> {
+    let p = &r.params;
+    let none: &[f64] = &[];
+    let buffer = |name: String| r.buffers.get(&name).map_or(none, Vec::as_slice);
+    let points = p.n_cells * p.n_qp;
+    let mut s = Symbols::new(small(p.dim, "dim")?, small(p.gdim, "gdim")?);
+    s.length_unit = Unit::ONE;
+    s.time_unit = Unit::ONE;
+    for (name, b) in r.basis.iter().zip(&p.basis) {
+        s.trial(name, b.block, Unit::ONE);
+    }
+    for (i, name) in r.coefficients.iter().enumerate() {
+        let n = buffer(format!("coef{i}.values")).len() / points.max(1);
+        let shape = Shape::of_components(n);
+        s.coefficient_shape(name, shape, Unit::ONE);
+        s.known(name, shape, Unit::ONE);
+        if !r.basis.contains(name) {
+            s.trial(name, n, Unit::ONE);
+        }
+    }
+    let tests = r.weak_form["test_fields"].as_object();
+    for (test, field) in tests.into_iter().flatten() {
+        s.test(test, field.as_str().unwrap_or_default());
+    }
+    let form = fem_form::from_json(&r.weak_form, &s).map_err(|e| e.to_string())?;
+    let terms: Vec<usize> = (0..form.terms.len()).collect();
+    let k = RefKernel::new(&form, &terms, out_kind(&p.out)?).map_err(|e| e.to_string())?;
+    let place = |list: &[String], name: &String| {
+        let at = list.iter().position(|n| n == name);
+        at.ok_or_else(|| format!("{name} is missing in the request"))
+    };
+    let side = |from: &str| -> Result<(Vec<BasisView<'_>>, Vec<CoefView<'_>>), String> {
+        let fields = k.needs().fields.iter().map(|name| {
+            let i = place(&r.basis, name)?;
+            let b = &p.basis[i];
+            Ok(BasisView {
+                ndofs: b.ndofs,
+                block: b.block,
+                dim: b.dim,
+                values: buffer(format!("{from}basis{i}.values")),
+                derivs: buffer(format!("{from}basis{i}.derivs")),
+            })
+        });
+        let coeffs = k.needs().coefficients.iter().map(|need| {
+            let i = place(&r.coefficients, &need.name)?;
+            Ok(CoefView {
+                values: buffer(format!("{from}coef{i}.values")),
+                grads: buffer(format!("{from}coef{i}.grads")),
+            })
+        });
+        Ok((
+            fields.collect::<Result<_, String>>()?,
+            coeffs.collect::<Result<_, String>>()?,
+        ))
+    };
+    let (basis, coeffs) = side("")?;
+    let (other_basis, other_coeffs) = side("minus.")?;
+    let batch = CellBatch {
+        n_cells: p.n_cells,
+        n_qp: p.n_qp,
+        qweights: buffer("qweights".into()),
+        basis: &basis,
+        geom: GeomView {
+            dim: p.dim,
+            gdim: p.gdim,
+            x: buffer("geom.x".into()),
+            detj: buffer("geom.detj".into()),
+            jinv: buffer("geom.jinv".into()),
+            normal: buffer("geom.normal".into()),
+            h: buffer("geom.h".into()),
+        },
+        coeffs: &coeffs,
+        time: p.time,
+        minus: r.buffers.contains_key("minus.geom.jinv").then(|| SideView {
+            basis: &other_basis,
+            jinv: buffer("minus.geom.jinv".into()),
+            coeffs: &other_coeffs,
+            h: buffer("minus.geom.h".into()),
+        }),
+        qp_state: None,
+    };
+    run(&k, &batch)
+}
+
 fn eval(text: &str) -> Result<Vec<f64>, String> {
+    if text.contains("\"weak_form\"") {
+        let r: Compiled = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        return eval_compiled(&r);
+    }
     let r: Request = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let points = r.n_cells * r.n_qp;
     for (name, found, want) in [
@@ -91,11 +234,7 @@ fn eval(text: &str) -> Result<Vec<f64>, String> {
         s.coefficient(&c.name, c.components, Unit::ONE);
     }
     let form = parse_form(&r.form, &s).map_err(|e| e.to_string())?;
-    let out = match r.out.as_str() {
-        "matrix" => OutKind::Matrix,
-        "vector" => OutKind::Vector,
-        other => return Err(format!("out = {other} must be matrix or vector")),
-    };
+    let out = out_kind(&r.out)?;
     let terms: Vec<usize> = (0..form.terms.len()).collect();
     let k = RefKernel::new(&form, &terms, out).map_err(|e| e.to_string())?;
 
@@ -145,13 +284,7 @@ fn eval(text: &str) -> Result<Vec<f64>, String> {
         minus: None,
         qp_state: None,
     };
-    let mut v = vec![0.0; k.needs().out_len(&batch).map_err(|e| e.to_string())?];
-    let o = match out {
-        OutKind::Matrix => LocalOut::Matrix(&mut v),
-        _ => LocalOut::Vector(&mut v),
-    };
-    k.eval(&batch, o).map_err(|e| e.to_string())?;
-    Ok(v)
+    run(&k, &batch)
 }
 
 /// Evaluates one request; see `include/fem_reference.h`.
