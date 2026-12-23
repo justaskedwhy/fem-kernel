@@ -3,12 +3,13 @@
 //! handles modules hold (`h:<n>`).
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use fem_host::{CallSpec, Host, InstanceId, ServiceCtx};
 use fem_ids::{Hash256, HistoryId, IdGen, ObjectId, TaskId, codes};
 use fem_pxf::PxfObject;
-use fem_runtime::{Runtime, TaskCtx, TaskError, TaskMode, TaskSpec};
+use fem_runtime::{Runtime, TaskCtx, TaskMode, TaskSpec};
 use fem_schema::ErrorObject;
 use fem_shm::Allocator;
 use fem_store::{Owner, Store};
@@ -73,8 +74,8 @@ pub struct Engine {
     /// again after `--resume` (D-102).
     histories: Mutex<BTreeMap<String, HistoryId>>,
     tasks: IdGen<TaskId>,
-    /// Cores granted to one kernel task (D-052).
-    pub grant: usize,
+    /// Cores granted to the node that is running (D-091).
+    grant: AtomicUsize,
     /// Time unit of the run (vectors of rates).
     pub time_unit: Unit,
     /// States a module emitted (`core.output.emit`), with their times;
@@ -106,7 +107,7 @@ impl Engine {
             next_handle: Mutex::new(1),
             histories: Mutex::new(BTreeMap::new()),
             tasks: IdGen::new(),
-            grant: grant.max(1),
+            grant: AtomicUsize::new(grant.max(1)),
             time_unit: Unit::ONE,
             emitted: Mutex::new(Vec::new()),
         }
@@ -131,9 +132,14 @@ impl Engine {
         self.store.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Runs `f` as one kernel task with the plan's core grant (D-052) and
-    /// waits for it. Called from the scheduler thread only (services run
-    /// on it too, D-053), so at most one kernel task is in flight.
+    /// Sets the cores of the kernel tasks from here on.
+    pub fn set_grant(&self, cores: usize) {
+        self.grant.store(cores.max(1), Ordering::Relaxed);
+    }
+
+    /// Runs `f` as one kernel task with the cores of the running node
+    /// (D-052) and waits for it. Called from the scheduler thread only
+    /// (services run on it too, D-053), while no node is on the pool.
     pub fn par<R, F>(&self, name: &'static str, f: F) -> Res<R>
     where
         F: FnOnce(&TaskCtx) -> Res<R> + Send + 'static,
@@ -143,14 +149,10 @@ impl Engine {
             id: self.tasks.next(),
             name,
             mode: TaskMode::Parallel {
-                max_cores: self.grant,
+                max_cores: self.grant.load(Ordering::Relaxed),
             },
         };
-        match self.rt.submit(spec, move |ctx| Ok(f(ctx))).wait() {
-            Ok(r) => r,
-            Err(TaskError::Failed { code, message }) => Err(ErrorObject::new(code, message)),
-            Err(e) => Err(ErrorObject::new(e.code(), e.to_string())),
-        }
+        crate::sched::task_result(self.rt.submit(spec, move |ctx| Ok(f(ctx))).wait())
     }
 
     /// A new `h:<n>`.
@@ -217,7 +219,11 @@ impl Engine {
         drop(obj);
         self.with_store_ctx("store.put", move |st, ctx| {
             st.make_room(ctx, bytes).map_err(store_err)?;
-            st.put(copy, owner).map_err(store_err)
+            let id = st.put(copy, owner).map_err(store_err)?;
+            // Whoever keeps it works with it now.
+            let now = st.tick();
+            st.hint_next_use(id, Some(now));
+            Ok(id)
         })
     }
 
@@ -477,85 +483,162 @@ impl Engine {
         std::mem::take(&mut *self.emitted.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    /// The kernel's Newton loop on the stationary residual (D-101):
-    /// `J(u) du = -R(u)`, `u += du`, until `|R| <= atol + rtol |R_0|`.
-    #[allow(clippy::too_many_arguments)]
+    /// The kernel's Newton loop, for `core.nonlinear.solve`. In stationary
+    /// runs the scheduler repeats the same steps as nodes.
     pub fn newton(
         &self,
         host: &Host,
         cx: Option<&ServiceCtx<'_>>,
         slot: &str,
-        u0: Vec<f64>,
+        u0: &[f64],
         t: f64,
-        atol: f64,
-        rtol: f64,
-        max_iters: u32,
-    ) -> Res<(Vec<f64>, u32, Vec<f64>, bool)> {
-        let sys = self.system()?;
-        let mut u = sys.apply_constraints(&u0, t, 0, false)?;
-        let mut hist = Vec::new();
-        let unit = sys.forms.unit();
-        let free: Vec<bool> = {
-            let mut f = vec![true; sys.n()];
-            for d in sys.constrained() {
-                f[d as usize] = false;
+        limits: NewtonLimits,
+    ) -> Res<(Newton, bool)> {
+        let mut n = Newton::new(self.system()?, u0, t, limits)?;
+        loop {
+            let r = self.par("residual", n.residual())?;
+            match n.check(r) {
+                NewtonStep::Converged => return Ok((n, true)),
+                NewtonStep::GivesUp => return Ok((n, false)),
+                NewtonStep::GoesOn => {}
             }
-            f
-        };
-        let norm = |r: &[f64]| -> f64 {
-            r.iter()
-                .zip(&free)
-                .filter(|(_, f)| **f)
-                .map(|(v, _)| v * v)
-                .sum::<f64>()
-                .sqrt()
-        };
-        let mut r0 = None;
-        for k in 0..=max_iters {
-            let s = sys.clone();
-            let uu = u.clone();
-            let r = self.par("residual", move |ctx| {
-                s.vector(ctx, &s.residual, At::state(t, &uu))
-            })?;
-            let n = norm(&r);
-            hist.push(n);
-            let r0v = *r0.get_or_insert(n);
-            if n <= atol + rtol * r0v || (k > 0 && n == 0.0) {
-                return Ok((u, k, hist, true));
-            }
-            if k == max_iters {
-                break;
-            }
-            let s = sys.clone();
-            let uu = u.clone();
-            let j = self.par("jacobian", move |ctx| {
-                s.matrix(ctx, &[(1.0, &s.jacobian)], At::state(t, &uu))
-            })?;
-            let a = Arc::new(
-                j.to_pxf(&self.alloc, unit, false)
-                    .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?,
-            );
-            let neg: Vec<f64> = r.iter().map(|v| -v).collect();
-            let b = self.vector(&neg, unit)?;
-            let (du, _) = self.linalg_solve(host, cx, slot, &a, b, None)?;
-            let du = fem_assembly::vector_from_pxf(&du)
-                .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
-            if du.len() != u.len() {
-                return Err(ErrorObject::new(
-                    codes::HOST_PORT_TYPE,
-                    format!(
-                        "linalg.{slot} returned {} values for {} dofs",
-                        du.len(),
-                        u.len()
-                    ),
-                ));
-            }
-            for (x, d) in u.iter_mut().zip(&du) {
-                *x += d;
-            }
-            u = sys.apply_constraints(&u, t, 0, false)?;
+            let a = self.par("jacobian", n.jacobian(&self.alloc))?;
+            n.update(self, host, cx, slot, a)?;
         }
-        Ok((u, max_iters, hist, false))
+    }
+}
+
+/// When Newton stops: `|R| <= atol + rtol |R_0|`, or after `max` iterations.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct NewtonLimits {
+    /// Absolute tolerance.
+    pub atol: f64,
+    /// Relative tolerance.
+    pub rtol: f64,
+    /// Most iterations.
+    pub max: u32,
+}
+
+/// What a residual means.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum NewtonStep {
+    /// Small enough.
+    Converged,
+    /// Another iteration.
+    GoesOn,
+    /// Too many iterations.
+    GivesUp,
+}
+
+/// Newton on the stationary residual (D-101): `J(u) du = -R(u)`,
+/// `u += du`.
+pub struct Newton {
+    sys: Arc<System>,
+    /// The iterate.
+    pub u: Arc<Vec<f64>>,
+    t: f64,
+    limits: NewtonLimits,
+    free: Vec<bool>,
+    r: Vec<f64>,
+    /// The residual norm of every iterate.
+    pub norms: Vec<f64>,
+}
+
+impl std::fmt::Debug for Newton {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Newton")
+            .field("t", &self.t)
+            .field("limits", &self.limits)
+            .field("norms", &self.norms)
+            .finish()
+    }
+}
+
+impl Newton {
+    /// Starts from `u0` with the constraint values at `t`.
+    pub fn new(sys: Arc<System>, u0: &[f64], t: f64, limits: NewtonLimits) -> Res<Newton> {
+        let u = sys.apply_constraints(u0, t, 0, false)?;
+        let mut free = vec![true; sys.n()];
+        for d in sys.constrained() {
+            free[d as usize] = false;
+        }
+        Ok(Newton {
+            sys,
+            u: Arc::new(u),
+            t,
+            limits,
+            free,
+            r: vec![],
+            norms: vec![],
+        })
+    }
+
+    /// Updates done.
+    pub fn iterations(&self) -> u32 {
+        self.norms.len().saturating_sub(1) as u32
+    }
+
+    /// The residual at the iterate, as a task.
+    pub fn residual(&self) -> impl FnOnce(&TaskCtx) -> Res<Vec<f64>> + Send + 'static {
+        let (s, u, t) = (self.sys.clone(), self.u.clone(), self.t);
+        move |ctx| s.vector(ctx, &s.residual, At::state(t, &u))
+    }
+
+    /// Takes a residual and says what it means.
+    pub fn check(&mut self, r: Vec<f64>) -> NewtonStep {
+        let own = r.iter().zip(&self.free).filter(|(_, f)| **f);
+        let n = own.map(|(v, _)| v * v).sum::<f64>().sqrt();
+        self.r = r;
+        self.norms.push(n);
+        let (k, l) = (self.iterations(), self.limits);
+        if n <= l.atol + l.rtol * self.norms[0] || (k > 0 && n == 0.0) {
+            NewtonStep::Converged
+        } else if k >= l.max {
+            NewtonStep::GivesUp
+        } else {
+            NewtonStep::GoesOn
+        }
+    }
+
+    /// The Jacobian at the iterate, as a task.
+    pub fn jacobian(
+        &self,
+        alloc: &Arc<Allocator>,
+    ) -> impl FnOnce(&TaskCtx) -> Res<Arc<PxfObject>> + Send + 'static {
+        let (s, u, t) = (self.sys.clone(), self.u.clone(), self.t);
+        let alloc = alloc.clone();
+        move |ctx| {
+            let j = s.matrix(ctx, &[(1.0, &s.jacobian)], At::state(t, &u))?;
+            j.to_pxf(&alloc, s.forms.unit(), false)
+                .map(Arc::new)
+                .map_err(|e| ErrorObject::new(e.code(), e.to_string()))
+        }
+    }
+
+    /// Solves with the Jacobian `a` and moves the iterate.
+    pub fn update(
+        &mut self,
+        eng: &Engine,
+        host: &Host,
+        cx: Option<&ServiceCtx<'_>>,
+        slot: &str,
+        a: Arc<PxfObject>,
+    ) -> Res<()> {
+        let neg: Vec<f64> = self.r.iter().map(|v| -v).collect();
+        let b = eng.vector(&neg, self.sys.forms.unit())?;
+        let (du, _) = eng.linalg_solve(host, cx, slot, &a, b, None)?;
+        let du = fem_assembly::vector_from_pxf(&du)
+            .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
+        if du.len() != self.u.len() {
+            let (got, want) = (du.len(), self.u.len());
+            return Err(ErrorObject::new(
+                codes::HOST_PORT_TYPE,
+                format!("linalg.{slot} returned {got} values for {want} dofs"),
+            ));
+        }
+        let u: Vec<f64> = self.u.iter().zip(&du).map(|(x, d)| x + d).collect();
+        self.u = Arc::new(self.sys.apply_constraints(&u, self.t, 0, false)?);
+        Ok(())
     }
 }
 

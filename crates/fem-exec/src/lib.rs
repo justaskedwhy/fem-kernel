@@ -23,6 +23,7 @@ pub mod expect;
 pub mod norms;
 pub mod output;
 pub mod plugs;
+mod sched;
 pub mod services;
 pub mod system;
 

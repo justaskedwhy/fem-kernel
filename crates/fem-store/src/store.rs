@@ -127,6 +127,7 @@ pub struct Store {
     pub(crate) qp: BTreeMap<String, QpState>,
     pub(crate) step: Option<StepState>,
     pub(crate) warnings: Vec<StoreWarning>,
+    spills: Vec<ObjectId>,
     warned_high: bool,
     warned_spill: bool,
     hints: HashMap<Owner, u64>,
@@ -157,6 +158,7 @@ impl Store {
             qp: BTreeMap::new(),
             step: None,
             warnings: Vec::new(),
+            spills: Vec::new(),
             warned_high: false,
             warned_spill: false,
             hints: HashMap::new(),
@@ -201,6 +203,11 @@ impl Store {
     /// spilled.
     pub fn set_tick(&mut self, tick: StageTick) {
         self.tick = tick;
+    }
+
+    /// The stage now running.
+    pub fn tick(&self) -> StageTick {
+        self.tick
     }
 
     /// Records when an object is next needed (from fem-plan's graph).
@@ -490,10 +497,17 @@ impl Store {
             e.obj = None;
             e.residence = Residence::Disk { path };
             total += e.bytes;
+            self.spills.push(id);
             tracing::debug!(target: "store.spill", id = id.0, bytes = e.bytes);
         }
         self.note_spill(total, ids.len());
         Ok(())
+    }
+
+    /// The objects spilled so far, in order; one that was read back and
+    /// spilled again is there twice.
+    pub fn spills(&self) -> &[ObjectId] {
+        &self.spills
     }
 
     fn note_spill(&mut self, bytes: u64, count: usize) {

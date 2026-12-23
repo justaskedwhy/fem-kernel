@@ -331,6 +331,71 @@ fn tiny_budget_spills_and_gives_identical_results() {
     assert!(want.last().unwrap().1.iter().any(|v| *v > 0.01));
 }
 
+fn report(dir: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(dir.join("report.json")).unwrap()).unwrap()
+}
+
+/// What is needed last spills first (D-079): old outputs wait for the
+/// report, the mesh the writer gets goes into every output. By age alone
+/// the mesh, one of the first objects, would go before most outputs.
+#[test]
+fn spilling_follows_the_next_use_in_the_graph() {
+    let p = Project::new();
+    module(&p.root, "test.writer", "writer", "T1", &[], "");
+    let text = heat_many() + "\n[[writer]]\nuse = \"test.writer@^0.1\"\n";
+    let f = p.problem("heat.toml", &text);
+    let full = fem_exec::run(p.opts(&f));
+    assert_eq!(full.status, Status::Ok, "{}", full.render());
+    let peak = record(full.run_dir.as_ref().unwrap())["memory"]["peak"].as_u64();
+    let mut o = p.opts(&f);
+    o.mem = peak.map(|p| p * 7 / 10);
+    let out = fem_exec::run(o);
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    let r = report(out.run_dir.as_ref().unwrap());
+    let spills = r["memory"]["spills"].as_array().unwrap();
+    let spills: Vec<&str> = spills.iter().map(|s| s.as_str().unwrap()).collect();
+    assert!(spills.len() > 10, "{spills:?}");
+    assert!(!spills.contains(&"mesh_vtk"), "{spills:?}");
+    // Among outputs the older goes first.
+    let numbers = spills.iter().map(|s| s.rsplit('_').next().unwrap());
+    assert!(numbers.is_sorted(), "{spills:?}");
+}
+
+/// The graph in plan.json is what runs: every box shows up in the report,
+/// with the cores plan.json grants it.
+#[test]
+fn the_graph_of_the_plan_is_what_runs() {
+    let p = Project::new();
+    let mut o = p.opts(&p.problem("heat.toml", HEAT));
+    o.threads = Some(2);
+    let out = fem_exec::run(o);
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    let (plan, r) = (out.plan.unwrap(), report(out.run_dir.as_ref().unwrap()));
+    assert_eq!(plan["plan_version"], 2);
+    let key = |v: &serde_json::Value| (v["id"].clone(), v["name"].clone(), v["cores"].clone());
+    let want: Vec<_> = plan["grants"]["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(key)
+        .collect();
+    let stages = r["stages"].as_array().unwrap();
+    let got: Vec<_> = stages.iter().map(key).collect();
+    assert_eq!(want, got);
+    let of = |n: &str| stages.iter().find(|s| s["name"] == n).unwrap();
+    assert_eq!(of("generate")["runs"], 1);
+    assert_eq!(of("step")["runs"], 4);
+    assert_eq!(of("step")["id"].as_str().unwrap().matches('.').count(), 1);
+    // The two outputs after the first one.
+    assert_eq!(stages.last().unwrap()["name"], "report");
+    let out: Vec<_> = stages.iter().filter(|s| s["name"] == "output").collect();
+    assert_eq!((&out[0]["runs"], &out[1]["runs"]), (&1.into(), &2.into()));
+    // Constraints and kernels need the space only: they share the cores.
+    assert_eq!(of("constraints")["cores"], 1);
+    assert_eq!(of("kernels")["cores"], 1);
+    assert_eq!(of("plans")["cores"], 2);
+}
+
 /// Too small a budget for the stored matrices of a time problem: they are
 /// applied matrix-free instead (D-089), with the same result.
 #[test]

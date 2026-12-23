@@ -89,6 +89,8 @@ pub struct Problem {
     pub doc: ProblemFile,
     /// Resolved settings.
     pub settings: Settings,
+    /// `--resume`: the run goes on from a checkpoint.
+    pub resume: bool,
 }
 
 /// Name shown in diagnostics.
@@ -224,6 +226,7 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
         overrides: opts.overrides.clone(),
         doc,
         settings,
+        resume: opts.resume.is_some(),
     })
 }
 

@@ -63,6 +63,7 @@ impl std::fmt::Debug for SpaceModules {
 }
 
 /// One unknown field: its space and its range of system dofs.
+#[derive(Clone)]
 pub struct FieldSpace {
     /// Name, components, degree and unit.
     pub def: FieldDef,
@@ -288,58 +289,77 @@ fn lagrange(mesh: &Mesh, f: &FieldDef, d: &mut Diags) -> Option<Vec<Arc<dyn Elem
 /// The value given for (field, component) at a point, if there is one.
 pub type Given<'a> = dyn Fn(usize, usize, &[f64; 3]) -> Option<f64> + 'a;
 
-impl System {
-    /// Builds the system on a fresh mesh. Errors are plan-time errors that
-    /// needed the mesh (tags, constraint match, ...). `modules` has one
-    /// entry per field.
-    #[allow(clippy::too_many_arguments)]
-    pub fn build(
-        ctx: &TaskCtx,
-        mesh: Arc<Mesh>,
-        forms: Forms,
-        modules: Vec<SpaceModules>,
-        host: Option<&Arc<fem_host::Host>>,
-        doc: &ProblemFile,
-        ucx: &UnitCtx,
-        d: &mut Diags,
-    ) -> Option<System> {
-        let topo = Arc::new(Topology::new(mesh.clone()));
-        let mut fields: Vec<FieldSpace> = Vec::new();
-        let mut start = 0;
-        for (def, m) in forms.fields.iter().zip(modules) {
-            let elements = match m.elements {
-                Some(e) => e,
-                None => lagrange(&mesh, def, d)?,
-            };
-            let space = match FunctionSpace::build(
-                ctx,
-                topo.clone(),
-                elements,
-                Arc::new(DefaultSpace { renumber: false }),
-                def.unit,
-            ) {
-                Ok(s) => Arc::new(s),
-                Err(e) => {
-                    d.error(e.code(), &format!("fields.{}", def.name), e.to_string());
-                    return None;
-                }
-            };
-            let n = space.num_dofs();
-            fields.push(FieldSpace {
-                def: def.clone(),
-                space,
-                start,
-                rules: m.rules,
-            });
-            start += n;
+/// The elements of a field on every cell block: its element module's, else
+/// Lagrange elements of its degree.
+pub fn elements(mesh: &Mesh, def: &FieldDef, m: &SpaceModules, d: &mut Diags) -> Option<Elements> {
+    match &m.elements {
+        Some(e) => Some(e.clone()),
+        None => lagrange(mesh, def, d),
+    }
+}
+
+/// One element per cell block.
+pub type Elements = Vec<Arc<dyn Element>>;
+
+/// The spaces of the fields, one after the other in the system.
+pub fn join_spaces(
+    defs: &[FieldDef],
+    spaces: Vec<Arc<FunctionSpace>>,
+    modules: &[SpaceModules],
+) -> Vec<FieldSpace> {
+    let mut start = 0;
+    let mut out = Vec::new();
+    for ((def, space), m) in defs.iter().zip(spaces).zip(modules) {
+        let n = space.num_dofs();
+        out.push(FieldSpace {
+            def: def.clone(),
+            space,
+            start,
+            rules: m.rules.clone(),
+        });
+        start += n;
+    }
+    out
+}
+
+/// The space of one field.
+pub fn space(
+    ctx: &TaskCtx,
+    topo: &Arc<Topology>,
+    elements: Elements,
+    def: &FieldDef,
+    d: &mut Diags,
+) -> Option<Arc<FunctionSpace>> {
+    let builder = Arc::new(DefaultSpace { renumber: false });
+    match FunctionSpace::build(ctx, topo.clone(), elements, builder, def.unit) {
+        Ok(s) => Some(Arc::new(s)),
+        Err(e) => {
+            d.error(e.code(), &format!("fields.{}", def.name), e.to_string());
+            None
         }
-        let bcs = dirichlet(ctx, &mesh, &fields, doc, ucx, d);
-        // Operators.
-        let split = Splitter {
-            fields: &fields,
-            mesh: &mesh,
-            host,
-        };
+    }
+}
+
+/// The operators of the problem, split into kernels.
+#[derive(Debug)]
+pub struct Operators {
+    named: BTreeMap<String, Op>,
+    residual: Op,
+    jacobian: Op,
+    rhs: Option<Op>,
+    rhs_jacobian: Option<Op>,
+}
+
+impl Operators {
+    /// Splits the forms; `None` after errors.
+    pub fn new(
+        mesh: &Mesh,
+        fields: &[FieldSpace],
+        forms: &Forms,
+        host: Option<&Arc<fem_host::Host>>,
+        d: &mut Diags,
+    ) -> Option<Operators> {
+        let split = Splitter { fields, mesh, host };
         let mut fail = |r: Res<Op>| match r {
             Ok(op) => Some(op),
             Err(e) => {
@@ -375,9 +395,28 @@ impl System {
             true => fail(split.matrix(rest.iter().copied())),
             false => None,
         };
-        if d.has_errors() {
-            return None;
-        }
+        (!d.has_errors()).then_some(Operators {
+            named,
+            residual,
+            jacobian,
+            rhs,
+            rhs_jacobian,
+        })
+    }
+}
+
+impl System {
+    /// Puts the parts together: the assembly plans and the pattern of
+    /// every matrix. Errors are plan-time errors that needed the mesh.
+    pub fn new(
+        ctx: &TaskCtx,
+        mesh: Arc<Mesh>,
+        fields: Vec<FieldSpace>,
+        forms: Forms,
+        bcs: Vec<DirichletBc>,
+        ops: Operators,
+        d: &mut Diags,
+    ) -> Option<System> {
         let mut sys = System {
             mesh,
             fields,
@@ -391,11 +430,11 @@ impl System {
                 indices: vec![],
                 key: fem_ids::Hash256([0; 32]),
             }),
-            named,
-            residual,
-            jacobian,
-            rhs,
-            rhs_jacobian,
+            named: ops.named,
+            residual: ops.residual,
+            jacobian: ops.jacobian,
+            rhs: ops.rhs,
+            rhs_jacobian: ops.rhs_jacobian,
             consts: BTreeMap::new(),
             funcs: BTreeMap::new(),
             unfolded: OnceLock::new(),
@@ -1058,7 +1097,7 @@ fn point_fn(v: &[Val]) -> Box<SendFn> {
 }
 
 /// The `[[bc]]` tables as Dirichlet conditions on dofs.
-fn dirichlet(
+pub fn dirichlet(
     ctx: &TaskCtx,
     mesh: &Mesh,
     fields: &[FieldSpace],

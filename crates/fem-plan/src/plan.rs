@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::diag::Diags;
 use crate::expect::Expectations;
-use crate::graph;
+use crate::graph::{self, TaskGraph};
 use crate::load::Problem;
 use crate::lower::{self, Forms};
 use crate::resolve::{self, Pipeline, SlotUse, Times};
@@ -26,18 +26,20 @@ pub struct Plan {
     pub times: Option<Times>,
     /// The `[expect]` table.
     pub expect: Expectations,
+    /// What runs, in what order: fem-exec runs from this (D-131).
+    pub graph: TaskGraph,
     /// plan.json.
     pub json: Value,
 }
 
-/// Plans a loaded problem with the modules of `host`; `grant` is the
-/// number of cores one kernel task gets. Problems go to `d`; `None` when
-/// the forms could not be lowered at all.
+/// Plans a loaded problem with the modules of `host`, for a run on
+/// `cores` cores. Problems go to `d`; `None` when the forms could not be
+/// lowered at all.
 pub fn plan(
     problem: &Problem,
     host: &Host,
     ucx: &UnitCtx,
-    grant: usize,
+    cores: usize,
     d: &mut Diags,
 ) -> Option<Plan> {
     // Phase 2 and 3: resolve and check.
@@ -114,15 +116,23 @@ pub fn plan(
         .collect();
     let expect = Expectations::read(&problem.doc, ucx, &unknowns, &modules, times.as_ref(), d);
 
-    // Phase 5 and 6: graph and reserve.
-    let graph = graph::build(&pipe, &forms, times.as_ref());
-    let json = plan_json(problem, &pipe, &forms, times.as_ref(), &graph, grant);
+    // Phase 5: the graph, with the core grants (D-091).
+    let graph = graph::build(&graph::Inputs {
+        pipe: &pipe,
+        forms: &forms,
+        times: times.as_ref(),
+        study: expect.study.as_ref(),
+        resume: problem.resume,
+        cores,
+    });
+    let json = plan_json(problem, &pipe, &forms, times.as_ref(), &graph, cores);
     Some(Plan {
         pipe,
         forms,
         names,
         times,
         expect,
+        graph,
         json,
     })
 }
@@ -158,8 +168,8 @@ fn plan_json(
     pipe: &Pipeline,
     forms: &Forms,
     times: Option<&Times>,
-    graph: &graph::TaskGraph,
-    grant: usize,
+    graph: &TaskGraph,
+    cores: usize,
 ) -> Value {
     let s = &problem.settings;
     let system = |ts: &fem_form::TimeSystem| {
@@ -183,7 +193,7 @@ fn plan_json(
         .map(|f| json!({"name": f.name, "components": f.ncomp, "degree": f.degree, "units": f.unit.canonical()}))
         .collect();
     json!({
-        "plan_version": 1,
+        "plan_version": 2,
         "problem": {"path": problem.path.display().to_string(), "hash": problem.hash.to_hex()},
         "stages": pipe.stages.iter().map(|(s, by)| json!({"stage": s, "by": by})).collect::<Vec<_>>(),
         "modules": pipe.uses().iter().map(|u| json!({
@@ -209,6 +219,11 @@ fn plan_json(
             "budget": s.budget,
             "estimate": "sized after the mesh stage (mesh size is known only then): pattern, state, outputs and kernel scratch are reserved before the solve starts",
         },
-        "grants": {"cores_per_kernel_task": grant, "scheduler_threads": 1, "io_threads": s.io_threads},
+        "grants": {
+            "cores": cores, "scheduler_threads": 1, "io_threads": s.io_threads,
+            "stages": graph.walk().iter().map(|n| json!({
+                "id": n.id.to_string(), "name": n.name, "stage": n.stage, "cores": n.grant,
+            })).collect::<Vec<_>>(),
+        },
     })
 }

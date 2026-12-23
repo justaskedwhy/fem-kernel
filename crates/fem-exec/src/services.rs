@@ -14,7 +14,7 @@ use fem_store::{CacheKey, Owner, SumMode};
 use fem_units::Unit;
 use serde_json::{Value, json};
 
-use crate::engine::{Engine, Handle, Res, store_err};
+use crate::engine::{Engine, Handle, NewtonLimits, Res, store_err};
 use crate::system::{At, Op, System};
 use fem_plan::expr::Expr;
 use fem_plan::units::Val;
@@ -484,18 +484,16 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
                 ));
             }
             let u = values(cx, &a["u"])?;
-            let (u, it, res, ok) = e.newton(
-                cx.host,
-                Some(cx),
-                &slot(&a),
-                u,
-                t_of(&a),
-                a["atol"].as_f64().unwrap_or(0.0),
-                a["rtol"].as_f64().unwrap_or(1e-10),
-                a["max_iters"].as_u64().unwrap_or(20) as u32,
-            )?;
-            let r = cx.put(e.vector(&u, sys.forms.state_unit())?);
-            Ok(json!({"ref": r, "converged": ok, "iterations": it, "residuals": res}))
+            let limits = NewtonLimits {
+                atol: a["atol"].as_f64().unwrap_or(0.0),
+                rtol: a["rtol"].as_f64().unwrap_or(1e-10),
+                max: a["max_iters"].as_u64().unwrap_or(20) as u32,
+            };
+            let (n, ok) = e.newton(cx.host, Some(cx), &slot(&a), &u, t_of(&a), limits)?;
+            let r = cx.put(e.vector(&n.u, sys.forms.state_unit())?);
+            Ok(
+                json!({"ref": r, "converged": ok, "iterations": n.iterations(), "residuals": n.norms}),
+            )
         }),
     )?;
 

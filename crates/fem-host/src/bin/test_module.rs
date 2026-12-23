@@ -416,6 +416,7 @@ fn run(
             let y: Vec<f64> = x.iter().map(|v| v * v).collect();
             (json!({}), vec![("result".into(), vector(&a, &y))])
         }
+        ("write", _) => (json!({"files": []}), vec![]),
         ("leak", _) | ("crash_with_lease", _) => {
             let seg = env
                 .input_segment("x")
