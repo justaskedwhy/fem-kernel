@@ -12,7 +12,7 @@ def run(ctx, call):
 
     call.inputs.params: a dict, what the problem says about these stages.
     call.inputs.mesh: the mesh, when the span starts after it, else None.
-    Returns solution, and mesh when this module made it.
+    Returns solution (a list when there are several fields), and mesh when this module made it.
     """
     n = call.inputs.params.get("cells", 8)
     # TODO: your method. This one is linear finite elements.
