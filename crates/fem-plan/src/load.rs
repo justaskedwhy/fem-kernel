@@ -49,6 +49,16 @@ pub struct Setting {
     pub source: Source,
 }
 
+/// The memory budget (D-065). fem-exec turns a share into bytes: only the
+/// store knows the RAM of the machine.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum MemLimit {
+    /// Bytes.
+    Bytes(u64),
+    /// Percent of the RAM, in (0, 100].
+    Percent(f64),
+}
+
 /// The settings that shape the run, resolved.
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -60,15 +70,27 @@ pub struct Settings {
     pub io_threads: usize,
     /// `--deterministic` (D-054).
     pub deterministic: bool,
-    /// Memory budget in bytes (D-065).
-    pub budget: u64,
+    /// Items per part with `--deterministic`; `None` = the runtime's default
+    /// (D-071).
+    pub chunk: Option<usize>,
+    /// `off`, `compact`, `spread` or a core list (D-094).
+    pub affinity: String,
+    /// Cores kept back from kernel tasks (D-094).
+    pub module_reserve: usize,
+    /// Memory budget (D-065).
+    pub budget: MemLimit,
+    /// `off`, `transparent` or `reserved` (D-074).
+    pub huge_pages: String,
+    /// Smallest segment that gets huge pages, in bytes (D-074).
+    pub huge_pages_min: usize,
     /// Dev mode (D-023).
     pub dev: bool,
     /// Module update policy (D-105).
     pub update: String,
     /// Largest batch (D-101).
     pub batch_max_entries: usize,
-    /// Extra module folders from `[modules] search_path`, absolute.
+    /// Extra module folders from `[modules] search_path` and `[dev]
+    /// modules`.
     pub search_path: Vec<PathBuf>,
 }
 
@@ -323,30 +345,31 @@ fn to_json(v: &Toml) -> Json {
     serde_json::to_value(v).unwrap_or(Json::Null)
 }
 
-/// Bytes of RAM, from the default budget (60%).
-fn total_ram() -> u64 {
-    (fem_store::default_limit() as f64 / 0.6) as u64
+/// `"60%"`, `"32G"`, `"512MiB"` or a number of bytes.
+pub fn parse_limit(v: &Json) -> Result<MemLimit, String> {
+    let text = v.as_str().unwrap_or_default().trim();
+    if let Some(p) = text.strip_suffix('%') {
+        let p: f64 = p
+            .trim()
+            .parse()
+            .map_err(|_| format!("bad percentage '{text}'"))?;
+        if !(0.0..=100.0).contains(&p) || p == 0.0 {
+            return Err(format!("percentage '{text}' must be in (0, 100]"));
+        }
+        return Ok(MemLimit::Percent(p));
+    }
+    parse_bytes(v)
+        .map(MemLimit::Bytes)
+        .map_err(|e| format!("{e} or a share of the RAM, e.g. \"60%\""))
 }
 
-/// `"60%"`, `"32G"`, `"512MiB"` or a number of bytes.
+/// `"32G"`, `"512 MiB"` or a number of bytes.
 pub fn parse_bytes(v: &Json) -> Result<u64, String> {
     if let Some(n) = v.as_u64() {
         return Ok(n);
     }
-    let s = v
-        .as_str()
-        .ok_or("expected bytes, e.g. \"32G\" or \"60%\"")?
-        .trim();
-    if let Some(p) = s.strip_suffix('%') {
-        let p: f64 = p
-            .trim()
-            .parse()
-            .map_err(|_| format!("bad percentage '{s}'"))?;
-        if !(0.0..=100.0).contains(&p) || p == 0.0 {
-            return Err(format!("percentage '{s}' must be in (0, 100]"));
-        }
-        return Ok((total_ram() as f64 * p / 100.0) as u64);
-    }
+    let bad = || format!("bad size {v}: expected bytes, e.g. \"32G\", \"512 MiB\"");
+    let s = v.as_str().ok_or_else(bad)?.trim();
     let t = s.trim_end_matches("iB").trim_end_matches('B');
     let (num, mul) = match t.chars().last() {
         Some('K') | Some('k') => (&t[..t.len() - 1], 1u64 << 10),
@@ -358,18 +381,39 @@ pub fn parse_bytes(v: &Json) -> Result<u64, String> {
     let n: f64 = num
         .trim()
         .parse()
-        .map_err(|_| format!("bad size '{s}' (use e.g. 32G, 512M or 60%)"))?;
+        .ok()
+        .filter(|n: &f64| *n >= 0.0)
+        .ok_or_else(bad)?;
     Ok((n * mul as f64) as u64)
 }
 
+fn folders(list: &Json, base: &Path) -> Vec<PathBuf> {
+    let names = list.as_array().into_iter().flatten();
+    names
+        .filter_map(Json::as_str)
+        .map(|s| base.join(s))
+        .collect()
+}
+
 fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Settings {
-    let config: Table = opts
-        .config
-        .as_ref()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| s.parse().ok())
-        .unwrap_or_default();
+    let mut config = Table::new();
+    if let Some(p) = &opts.config {
+        let text = std::fs::read_to_string(p).map_err(|e| e.to_string());
+        match text.and_then(|s| s.parse().map_err(|e| format!("{e}"))) {
+            Ok(t) => config = t,
+            Err(e) => {
+                let e = format!("cannot read {}: {e}", p.display());
+                d.error(codes::PLAN_PROBLEM, "", e);
+            }
+        }
+    }
     let mut list = Vec::new();
+    let in_file = |key: &str| get(&config, key).or_else(|| get(doc, key)).is_some();
+    // The LLD's name for `runtime.chunk`.
+    let chunk_key = match in_file("runtime.deterministic_chunk") {
+        true => "runtime.deterministic_chunk",
+        false => "runtime.chunk",
+    };
     // Machine settings: flag > config > problem > default; problem
     // content: flag > problem > default (D-104).
     let mut pick = |key: &str, flag: Option<Json>, machine: bool, default: Json| -> Json {
@@ -402,12 +446,18 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
         true,
         json!(false),
     );
+    let chunk = pick(chunk_key, None, true, Json::Null);
+    let affinity = pick("runtime.affinity", None, true, json!("off"));
+    let reserve = pick("runtime.module_reserve", None, true, json!(0));
+    let huge = pick("memory.huge_pages", None, true, json!("off"));
+    let huge_min = pick("memory.huge_pages_min", None, true, json!("32 MiB"));
     let budget = pick(
         "memory.budget",
         opts.mem.map(|b| json!(b)),
         true,
         json!("60%"),
     );
+    let search = pick("modules.search_path", None, true, json!([]));
     let update = pick("modules.update", None, true, json!("locked"));
     let batch = pick(
         "runtime.batch_max_entries",
@@ -427,28 +477,60 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
         Json::String(s) if s == "auto" => None,
         v => v.as_u64().map(|n| n.max(1) as usize),
     };
-    let budget = match parse_bytes(&budget) {
-        Ok(b) => b,
-        Err(e) => {
-            d.error(codes::PLAN_PROBLEM, "memory.budget", e);
-            fem_store::default_limit()
+    let mut bad = |key: &str, e: String| {
+        d.error(codes::PLAN_PROBLEM, key, e);
+    };
+    let budget = parse_limit(&budget).unwrap_or_else(|e| {
+        bad("memory.budget", e);
+        MemLimit::Percent(60.0)
+    });
+    let huge_pages_min = parse_bytes(&huge_min).unwrap_or_else(|e| {
+        bad("memory.huge_pages_min", e);
+        0
+    });
+    // The config file has no schema, so these are checked here as well.
+    let huge_pages = huge.as_str().unwrap_or_default().to_string();
+    if !["off", "transparent", "reserved"].contains(&huge_pages.as_str()) {
+        let e = format!("{huge}: expected \"off\", \"transparent\" or \"reserved\"");
+        bad("memory.huge_pages", e);
+    }
+    let count = |v: &Json, key: &str, min: u64, bad: &mut dyn FnMut(&str, String)| {
+        let n = v.as_u64().filter(|n| *n >= min);
+        if n.is_none() {
+            bad(key, format!("{v}: expected a whole number, at least {min}"));
+        }
+        n.map(|n| n as usize)
+    };
+    let chunk = match &chunk {
+        Json::Null => None,
+        v => count(v, chunk_key, 1, &mut bad),
+    };
+    let module_reserve = count(&reserve, "runtime.module_reserve", 0, &mut bad).unwrap_or(0);
+    let affinity = match &affinity {
+        Json::String(s) => s.clone(),
+        v => {
+            bad("runtime.affinity", format!("{v}: expected a string"));
+            "off".into()
         }
     };
-    let search_path = get(doc, "modules.search_path")
-        .and_then(Toml::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Toml::as_str)
-                .map(|s| dir.join(s))
-                .collect()
-        })
-        .unwrap_or_default();
+    // Relative folders start at the file that names them.
+    let from_config = get(&config, "modules.search_path").is_some();
+    let config_dir = opts.config.as_deref().and_then(Path::parent);
+    let base = config_dir.filter(|_| from_config).unwrap_or(dir);
+    let mut search_path = folders(&search, base);
+    let dev_modules = get(doc, "dev.modules").map(to_json);
+    search_path.extend(folders(&dev_modules.unwrap_or_default(), dir));
     Settings {
         list,
         threads,
         io_threads: io.as_u64().unwrap_or(2).max(1) as usize,
         deterministic: det.as_bool().unwrap_or(false),
+        chunk,
+        affinity,
+        module_reserve,
         budget,
+        huge_pages,
+        huge_pages_min: huge_pages_min as usize,
         dev: dev.as_bool().unwrap_or(false),
         update: update.as_str().unwrap_or("locked").to_string(),
         batch_max_entries: batch

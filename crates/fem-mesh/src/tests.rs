@@ -821,15 +821,6 @@ fn polyhedra_are_checked() {
 /// shared memory a module can map, counted by the allocator's hook.
 #[test]
 fn topology_tables_live_in_shared_segments() {
-    #[derive(Default)]
-    struct Count(std::sync::atomic::AtomicUsize);
-    impl fem_shm::ReleaseHook for Count {
-        fn allocated(&self, _: fem_ids::SegmentId, bytes: usize, _: fem_shm::BackingKind) {
-            self.0
-                .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
-        }
-        fn released(&self, _: fem_ids::SegmentId, _: usize, _: fem_shm::BackingKind) {}
-    }
     let m = mesh(&cube_grid(2, false)).unwrap();
     let hook = Arc::new(Count::default());
     let alloc = Allocator::new(hook.clone());
@@ -942,4 +933,43 @@ fn polyhedra_with_more_than_32_edges_keep_every_edge_flip() {
             .unwrap()
     });
     assert!(hex.poly_edge_flips().is_none());
+}
+
+#[test]
+fn declared_tables_fit_their_estimate_and_the_rest_is_noted() {
+    let mut meshes = vec![mesh(&cube_grid(3, false)).unwrap(), ngon_prism(7)];
+    meshes.push(mesh(&cube_grid(2, true)).unwrap());
+    for m in meshes {
+        let mut needs = TopologyNeeds::of([(3, 1), (3, 2), (2, 3), (2, 0), (2, 1), (0, 2)]);
+        needs.orientations = true;
+        needs.facet_map = true;
+        let bound = needs.bytes(&m).unwrap();
+        let (used, before, after) = with_ctx(2, move |ctx| {
+            let hook = Arc::new(Count::default());
+            let t = Topology::with_allocator(m, Allocator::new(hook.clone()), false);
+            t.build_declared(ctx, &needs).unwrap();
+            for &(a, b) in &needs.pairs {
+                t.connectivity(ctx, a, b).unwrap();
+            }
+            t.orientations(ctx).unwrap();
+            let used = hook.0.load(std::sync::atomic::Ordering::Relaxed) as u64;
+            let before = t.undeclared();
+            t.connectivity(ctx, 1, 0).unwrap();
+            (used, before, t.undeclared())
+        });
+        assert!(used <= bound && bound < 4 * used, "{used} of {bound}");
+        assert!(before.is_empty(), "{before:?}");
+        assert_eq!(after, ["(1, 0)"]);
+    }
+}
+
+/// Counts the bytes an allocator gives out.
+#[derive(Default)]
+struct Count(std::sync::atomic::AtomicUsize);
+impl fem_shm::ReleaseHook for Count {
+    fn allocated(&self, _: fem_ids::SegmentId, bytes: usize, _: fem_shm::BackingKind) {
+        self.0
+            .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn released(&self, _: fem_ids::SegmentId, _: usize, _: fem_shm::BackingKind) {}
 }

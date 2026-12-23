@@ -10,7 +10,7 @@ mod solve;
 mod stages;
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -21,8 +21,9 @@ use fem_host::{
 use fem_ids::{ObjectId, codes, warnings};
 use fem_mesh::{Mesh, RefCellRegistry};
 use fem_pxf::PxfObject;
-use fem_runtime::{Determinism, Runtime, RuntimeConfig};
+use fem_runtime::{Affinity, Determinism, Runtime, RuntimeConfig};
 use fem_schema::ErrorObject;
+use fem_shm::HugePages;
 use fem_store::{Owner, Store, StoreConfig};
 use fem_units::Unit;
 use serde_json::{Value, json};
@@ -40,7 +41,7 @@ use fem_plan::Plan;
 use fem_plan::diag::Diags;
 use fem_plan::expect::{Expectations, Quantity};
 use fem_plan::graph::{NodeId, TaskGraph};
-use fem_plan::load::Problem;
+use fem_plan::load::{MemLimit, Problem, Settings};
 use fem_plan::lower::{self, Forms};
 use fem_plan::resolve::{Pipeline, SlotUse, Times};
 use fem_plan::runfolder::{RunFolder, rfc3339};
@@ -139,6 +140,38 @@ struct Run {
     stats: BTreeMap<&'static str, Value>,
 }
 
+/// The runtime as `[runtime]` asks for it (D-071, D-072, D-094).
+fn runtime_config(s: &Settings) -> Result<RuntimeConfig, fem_runtime::RuntimeError> {
+    let mut rc = match s.threads {
+        Some(n) => RuntimeConfig::with_cores(n),
+        None => RuntimeConfig::auto(),
+    };
+    rc.io_threads = s.io_threads.min(rc.cores.max(1)).max(1);
+    if s.deterministic {
+        let chunk = s.chunk.unwrap_or(fem_runtime::DEFAULT_CHUNK);
+        rc.determinism = Determinism::Full { chunk };
+    }
+    rc.affinity = Affinity::parse(&s.affinity)?;
+    rc.module_reserve = s.module_reserve;
+    Ok(rc)
+}
+
+/// The store as `[memory]` asks for it (D-065, D-074).
+fn store_config(s: &Settings, spill: PathBuf, cache: PathBuf) -> StoreConfig {
+    let mut sc = StoreConfig::new(spill, cache);
+    sc.limit = match s.budget {
+        MemLimit::Bytes(b) => b,
+        MemLimit::Percent(p) => fem_store::share_of_ram(p / 100.0),
+    };
+    sc.huge_pages = match s.huge_pages.as_str() {
+        "transparent" => HugePages::Transparent,
+        "reserved" => HugePages::Reserved,
+        _ => HugePages::Off,
+    };
+    sc.huge_pages_min = s.huge_pages_min;
+    sc
+}
+
 /// Runs the phases after Load. `dry` = `fem check`.
 pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) -> Outcome {
     let file = fem_plan::load::display_name(&problem.path);
@@ -155,15 +188,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         }
     };
     // Runtime: one shared pool, two I/O threads (D-052, D-071, D-073).
-    let mut rc = match s.threads {
-        Some(n) => RuntimeConfig::with_cores(n),
-        None => RuntimeConfig::auto(),
-    };
-    rc.io_threads = s.io_threads.min(rc.cores.max(1)).max(1);
-    if s.deterministic {
-        rc.determinism = Determinism::Full { chunk: 1024 };
-    }
-    let rt = match Runtime::new(rc) {
+    let rt = match runtime_config(s).and_then(Runtime::new) {
         Ok(r) => r,
         Err(e) => {
             d.error(e.code(), "runtime", e.to_string());
@@ -171,8 +196,8 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         }
     };
     let project = opts.project();
-    let mut sc = StoreConfig::new(folder.path("spill"), project.join(".fem").join("cache"));
-    sc.limit = s.budget;
+    let cache = project.join(".fem").join("cache");
+    let sc = store_config(s, folder.path("spill"), cache);
     let store = match Store::new(sc) {
         Ok(st) => st,
         Err(e) => {
@@ -214,7 +239,9 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     hc.lock = lock;
     hc.update = UpdatePolicy::parse(&s.update).unwrap_or(UpdatePolicy::Locked);
     hc.batch_max_entries = s.batch_max_entries;
-    hc.threads = grant as u32;
+    // While a module computes the kernel waits, so it may use every core,
+    // the ones kept back for it included (D-094).
+    hc.threads = rt.config().cores as u32;
     hc.cancel = opts.cancel.clone();
     hc.units_check = match ucx.check {
         fem_plan::units::Check::Error => UnitsCheck::Error,
@@ -621,7 +648,7 @@ impl Run {
             .map_err(|e| ErrorObject::new(e.code(), e.to_string()))
     }
 
-    fn finish(self, status: Status, dry: bool) -> Outcome {
+    fn finish(mut self, status: Status, dry: bool) -> Outcome {
         for w in self.eng.store().take_warnings() {
             self.host.warn(ErrorObject::new(w.code, w.message));
         }
@@ -786,6 +813,13 @@ impl Run {
                        "blake3": fem_ids::Hash256(*blake3::hash(&bytes).as_bytes()).to_hex()})
             })
             .collect();
+        // Declared topology is built up front, so this list is empty unless
+        // a declaration is missing (D-077).
+        if let Ok(sys) = self.eng.system() {
+            let late = sys.fields.first().map(|f| f.space.topology().undeclared());
+            let late = late.unwrap_or_default();
+            self.stats.insert("undeclared_topology", json!(late));
+        }
         let report = json!({
             "files": files,
             "status": status.name(),
@@ -819,5 +853,56 @@ impl Run {
             outputs,
             steps: self.steps,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load(problem: &str, config: &str, mem: Option<u64>) -> Settings {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, c) = (dir.path().join("p.toml"), dir.path().join("config.toml"));
+        std::fs::write(&p, format!("schema = \"fem.problem/1.0\"\n{problem}")).unwrap();
+        std::fs::write(&c, config).unwrap();
+        let mut o = PlanOptions::new(&p);
+        o.config = Some(c);
+        o.mem = mem;
+        match fem_plan::load::load(&o) {
+            Ok(p) => p.settings,
+            Err(d) => panic!("{}", d.render()),
+        }
+    }
+
+    #[test]
+    fn settings_reach_the_runtime_and_the_allocator() {
+        let s = load(
+            "[runtime]\nthreads = 3\nio_threads = 1\naffinity = \"0-2\"\nmodule_reserve = 1\ndeterministic = true\ndeterministic_chunk = 7\n[memory]\nbudget = \"1 GiB\"\nhuge_pages = \"transparent\"\nhuge_pages_min = \"2 MiB\"\n",
+            "[runtime]\naffinity = \"compact\"\n",
+            Some(64 << 20),
+        );
+        let rt = Runtime::new(runtime_config(&s).unwrap()).unwrap();
+        assert_eq!(rt.config().affinity, Affinity::Compact);
+        assert_eq!(rt.config().module_reserve, 1);
+        assert_eq!(rt.config().determinism, Determinism::Full { chunk: 7 });
+        assert_eq!(rt.budget_cores(), 2);
+        let dir = tempfile::tempdir().unwrap();
+        let sc = store_config(&s, dir.path().join("spill"), dir.path().join("cache"));
+        let store = Store::new(sc).unwrap();
+        assert_eq!(store.budget().limit(), 64 << 20);
+        // The engine, the host and the store share this allocator.
+        let eng = Engine::new(rt, store, 2);
+        assert_eq!(eng.alloc.huge_pages(), (HugePages::Transparent, 2 << 20));
+        // Every one with its source (D-104).
+        let source = |key: &str| {
+            let x = s.list.iter().find(|x| x.key == key);
+            x.map(|x| x.source.name())
+        };
+        assert_eq!(source("runtime.affinity"), Some("config"));
+        assert_eq!(source("runtime.module_reserve"), Some("problem"));
+        assert_eq!(source("runtime.deterministic_chunk"), Some("problem"));
+        assert_eq!(source("memory.budget"), Some("flag"));
+        assert_eq!(source("memory.huge_pages"), Some("problem"));
+        assert_eq!(source("memory.huge_pages_min"), Some("problem"));
     }
 }

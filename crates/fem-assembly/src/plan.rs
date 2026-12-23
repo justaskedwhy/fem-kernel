@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use fem_form::MeasureKind;
-use fem_mesh::{Csr, Topology};
+use fem_mesh::{Csr, Topology, TopologyNeeds};
 use fem_runtime::TaskCtx;
 use fem_space::{Constraints, FunctionSpace};
 use smallvec::SmallVec;
@@ -145,6 +145,17 @@ impl AssemblyPlan {
     pub fn is_empty(&self) -> bool {
         self.work.is_empty()
     }
+}
+
+/// The topology a plan over facets asks for (D-077); with `tagged`, over
+/// the facets of a tag. A plan over cells needs none.
+pub fn facet_needs(dim: u8, tagged: bool) -> TopologyNeeds {
+    let mut n = TopologyNeeds::default();
+    if dim > 0 {
+        n.pairs.extend([(dim, dim - 1), (dim - 1, dim), (dim, 0)]);
+        n.facet_map = tagged;
+    }
+    n
 }
 
 fn facet_work(

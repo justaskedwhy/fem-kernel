@@ -12,18 +12,18 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use fem_assembly::{
     AssemblyPlan, Block, CoeffSource, CsrMatrix, Integral, Pattern, Place, PointFn, RuleSource,
-    apply_action, assemble_matrix, assemble_vector, fold_vector, system_sparsity,
+    apply_action, assemble_matrix, assemble_vector, facet_needs, fold_vector, system_sparsity,
 };
 use fem_form::{
     CoefSource, ExprId, Graph, LocalKernel, MeasureKind, NodeKind, OutKind, RefKernel, WeakForm,
     derivative,
 };
 use fem_ids::codes;
-use fem_mesh::{Mesh, Topology};
+use fem_mesh::{Mesh, Topology, TopologyNeeds};
 use fem_runtime::TaskCtx;
 use fem_schema::ErrorObject;
 use fem_schema::generated::problem::{BcOn, ProblemFile};
-use fem_space::{Constraints, DefaultSpace, Element, FunctionSpace, Lagrange};
+use fem_space::{Constraints, DefaultSpace, Element, FunctionSpace, Lagrange, SpaceBuilder};
 use fem_units::Unit;
 
 use fem_plan::diag::Diags;
@@ -322,6 +322,32 @@ pub fn join_spaces(
     out
 }
 
+/// The kernel's own space builder.
+fn builder() -> DefaultSpace {
+    DefaultSpace { renumber: false }
+}
+
+/// The topology the spaces, the boundary conditions and the integrals over
+/// facets ask for (D-077).
+pub fn topology_needs(
+    mesh: &Mesh,
+    elements: &[Elements],
+    forms: &Forms,
+    doc: &ProblemFile,
+) -> TopologyNeeds {
+    let mut needs = TopologyNeeds::default();
+    for e in elements {
+        needs.merge(builder().needs(mesh, e));
+    }
+    for m in forms.measures().filter(|m| m.kind != MeasureKind::Dx) {
+        needs.merge(facet_needs(mesh.dim, !m.tags.is_empty()));
+    }
+    if !doc.bc.is_empty() {
+        needs.merge(facet_needs(mesh.dim, true));
+    }
+    needs
+}
+
 /// The space of one field.
 pub fn space(
     ctx: &TaskCtx,
@@ -330,7 +356,7 @@ pub fn space(
     def: &FieldDef,
     d: &mut Diags,
 ) -> Option<Arc<FunctionSpace>> {
-    let builder = Arc::new(DefaultSpace { renumber: false });
+    let builder = Arc::new(builder());
     match FunctionSpace::build(ctx, topo.clone(), elements, builder, def.unit) {
         Ok(s) => Some(Arc::new(s)),
         Err(e) => {

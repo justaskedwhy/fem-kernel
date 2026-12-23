@@ -6,7 +6,7 @@ use std::fmt::Debug;
 use std::sync::{Arc, OnceLock};
 
 use fem_ids::ObjectId;
-use fem_mesh::{Mesh, Topology};
+use fem_mesh::{Mesh, Topology, TopologyNeeds};
 use fem_runtime::TaskCtx;
 use fem_units::Unit;
 
@@ -42,6 +42,12 @@ pub struct SpaceParts {
 pub trait SpaceBuilder: Send + Sync {
     /// Name used in error messages (module id, or the kernel default).
     fn name(&self) -> &str;
+
+    /// The topology `build` will ask for, so that it is built before and
+    /// within the budget (D-077).
+    fn needs(&self, _mesh: &Mesh, _elems: &BlockElements) -> TopologyNeeds {
+        TopologyNeeds::default()
+    }
 
     /// Numbers the dofs and returns the parts.
     fn build(&self, ctx: &TaskCtx, topo: &Topology, elems: &BlockElements) -> Result<SpaceParts>;

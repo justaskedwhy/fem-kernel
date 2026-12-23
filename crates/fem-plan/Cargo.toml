@@ -14,7 +14,6 @@ fem-units.workspace = true
 fem-schema.workspace = true
 fem-pxf.workspace = true
 fem-form.workspace = true
-fem-store.workspace = true
 fem-host.workspace = true
 blake3.workspace = true
 serde_json.workspace = true

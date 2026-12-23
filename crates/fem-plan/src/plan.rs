@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::diag::Diags;
 use crate::expect::Expectations;
 use crate::graph::{self, TaskGraph};
-use crate::load::Problem;
+use crate::load::{MemLimit, Problem};
 use crate::lower::{self, Forms};
 use crate::resolve::{self, Pipeline, SlotUse, Times};
 use crate::units::{UnitCtx, Val};
@@ -216,7 +216,10 @@ fn plan_json(
         })),
         "graph": graph::to_json(graph),
         "memory": {
-            "budget": s.budget,
+            "budget": match s.budget {
+                MemLimit::Bytes(b) => json!(b),
+                MemLimit::Percent(p) => json!(format!("{p}%")),
+            },
             "estimate": "sized after the mesh stage (mesh size is known only then): pattern, state, outputs and kernel scratch are reserved before the solve starts",
         },
         "grants": {

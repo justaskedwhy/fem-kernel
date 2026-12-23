@@ -2,6 +2,7 @@
 
 use fem_mesh::Topology;
 use fem_space::FunctionSpace;
+use fem_store::Reservation;
 
 use super::*;
 use crate::sched::{Flow, Work};
@@ -15,6 +16,8 @@ pub(super) struct Build {
     /// One per field.
     modules: Vec<SpaceModules>,
     topology: Option<Arc<Topology>>,
+    /// Stands for the part of the topology that is in plain memory.
+    keys: Option<Reservation>,
     /// One per field.
     spaces: Vec<Option<Arc<FunctionSpace>>>,
     bcs: Option<Vec<DirichletBc>>,
@@ -198,7 +201,9 @@ impl Run {
         Ok(Flow::Next)
     }
 
-    /// The elements of every field and the mesh topology.
+    /// The elements of every field and the topology they, the boundary
+    /// conditions and the integrals ask for: reserved in the budget, then
+    /// built before anything uses it (D-077).
     pub(super) fn topology(&mut self) -> Res<Work<Run>> {
         let mesh = self.build.mesh.clone().ok_or_else(|| not_yet("the mesh"))?;
         for (def, m) in self.forms.fields.iter().zip(&mut self.build.modules) {
@@ -207,9 +212,32 @@ impl Run {
         if self.d.has_errors() {
             return Ok(Work::here(|r: &mut Run| Ok(r.checked())));
         }
+        let modules = self.build.modules.iter();
+        let elements: Vec<_> = modules.filter_map(|m| m.elements.clone()).collect();
+        let needs = system::topology_needs(&mesh, &elements, &self.forms, &self.problem.doc);
+        let failed = |e: fem_mesh::MeshError| ErrorObject::new(e.code(), e.to_string());
+        let bytes = needs.bytes(&mesh).map_err(failed)?;
+        let over = move |e: fem_store::StoreError| {
+            let m = format!("the mesh topology needs up to {bytes} bytes: {e}");
+            ErrorObject::new(codes::PLAN_BUDGET, m).with_hint("raise --mem or [memory] budget")
+        };
+        let mut promise = self.eng.with_store_ctx("topology", move |st, ctx| {
+            st.make_room(ctx, bytes).map_err(over)?;
+            st.reserve(bytes, Owner::Kernel("topology")).map_err(over)
+        })?;
+        let alloc = self.eng.alloc.clone();
         Ok(Work::pool(
-            move |_| Ok(Arc::new(Topology::new(mesh))),
+            move |ctx| {
+                let t = Topology::with_allocator(mesh, alloc, false);
+                t.build_declared(ctx, &needs).map_err(failed)?;
+                // From here on the tables themselves count.
+                promise.claim(bytes);
+                Ok(Arc::new(t))
+            },
             |r: &mut Run, t| {
+                let bytes = t.plain_bytes() as u64;
+                let keys = r.eng.store().reserve(bytes, Owner::Kernel("topology"));
+                r.build.keys = Some(keys.map_err(store_err)?);
                 r.build.topology = Some(t);
                 Ok(Flow::Next)
             },

@@ -319,8 +319,10 @@ impl Registry {
             let Ok(rd) = std::fs::read_dir(dir) else {
                 continue;
             };
+            // A folder of modules, or a module itself (`[dev] modules`).
             let mut subs: Vec<PathBuf> = rd
                 .filter_map(|e| e.ok().map(|e| e.path()))
+                .chain([dir.clone()])
                 .filter(|p| p.join(MANIFEST_FILE).is_file())
                 .collect();
             subs.sort();

@@ -210,6 +210,9 @@ impl Run {
     pub(super) fn node_fields(&mut self) -> Res<Flow> {
         let sys = self.eng.system()?;
         let order = self.problem.doc.output.as_ref();
+        // `[output] fields`; none named = all. results.h5 keeps every field:
+        // `[expect]`, the postprocessors and `--resume` read them there.
+        let only = order.map(|o| o.fields.clone()).unwrap_or_default();
         let order = order.and_then(|o| serde_json::to_value(o.node_ordering).ok());
         let order = order.and_then(|v| v.as_str().map(str::to_string));
         let order = order.unwrap_or_else(|| "vtk".into());
@@ -237,6 +240,9 @@ impl Run {
             };
             w.nodes = vec![(mesh_name.clone(), mesh)];
             for (i, f) in sys.fields.iter().enumerate() {
+                if !only.is_empty() && !only.contains(&f.def.name) {
+                    continue;
+                }
                 let u = self.values_of(w, i)?;
                 let obj = crate::output::node_field(&self.eng.alloc, f, &u)?;
                 let name = format!("{}_nodes_{n:06}", f.def.name);

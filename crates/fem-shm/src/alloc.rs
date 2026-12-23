@@ -124,6 +124,11 @@ impl Allocator {
         self
     }
 
+    /// The huge-page mode and the smallest heap segment it is used for.
+    pub fn huge_pages(&self) -> (HugePages, usize) {
+        (self.huge_pages, self.huge_pages_min)
+    }
+
     /// Allocates a zero-filled segment (L-17). `Backing::File` maps the file
     /// instead, like [`Allocator::map_file`].
     pub fn alloc(&self, spec: SegmentSpec) -> Result<Segment, ShmError> {

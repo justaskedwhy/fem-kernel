@@ -94,9 +94,7 @@ impl std::fmt::Debug for Engine {
 impl Engine {
     /// A new engine.
     pub fn new(rt: Arc<Runtime>, store: Store, grant: usize) -> Engine {
-        let alloc = Arc::new(Allocator::new(fem_store::StoreHook::new(
-            store.budget().clone(),
-        )));
+        let alloc = store.allocator().clone();
         Engine {
             rt,
             alloc,

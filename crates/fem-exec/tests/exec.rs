@@ -751,6 +751,33 @@ fn a_matrix_is_a_list_of_rows() {
 }
 
 #[test]
+fn topology_is_declared_and_counts_in_the_budget() {
+    let p = Project::new();
+    let f = p.problem("poisson.toml", POISSON);
+    let out = fem_exec::run(p.opts(&f));
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    let stats = &report(out.run_dir.as_ref().unwrap())["stats"];
+    assert_eq!(stats["undeclared_topology"], serde_json::json!([]));
+    // A budget the mesh fits and its topology does not.
+    let mut o = p.opts(&f);
+    o.mem = Some(1500);
+    let out = fem_exec::run(o);
+    assert_eq!(out.status, Status::OutOfMemory);
+    let text = out.render();
+    assert!(text.contains("the mesh topology needs up to"), "{text}");
+}
+
+#[test]
+fn output_fields_must_exist() {
+    let p = Project::new();
+    let text = format!("{POISSON}\n[output]\nfields = [\"u\", \"w\"]\n");
+    let out = fem_exec::check(p.opts(&p.problem("fields.toml", &text)));
+    assert_eq!(out.status, Status::PlanFailed);
+    let text = out.render();
+    assert!(text.contains("`w` is not a field"), "{text}");
+}
+
+#[test]
 fn lists_that_do_not_fit_are_plan_errors() {
     let p = Project::new();
     for (k, (kappa, why)) in [

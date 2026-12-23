@@ -242,6 +242,13 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             );
         }
     }
+    let written = doc.output.iter().flat_map(|o| &o.fields);
+    for (k, f) in written.enumerate() {
+        if !doc.fields.contains_key(f) {
+            let msg = format!("`{f}` is not a field of [fields]");
+            d.error(codes::PLAN_PROBLEM, &format!("output.fields[{k}]"), msg);
+        }
+    }
     let mut stages: Vec<(&'static str, String)> = Vec::new();
     let mesher = match &doc.mesher {
         Some(s) => slot(host, s, "mesher", "mesh", "mesher", d),

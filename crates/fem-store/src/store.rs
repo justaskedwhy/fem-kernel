@@ -115,7 +115,7 @@ pub struct EntryInfo {
 #[derive(Debug)]
 pub struct Store {
     pub(crate) budget: Arc<Budget>,
-    pub(crate) alloc: Allocator,
+    pub(crate) alloc: Arc<Allocator>,
     pub(crate) cfg: StoreConfig,
     pub(crate) table: BTreeMap<ObjectId, Entry>,
     pub(crate) by_hash: HashMap<Hash256, ObjectId>,
@@ -146,7 +146,7 @@ impl Store {
             .map_err(|e| StoreError::spill_io(&cfg.spill_dir, e))?;
         Ok(Store {
             budget,
-            alloc,
+            alloc: Arc::new(alloc),
             cfg,
             table: BTreeMap::new(),
             by_hash: HashMap::new(),
@@ -173,7 +173,7 @@ impl Store {
     }
 
     /// The allocator every kernel object is built with, so its bytes count.
-    pub fn allocator(&self) -> &Allocator {
+    pub fn allocator(&self) -> &Arc<Allocator> {
         &self.alloc
     }
 
