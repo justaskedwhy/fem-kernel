@@ -16,10 +16,10 @@ units = "1"
 
 ### `build`
 
-Numbers the global dofs; elements has the element of each block of cells, components how many numbers the field has at each node.
+Numbers the global dofs; elements has the element of each block of cells, components how many numbers the field has at each node, topology the tables of the capability of that name.
 
 - Params: `components: int`
-- Inputs: `elements: ElementSpec[]`, `mesh: Mesh`
+- Inputs: `elements: ElementSpec[]`, `mesh: Mesh`, `topology: MeshTopology?`
 - Outputs: `parts: SpaceParts`
 
 ### `interpolate` (optional)
@@ -64,6 +64,7 @@ What `[capabilities]` in the manifest can say:
 | `interpolate` | `bool` | `false` |  |
 | `max_cells` | `int` | `0` | Largest block the module accepts; 0 = no limit |
 | `provides_geometry` | `bool` | `false` |  |
+| `topology` | `list of "cells_facets", "cells_edges", "cells_vertices", "facets_cells", "facets_edges", "facets_vertices", "edges_cells", "edges_facets", "edges_vertices", "vertices_cells", "vertices_facets", "vertices_edges"` | `[]` | Tables of the mesh that build needs: which edges each cell has, for example. The kernel makes them before, within the memory budget |
 | `transfer` | `bool` | `false` |  |
 
 ## What the kernel checks

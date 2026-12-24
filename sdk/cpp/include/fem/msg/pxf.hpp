@@ -31,6 +31,7 @@ struct LocalVectorsMeta;
 struct MeshMetaCellBlocksItem;
 struct MeshMetaFacetBlocksItem;
 struct MeshMeta;
+struct MeshTopologyMeta;
 struct OperatorMeta;
 struct QuadratureRuleMeta;
 struct RefCellMetaEntities;
@@ -387,6 +388,20 @@ struct MeshMeta {
 
     /// Reads and checks it; throws `schema.invalid`.
     static MeshMeta parse(const json& j, const std::string& at = "MeshMeta");
+    json to_json() const;
+};
+
+/// Which vertices, edges, facets and cells of a mesh belong together: the tables a function_space module lists in its capability `topology` (D-077). Table cells_edges has in row c the edges of cell c: tables/cells_edges/targets from offsets[c] to offsets[c+1]. Rows of cells follow the order of the reference cell, all others go up. The schema checks the header's meta; x-pxf lists the arrays.
+struct MeshTopologyMeta {
+    /// Dimension of the cells. In 2D facets and edges are the same, in 1D facets and vertices
+    std::int64_t dim{};
+    /// The tables that are here; one that does not exist in this dimension is left out
+    std::vector<std::string> tables{};
+    /// Fields this version does not know.
+    json unknown = json::object();
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static MeshTopologyMeta parse(const json& j, const std::string& at = "MeshTopologyMeta");
     json to_json() const;
 };
 

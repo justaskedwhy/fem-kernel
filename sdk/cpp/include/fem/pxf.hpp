@@ -294,6 +294,22 @@ public:
     std::span<const std::int32_t> partition() const { return at("partition").span<std::int32_t>(); }
 };
 
+/// Which vertices, edges, facets and cells of a mesh belong together: the tables a function_space module lists in its capability `topology` (D-077). Table cells_edges has in row c the edges of cell c: tables/cells_edges/targets from offsets[c] to offsets[c+1]. Rows of cells follow the order of the reference cell, all others go up.
+class MeshTopology : public Object {
+public:
+    MeshTopology() : Object("MeshTopology") {}
+    explicit MeshTopology(Object o) : Object(detail::expect(std::move(o), "MeshTopology")) {}
+    /// One with this meta and no arrays yet.
+    static MeshTopology with_meta(json meta) { return MeshTopology(Object("MeshTopology", std::move(meta))); }
+
+    /// `vertex_points` (V), indices.
+    std::span<const std::int32_t> vertex_points() const { return at("vertex_points").span<std::int32_t>(); }
+    /// `tables/*/offsets` (R*+1), indices; optional.
+    std::span<const std::int64_t> tables_offsets(const Key& block) const { return at("tables/" + block.text + "/offsets").span<std::int64_t>(); }
+    /// `tables/*/targets` (K*), indices; optional.
+    std::span<const std::int32_t> tables_targets(const Key& block) const { return at("tables/" + block.text + "/targets").span<std::int32_t>(); }
+};
+
 /// A linear operator without a matrix (D-089): modules apply it with core.linalg.matvec.
 class Operator : public Object {
 public:

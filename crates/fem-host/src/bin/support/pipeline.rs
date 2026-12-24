@@ -226,6 +226,9 @@ fn space(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Res<PxfObject> {
         dofs.extend(own);
         m.cells.push(cell.to_vec());
     }
+    if c.module == "test.space_edges" {
+        same_edges(c, &m.cells)?;
+    }
     let at: Vec<f64> = m.points.chunks(3).rev().flatten().copied().collect();
     let meta = json!({"num_dofs": n * bs, "block_size": bs, "extraction": kind});
     let mut o = Make::new::<types::SpaceParts>(a, meta)
@@ -241,6 +244,38 @@ fn space(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Res<PxfObject> {
             .i32("extraction/cell", &[m.cells.len()], &vec![0; m.cells.len()]);
     }
     Ok(o.done())
+}
+
+/// The tables of the capability `topology`: every edge of a cell joins two of
+/// its vertices, and lists the cell in turn.
+fn same_edges(c: &Call<'_>, cells: &[Vec<i32>]) -> Res<()> {
+    let t = c.input("topology")?;
+    if t.meta()["tables"] != json!(["cells_edges", "edges_vertices", "edges_cells"]) {
+        return Err(fail(&format!("tables {}", t.meta()["tables"])));
+    }
+    let row = |name: &str, i: usize| -> Res<Vec<i32>> {
+        let o = t
+            .array(&format!("tables/{name}/offsets"))
+            .map_err(|e| fail(&e.to_string()))?;
+        let o = o.to_vec::<i64>().map_err(|e| fail(&e.to_string()))?;
+        let all = c.indices("topology", &format!("tables/{name}/targets"))?;
+        Ok(all[o[i] as usize..o[i + 1] as usize].to_vec())
+    };
+    let point = c.indices("topology", "vertex_points")?;
+    for (k, cell) in cells.iter().enumerate() {
+        let edges = row("cells_edges", k)?;
+        for &e in &edges {
+            let ends = row("edges_vertices", e as usize)?;
+            let own = ends.iter().all(|&v| cell.contains(&point[v as usize]));
+            if edges.len() != cell.len()
+                || !own
+                || !row("edges_cells", e as usize)?.contains(&(k as i32))
+            {
+                return Err(fail(&format!("edge {e} of cell {k}")));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn interpolate(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {

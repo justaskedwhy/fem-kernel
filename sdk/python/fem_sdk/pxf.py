@@ -465,6 +465,25 @@ class FacetBatch(PxfObject):
     TYPE = "FacetBatch"
 
 
+class MeshTopology(PxfObject):
+    """Which vertices, edges, facets and cells of a mesh belong together (D-077).
+
+    A function_space module gets the tables that it lists in its capability ``topology``.
+    """
+
+    TYPE = "MeshTopology"
+
+    @property
+    def vertex_points(self) -> np.ndarray:
+        """The mesh point of every vertex."""
+        return self.arrays["vertex_points"]
+
+    def table(self, name: str) -> tuple[np.ndarray, np.ndarray]:
+        """Offsets and targets of a table: ``cells_edges`` has the edges of cell ``c`` in
+        ``targets[offsets[c]:offsets[c + 1]]``."""
+        return self.arrays[f"tables/{name}/offsets"], self.arrays[f"tables/{name}/targets"]
+
+
 class FieldSplit(PxfObject):
     """The block structure of a mixed system, for block preconditioners (D-025)."""
 

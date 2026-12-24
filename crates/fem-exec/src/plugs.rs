@@ -170,10 +170,8 @@ fn start(host: &Host, u: &SlotUse) -> Res<InstanceId> {
 pub fn elements(host: &Arc<Host>, u: &SlotUse, def: &FieldDef, mesh: &Mesh) -> Res<Elements> {
     let id = start(host, u)?;
     let one = |b: &fem_mesh::CellBlock| {
-        let cell = b.refcell().cloned().ok_or_else(|| {
-            let m = format!("{}: {}", u.slot, crate::system::POLYHEDRA);
-            ErrorObject::new(codes::PLAN_NOT_SUPPORTED, m)
-        })?;
+        let cell = b.refcell().cloned();
+        let cell = cell.ok_or_else(|| crate::system::no_element().with_stage(&u.slot))?;
         if let Some(i) = host.instance(id) {
             takes_cell(&i, cell.shape())?;
         }

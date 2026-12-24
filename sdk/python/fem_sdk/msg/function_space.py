@@ -19,6 +19,7 @@ class FunctionSpaceBuildInputs(Open):
 
     elements: ObjRef
     mesh: ObjRef
+    topology: ObjRef | None = None
 
 
 class FunctionSpaceBuildOutputs(Open):

@@ -424,11 +424,21 @@ impl Run {
         }
         let modules = self.build.modules.iter();
         let elements: Vec<_> = modules.filter_map(|m| m.elements.clone()).collect();
-        let needs = match self.problem.settings.topology_declared {
+        let mut needs = match self.problem.settings.topology_declared {
             true => system::topology_needs(&mesh, &elements, &self.forms, &self.problem.doc),
             // Built where it is first used (`[mesh] topology`).
             false => fem_mesh::TopologyNeeds::default(),
         };
+        // The modules get these from the kernel, so they are shared.
+        let mut shared = false;
+        for m in self.pipe.spaces.values() {
+            let Some(u) = &m.function_space else { continue };
+            let own = fem_host::space::topology_needs(&u.record, mesh.dim)?;
+            shared |= !own.pairs.is_empty();
+            if self.problem.settings.topology_declared {
+                needs.merge(own);
+            }
+        }
         let failed = |e: fem_mesh::MeshError| ErrorObject::new(e.code(), e.to_string());
         let bytes = needs.bytes(&mesh).map_err(failed)?;
         let over = move |e: fem_store::StoreError| {
@@ -442,7 +452,7 @@ impl Run {
         let alloc = self.eng.alloc.clone();
         Ok(Work::pool(
             move |ctx| {
-                let t = Topology::with_allocator(mesh, alloc, false);
+                let t = Topology::with_allocator(mesh, alloc, shared);
                 t.build_declared(ctx, &needs).map_err(failed)?;
                 // From here on the tables themselves count.
                 promise.claim(bytes);

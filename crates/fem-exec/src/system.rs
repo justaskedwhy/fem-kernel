@@ -307,17 +307,20 @@ impl Splitter<'_> {
 }
 
 /// Why there is no element on a block without a reference cell.
-pub(crate) const POLYHEDRA: &str =
-    "fields on polyhedra, and on polygons with more than 32 sides, are not supported yet";
+pub(crate) fn no_element() -> ErrorObject {
+    ErrorObject::new(
+        codes::PLAN_NOT_SUPPORTED,
+        "fields on polyhedra, and on polygons with more than 32 sides, are not supported yet",
+    )
+}
 
 fn lagrange(mesh: &Mesh, f: &FieldDef, d: &mut Diags) -> Option<Vec<Arc<dyn Element>>> {
     let mut elements: Vec<Arc<dyn Element>> = Vec::new();
     for (b, blk) in mesh.blocks().iter().enumerate() {
         let Some(cell) = blk.refcell() else {
-            d.error(
-                codes::PLAN_NOT_SUPPORTED,
+            d.object(
+                &no_element().with_detail("cell_block", serde_json::json!(b)),
                 "fields",
-                format!("{POLYHEDRA} (cell block {b})"),
             );
             return None;
         };

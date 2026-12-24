@@ -19,6 +19,8 @@ struct BuildIn : In {
     std::vector<fem::ElementSpec> elements() const { return In::list<fem::ElementSpec>("elements"); }
     /// `mesh`: Mesh.
     fem::Mesh mesh() const { return fem::Mesh(In::object("mesh")); }
+    /// `topology`: MeshTopology?.
+    std::optional<fem::MeshTopology> topology() const { return In::maybe<fem::MeshTopology>("topology"); }
 };
 
 /// The outputs of `build`.
@@ -104,8 +106,8 @@ struct ExtractOut : Out {
 /// The base of function_space modules: Builds the DofMap, extraction, weights, implied constraints and optional geometry map.
 class FunctionSpace : public Module {
 public:
-    /// Numbers the global dofs; elements has the element of each block of cells, components how many numbers the field has at each node. Required.
-    /// Inputs: elements (ElementSpec[]), mesh (Mesh).
+    /// Numbers the global dofs; elements has the element of each block of cells, components how many numbers the field has at each node, topology the tables of the capability of that name. Required.
+    /// Inputs: elements (ElementSpec[]), mesh (Mesh), topology (MeshTopology?).
     /// Outputs: parts (SpaceParts).
     virtual void build(Ctx& ctx, const function_space::BuildIn& in, function_space::BuildOut& out) = 0;
 

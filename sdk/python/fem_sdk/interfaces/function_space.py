@@ -22,6 +22,7 @@ class FunctionSpace(Interface):
         "interpolate": False,
         "max_cells": 0,
         "provides_geometry": False,
+        "topology": [],
         "transfer": False,
     }
     OPERATIONS = {
@@ -29,7 +30,7 @@ class FunctionSpace(Interface):
             "build",
             required=True,
             params=["components"],
-            inputs=(Port("elements", ("ElementSpec",), True, False, True), Port("mesh", ("Mesh",), False, False, True),),
+            inputs=(Port("elements", ("ElementSpec",), True, False, True), Port("mesh", ("Mesh",), False, False, True), Port("topology", ("MeshTopology",), False, True, True),),
             outputs=(Port("parts", ("SpaceParts",), False, False, True),),
         ),
         "interpolate": Operation(
@@ -63,11 +64,11 @@ class FunctionSpace(Interface):
     }
 
     def build(self, fn: F) -> F:
-        """Numbers the global dofs; elements has the element of each block of cells, components how many numbers the field has at each node.
+        """Numbers the global dofs; elements has the element of each block of cells, components how many numbers the field has at each node, topology the tables of the capability of that name.
 
         Required.
         Params: components (int).
-        Inputs: elements (ElementSpec[]), mesh (Mesh).
+        Inputs: elements (ElementSpec[]), mesh (Mesh), topology (MeshTopology?).
         Outputs: parts (SpaceParts).
         """
         return self._operation("build", fn)

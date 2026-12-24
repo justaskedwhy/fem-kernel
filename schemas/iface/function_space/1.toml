@@ -13,9 +13,9 @@ checks = [
 [[operation]]
 name     = "build"
 required = true
-summary  = "Numbers the global dofs; elements has the element of each block of cells, components how many numbers the field has at each node"
+summary  = "Numbers the global dofs; elements has the element of each block of cells, components how many numbers the field has at each node, topology the tables of the capability of that name"
 params   = { components = "int" }
-inputs   = { mesh = "Mesh", elements = "ElementSpec[]" }
+inputs   = { mesh = "Mesh", elements = "ElementSpec[]", topology = "MeshTopology?" }
 outputs  = { parts = "SpaceParts" }
 
 [[operation]]
@@ -53,4 +53,5 @@ max_cells     = { type = "int", default = 0, description = "Largest block the mo
 extraction        = { type = "enum", values = ["none", "tensor", "table", "module"], default = "none" }
 provides_geometry = { type = "bool", default = false }
 interpolate       = { type = "bool", default = false }
+topology          = { type = "enum[]", values = ["cells_facets", "cells_edges", "cells_vertices", "facets_cells", "facets_edges", "facets_vertices", "edges_cells", "edges_facets", "edges_vertices", "vertices_cells", "vertices_facets", "vertices_edges"], default = [], description = "Tables of the mesh that build needs: which edges each cell has, for example. The kernel makes them before, within the memory budget (D-077)" }
 transfer          = { type = "bool", default = false }

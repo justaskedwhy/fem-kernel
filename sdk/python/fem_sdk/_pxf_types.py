@@ -231,6 +231,16 @@ TYPES: dict[str, TypeSpec] = {
             ArraySpec("partition", "i32", ("Ctot",), False, "index", None),
         ),
     ),
+    "MeshTopology": TypeSpec(
+        "1.0",
+        "Which vertices, edges, facets and cells of a mesh belong together: the tables a function_space module lists in its capability `topology` (D-077). Table cells_edges has in row c the edges of cell c: tables/cells_edges/targets from offsets[c] to offsets[c+1]. Rows of cells follow the order of the reference cell, all others go up.",
+        {},
+        (
+            ArraySpec("vertex_points", "i32", ("V",), True, "index", None),
+            ArraySpec("tables/*/offsets", "i64", ("R*+1",), False, "index", None),
+            ArraySpec("tables/*/targets", "i32", ("K*",), False, "index", None),
+        ),
+    ),
     "Operator": TypeSpec(
         "1.0",
         "A linear operator without a matrix (D-089): modules apply it with core.linalg.matvec.",

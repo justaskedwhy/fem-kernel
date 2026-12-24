@@ -72,4 +72,6 @@ pxf_types!(
     CompiledFormulation,
     /// An error estimate per cell.
     ErrorIndicator,
+    /// Connectivity tables of a mesh (D-077).
+    MeshTopology,
 );

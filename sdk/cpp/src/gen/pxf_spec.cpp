@@ -129,6 +129,12 @@ const TypeSpec* type_spec(std::string_view type) {
              {"facets/*/tags", DType::i32, {"F*"}, false, "index", ""},
              {"partition", DType::i32, {"Ctot"}, false, "index", ""},
          }},
+        {"MeshTopology", "1.0", {},
+         {
+             {"vertex_points", DType::i32, {"V"}, true, "index", ""},
+             {"tables/*/offsets", DType::i64, {"R*+1"}, false, "index", ""},
+             {"tables/*/targets", DType::i32, {"K*"}, false, "index", ""},
+         }},
         {"Operator", "1.0", {},
          {
              {"diagonal", DType::f64, {"n"}, false, "required", ""},
