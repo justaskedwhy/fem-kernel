@@ -194,6 +194,8 @@ fn every_warning_has_its_words() {
         "use = \"test.solver@^0.1\"\nparams = { nan = true }\nfallback = \"fem.ref.direct@^1\"";
     let off = with(&e6, "every = 0.025", "at = [0.0126]");
     let off = with(&off, "order = 1", "order = 1, output = \"grid\"");
+    let adapt =
+        "\n[[postprocessor]]\nuse = \"fem.ref.zz@^1\"\n[adapt]\nlevels = 2\ntolerance = 1e-9\n";
     let cases = [
         (
             "check",
@@ -217,6 +219,7 @@ fn every_warning_has_its_words() {
         ("check", with(&e6, form, "use = \"test.poisson@^0.1\"")),
         ("run", off),
         ("run", with(POISSON, "use = \"fem.ref.direct@^1\"", fails)),
+        ("run", format!("{POISSON}{adapt}")),
     ];
     let mut all = String::new();
     for (what, problem) in cases {
@@ -601,7 +604,7 @@ fn doctor() {
     has(
         &said,
         &[
-            "ok      modules     12 installed",
+            "ok      modules     13 installed",
             "HDF5",
             "Python SDK",
             "C++ SDK",
@@ -616,7 +619,7 @@ fn doctor() {
     let said = fails(p.path(), &["doctor"]);
     has(
         &said,
-        &["BAD     modules", "12 installed", "problems cannot run yet"],
+        &["BAD     modules", "13 installed", "problems cannot run yet"],
     );
 
     let o = Command::new(env!("CARGO_BIN_EXE_fem"))

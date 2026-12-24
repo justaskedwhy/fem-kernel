@@ -686,6 +686,78 @@ pub fn tables(
     out
 }
 
+/// The rows a mesh transform gives between the nodes of its mesh, for the
+/// fields that have their unknowns there. A mesh that marks its hanging
+/// faces needs none: the function spaces make their own, for every degree.
+pub fn of_mesh(
+    mesh: &Mesh,
+    fields: &[FieldSpace],
+    rows: &PxfObject,
+    d: &mut Diags,
+) -> Res<Vec<Condition>> {
+    let c = Constraints::from_pxf(rows, "")
+        .map_err(|e| ErrorObject::new(e.code(), e.to_string()).with_stage("mesh_transform"))?;
+    let nodes = mesh.num_points();
+    if rows.meta()["num_dofs"].as_u64() != Some(nodes as u64) {
+        let m = format!("the constraints of a mesh are between its {nodes} nodes");
+        return Err(ErrorObject::new(codes::HOST_PORT_TYPE, m).with_stage("mesh_transform"));
+    }
+    let mut out = Vec::new();
+    for (field, f) in fields.iter().enumerate() {
+        let map = f.space.dofmap();
+        let mut dof_of = vec![-1; nodes];
+        let mut cell = 0;
+        for b in mesh.blocks() {
+            if let fem_mesh::CellBlock::Fixed { conn, .. } = b {
+                let nodes: Vec<i32> = conn.to_vec().map_err(|e| {
+                    ErrorObject::new(e.code(), e.to_string()).with_stage("mesh_transform")
+                })?;
+                for (k, on) in nodes.chunks(conn.shape()[1]).enumerate() {
+                    let dofs = map.cell(cell + k);
+                    if on.len() == dofs.len() {
+                        for (n, d) in on.iter().zip(dofs) {
+                            dof_of[*n as usize] = *d;
+                        }
+                    }
+                }
+            }
+            cell += b.len();
+        }
+        let used = (0..c.len()).flat_map(|k| {
+            let (row, cols, _) = c.row(k);
+            std::iter::once(row).chain(cols.iter().copied())
+        });
+        if used.clone().any(|n| dof_of[n as usize] < 0) {
+            if !mesh.has_hanging_faces() {
+                d.error(
+                    codes::PLAN_NOT_SUPPORTED,
+                    &format!("fields.{}.space", f.def.name),
+                    "constraints between mesh nodes are not supported yet for a field whose unknowns are elsewhere: the mesh transform can set hanging_faces instead",
+                );
+            }
+            continue;
+        }
+        let bs = map.block_size() as i32;
+        let mut own = Constraints::new();
+        for k in 0..c.len() {
+            let (row, cols, vals) = c.row(k);
+            for s in 0..bs {
+                let at = |n: i32| dof_of[n as usize] * bs + s;
+                let m: Vec<_> = cols.iter().zip(vals).map(|(n, v)| (at(*n), *v)).collect();
+                own.push(at(row), &m, c.rhs.as_ref().map(|r| r[k]));
+            }
+        }
+        out.push(Condition {
+            values: None,
+            links: Some(Links {
+                field,
+                rows: Rows::Fixed(own),
+            }),
+        });
+    }
+    Ok(out)
+}
+
 /// Ties the nodes on `second` to those on `first`, which it is a shifted
 /// copy of.
 fn periodic(

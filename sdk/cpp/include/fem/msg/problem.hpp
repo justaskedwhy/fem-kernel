@@ -35,6 +35,7 @@ struct SpaceSettings;
 struct Time;
 struct Equations;
 struct Slot;
+struct Adapt;
 struct SlotOptional;
 struct Span;
 struct Units;
@@ -339,13 +340,15 @@ struct RateCheck {
 
 /// Runs the problem at several levels and checks how fast an error falls (D-104, P-10)
 struct Convergence {
-    /// How many levels to run, the problem as written first
+    /// How many levels to run, the problem as written first. Not with vary = "adapt", where [adapt] says it
     std::optional<std::int64_t> levels{};
     /// error.l2 or error.h1; .<field> picks a field
     std::string quantity{};
     /// The order to find
     Rate rate{};
-    /// What is halved from level to level: cells or the time step
+    /// How many of the first levels the rate leaves out, where the mesh is still too coarse to show it
+    std::optional<std::int64_t> skip{};
+    /// What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt]
     std::string vary{};
     /// The other fields, by name.
     std::map<std::string, RateCheck> unknown{};
@@ -478,6 +481,26 @@ struct Slot {
     json to_json() const;
 };
 
+/// Solves again and again, with smaller cells where a postprocessor finds the error large
+struct Adapt {
+    /// The field whose error counts. Needed when there are several
+    std::optional<std::string> field{};
+    /// The postprocessor whose indicator counts, by the last part of its id. Needed when several give one
+    std::optional<std::string> indicator{};
+    /// The most meshes to solve on, the first one included
+    std::optional<std::int64_t> levels{};
+    /// Stop when the mesh has this many cells
+    std::optional<std::int64_t> max_cells{};
+    /// The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out
+    std::optional<Slot> refine{};
+    /// Stop when the estimate of the whole error is this small, in the unit of the postprocessor's indicator
+    std::optional<double> tolerance{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Adapt parse(const json& j, const std::string& at = "Adapt");
+    json to_json() const;
+};
+
 /// A slot whose module may be left to the kernel default
 struct SlotOptional {
     /// The module that takes over when this one fails
@@ -607,6 +630,7 @@ struct ProblemFileExpect {
 
 /// problem.toml: what to solve, which module fills each slot, and how the run behaves.
 struct ProblemFile {
+    std::optional<Adapt> adapt{};
     /// Prescribed values on parts of the boundary
     std::optional<std::vector<Bc>> bc{};
     /// Modules registering extra reference cells (D-042)

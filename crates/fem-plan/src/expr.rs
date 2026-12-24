@@ -6,7 +6,7 @@
 //! this small grammar of their own: numbers, `x[i]` (also `x`, `y`, `z` for
 //! the components), `t`, `pi`, `+ - * / ^`, unary minus, parentheses and the
 //! scalar functions of the weak-form grammar (`exp log sqrt sin cos abs
-//! min max pow ifelse`). Comparisons are not part of the grammar; `ifelse`
+//! min max pow ifelse`) and `atan2(y, x)`, the angle of a point. Comparisons are not part of the grammar; `ifelse`
 //! takes a condition value and picks its second argument when the value is
 //! positive.
 
@@ -42,6 +42,7 @@ pub enum Func {
     Max,
     Pow,
     IfElse,
+    Atan2,
 }
 
 impl Func {
@@ -57,6 +58,7 @@ impl Func {
             "max" => (Func::Max, 2),
             "pow" => (Func::Pow, 2),
             "ifelse" => (Func::IfElse, 3),
+            "atan2" => (Func::Atan2, 2),
             _ => return None,
         })
     }
@@ -302,6 +304,7 @@ impl Expr {
                     Func::Min => v[0].min(v[1]),
                     Func::Max => v[0].max(v[1]),
                     Func::Pow => v[0].powf(v[1]),
+                    Func::Atan2 => v[0].atan2(v[1]),
                     Func::IfElse => {
                         if v[0] > 0.0 {
                             v[1]
@@ -386,6 +389,16 @@ impl Expr {
             Call(Func::IfElse, a) if !a[0].depends_on(v) => {
                 Call(Func::IfElse, vec![a[0].clone(), a[1].diff(v), a[2].diff(v)])
             }
+            Call(Func::Atan2, a) => {
+                let (y, x) = (&a[0], &a[1]);
+                let up = Bin(
+                    '-',
+                    b(mul(x.clone(), y.diff(v))),
+                    b(mul(y.clone(), x.diff(v))),
+                );
+                let square = |e: &Expr| mul(e.clone(), e.clone());
+                Bin('/', b(up), b(Bin('+', b(square(x)), b(square(y)))))
+            }
             Call(f, a) if a.len() == 1 && *f != Func::Abs => {
                 let a0 = a[0].clone();
                 let da = a0.diff(v);
@@ -467,6 +480,7 @@ mod tests {
         let p = [0.3, 0.7, 0.2];
         for s in [
             "sin(pi*x)*cos(y) + z",
+            "atan2(y - 2, x*z + t)",
             "x^3*y^2/(1 + z)",
             "pow(x + y, 2.5)",
             "exp(-x*y) + sqrt(1 + x) + log(2 + y)",

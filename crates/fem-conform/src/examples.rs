@@ -35,6 +35,7 @@ examples! {
     "E11_thermoelasticity": "problem.toml";
     "E13_laplace_eigenvalues": "p1_tri.toml" "problem.toml";
     "E14_dg_poisson": "p2.toml" "problem.toml";
+    "E15_adaptive_l_shape": "p1_tri.toml" "p2_quad.toml" "problem.toml" "quad.msh" "tri.msh" "uniform.toml";
 }
 
 /// The names of the standard examples: `E01_poisson`, ...

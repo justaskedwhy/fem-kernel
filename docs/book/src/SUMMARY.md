@@ -56,6 +56,7 @@
   - [E11: thermo-elasticity](examples/E11_thermoelasticity.md)
   - [E13: eigenvalues of the Laplacian](examples/E13_laplace_eigenvalues.md)
   - [E14: Poisson with discontinuous elements](examples/E14_dg_poisson.md)
+  - [E15: adaptive refinement on an L-shaped domain](examples/E15_adaptive_l_shape.md)
 
 # Reference
 

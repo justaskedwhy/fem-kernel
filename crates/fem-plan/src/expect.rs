@@ -36,7 +36,8 @@ use fem_schema::generated::problem::{ConvergenceVary, ProblemFile};
 use fem_units::Unit;
 
 use crate::diag::Diags;
-use crate::resolve::Times;
+use crate::lower::Forms;
+use crate::resolve::{Pipeline, SlotUse, Times};
 use crate::units::{UnitCtx, Val};
 
 /// Key of the exact eigenvalues in `[expect.exact]`.
@@ -163,6 +164,93 @@ pub enum Vary {
     Mesh,
     /// The time step is halved.
     Dt,
+    /// The meshes are those of `[adapt]`.
+    Adapt,
+}
+
+/// `[adapt] levels`.
+fn levels(a: &fem_schema::generated::problem::Adapt) -> usize {
+    a.levels.map_or(6, |n| n.get() as usize)
+}
+
+/// The `[adapt]` table: smaller cells where the error is large.
+#[derive(Clone, Debug)]
+pub struct Adapt {
+    /// The most meshes.
+    pub levels: usize,
+    /// Enough when the estimate is this small.
+    pub tolerance: Option<f64>,
+    /// Enough when the mesh has this many cells.
+    pub max_cells: usize,
+    /// The slot of the postprocessor whose indicator counts.
+    pub slot: String,
+    /// The field it is for.
+    pub field: String,
+}
+
+impl Adapt {
+    /// Reads and checks the table.
+    pub fn read(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags) -> Option<Adapt> {
+        let a = doc.adapt.as_ref()?;
+        let gives = |u: &&SlotUse| u.record.capability("indicator") == Some(&true.into());
+        let all: Vec<&SlotUse> = pipe.postprocessors.iter().filter(gives).collect();
+        let names: Vec<&str> = all.iter().map(|u| u.short()).collect();
+        let named = |u: &&&SlotUse| a.indicator.as_deref().is_none_or(|n| n == u.short());
+        let found: Vec<&&SlotUse> = all.iter().filter(named).collect();
+        let slot = match found[..] {
+            [u] => u.slot.clone(),
+            _ => {
+                let (code, m) = match (&a.indicator, names.is_empty()) {
+                    (_, true) => (
+                        codes::PLAN_MISSING_KEY,
+                        "[adapt] needs a postprocessor that says where the error is large"
+                            .to_string(),
+                    ),
+                    (Some(n), _) => (
+                        codes::PLAN_BAD_VALUE,
+                        format!(
+                            "no one postprocessor called {n} gives an indicator; these do: {}",
+                            names.join(", ")
+                        ),
+                    ),
+                    (None, _) => (
+                        codes::PLAN_MISSING_KEY,
+                        format!(
+                            "several postprocessors give an indicator: name one of {}",
+                            names.join(", ")
+                        ),
+                    ),
+                };
+                let x = d.error(code, "adapt.indicator", m);
+                if names.is_empty() {
+                    x.help =
+                        Some("add one, e.g.\n[[postprocessor]]\nuse = \"fem.ref.zz@^1\"".into());
+                }
+                return None;
+            }
+        };
+        let fields: Vec<String> = forms.fields.iter().map(|f| f.name.clone()).collect();
+        let field = match (&a.field, &fields[..]) {
+            (Some(f), _) if fields.contains(f) => f.clone(),
+            (Some(f), _) => {
+                d.no_field("adapt.field", f, &fields);
+                return None;
+            }
+            (None, [f]) => f.clone(),
+            (None, _) => {
+                let m = format!("name the field whose error counts: {}", fields.join(", "));
+                d.error(codes::PLAN_MISSING_KEY, "adapt.field", m);
+                return None;
+            }
+        };
+        Some(Adapt {
+            levels: levels(a),
+            tolerance: a.tolerance,
+            max_cells: a.max_cells.map_or(usize::MAX, |n| n.get() as usize),
+            slot,
+            field,
+        })
+    }
 }
 
 /// A convergence study.
@@ -172,6 +260,8 @@ pub struct Study {
     pub vary: Vary,
     /// Levels.
     pub levels: usize,
+    /// First levels that the rates leave out.
+    pub skip: usize,
     /// Name, quantity, rate and tolerance of each check.
     pub checks: Vec<(String, Quantity, f64, f64)>,
 }
@@ -346,7 +436,28 @@ impl Expectations {
             let vary = match c.vary {
                 ConvergenceVary::MeshRefine => Vary::Mesh,
                 ConvergenceVary::TimeDt0 => Vary::Dt,
+                ConvergenceVary::Adapt => Vary::Adapt,
             };
+            let at = "expect.convergence.vary";
+            match (vary, &doc.adapt) {
+                (Vary::Adapt, None) => {
+                    let x = d.error(
+                        codes::PLAN_MISSING_KEY,
+                        at,
+                        "vary = \"adapt\" needs an [adapt] table",
+                    );
+                    x.help = Some("add [adapt] with levels, the number of meshes".into());
+                }
+                (Vary::Adapt, Some(_)) if c.levels.is_some() => {
+                    let m = "with vary = \"adapt\" the meshes are those of [adapt]: give its levels instead";
+                    d.error(codes::PLAN_BAD_VALUE, "expect.convergence.levels", m);
+                }
+                (Vary::Mesh | Vary::Dt, Some(_)) => {
+                    let m = "[adapt] already changes the mesh from level to level: use vary = \"adapt\" or leave the table out";
+                    d.error(codes::PLAN_BAD_VALUE, at, m);
+                }
+                _ => {}
+            }
             if vary == Vary::Dt && times.is_none() {
                 d.error(
                     codes::PLAN_PROBLEM,
@@ -366,9 +477,21 @@ impl Expectations {
                     checks.push((format!("convergence.{n}"), q, r.rate.value, r.rate.tol));
                 }
             }
+            let skip = c.skip.map_or(0, |n| n as usize);
+            let levels = match &doc.adapt {
+                Some(a) => levels(a),
+                None => c.levels.map_or(4, |l| l.max(2) as usize),
+            };
+            if skip + 2 > levels {
+                let m = format!(
+                    "a rate needs two levels, and {levels} without the first {skip} are fewer"
+                );
+                d.error(codes::PLAN_BAD_VALUE, "expect.convergence.skip", m);
+            }
             out.study = Some(Study {
                 vary,
-                levels: c.levels.map_or(4, |l| l.max(2) as usize),
+                skip,
+                levels,
                 checks,
             });
         }

@@ -57,6 +57,9 @@
       },
       "description": "Run in order (D-097)"
     },
+    "adapt": {
+      "$ref": "#/$defs/Adapt"
+    },
     "cell_type": {
       "type": "array",
       "items": {
@@ -422,6 +425,41 @@
         "fallback": {
           "$ref": "#/$defs/ModuleRef",
           "description": "The module that takes over when this one fails"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Adapt": {
+      "type": "object",
+      "description": "Solves again and again, with smaller cells where a postprocessor finds the error large",
+      "properties": {
+        "levels": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The most meshes to solve on, the first one included",
+          "default": 6
+        },
+        "tolerance": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Stop when the estimate of the whole error is this small, in the unit of the postprocessor's indicator"
+        },
+        "max_cells": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Stop when the mesh has this many cells"
+        },
+        "indicator": {
+          "type": "string",
+          "description": "The postprocessor whose indicator counts, by the last part of its id. Needed when several give one"
+        },
+        "field": {
+          "type": "string",
+          "description": "The field whose error counts. Needed when there are several"
+        },
+        "refine": {
+          "$ref": "#/$defs/Slot",
+          "description": "The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out"
         }
       },
       "additionalProperties": false
@@ -1343,15 +1381,22 @@
           "type": "string",
           "enum": [
             "mesh.refine",
-            "time.dt0"
+            "time.dt0",
+            "adapt"
           ],
-          "description": "What is halved from level to level: cells or the time step"
+          "description": "What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt]"
         },
         "levels": {
           "type": "integer",
           "minimum": 2,
-          "description": "How many levels to run, the problem as written first",
+          "description": "How many levels to run, the problem as written first. Not with vary = \"adapt\", where [adapt] says it",
           "default": 4
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many of the first levels the rate leaves out, where the mesh is still too coarse to show it",
+          "default": 0
         },
         "rate": {
           "$ref": "#/$defs/Rate",

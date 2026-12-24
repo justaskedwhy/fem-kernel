@@ -17,6 +17,7 @@ Every table and key that a problem file can have. A key that is not here is an e
 | `geometry` | table | Free-form, passed to the mesher as JSON params |
 | `mesher` | [Slot](#slot) | The module that makes or reads the mesh |
 | `mesh_transform` | list of [Slot](#slot) | Run in order |
+| `adapt` | [Adapt](#adapt) |  |
 | `cell_type` | list of [Slot](#slot) | Modules registering extra reference cells |
 | `mesh` | [Mesh](#mesh) | How the kernel prepares the mesh |
 | `space` | [SpaceSettings](#spacesettings) | How the unknowns are numbered |
@@ -101,6 +102,19 @@ A pipeline slot filled by one module.
 | `timeout` | [Timeout](#timeout) |  |
 | `params` | table | Module parameters; checked against the module's own schema at plan time |
 | `fallback` | [ModuleRef](#moduleref) | The module that takes over when this one fails |
+
+## Adapt
+
+Solves again and again, with smaller cells where a postprocessor finds the error large.
+
+| Key | Value | Default | |
+|---|---|---|---|
+| `levels` | whole number | `6` | The most meshes to solve on, the first one included |
+| `tolerance` | number | | Stop when the estimate of the whole error is this small, in the unit of the postprocessor's indicator |
+| `max_cells` | whole number | | Stop when the mesh has this many cells |
+| `indicator` | text | | The postprocessor whose indicator counts, by the last part of its id. Needed when several give one |
+| `field` | text | | The field whose error counts. Needed when there are several |
+| `refine` | [Slot](#slot) | | The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out |
 
 ## SlotOptional
 
@@ -399,8 +413,9 @@ Runs the problem at several levels and checks how fast an error falls.
 | Key | Value | Default | |
 |---|---|---|---|
 | `quantity` (required) | text | | error.l2 or error.h1; .&lt;field> picks a field |
-| `vary` (required) | `"mesh.refine"`, `"time.dt0"` | | What is halved from level to level: cells or the time step |
-| `levels` | whole number | `4` | How many levels to run, the problem as written first |
+| `vary` (required) | `"mesh.refine"`, `"time.dt0"`, `"adapt"` | | What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt] |
+| `levels` | whole number | `4` | How many levels to run, the problem as written first. Not with vary = "adapt", where [adapt] says it |
+| `skip` | whole number | `0` | How many of the first levels the rate leaves out, where the mesh is still too coarse to show it |
 | `rate` (required) | [Rate](#rate) | | The order to find |
 
 Any other key: [RateCheck](#ratecheck).

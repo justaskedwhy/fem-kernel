@@ -93,5 +93,8 @@ warning[registry.unpinned]: dev mode: running test.solver@0.1.0 anyway: test.sol
 warning[linalg.fallback]: linalg.default: test.solver@^0.1 failed (linalg.singular: linalg.default gave NaN for unknown 12, so the matrix has no usable inverse); going on with its fallback fem.ref.direct@^1
   see: fem explain linalg.fallback
 
+warning[adapt.tolerance]: the error estimate is 6.262e-2 after 2 meshes, above the tolerance 1.000e-9
+  see: fem explain adapt.tolerance
+
 warning[store.resume_outputs]: the run resumed from ended without results.h5; its earlier outputs are missing here
   see: fem explain store.resume_outputs

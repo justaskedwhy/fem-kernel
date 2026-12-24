@@ -823,3 +823,107 @@ fn objects_for_processes_are_shared_from_the_start() {
     let warned = r["warnings"].to_string();
     assert!(!warned.contains("lease"), "{warned}");
 }
+
+/// `[adapt]`: solve, estimate, split the worst cells, and again.
+const PEAK: &str = r#"schema = "fem.problem/1.0"
+[units]
+system = "nondimensional"
+[geometry]
+shape = "square"
+size = [1, 1]
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 4 }
+[fields.u]
+space = { degree = 1 }
+units = "1"
+[equations]
+weak_form = "inner(grad(u), grad(v))*dx = f*v*dx"
+[coefficients]
+f = { expr = "exp(-200*((x - 0.2)^2 + (y - 0.2)^2))" }
+[[bc]]
+field = "u"
+on = ["left", "right", "bottom", "top"]
+value = 0
+[linalg.default]
+use = "fem.ref.direct@^1"
+[[postprocessor]]
+use = "fem.ref.zz@^1"
+[adapt]
+levels = 5
+"#;
+
+#[test]
+fn adaptive_meshes_stop_where_they_are_told() {
+    let p = Project::new();
+    let meshes = |r: &Value| r["stats"]["adapt"].as_array().unwrap().clone();
+    let cells = |r: &Value| -> Vec<u64> {
+        let all = meshes(r);
+        all.iter().map(|m| m["cells"].as_u64().unwrap()).collect()
+    };
+    let all = p.run("all", PEAK);
+    let n = cells(&all);
+    assert_eq!(n.len(), 5, "{all:#}");
+    assert!(n[0] == 16 && n.windows(2).all(|w| w[0] < w[1]), "{n:?}");
+    let e: Vec<f64> = meshes(&all)
+        .iter()
+        .map(|m| m["estimate"].as_f64().unwrap())
+        .collect();
+    assert!(e[4] < 0.5 * e[1], "{e:?}");
+    // The output is that of the last mesh, with the estimate of its cells.
+    let shown = p.field("all", "zz_u_indicator");
+    assert_eq!(shown.len() as u64, n[4]);
+    let sum = shown.iter().map(|x| x * x).sum::<f64>().sqrt();
+    assert!((sum - e[4]).abs() < 1e-12, "{sum} {e:?}");
+    // Enough cells, or a small enough error, end it earlier.
+    let limit = format!("levels = 5\nmax_cells = {}", n[2]);
+    let few = p.run("few", &with(PEAK, "levels = 5", &limit));
+    assert_eq!(cells(&few), n[..3]);
+    let near = format!("levels = 5\ntolerance = {}", 1.001 * e[3]);
+    let near = p.run("near", &with(PEAK, "levels = 5", &near));
+    assert_eq!(cells(&near), n[..4]);
+    // Every cell in every step: theta = 1.
+    let whole = "levels = 3\n[adapt.refine]\nuse = \"fem.ref.refine@^1\"\nparams = { theta = 1.0 }";
+    let whole = p.run("whole", &with(PEAK, "levels = 5", whole));
+    assert_eq!(cells(&whole), [16, 64, 256]);
+}
+
+#[test]
+fn adapt_says_what_it_needs() {
+    let p = Project::new();
+    let zz = "[[postprocessor]]\nuse = \"fem.ref.zz@^1\"\n";
+    let none = p.refused("none", &with(PEAK, zz, ""));
+    has(
+        &none,
+        &[
+            "plan.missing_key",
+            "says where the error is large",
+            "fem.ref.zz",
+        ],
+    );
+    let name = with(PEAK, "levels = 5", "levels = 5\nindicator = \"probe\"");
+    has(&p.refused("name", &name), &["called probe", "these do: zz"]);
+    let field = with(PEAK, "levels = 5", "levels = 5\nfield = \"w\"");
+    has(
+        &p.refused("field", &field),
+        &["plan.unknown_field", "w is not an unknown field"],
+    );
+    let vary = "[expect.convergence]\nquantity = \"error.l2\"\nrate = { value = 2, tol = 1 }\n\
+                [expect.exact]\nu = { expr = \"0\" }\n";
+    let refine = format!(
+        "{PEAK}{}",
+        with(vary, "quantity", "vary = \"mesh.refine\"\nquantity")
+    );
+    has(&p.refused("vary", &refine), &["already changes the mesh"]);
+    let adapt = with(vary, "quantity", "vary = \"adapt\"\nquantity");
+    let bare = with(PEAK, "[adapt]\nlevels = 5\n", "");
+    has(
+        &p.refused("bare", &format!("{bare}{adapt}")),
+        &["needs an [adapt] table"],
+    );
+    let both = with(&adapt, "quantity", "levels = 3\nquantity");
+    has(
+        &p.refused("both", &format!("{PEAK}{both}")),
+        &["give its levels instead"],
+    );
+}

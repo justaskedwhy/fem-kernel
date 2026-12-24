@@ -10,6 +10,17 @@ from pydantic import Field as _F
 from ._base import Closed, Open
 
 
+class Adapt(Closed):
+    """Solves again and again, with smaller cells where a postprocessor finds the error large"""
+
+    field: str | None = _F(default=None, description="The field whose error counts. Needed when there are several")
+    indicator: str | None = _F(default=None, description="The postprocessor whose indicator counts, by the last part of its id. Needed when several give one")
+    levels: Annotated[int, _F(ge=1)] | None = _F(default=None, description="The most meshes to solve on, the first one included")
+    max_cells: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Stop when the mesh has this many cells")
+    refine: Slot | None = _F(default=None, description="The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out")
+    tolerance: float | None = _F(default=None, description="Stop when the estimate of the whole error is this small, in the unit of the postprocessor's indicator")
+
+
 class Bc(Closed):
     """Boundary data; no use = the kernel's default bc module (D-097, D-104)"""
 
@@ -43,10 +54,11 @@ class Convergence(Open):
     """Runs the problem at several levels and checks how fast an error falls (D-104, P-10)"""
 
     __pydantic_extra__: dict[str, RateCheck]
-    levels: Annotated[int, _F(ge=2)] | None = _F(default=None, description="How many levels to run, the problem as written first")
+    levels: Annotated[int, _F(ge=2)] | None = _F(default=None, description="How many levels to run, the problem as written first. Not with vary = \"adapt\", where [adapt] says it")
     quantity: str = _F(description="error.l2 or error.h1; .<field> picks a field")
     rate: Rate = _F(description="The order to find")
-    vary: Literal["mesh.refine", "time.dt0"] = _F(description="What is halved from level to level: cells or the time step")
+    skip: Annotated[int, _F(ge=0)] | None = _F(default=None, description="How many of the first levels the rate leaves out, where the mesh is still too coarse to show it")
+    vary: Literal["mesh.refine", "time.dt0", "adapt"] = _F(description="What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt]")
 
 
 class Dev(Closed):
@@ -193,6 +205,7 @@ class OutputTimes3(Closed):
 class ProblemFile(Closed):
     """problem.toml: what to solve, which module fills each slot, and how the run behaves."""
 
+    adapt: Adapt | None = None
     bc: list[Bc] | None = _F(default=None, description="Prescribed values on parts of the boundary")
     cell_type: list[Slot] | None = _F(default=None, description="Modules registering extra reference cells (D-042)")
     checkpoint: Checkpoint | None = _F(default=None, description="When the state is saved, to go on with `fem run --resume`")

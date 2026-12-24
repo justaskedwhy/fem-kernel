@@ -185,7 +185,7 @@ fn without_a_known_next_use_the_least_recently_used_goes_first() {
         s.get(ctx, ids[0]).unwrap();
         let v = vector(&s, &vec![1.0; 1000]);
         s.put(v, Owner::Kernel("mesh")).unwrap(); // ids[1] again
-        let mut gone = |s: &mut Store| {
+        let gone = |s: &mut Store| {
             let free = s.budget().free();
             s.make_room(ctx, free + 1).unwrap();
             let on_disk = |i: &fem_ids::ObjectId| s.info(*i).unwrap().residence != Residence::Ram;

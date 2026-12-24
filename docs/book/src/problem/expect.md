@@ -43,5 +43,10 @@ quantity = "error.h1"
 rate = { value = 1.0, tol = 0.1 }
 ```
 
+The meshes of [`[adapt]`](overview.md#a-finer-mesh-where-it-matters) can be measured too, with
+`vary = "adapt"`. A step there does not halve the cells, so the size of a cell is taken from
+their number: `h = N^(-1/dim)`. `skip = 5` leaves the first five meshes out of the rate, which
+are often too coarse to show it. [E15](../examples/E15_adaptive_l_shape.md) does this.
+
 To find an exact solution, choose one and compute the load from it (the method of
 manufactured solutions). The [standard examples](../examples/index.md) do this.

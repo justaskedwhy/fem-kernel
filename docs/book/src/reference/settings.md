@@ -40,6 +40,15 @@ budget = "48G"
 When memory runs short, the kernel first moves what it needs last to `spill/` in the run
 folder, and stops with exit code 4 only when a single step does not fit.
 
+Three keys of the problem file trade speed, size and precision; all are off or at their most
+careful by default:
+
+- `compression = 4` in `[output]` packs the arrays in `results.h5`, from 1 (fast) to 9 (small).
+- `node_orderings` in `[mesh]` names files with node orderings of other programs, for modules
+  that ask for one that the kernel does not know.
+- Time integrators may ask for a plain sum over the history instead of one that carries the
+  round-off along; see `core.history.combine` in [services](services.md).
+
 ## Where modules are found
 
 In this order: the folders of `--module-dir` and `modules.search_path`, `modules/` in the

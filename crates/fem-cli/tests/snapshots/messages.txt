@@ -17,7 +17,7 @@ error[schema.unknown_key]: unknown key `linalgs` in the document
 24 │ [linalgs.default]
    │  ^^^^^^^ did you mean `linalg`?
    │
-   = help: keys allowed here: linalg, fields, include and 36 more (`fem keys` lists them)
+   = help: keys allowed here: linalg, fields, include and 37 more (`fem keys` lists them)
    = see: fem explain schema.unknown_key
 
 1 error, 0 warnings.

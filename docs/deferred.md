@@ -11,8 +11,9 @@ before the first release.
 | Message | Feature | Decision | Release |
 |---|---|---|---|
 | `[[constraint]] tables of kind {kind} are not supported yet: a bc module can give such rows` | `kind = "multipoint"` and `kind = "linear"`; proposed keys: `terms = [{ field, at = [x, y], component, factor }]` and `value` | D-022 | v1.1 (D-134) |
+| `constraints between mesh nodes are not supported yet for a field whose unknowns are elsewhere: the mesh transform can set hanging_faces instead` | the output `constraints` of a mesh transform for fields of another degree than the mesh, when the mesh does not mark its hanging faces | D-097 | v1.1 (proposed) |
 | `rational (NURBS) weights of a function_space module are not supported yet` | NURBS weights in SpaceParts: basis, derivatives and geometry become rational | D-083 | v1.1 (D-134) |
-| `resuming a convergence study is not supported yet: a checkpoint holds one of its levels` | `--resume` with `[expect.convergence]` | D-102 | v1.1 (D-133) |
+| `resuming a convergence study or an adaptive run is not supported yet: a checkpoint holds one of its levels` | `--resume` with `[expect.convergence]` or `[adapt]` | D-102 | v1.1 (D-133) |
 | `functionals (scalar output) are not supported yet by the reference evaluator` | scalar forms; no problem file asks for one, a caller of fem-form can | D-086 | v1.1 (D-133) |
 | `serendipity cells are not supported yet; use quad9 or hex27` | quad8 and hex20 meshes | D-017 | v1.1 (D-133) |
 | `{family} elements with vector values or the {map} map are not supported yet by the assembly` | element modules for H(div) and H(curl): Piola maps in the assembly, signs of shared dofs | D-024, D-043 | v1.1 (D-135) |

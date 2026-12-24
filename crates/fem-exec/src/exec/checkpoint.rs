@@ -178,9 +178,9 @@ impl Run {
         if self.level_count() > 1 {
             return Err(ErrorObject::new(
                 codes::PLAN_NOT_SUPPORTED,
-                "resuming a convergence study is not supported yet: a checkpoint holds one of its levels",
+                "resuming a convergence study or an adaptive run is not supported yet: a checkpoint holds one of its levels",
             )
-            .with_hint("run it again, or leave out [expect.convergence]"));
+            .with_hint("run it again, or leave out [expect.convergence] and [adapt]"));
         }
         let from = self.opts.resume.clone().unwrap_or_default();
         let (run, cp) = self.find_checkpoint(&from)?;

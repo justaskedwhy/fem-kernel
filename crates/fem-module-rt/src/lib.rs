@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 
 pub use fem_ids::codes;
 pub use fem_schema::ErrorObject;
-pub use object::{DType, Obj, Out};
+pub use object::{CellDofs, DType, Obj, Out};
 use serde_json::{Map, Value, json};
 
 use crate::abi::HostCalls;

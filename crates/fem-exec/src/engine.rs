@@ -858,6 +858,9 @@ pub struct Newton {
     jac: Option<Arc<PxfObject>>,
     /// The residual norm of every iterate.
     pub norms: Vec<f64>,
+    /// The residual norm that `rtol` counts from when it is larger than
+    /// the first one: a start that is nearly right cannot get much better.
+    pub from: f64,
     /// Steps halved by the line search, all together.
     pub halvings: u32,
 }
@@ -878,7 +881,8 @@ pub struct Residual {
     /// The iterate, when the line search moved it.
     u: Option<Vec<f64>>,
     r: Vec<f64>,
-    norm: f64,
+    /// Its norm over the free dofs.
+    pub norm: f64,
     halvings: u32,
 }
 
@@ -905,6 +909,7 @@ impl Newton {
             last: None,
             jac: None,
             norms: vec![],
+            from: 0.0,
             halvings: 0,
         })
     }
@@ -917,7 +922,7 @@ impl Newton {
     /// The residual norm that is small enough.
     fn enough(&self) -> f64 {
         let first = self.norms.first().copied().unwrap_or(0.0);
-        self.limits.atol + self.limits.rtol * first
+        self.limits.atol + self.limits.rtol * first.max(self.from)
     }
 
     /// The residual at the iterate, as a task.

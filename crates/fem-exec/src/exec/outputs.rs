@@ -232,11 +232,16 @@ impl Run {
                         found.insert(format!("{}.{k}", p.short()), v);
                     }
                 }
-                for k in 0.. {
-                    let Some(o) = out.output(&list_item("fields", k)) else {
-                        break;
-                    };
-                    check_derived(p, f, o).map_err(|e| self.host.save_bad("fields", o, e))?;
+                // The indicator is one more field: an error per cell.
+                let error = match out.output("indicator") {
+                    Some(o) => Some(self.indicator(p, f, o)?),
+                    None => None,
+                };
+                let fields = (0..).map_while(|k| out.output(&list_item("fields", k)));
+                for o in fields.chain(&error) {
+                    if error.as_ref().is_none_or(|e| !Arc::ptr_eq(e, o)) {
+                        check_derived(p, f, o).map_err(|e| self.host.save_bad("fields", o, e))?;
+                    }
                     let name = o.meta()["name"].as_str().unwrap_or("field");
                     let name = format!("{}_{}_{name}", p.short(), f.def.name);
                     // Two fields, or two modules, may use one name.

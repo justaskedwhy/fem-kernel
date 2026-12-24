@@ -1280,6 +1280,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fem-ref-zz"
+version = "1.0.0"
+dependencies = [
+ "fem-mesh",
+ "fem-module-rt",
+ "fem-quadrature",
+ "fem-space",
+ "serde_json",
+]
+
+[[package]]
 name = "fem-reference-capi"
 version = "0.0.0"
 dependencies = [

@@ -101,7 +101,8 @@ pub struct Pipeline {
     pub mesher: Option<SlotUse>,
     /// Mesh transforms, in order (D-097).
     pub transforms: Vec<SlotUse>,
-    /// Refines the mesh from level to level of a convergence study.
+    /// Refines the mesh from level to level of a convergence study or of
+    /// `[adapt]`.
     pub refine: Option<SlotUse>,
     /// Weak-form rewrites, in order (D-028).
     pub form_transforms: Vec<SlotUse>,
@@ -420,6 +421,22 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
                 ),
             }
         });
+    // An adaptive run has its own, which sees the indicator.
+    let adapts = doc.adapt.as_ref().and_then(|a| {
+        let given = a.refine.clone().unwrap_or_else(|| module_slot(REFINE));
+        let name = "adapt.refine";
+        let u = slot(host, &given, name, "mesh_transform", "mesh_transform", d)?;
+        let kinds = u.record.capability("kinds").and_then(Json::as_array);
+        if !kinds.is_some_and(|k| k.contains(&json!("refine"))) {
+            let m = format!(
+                "{} does not refine meshes (capability kinds)",
+                u.record.label()
+            );
+            d.error(codes::PLAN_PORT_MISMATCH, "adapt.refine.use", m);
+        }
+        Some(u)
+    });
+    let refine = adapts.or(refine);
     let own = doc.equations.as_ref().filter(|_| kept("local_forms"));
     let formulation = own.and_then(|e| {
         let s = Slot {

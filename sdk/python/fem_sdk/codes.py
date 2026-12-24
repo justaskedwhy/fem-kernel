@@ -409,6 +409,11 @@ class units:
 class warnings:
     """Warning codes; a warning never stops a run."""
 
+    class adapt:
+        #: The meshes of [adapt] ran out before the error estimate was small enough
+        tolerance = Code("adapt.tolerance", None)
+
+
     class form:
         #: Compiled kernel rejected; reference evaluator used
         compiler_fallback = Code("form.compiler_fallback", None)

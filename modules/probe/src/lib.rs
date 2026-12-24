@@ -14,7 +14,9 @@
 #![allow(clippy::result_large_err)]
 
 use fem_mesh::{RefCell, RefCellRegistry};
-use fem_module_rt::{Cx, ErrorObject, Module, Obj, Reply, Res, Stop, bad_param, codes, fail};
+use fem_module_rt::{
+    CellDofs, Cx, ErrorObject, Module, Obj, Reply, Res, Stop, bad_param, codes, fail,
+};
 use fem_space::{BasisTable, Element, Lagrange};
 use fem_units::Unit;
 use serde_json::{Map, Value, json};
@@ -178,37 +180,6 @@ impl Block<'_> {
     }
 }
 
-/// The dofs of each cell, whatever way the map stores them.
-struct Dofs<'a> {
-    all: &'a [i32],
-    offsets: Option<&'a [i64]>,
-    width: usize,
-}
-
-impl<'a> Dofs<'a> {
-    fn read(o: &Obj<'a>) -> Res<Dofs<'a>> {
-        if o.has("cell_dofs") {
-            return Ok(Dofs {
-                all: o.i32("cell_dofs")?,
-                offsets: None,
-                width: o.shape("cell_dofs")?[1],
-            });
-        }
-        Ok(Dofs {
-            all: o.i32("dofs")?,
-            offsets: Some(o.i64("offsets")?),
-            width: 0,
-        })
-    }
-
-    fn cell(&self, c: usize) -> &'a [i32] {
-        match self.offsets {
-            Some(o) => &self.all[o[c] as usize..o[c + 1] as usize],
-            None => &self.all[c * self.width..(c + 1) * self.width],
-        }
-    }
-}
-
 impl Module for Probe {
     fn configure(&mut self, p: &Value) -> Res<()> {
         for (k, x) in p["points"].as_array().into_iter().flatten().enumerate() {
@@ -259,7 +230,7 @@ impl Module for Probe {
         let nc = number(&space.meta()["block_size"]);
         let coords = mesh.f64("points")?;
         let blocks = blocks(mesh)?;
-        let dofs = Dofs::read(space)?;
+        let dofs = CellDofs::read(space)?;
         let mut scalars = Map::new();
         for (k, p) in self.points.iter().enumerate() {
             if p.len() != gdim {

@@ -401,6 +401,11 @@ inline constexpr Code unknown_symbol{"units.unknown_symbol", Category::invalid_p
 /// Warning codes; a warning never stops a run.
 namespace warnings {
 
+namespace adapt {
+/// The meshes of [adapt] ran out before the error estimate was small enough
+inline constexpr Code tolerance{"adapt.tolerance"};
+}  // namespace adapt
+
 namespace form {
 /// Compiled kernel rejected; reference evaluator used
 inline constexpr Code compiler_fallback{"form.compiler_fallback"};

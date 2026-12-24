@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use fem_host::Tier;
 use serde_json::{Value, json};
 
-use crate::expect::{Study, Vary};
+use crate::expect::{Adapt, Study, Vary};
 use crate::lower::Forms;
 use crate::resolve::{Pipeline, SlotUse, SpanUse, Times};
 
@@ -35,6 +35,9 @@ pub enum Control {
     StudyLevels,
     /// The steps of a problem without time derivatives.
     LoadSteps,
+    /// The meshes of `[adapt]`: solve, estimate, refine, back to the
+    /// function space.
+    Adapt,
 }
 
 /// How often a checkpoint is due.
@@ -53,9 +56,9 @@ pub enum Guard {
     OutputTimes,
     /// When a checkpoint is due.
     CheckpointEvery(Every),
-    /// On every level of a study but the first.
+    /// On every level of a study or of `[adapt]` but the first.
     NextLevels,
-    /// On the last level of a study, whose outputs are the run's.
+    /// On the last level, whose outputs are the run's.
     LastLevel,
 }
 
@@ -168,6 +171,8 @@ pub struct Inputs<'a> {
     pub times: Option<&'a Times>,
     /// The convergence study.
     pub study: Option<&'a Study>,
+    /// The adaptive refinement.
+    pub adapt: Option<&'a Adapt>,
     /// The run goes on from a checkpoint.
     pub resume: bool,
     /// Cores to grant.
@@ -353,9 +358,19 @@ pub fn build(i: &Inputs<'_>) -> TaskGraph {
     for t in &p.transforms {
         g.call(t, "apply", &["mesh"], &["mesh"], &[]);
     }
-    match i.study {
-        None => level(&mut g, i),
-        Some(s) => {
+    match (i.study, i.adapt) {
+        (_, Some(_)) => {
+            let mut b = TaskGraph::default();
+            if let Some(r) = &p.refine {
+                let next = [Guard::NextLevels];
+                let from = ["mesh", "indicator", "state"];
+                b.call(r, "apply", &from, &["mesh", "moved"], &next);
+            }
+            level(&mut b, i);
+            g.repeat("adapt", "mesh_transform", Control::Adapt, b);
+        }
+        (None, None) => level(&mut g, i),
+        (Some(s), None) => {
             let mut b = TaskGraph::default();
             let next = [Guard::NextLevels];
             match (s.vary, &p.refine) {
@@ -457,7 +472,9 @@ fn level(g: &mut TaskGraph, i: &Inputs<'_>) {
             g.repeat("load_steps", "solve", Control::LoadSteps, b);
         }
         (false, None) => {
-            g.kernel("guess", "solve", &system, &["state", "load"]);
+            let from = ["plans", "pattern", "moved"];
+            let n = if i.adapt.is_some() { 3 } else { 2 };
+            g.kernel("guess", "solve", &from[..n], &["state", "load"]);
             newton(g, i);
             g.kernel(
                 "commit_solution",
@@ -474,7 +491,7 @@ fn level(g: &mut TaskGraph, i: &Inputs<'_>) {
 /// The same with a module that does the solve and what comes before it.
 /// The spaces are those of its mesh, for the stages after it.
 fn solved(g: &mut TaskGraph, i: &Inputs<'_>, s: &SpanUse) {
-    let first = s.replaces("mesh") && i.study.is_none();
+    let first = s.replaces("mesh") && i.study.is_none() && i.adapt.is_none();
     let from = if first { "geometry" } else { "mesh" };
     match s.replaces("mesh_transform") {
         true => g.span(s, &[from], &["mesh", "solved"]),
@@ -559,13 +576,18 @@ fn outputs(g: &mut TaskGraph, i: &Inputs<'_>, when: &[Guard]) {
     let out = ["fields", "outputs"];
     g.push("output", "write", k.clone(), &["solution"], &out, when);
     for u in &i.pipe.postprocessors {
-        g.call(u, "run", &["fields", "mesh"], &["derived", "outputs"], when);
+        let out = ["derived", "outputs", "indicator"];
+        let some = i.adapt.is_some_and(|a| a.slot == u.slot);
+        let n = if some { 3 } else { 2 };
+        g.call(u, "run", &["fields", "mesh"], &out[..n], when);
     }
     if i.pipe.writers.is_empty() {
         return;
     }
     let mut when = when.to_vec();
-    when.extend(i.study.map(|_| Guard::LastLevel));
+    if i.study.is_some() || i.adapt.is_some() {
+        when.push(Guard::LastLevel);
+    }
     let out = ["node_fields", "output_mesh", "outputs"];
     let from = ["fields", "derived", "mesh"];
     g.push("node_fields", "write", k, &from, &out, &when);
@@ -627,6 +649,7 @@ fn node_json(n: &Node) -> Value {
                 Control::Newton => json!("newton"),
                 Control::StudyLevels => json!("study_levels"),
                 Control::LoadSteps => json!("load_steps"),
+                Control::Adapt => json!("adapt"),
             };
             v["checkpoint"] = json!(checkpoint);
             v["body"] = to_json(body);

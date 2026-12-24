@@ -2947,6 +2947,8 @@ pub const ERRORS: &[CatalogEntry] = &[
 pub mod warnings {
     use crate::ErrorCode;
 
+    /// The meshes of [adapt] ran out before the error estimate was small enough
+    pub const ADAPT_TOLERANCE: ErrorCode = ErrorCode("adapt.tolerance");
     /// Compiled kernel rejected; reference evaluator used
     pub const FORM_COMPILER_FALLBACK: ErrorCode = ErrorCode("form.compiler_fallback");
     /// An opaque operator's derivative uses finite differences
@@ -2999,6 +3001,24 @@ pub mod warnings {
 
 /// Every warnings entry, sorted by code.
 pub const WARNINGS: &[CatalogEntry] = &[
+    CatalogEntry {
+        code: warnings::ADAPT_TOLERANCE,
+        category: None,
+        meaning: "The meshes of [adapt] ran out before the error estimate was small enough",
+        from: "fix-up 5",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "levels or max_cells in [adapt] ended the refinement early",
+                "The tolerance is below what the element can reach on such meshes",
+            ],
+            fix: "Allow more meshes or cells, use elements of a higher degree, or accept a larger error.",
+            before: "",
+            after: "[adapt]\nlevels = 12\ntolerance = 0.02",
+            related: &[],
+            details: &[],
+        },
+    },
     CatalogEntry {
         code: warnings::FORM_COMPILER_FALLBACK,
         category: None,

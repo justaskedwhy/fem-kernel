@@ -311,6 +311,7 @@ A code without a category takes the one of the error that caused it.
 
 | Code | Meaning | What to do |
 |---|---|---|
+| `adapt.tolerance` | The meshes of [adapt] ran out before the error estimate was small enough | Allow more meshes or cells, use elements of a higher degree, or accept a larger error. |
 | `form.compiler_fallback` | Compiled kernel rejected; reference evaluator used | The result is right, only slower: the kernel evaluated the form itself. Report it to the author of the form compiler. |
 | `form.finite_difference` | An opaque operator's derivative uses finite differences | Nothing, if Newton converges well. Otherwise the module needs a `derivative` for the operator. |
 | `host.fallback` | A module failed and the fallback of its slot took over | Look at why the first one failed: the message has its error. |

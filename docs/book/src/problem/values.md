@@ -21,8 +21,8 @@ earlier run, with `dataset = "objects/u_000004"`.
 
 An expression in quotes under `expr` may use the point (`x`, `y`, `z`, or `x[0]`, `x[1]`,
 `x[2]`), the time `t`, `pi`, the signs `+ - * / ^` and the functions `exp`, `log`, `sqrt`,
-`sin`, `cos`, `abs`, `min`, `max`, `pow` and `ifelse(c, a, b)`, which is `a` where `c > 0`
-and `b` elsewhere. Coordinates and time count in the units of the mesh and the run, and the
+`sin`, `cos`, `atan2(y, x)`, `abs`, `min`, `max`, `pow` and `ifelse(c, a, b)`, which is `a`
+where `c > 0` and `b` elsewhere. Coordinates and time count in the units of the mesh and the run, and the
 result has the unit in `units`.
 
 ## Units

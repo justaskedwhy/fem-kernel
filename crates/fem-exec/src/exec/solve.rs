@@ -196,7 +196,13 @@ impl Run {
         // Its unit was checked by the plan.
         let t = start.and_then(|q| self.ucx.time(&q, "time.start", &mut Diags::default()));
         self.t = t.map_or(0.0, |x| x.0);
-        self.u = self.initial_state(&sys, 0, self.t, false)?;
+        self.u = match self.moved_state(&sys, self.t)? {
+            Some(u) => {
+                self.adapting.plain = Some(self.initial_state(&sys, 0, self.t, false)?);
+                u
+            }
+            None => self.initial_state(&sys, 0, self.t, false)?,
+        };
         self.start_points(&sys, self.t)?;
         Ok(Flow::Next)
     }
@@ -215,7 +221,13 @@ impl Run {
         let set = self.eng.newton_settings();
         let sys = self.eng.system()?;
         self.eng.time_operators(&self.host, &sys, self.t)?;
-        self.newton = Some(Newton::new(sys, &u, self.t, set)?);
+        let mut n = Newton::new(sys.clone(), &u, self.t, set)?;
+        // From a moved solution: as exact as from the usual start.
+        if let Some(plain) = self.adapting.plain.take() {
+            let first = Newton::new(sys, &plain, self.t, set)?.residual();
+            n.from = self.eng.par("first residual", first)?.norm;
+        }
+        self.newton = Some(n);
         Ok(())
     }
 

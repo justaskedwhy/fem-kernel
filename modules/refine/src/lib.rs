@@ -5,9 +5,17 @@
 //! New points are found by where they sit between the parent's vertices, so
 //! neighbouring cells share them without comparing coordinates. Curved
 //! (order 2) cells are split along their own geometry map.
+//!
+//! With an `indicator`, the error of every cell, only some cells are
+//! split: the fewest that have the share `theta` of the squared error
+//! (Doerfler's marking), and those that would otherwise get a neighbour
+//! more than one split finer. The rest meet the new cells in hanging
+//! faces (D-078). That works for cells with straight sides (order 1).
 
 // Module errors are ErrorObjects, the wire type (D-096).
 #![allow(clippy::result_large_err)]
+
+mod local;
 
 use std::collections::HashMap;
 
@@ -19,6 +27,7 @@ use serde_json::{Value, json};
 #[derive(Debug, Default)]
 pub struct Refine {
     levels: usize,
+    theta: f64,
 }
 
 fn unsupported(msg: String) -> ErrorObject {
@@ -281,8 +290,9 @@ fn split_block(
     reg: &RefCellRegistry,
     points: &mut Vec<f64>,
     known: &mut Points,
+    chosen: &dyn Fn(usize) -> bool,
     stop: Stop<'_>,
-) -> Res<(Block, usize)> {
+) -> Res<(Block, Vec<i32>)> {
     let layout = reg.get(b.cell).layout(b.order).expect("orders 1 and 2");
     let own: Vec<Vec<u8>> = layout
         .points
@@ -297,12 +307,19 @@ fn split_block(
     let ways = splits(b.cell, layout);
     let kids = ways[0].nodes.len() / b.nodes;
     let mut conn = Vec::with_capacity(b.conn.len() * kids);
+    let mut parent = Vec::with_capacity(b.conn.len() / b.nodes * kids);
     for (i, c) in b.conn.chunks(b.nodes).enumerate() {
         stop.at(i)?;
         let vs: Vec<i32> = layout.vertex_nodes.iter().map(|&n| c[n as usize]).collect();
         for (n, w) in c.iter().zip(&own) {
             known.entry(key(&vs, w)).or_insert(*n);
         }
+        if !chosen(i) {
+            conn.extend(c);
+            parent.push(i as i32);
+            continue;
+        }
+        parent.extend(std::iter::repeat_n(i as i32, kids));
         let at = |points: &[f64], phi: &[f64]| {
             [0, 1, 2].map(|d| {
                 c.iter()
@@ -343,44 +360,60 @@ fn split_block(
             conn.push(id);
         }
     }
-    let tags = b.tags.as_ref().map(|t| {
-        t.iter()
-            .flat_map(|&t| std::iter::repeat_n(t, kids))
-            .collect()
-    });
+    let tags = b.tags.as_ref();
+    let tags = tags.map(|t| parent.iter().map(|&p| t[p as usize]).collect());
     Ok((
         Block {
             conn,
             tags,
             ..b.clone()
         },
-        kids,
+        parent,
     ))
 }
 
-/// One level: the finer grid and the parent of each of its cells.
-fn refine(g: &Grid, reg: &RefCellRegistry, stop: Stop<'_>) -> Res<(Grid, Vec<i32>)> {
+/// One level: the finer grid and the parent of each of its cells. Without
+/// `chosen` every cell is split.
+fn refine(
+    g: &Grid,
+    reg: &RefCellRegistry,
+    chosen: Option<Vec<bool>>,
+    stop: Stop<'_>,
+) -> Res<(Grid, Vec<i32>)> {
     let mut points = g.points.clone();
     let mut known = Points::new();
+    let some = chosen.is_some() || g.meta["hanging_faces"] == json!(true);
+    let step = match some {
+        true => Some(local::Step::new(g, reg, chosen, &mut known, stop)?),
+        false => None,
+    };
     let mut parent = Vec::new();
     let mut first = 0usize;
     let mut cells = Vec::new();
     for b in &g.cells {
         let n = b.conn.len() / b.nodes;
-        let (b, kids) = split_block(b, reg, &mut points, &mut known, stop)?;
-        parent.extend((first..first + n).flat_map(|c| std::iter::repeat_n(c as i32, kids)));
+        let of = |i: usize| step.as_ref().is_none_or(|s| s.cells[first + i]);
+        let (b, from) = split_block(b, reg, &mut points, &mut known, &of, stop)?;
+        parent.extend(from.iter().map(|c| c + first as i32));
         first += n;
         cells.push(b);
     }
     let facets = g
         .facets
         .iter()
-        .map(|b| split_block(b, reg, &mut points, &mut known, stop).map(|b| b.0))
+        .map(|b| {
+            let of = |i: usize| step.as_ref().is_none_or(|s| s.facet(b, reg, i));
+            split_block(b, reg, &mut points, &mut known, &of, stop).map(|b| b.0)
+        })
         .collect::<Res<_>>()?;
     if points.len() / 3 > i32::MAX as usize {
         return Err(unsupported(
             "the refined mesh has more than 2^31 - 1 points".into(),
         ));
+    }
+    let mut meta = g.meta.clone();
+    if let Some(s) = &step {
+        meta["hanging_faces"] = json!(s.hangs(g, reg, &known));
     }
     Ok((
         Grid {
@@ -388,10 +421,19 @@ fn refine(g: &Grid, reg: &RefCellRegistry, stop: Stop<'_>) -> Res<(Grid, Vec<i32
             unit: g.unit.clone(),
             cells,
             facets,
-            meta: g.meta.clone(),
+            meta,
         },
         parent,
     ))
+}
+
+fn p_number(params: &Value, key: &str, default: f64) -> Res<f64> {
+    match &params[key] {
+        Value::Null => Ok(default),
+        v => v
+            .as_f64()
+            .ok_or_else(|| bad_param(key, "a number is required")),
+    }
 }
 
 impl Module for Refine {
@@ -403,6 +445,7 @@ impl Module for Refine {
                 .ok_or_else(|| bad_param("levels", "a count is required"))?
                 as usize,
         };
+        self.theta = p_number(params, "theta", 0.5)?;
         Ok(())
     }
 
@@ -411,9 +454,6 @@ impl Module for Refine {
             return Err(fem_module_rt::no_operation(operation));
         }
         let m = cx.input("mesh")?;
-        if m.meta()["hanging_faces"] == json!(true) {
-            return Err(unsupported("refine needs a conforming mesh".into()));
-        }
         let reg = RefCellRegistry::builtin();
         let mut g = Grid {
             points: m.f64("points")?.to_vec(),
@@ -424,8 +464,21 @@ impl Module for Refine {
         };
         let coarse: usize = g.cells.iter().map(|b| b.conn.len() / b.nodes).sum();
         let mut parent: Vec<i32> = (0..coarse as i32).collect();
-        for _ in 0..self.levels {
-            let (finer, p) = refine(&g, &reg, cx.stop())?;
+        let indicator = cx.input_opt("indicator");
+        let marks = match indicator {
+            Some(i) => {
+                let v = i.f64("values")?;
+                if v.len() != coarse {
+                    let m = format!("{} indicators for {coarse} cells", v.len());
+                    return Err(fail(codes::HOST_PORT_TYPE, m));
+                }
+                Some(local::mark(v, self.theta))
+            }
+            None => None,
+        };
+        let levels = if marks.is_some() { 1 } else { self.levels };
+        for _ in 0..levels {
+            let (finer, p) = refine(&g, &reg, marks.clone(), cx.stop())?;
             parent = p.iter().map(|&c| parent[c as usize]).collect();
             g = finer;
         }
@@ -569,5 +622,145 @@ mod tests {
         let mesh = one(CellTypeId::QUAD, 1, |x| x);
         let e = m.run("apply", json!({}), vec![("mesh", mesh)]);
         assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
+    }
+
+    /// `n` cells along every axis of the unit square or cube.
+    fn grid(cell: CellTypeId, n: usize) -> Out {
+        let reg = RefCellRegistry::builtin();
+        let c = reg.get(cell);
+        let dim = usize::from(c.dim);
+        let at = |p: [usize; 3]| (p[0] + (n + 1) * (p[1] + (n + 1) * p[2])) as i32;
+        let deep = if dim == 3 { n } else { 0 };
+        let mut pts = Vec::new();
+        for k in 0..=deep {
+            for j in 0..=n {
+                for i in 0..=n {
+                    pts.extend([i, j, k].map(|x| x as f64 / n as f64));
+                }
+            }
+        }
+        // The corners of a box, and the cells it is cut into.
+        let cut: &[&[usize]] = match cell {
+            CellTypeId::TRI => &[&[0, 1, 3], &[0, 3, 2]],
+            CellTypeId::QUAD => &[&[0, 1, 2, 3]],
+            CellTypeId::TET => &[
+                &[0, 1, 3, 7],
+                &[0, 5, 1, 7],
+                &[0, 3, 2, 7],
+                &[0, 2, 6, 7],
+                &[0, 4, 5, 7],
+                &[0, 6, 4, 7],
+            ],
+            _ => &[&[0, 1, 2, 3, 4, 5, 6, 7]],
+        };
+        let mut conn = Vec::new();
+        for k in 0..deep.max(1) {
+            for j in 0..n {
+                for i in 0..n {
+                    let corner = |v: usize| at([i + (v & 1), j + (v >> 1 & 1), k + (v >> 2)]);
+                    conn.extend(cut.iter().flat_map(|c| c.iter().map(|&v| corner(v))));
+                }
+            }
+        }
+        let k = c.vertices.len();
+        Out::new(
+            "Mesh",
+            json!({"dim": dim, "gdim": dim, "node_ordering": "pxf-1",
+                "cell_blocks": [{"cell_type": c.name, "order": 1}]}),
+        )
+        .f64("points", &[pts.len() / 3, 3], Some("m"), pts)
+        .i32("blocks/0/connectivity", &[conn.len() / k, k], conn)
+    }
+
+    /// Splits the cells next to the origin again and again. No point comes
+    /// twice, and the volume stays.
+    #[test]
+    fn local_steps_stay_graded_and_share_their_points() {
+        for (cell, steps) in [
+            (CellTypeId::TRI, 5),
+            (CellTypeId::QUAD, 5),
+            (CellTypeId::TET, 3),
+            (CellTypeId::HEX, 3),
+        ] {
+            let reg = RefCellRegistry::builtin();
+            let mut mesh = grid(cell, 2);
+            let mut m = Loaded::<Refine>::new(json!({"theta": 1.0})).unwrap();
+            let mut cells = 0;
+            for _ in 0..steps {
+                let first = Loaded::<Refine>::new(json!({"levels": 0})).unwrap();
+                let a = { first }
+                    .run("apply", json!({}), vec![("mesh", mesh)])
+                    .unwrap();
+                let o = a.output("mesh");
+                let conn = o.i32("blocks/0/connectivity").unwrap().to_vec();
+                let pts = o.f64("points").unwrap().to_vec();
+                let k = reg.get(cell).vertices.len();
+                // The cells with a vertex at the origin.
+                let near = |c: &[i32]| c.iter().any(|&v| pts[3 * v as usize..][..3] == [0.0; 3]);
+                let e: Vec<f64> = conn.chunks(k).map(|c| f64::from(near(c))).collect();
+                let n = e.len();
+                let again = || {
+                    Out::new("Mesh", o.meta().clone())
+                        .f64("points", &[pts.len() / 3, 3], Some("m"), pts.clone())
+                        .i32("blocks/0/connectivity", &[n, k], conn.clone())
+                };
+                let i = Out::new("Field", json!({"location": "cell"}));
+                let i = i.f64("values", &[n], Some("1"), e.clone());
+                let a = m
+                    .run(
+                        "apply",
+                        json!({}),
+                        vec![("mesh", again()), ("indicator", i)],
+                    )
+                    .unwrap();
+                let o = a.output("mesh");
+                let conn = o.i32("blocks/0/connectivity").unwrap().to_vec();
+                let pts = o.f64("points").unwrap().to_vec();
+                let parent = a.output("parent").i32("parent").unwrap().to_vec();
+                assert_eq!(parent.len(), conn.len() / k);
+                assert!(o.meta()["hanging_faces"] == json!(true), "{cell:?}");
+                let mut seen = std::collections::HashSet::new();
+                for p in pts.chunks(3) {
+                    let bits = [p[0], p[1], p[2]].map(|x| (x * 4096.0).round() as i64);
+                    assert!(seen.insert(bits), "{cell:?}: two points at {p:?}");
+                }
+                let size = |c: &[i32]| {
+                    let x = |v: i32, d: usize| pts[3 * v as usize + d];
+                    let spread = |d: usize| {
+                        let it = || c.iter().map(|&v| x(v, d));
+                        it().fold(0.0, f64::max) - it().fold(1.0, f64::min)
+                    };
+                    spread(0)
+                };
+                let area: f64 = conn
+                    .chunks(k)
+                    .map(|c| size(c).powi(i32::from(reg.get(cell).dim)))
+                    .sum();
+                let share = match cell {
+                    CellTypeId::TRI => 2.0,
+                    CellTypeId::TET => 6.0,
+                    _ => 1.0,
+                };
+                assert!((area - share).abs() < 1e-12, "{cell:?}: {area}");
+                assert!(conn.len() / k > cells);
+                cells = conn.len() / k;
+                mesh = Out::new("Mesh", o.meta().clone())
+                    .f64("points", &[pts.len() / 3, 3], Some("m"), pts)
+                    .i32("blocks/0/connectivity", &[conn.len() / k, k], conn);
+            }
+        }
+    }
+
+    #[test]
+    fn the_fewest_cells_with_the_share_are_chosen() {
+        let e = [1.0, 3.0, 2.0, 3.0, 0.0];
+        let on = |theta| -> Vec<usize> {
+            let m = local::mark(&e, theta);
+            (0..5).filter(|&i| m[i]).collect()
+        };
+        assert_eq!(on(0.3), [1, 3]);
+        assert_eq!(on(0.8), [1, 2, 3]);
+        assert_eq!(on(1.0), [0, 1, 2, 3]);
+        assert!(!local::mark(&[0.0; 3], 0.5).contains(&true));
     }
 }

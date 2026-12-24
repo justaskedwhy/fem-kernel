@@ -3,6 +3,7 @@
 //! do. One scheduler thread (the caller's) makes every module call and
 //! submits every kernel task (D-052, D-053).
 
+mod adapt;
 mod build;
 mod checkpoint;
 mod outputs;
@@ -90,6 +91,9 @@ struct Run {
     /// Module operators and macros, for lowering on the real mesh.
     names: lower::Names,
     expect: Expectations,
+    adapt: Option<fem_plan::expect::Adapt>,
+    /// What `[adapt]` knows of the current mesh and the one before.
+    adapting: adapt::Adapting,
     expect_results: Vec<ExpectResult>,
     /// Eigenvalues of an eigenvalue problem.
     eigenvalues: Vec<f64>,
@@ -385,6 +389,7 @@ fn begin(
         times,
         nonlinear,
         expect,
+        adapt,
         graph,
         estimate,
         shared,
@@ -490,6 +495,8 @@ fn begin(
         settled: vec![],
         nodes: BTreeMap::new(),
         expect,
+        adapt,
+        adapting: Default::default(),
         expect_results: vec![],
         last: None,
         levels: vec![],
@@ -626,17 +633,22 @@ impl Run {
         }
     }
 
-    /// Levels of the convergence study; 1 without one.
+    /// Levels of the convergence study, or the most `[adapt]` may need; 1
+    /// without either.
     fn level_count(&self) -> usize {
+        if let Some(a) = &self.adapt {
+            return a.levels;
+        }
         self.expect.study.as_ref().map_or(1, |s| s.levels)
     }
 
     fn more_levels(&mut self) -> Flow {
-        if self.next_level == self.level_count() {
+        if self.next_level > 0 && self.last_level() {
             return Flow::EndLoop;
         }
         self.level = self.next_level;
         self.next_level += 1;
+        self.adapting.begin();
         if self.level > 0 {
             // The outputs of the finest level are the run's outputs.
             for o in self.kept.drain(..) {
@@ -656,6 +668,7 @@ impl Run {
     /// Measures what `[expect]` asks for at the end of a level.
     fn measure(&mut self) -> Res<Flow> {
         let sys = &self.eng.system()?;
+        self.note_mesh(sys.mesh.num_cells(), sys.n());
         let Some((u, t)) = self.last.take() else {
             return Ok(Flow::Next);
         };

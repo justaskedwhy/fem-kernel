@@ -1,0 +1,9 @@
+# E15 with P1 on triangles.
+schema = "fem.problem/1.0"
+include = ["problem.toml"]
+
+[meta]
+name = "E15 adaptive L-shape, P1 on triangles"
+
+[geometry]
+files = ["tri.msh"]

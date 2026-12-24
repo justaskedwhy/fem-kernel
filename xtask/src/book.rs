@@ -573,7 +573,6 @@ pub fn generate(root: &Path, s: &Schemas) -> Result<BTreeMap<PathBuf, String>, S
          | E5 | Darcy flow with Raviart–Thomas elements and discontinuous pressure |\n\
          | E12 | Maxwell source problem with Nédélec elements |\n\
          | E13, second part | Eigenvalues of a Maxwell cavity, with Nédélec elements |\n\
-         | E15 | Adaptive refinement on an L-shaped domain, with hanging nodes |\n\
          | E16 | Laplace–Beltrami on the unit sphere |\n\
          | E17 | Poisson on a quarter annulus with NURBS, exact geometry |\n",
     );

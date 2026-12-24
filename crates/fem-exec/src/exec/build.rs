@@ -206,6 +206,10 @@ impl Run {
             .start(&m.module_ref, &m.slot, Value::Object(m.params.clone()))?;
         let given = self.built_in_cells(mesh.clone(), m)?;
         let mut spec = CallSpec::run("apply").input("mesh", given);
+        // Only the module of `[adapt]` runs while there is an estimate.
+        if let Some(i) = self.error_field()? {
+            spec = spec.input("indicator", i);
+        }
         spec.stage = Some(fem_ids::StageId::new("mesh_transform"));
         let out = self.host.call(id, spec)?;
         let new = mesh_output(&out, m, "mesh_transform")?;
@@ -218,6 +222,7 @@ impl Run {
             &self.eng.alloc_of("mesh"),
         );
         let own = own.map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
+        self.refined(&mesh, &new, out.output("parent"), out.output("constraints"))?;
         self.mesh = Some(own.map_or(new, Arc::new));
         Ok(Flow::Next)
     }
@@ -532,6 +537,7 @@ impl Run {
         let start = self.clock().start;
         let (mesh, fields) = (self.build.mesh.clone(), self.field_spaces());
         let (problem, ucx) = (self.problem.clone(), self.ucx.clone());
+        let tied = self.adapting.constraints.clone();
         Work::pool(
             move |ctx| {
                 let mesh = mesh.ok_or_else(|| not_yet("the mesh"))?;
@@ -551,6 +557,9 @@ impl Run {
                     &problem.doc,
                     &mut d,
                 ));
+                if let Some(c) = tied {
+                    list.extend(conditions::of_mesh(&mesh, &fields, &c, &mut d)?);
+                }
                 let c = match d.has_errors() {
                     true => Conditions::default(),
                     false => Conditions::new(list, &fields, start)?,

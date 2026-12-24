@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::checks;
 use crate::diag::Diags;
 use crate::estimate::{Estimate, estimate};
-use crate::expect::Expectations;
+use crate::expect::{Adapt, Expectations};
 use crate::formulation::ModuleForm;
 use crate::graph::{self, TaskGraph};
 use crate::load::{MemLimit, Problem};
@@ -36,6 +36,8 @@ pub struct Plan {
     pub nonlinear: NewtonSettings,
     /// The `[expect]` table.
     pub expect: Expectations,
+    /// The `[adapt]` table.
+    pub adapt: Option<Adapt>,
     /// What runs, in what order: fem-exec runs from this (D-131).
     pub graph: TaskGraph,
     /// What the run will hold, when the problem file tells.
@@ -184,12 +186,15 @@ pub fn plan(
         .collect();
     let expect = Expectations::read(&problem.doc, ucx, &unknowns, &modules, times.as_ref(), d);
 
+    let adapt = Adapt::read(&problem.doc, &pipe, &forms, d);
+
     // Phase 5: the graph, with the core grants (D-091).
     let graph = graph::build(&graph::Inputs {
         pipe: &pipe,
         forms: &forms,
         times: times.as_ref(),
         study: expect.study.as_ref(),
+        adapt: adapt.as_ref(),
         resume: problem.resume,
         cores,
     });
@@ -200,7 +205,9 @@ pub fn plan(
         host.planned_tier(&u.record)
     });
     json["memory"]["shared"] = json!(shared);
-    let estimate = estimate(&pipe, &forms, expect.study.as_ref(), dims[0]);
+    // How far [adapt] gets shows only in the run: the first mesh counts.
+    let study = expect.study.as_ref().filter(|_| adapt.is_none());
+    let estimate = estimate(&pipe, &forms, study, dims[0]);
     if let Some(e) = &estimate {
         json["memory"]["estimate"] = e.json();
     }
@@ -218,6 +225,7 @@ pub fn plan(
         times,
         nonlinear,
         expect,
+        adapt,
         graph,
         estimate,
         shared,
