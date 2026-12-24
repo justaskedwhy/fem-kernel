@@ -1,17 +1,19 @@
 //! `fem`: the command line entry point of the FEM kernel (layer L5, LLD 14).
 //!
 //! It parses the command line, installs the log subscriber at the path
-//! fem-exec gives it (D-061), calls fem-exec or fem-tools and turns the
-//! outcome into output and an exit code. It holds no logic of its own.
+//! fem-exec gives it (D-061), calls fem-exec, fem-tools or fem-conform and
+//! turns the outcome into output and an exit code. It holds no logic of its own.
 //!
 //! Exit codes (D-092, L-54): 0 success, 1 plan errors (nothing ran), 2 the
 //! kernel failed, 3 a module failed or crashed, 4 out of the memory
-//! budget, 130 interrupted.
+//! budget, 5 an `[expect]` check did not hold, 130 interrupted.
 
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
+
+mod conform;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use fem_exec::{Outcome, PlanOptions, Session, Status};
@@ -77,6 +79,11 @@ enum Command {
     /// Start a module: a small working project with a test, from the
     /// templates of an SDK.
     New(NewArgs),
+    /// Test a module against its interface (D-050, D-116).
+    Conform(conform::ConformArgs),
+    /// Test a module the way its CI does: the conformance tests, or the
+    /// standard examples with the module in them (D-050, D-104).
+    Test(conform::TestArgs),
     /// Export the JSON Schemas and interface descriptors (editors, SDKs).
     Schema(SchemaArgs),
     /// Print a run's report in readable form.
@@ -138,7 +145,8 @@ enum ModulesCmd {
         #[command(flatten)]
         scope: ScopeArgs,
     },
-    /// Copy a module folder into the project's modules/ and pin it.
+    /// Copy a module folder into the project's modules/, pin it and run the
+    /// basic conformance tests.
     Add {
         /// The module folder, or a repository: git+https://host/repo@tag.
         path: String,
@@ -278,12 +286,18 @@ impl Console {
 
     fn error(&self, e: &ErrorObject) {
         let mut text = format!("error[{}]: {}\n", e.code.as_str(), e.message);
+        // The code of the first of the errors that led to this one.
+        let mut first = e;
+        while let Some(c) = &first.cause {
+            first = c;
+        }
+        let cause = e.cause.is_some().then(|| first.code.as_str());
         if let Some(h) = &e.hint {
             text.push_str(&format!("  help: {h}\n"));
         }
         self.diag(
             &text,
-            json!({"severity": "error", "code": e.code.as_str(), "message": e.message, "help": e.hint}),
+            json!({"severity": "error", "code": e.code.as_str(), "message": e.message, "help": e.hint, "cause": cause}),
         );
     }
 }
@@ -532,7 +546,7 @@ fn modules(con: &Console, cmd: &ModulesCmd) -> i32 {
         ModulesCmd::Add { path, scope: s } => match tools::modules_add(&scope(s), path) {
             Ok(l) => {
                 println!("added and pinned {l}");
-                0
+                conform::installed(con, s, &l)
             }
             Err(e) => fail(con, &[e]),
         },
@@ -641,6 +655,8 @@ fn main() {
                 Err(e) => fail(&con, &[e]),
             }
         }
+        Command::Conform(a) => conform::conform(&con, a),
+        Command::Test(a) => conform::test_module(&con, a),
         Command::Schema(a) => schema(&con, a),
         Command::Report(a) => match tools::report_text(&a.run) {
             Ok(t) => {

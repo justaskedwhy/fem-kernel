@@ -12,12 +12,14 @@ checks = [
 [[operation]]
 name     = "describe"
 required = true
+summary  = "Which dofs the element has, and on which vertex, edge, face or cell each sits; vertices first, then edges, faces and the inside"
 params   = { cell_type = "string", order = "int" }
 outputs  = { spec = "ElementSpec" }
 
 [[operation]]
 name     = "tabulate"
 required = true
+summary  = "The basis functions at points of the reference cell, and their derivatives when nderiv is 1"
 params   = { cell_type = "string", order = "int", nderiv = "int" }
 inputs   = { points = "Array" }
 outputs  = { table = "BasisTable" }
@@ -25,6 +27,7 @@ outputs  = { table = "BasisTable" }
 [[operation]]
 name     = "evaluate"
 required = false
+summary  = "The function with the given dofs at points of the reference cell"
 inputs   = { dofs = "Array", points = "Array" }
 outputs  = { values = "Array" }
 

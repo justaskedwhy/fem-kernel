@@ -1,4 +1,10 @@
 // Units, errors, params, objects and the helpers for tests themselves.
+#include <unistd.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+
 #include <fem/sdk.hpp>
 #include <fem/testing.hpp>
 
@@ -89,6 +95,32 @@ FEM_TEST(systems_have_the_solutions_they_claim) {
     near(systems::fractional_relaxation().exact(1.0), {std::exp(1.0) * std::erfc(1.0)}, 1e-12);
 }
 
+FEM_TEST(systems_of_the_fixture_pack) {
+    using namespace fem::testing;
+    for (const char* name : {"laplace_2d", "convection_diffusion", "saddle_point"}) {
+        const LinearSystem s = systems::linear(name);
+        near(s.matrix.solve(s.rhs), s.solution.value(), 1e-12);
+    }
+    const LinearSystem open = systems::linear("pure_neumann");
+    FEM_CHECK(!open.solution && open.symmetric && !open.positive_definite);
+    const EigenProblem string = systems::eigen("string");
+    FEM_CHECK(string.k.n == 10 && string.values.size() == 10 && string.symmetric);
+    // The first mode is a sine: K x = l M x.
+    std::vector<double> x(10);
+    for (std::size_t i = 0; i < 10; ++i) x[i] = std::sin(std::acos(-1.0) * static_cast<double>(i + 1) / 11.0);
+    auto mx = string.m.times(x);
+    for (double& v : mx) v *= string.values[0].real();
+    near(string.k.times(x), mx, 1e-12);
+    FEM_CHECK(systems::eigen("ring").values.back() == std::complex<double>(3.0, 0.0));
+    bool refused = false;
+    try {
+        systems::linear("nope");
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    FEM_CHECK(refused);
+}
+
 FEM_TEST(reference_batches) {
     using namespace fem::testing;
     near(reference("inner(grad(u), grad(v))*dx", unit_square_p1_batch()), laplace_p1_reference(), 1e-14);
@@ -119,6 +151,25 @@ FEM_TEST(near_finds_the_worst_entry) {
         }
         FEM_CHECK(failed);
     }
+}
+
+// A shell script stands in for the kernel: it fails when a folder is called bad.
+FEM_TEST(conformance_runs_fem_test) {
+    const auto dir = std::filesystem::temp_directory_path() / ("fem sdk " + std::to_string(::getpid()));
+    std::filesystem::create_directories(dir);
+    const auto program = dir / "fem";
+    std::ofstream(program) << "#!/bin/sh\necho \"$@\"\ncase \"$3\" in */bad) exit 3;; esac\n";
+    std::filesystem::permissions(program, std::filesystem::perms::owner_all);
+    ::setenv("FEM", program.c_str(), 1);
+    fem::testing::conformance((dir / "good").string(), "strict", true);
+    std::string said;
+    try {
+        fem::testing::conformance((dir / "bad").string());
+    } catch (const fem::testing::Failure& e) {
+        said = e.what();
+    }
+    FEM_CHECK(said.find("test --conformance " + (dir / "bad").string() + " --level basic") != std::string::npos);
+    std::filesystem::remove_all(dir);
 }
 
 FEM_TEST_MAIN

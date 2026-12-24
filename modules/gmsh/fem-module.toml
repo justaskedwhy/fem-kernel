@@ -28,3 +28,12 @@ node_ordering = "gmsh"
 [parameters]
 type = "object"
 additionalProperties = false
+
+# What `fem conform` reads: second order triangles, quads and tetrahedra.
+[[conformance.cases]]
+problem = "conformance/plate.toml"
+measure = 2.0
+
+[[conformance.cases]]
+problem = "conformance/cube.toml"
+measure = 1.0

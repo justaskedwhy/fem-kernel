@@ -9,7 +9,7 @@ use fem_ids::codes;
 use fem_schema::{ErrorObject, Schema};
 use serde_json::Value;
 
-type Res<T> = Result<T, ErrorObject>;
+pub(crate) type Res<T> = Result<T, ErrorObject>;
 
 /// Where the `fem modules` commands look.
 #[derive(Clone, Debug)]
@@ -23,7 +23,7 @@ pub struct ModulesScope {
 }
 
 impl ModulesScope {
-    fn registry(&self) -> Result<Registry, Vec<ErrorObject>> {
+    pub(crate) fn registry(&self) -> Result<Registry, Vec<ErrorObject>> {
         Registry::scan(&SearchPath::of_project(
             &self.project,
             &self.extra,
@@ -31,11 +31,11 @@ impl ModulesScope {
         ))
     }
 
-    fn lock_path(&self) -> PathBuf {
+    pub(crate) fn lock_path(&self) -> PathBuf {
         self.project.join(fem_host::LOCK_FILE)
     }
 
-    fn lock(&self) -> Res<ModulesLock> {
+    pub(crate) fn lock(&self) -> Res<ModulesLock> {
         ModulesLock::load(&self.lock_path())
     }
 }
@@ -227,8 +227,8 @@ pub fn modules_diff(a: &Path, b: &Path) -> Res<String> {
 /// for `fem schema --out DIR` (editors and SDK generators, D-070).
 pub fn schema_files() -> Vec<(String, &'static str)> {
     use fem_schema::generated::{
-        envelope::Message, error::ErrorObject as E, iface::Interface, lock::Lock,
-        manifest::Manifest, problem::ProblemFile, run::RunRecord,
+        conformance::ConformanceReport, envelope::Message, error::ErrorObject as E,
+        iface::Interface, lock::Lock, manifest::Manifest, problem::ProblemFile, run::RunRecord,
     };
     let mut v: Vec<(String, &'static str)> = vec![
         ("problem/1.0.json".into(), ProblemFile::SOURCE),
@@ -237,6 +237,10 @@ pub fn schema_files() -> Vec<(String, &'static str)> {
         ("error/1.0.json".into(), E::SOURCE),
         ("iface/1.0.json".into(), Interface::SOURCE),
         ("run/1.0.json".into(), RunRecord::SOURCE),
+        (
+            "conformance/report/1.0.json".into(),
+            ConformanceReport::SOURCE,
+        ),
         ("msg/envelope/1.0.json".into(), Message::SOURCE),
         (
             "msg/services/core/1.0.json".into(),

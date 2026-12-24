@@ -15,6 +15,7 @@ are generated from these files.
 | `iface/1.0.json` | the format of an interface descriptor | `Interface` |
 | `iface/<type>/1.toml` | the 14 interface descriptors: operations, ports, capability keys, kernel checks (D-096) | read at run time (`fem_schema::iface`) |
 | `run/1.0.json` | `run.json` in a run folder (D-061, D-091) | `RunRecord` |
+| `conformance/report/1.0.json` | what `fem conform` found, in `.fem/conformance/` (D-116) | `ConformanceReport` |
 | `pxf/<Type>/1.0.json` | the PXF object types (Mesh, CsrMatrix, ...): the JSON Schema checks the header's `meta`, the `x-pxf` block lists the arrays with dtype, shape symbols, unit rule and index rules | read at run time by fem-pxf (`spec_for`) |
 | `error/catalog.toml` | every error and warning code with its category | constants in `fem_ids::codes` |
 | `examples/valid/`, `examples/invalid/` | samples every reader must accept or reject | used by the golden tests of the kernel and of every SDK |
@@ -26,7 +27,8 @@ must produce, one `code path` per line.
 ## Changing a schema
 
 1. Edit the JSON file (or `error/catalog.toml`).
-2. Run `cargo xtask gen` to regenerate the Rust code.
+2. Run `cargo xtask gen` to regenerate the Rust code, the types of the SDKs and the
+   pages of the user guide that are made from the schemas.
 3. Add or update an example under `examples/`.
 4. Commit the schema, the generated code and the example together.
 

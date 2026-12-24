@@ -554,7 +554,7 @@ impl Amg {
                 indptr: c.indptr,
                 indices: c.indices,
                 data: c.data,
-                spd: a.spd,
+                symmetric: a.symmetric,
             };
             levels.push(Level { a, diag, p, r });
             a = next;

@@ -19,6 +19,7 @@ use std::time::Instant;
 
 use fem_host::{
     CallSpec, Host, HostConfig, ModulesLock, Registry, SearchPath, UnitsCheck, UpdatePolicy,
+    list_item,
 };
 use fem_ids::{ObjectId, codes, warnings};
 use fem_mesh::Mesh;
@@ -56,14 +57,6 @@ fn asm_err(e: fem_assembly::AssemblyError) -> ErrorObject {
 
 fn pxf_err(e: fem_pxf::PxfError) -> ErrorObject {
     ErrorObject::new(e.code(), e.to_string())
-}
-
-/// `port`, then `port[1]`, `port[2]`, ...: the objects of a list port.
-fn item(port: &str, k: usize) -> String {
-    match k {
-        0 => port.into(),
-        _ => format!("{port}[{k}]"),
-    }
 }
 
 /// One output kept in the store until the report (D-079: it may spill).
@@ -184,6 +177,102 @@ fn store_config(s: &Settings, spill: PathBuf, cache: PathBuf) -> StoreConfig {
 
 /// Runs the phases after Load. `dry` = `fem check`.
 pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) -> Outcome {
+    let mut run = match begin(opts, problem, folder, dry) {
+        Ok(r) => r,
+        Err(o) => return *o,
+    };
+    if dry {
+        return run.finish(Status::Planned, true);
+    }
+    // Phase 7: execute, then phase 8: report, whatever happened.
+    let mut sched = Scheduler::new(run.eng.rt.clone());
+    run.status = match run.execute(&mut sched) {
+        Ok(s) => s,
+        Err(e) => {
+            let st = Status::of_error(&e);
+            run.errors.push(e);
+            st
+        }
+    };
+    let g = run.graph.clone();
+    let last = g.nodes.len() - 1..g.nodes.len();
+    if let Err(e) = sched.run(&mut run, &g, last) {
+        run.errors.push(e);
+        if run.status == Status::Ok {
+            run.status = Status::KernelFailed;
+        }
+    }
+    let status = run.status;
+    run.finish(status, false)
+}
+
+/// A run stopped before the solve: its system can be assembled at will.
+/// The modules of the run stay up until it is dropped.
+pub struct Prepared {
+    /// The host with the modules started so far.
+    pub host: Arc<Host>,
+    /// The runtime, the memory and the system.
+    pub engine: Arc<Engine>,
+    /// Kernels of the system that a form compiler made, and how many of
+    /// them stayed with the reference evaluator.
+    pub compiled: Option<Value>,
+}
+
+impl std::fmt::Debug for Prepared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Prepared")
+            .field("host", &self.host)
+            .finish()
+    }
+}
+
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        self.host.shutdown_all();
+    }
+}
+
+/// Runs the boxes up to the assembly plans and the compiled kernels.
+pub fn prepare(
+    opts: PlanOptions,
+    problem: Problem,
+    folder: RunFolder,
+) -> Result<Prepared, Box<Outcome>> {
+    let mut run = begin(opts, problem, folder, false)?;
+    let g = run.graph.clone();
+    let built = |n: &fem_plan::graph::Node| {
+        let compile = matches!(&n.kind, fem_plan::graph::NodeKind::Call { method, .. } if method == "compile");
+        compile || n.name == "plans"
+    };
+    let Some(last) = g.nodes.iter().rposition(built) else {
+        let m = "this problem has no system of its own before its first loop";
+        run.errors.push(ErrorObject::new(codes::PLAN_PROBLEM, m));
+        return Err(Box::new(run.finish(Status::PlanFailed, false)));
+    };
+    let mut sched = Scheduler::new(run.eng.rt.clone());
+    match sched.run(&mut run, &g, 0..last + 1) {
+        Ok(Flow::Stop(s)) => return Err(Box::new(run.finish(s, false))),
+        Ok(_) => {}
+        Err(e) => {
+            let s = Status::of_error(&e);
+            run.errors.push(e);
+            return Err(Box::new(run.finish(s, false)));
+        }
+    }
+    Ok(Prepared {
+        compiled: run.stats.remove("compiled_kernels"),
+        host: run.host.clone(),
+        engine: run.eng.clone(),
+    })
+}
+
+/// Phases 2 to 6; gives the outcome when they end the run.
+fn begin(
+    opts: PlanOptions,
+    problem: Problem,
+    folder: RunFolder,
+    dry: bool,
+) -> Result<Run, Box<Outcome>> {
     let file = fem_plan::load::display_name(&problem.path);
     let mut d = Diags::new(&file, &problem.text);
     let started = rfc3339();
@@ -194,7 +283,9 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         Ok(u) => u,
         Err(e) => {
             d.error(codes::UNITS_SYNTAX, "units", e);
-            return finish_failed(opts, problem, folder, d, started, dry);
+            return Err(Box::new(finish_failed(
+                opts, problem, folder, d, started, dry,
+            )));
         }
     };
     // Runtime: one shared pool, two I/O threads (D-052, D-071, D-073).
@@ -202,7 +293,9 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         Ok(r) => r,
         Err(e) => {
             d.error(e.code(), "runtime", e.to_string());
-            return finish_failed(opts, problem, folder, d, started, dry);
+            return Err(Box::new(finish_failed(
+                opts, problem, folder, d, started, dry,
+            )));
         }
     };
     let project = opts.project();
@@ -212,7 +305,9 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         Ok(st) => st,
         Err(e) => {
             d.error(e.code(), "memory", e.to_string());
-            return finish_failed(opts, problem, folder, d, started, dry);
+            return Err(Box::new(finish_failed(
+                opts, problem, folder, d, started, dry,
+            )));
         }
     };
     let grant = rt.budget_cores();
@@ -256,6 +351,8 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     // the ones kept back for it included (D-094).
     hc.threads = rt.config().cores as u32;
     hc.cancel = opts.cancel.clone();
+    hc.given = opts.given.clone();
+    hc.observer = opts.observer.clone();
     hc.units_check = match ucx.check {
         fem_plan::units::Check::Error => UnitsCheck::Error,
         fem_plan::units::Check::Warn => UnitsCheck::Warn,
@@ -275,7 +372,9 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
 
     // Phases 2 to 6.
     let Some(plan) = fem_plan::plan(&problem, &host, &ucx, grant, &mut d) else {
-        return finish_failed(opts, problem, folder, d, started, dry);
+        return Err(Box::new(finish_failed(
+            opts, problem, folder, d, started, dry,
+        )));
     };
     let Plan {
         pipe,
@@ -302,6 +401,8 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
                     setups: 0,
                     solves: 0,
                     iterations: 0,
+                    methods: BTreeMap::new(),
+                    fell_back: 0,
                 },
             );
         }
@@ -375,31 +476,9 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
                 "warnings are errors (--deny-warnings)",
             );
         }
-        return run.finish(Status::PlanFailed, dry);
+        return Err(Box::new(run.finish(Status::PlanFailed, dry)));
     }
-    if dry {
-        return run.finish(Status::Planned, true);
-    }
-    // Phase 7: execute, then phase 8: report, whatever happened.
-    let mut sched = Scheduler::new(run.eng.rt.clone());
-    run.status = match run.execute(&mut sched) {
-        Ok(s) => s,
-        Err(e) => {
-            let st = Status::of_error(&e);
-            run.errors.push(e);
-            st
-        }
-    };
-    let g = run.graph.clone();
-    let last = g.nodes.len() - 1..g.nodes.len();
-    if let Err(e) = sched.run(&mut run, &g, last) {
-        run.errors.push(e);
-        if run.status == Status::Ok {
-            run.status = Status::KernelFailed;
-        }
-    }
-    let status = run.status;
-    run.finish(status, false)
+    Ok(run)
 }
 
 fn finish_failed(
@@ -839,7 +918,8 @@ impl Run {
             .map(|(k, s)| {
                 (
                     k.clone(),
-                    json!({"setups": s.setups, "solves": s.solves, "iterations": s.iterations}),
+                    json!({"setups": s.setups, "solves": s.solves, "iterations": s.iterations,
+                           "methods": s.methods, "fell_back": s.fell_back}),
                 )
             })
             .collect::<serde_json::Map<_, _>>()

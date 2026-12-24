@@ -4,3 +4,8 @@ locations = ["cell"]            # where its fields live: node, cell, dof or qp
 [parameters]
 type = "object"
 additionalProperties = false
+
+# What `fem conform` tests the module with: a problem whose [expect] holds the exact values
+# of what the module computes.
+[[conformance.cases]]
+problem = "conformance/problem.toml"

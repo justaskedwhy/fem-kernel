@@ -33,7 +33,9 @@ class LockedModuleConformance(Closed):
     kernel_api: str | None = None
     level: Literal["basic", "strict", "perf"] | None = None
     passed: bool | None = None
+    report_hash: Annotated[str, _F(pattern="^[0-9a-f]{64}$")] | None = _F(default=None, description="BLAKE3 of the report in .fem/conformance")
     suite: str | None = None
+    tree_hash: Annotated[str, _F(pattern="^[0-9a-f]{64}$")] | None = _F(default=None, description="The folder that was tested; the result holds for no other (D-105)")
 
 
 class LockedModuleSource(Closed):

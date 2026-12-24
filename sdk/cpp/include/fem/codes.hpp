@@ -32,6 +32,13 @@ inline constexpr Code too_many{"batch.too_many", Category::invalid_params};
 inline constexpr Code type_mismatch{"batch.type_mismatch", Category::invalid_params};
 }  // namespace batch
 
+namespace conformance {
+/// A module's numbers are further from the known answer than the test allows
+inline constexpr Code accuracy{"conformance.accuracy", Category::invalid_output};
+/// A module does not do what its interface or its manifest says
+inline constexpr Code contract{"conformance.contract", Category::invalid_output};
+}  // namespace conformance
+
 namespace element {
 /// Degree not supported for this cell
 inline constexpr Code unsupported_degree{"element.unsupported_degree", Category::unsupported};
@@ -423,6 +430,8 @@ inline constexpr Code output_dt_mismatch{"plan.output_dt_mismatch"};
 namespace registry {
 /// A module's content hash changed since the last run of this problem
 inline constexpr Code hash_changed{"registry.hash_changed"};
+/// The conformance record is from an older major version of the suites
+inline constexpr Code suite_outdated{"registry.suite_outdated"};
 /// Dev-mode module run without a lock entry
 inline constexpr Code unpinned{"registry.unpinned"};
 }  // namespace registry

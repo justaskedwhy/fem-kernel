@@ -1,0 +1,31 @@
+# A linear solution: the elements have it exactly, so every probe reads the exact value.
+schema = "fem.problem/1.0"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 3, cell = "quad" }
+
+[fields.u]
+space = { degree = 2 }
+units = "1"
+
+[equations]
+weak_form = "inner(grad(u), grad(v))*dx = 0"
+
+[[bc]]
+field = "u"
+on = ["left", "right", "bottom", "top"]
+value = { expr = "1 + 2*x - 3*y" }
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect]
+"probe.u[0]" = { value = 1.25, atol = 1e-12 }
+"probe.u[1]" = { value = -1.5, atol = 1e-12 }

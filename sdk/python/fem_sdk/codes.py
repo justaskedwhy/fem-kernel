@@ -40,6 +40,13 @@ class batch:
     type_mismatch = Code("batch.type_mismatch", "invalid_params")
 
 
+class conformance:
+    #: A module's numbers are further from the known answer than the test allows
+    accuracy = Code("conformance.accuracy", "invalid_output")
+    #: A module does not do what its interface or its manifest says
+    contract = Code("conformance.contract", "invalid_output")
+
+
 class element:
     #: Degree not supported for this cell
     unsupported_degree = Code("element.unsupported_degree", "unsupported")
@@ -431,6 +438,8 @@ class warnings:
     class registry:
         #: A module's content hash changed since the last run of this problem
         hash_changed = Code("registry.hash_changed", None)
+        #: The conformance record is from an older major version of the suites
+        suite_outdated = Code("registry.suite_outdated", None)
         #: Dev-mode module run without a lock entry
         unpinned = Code("registry.unpinned", None)
 
@@ -467,6 +476,8 @@ ALL = {
     "batch.duplicate_id": batch.duplicate_id,
     "batch.too_many": batch.too_many,
     "batch.type_mismatch": batch.type_mismatch,
+    "conformance.accuracy": conformance.accuracy,
+    "conformance.contract": conformance.contract,
     "element.unsupported_degree": element.unsupported_degree,
     "expect.failed": expect.failed,
     "form.kernel_mismatch": form.kernel_mismatch,

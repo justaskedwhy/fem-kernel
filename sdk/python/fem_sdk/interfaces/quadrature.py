@@ -34,7 +34,7 @@ class Quadrature(Interface):
     }
 
     def rule(self, fn: F) -> F:
-        """The rule operation.
+        """Points and weights that integrate polynomials up to degree exactly on the reference cell.
 
         Required.
         Params: cell_type (string), degree (int).

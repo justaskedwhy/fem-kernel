@@ -1,0 +1,5 @@
+schema = "fem.problem/1.0"
+
+[geometry]
+files = ["plate.msh"]
+unit = "m"

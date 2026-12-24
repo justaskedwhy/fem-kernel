@@ -52,7 +52,7 @@ class Element(Interface):
     }
 
     def describe(self, fn: F) -> F:
-        """The describe operation.
+        """Which dofs the element has, and on which vertex, edge, face or cell each sits; vertices first, then edges, faces and the inside.
 
         Required.
         Params: cell_type (string), order (int).
@@ -62,7 +62,7 @@ class Element(Interface):
         return self._operation("describe", fn)
 
     def tabulate(self, fn: F) -> F:
-        """The tabulate operation.
+        """The basis functions at points of the reference cell, and their derivatives when nderiv is 1.
 
         Required.
         Params: cell_type (string), nderiv (int), order (int).
@@ -72,7 +72,7 @@ class Element(Interface):
         return self._operation("tabulate", fn)
 
     def evaluate(self, fn: F) -> F:
-        """The evaluate operation.
+        """The function with the given dofs at points of the reference cell.
 
         Optional.
         Inputs: dofs (Array), points (Array).

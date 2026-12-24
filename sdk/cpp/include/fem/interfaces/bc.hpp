@@ -49,12 +49,12 @@ struct ConstraintsOut : Out {
 /// The base of bc modules: Values at boundary points, plus optional general constraints.
 class Bc : public Module {
 public:
-    /// The values operation. Required.
+    /// The prescribed value at each point; tags says which boundary part the point is on, derivative asks for a time derivative. Required.
     /// Inputs: points (Array), tags (Array).
     /// Outputs: values (Array).
     virtual void values(Ctx& ctx, const bc::ValuesIn& in, bc::ValuesOut& out) = 0;
 
-    /// The constraints operation. Optional.
+    /// Equations that tie dofs to each other, such as periodic ones. Optional.
     /// Inputs: space (DofMap).
     /// Outputs: constraints (Constraints).
     virtual void constraints(Ctx& ctx, const bc::ConstraintsIn& in, bc::ConstraintsOut& out);

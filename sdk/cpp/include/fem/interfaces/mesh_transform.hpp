@@ -36,7 +36,7 @@ struct ApplyOut : Out {
 /// The base of mesh_transform modules: Turns a Mesh into a new Mesh.
 class MeshTransform : public Module {
 public:
-    /// The apply operation. Required.
+    /// indicator is an error per cell, when the problem has one; parent says which old cell each new one lies in, and is required when cells were split or merged. Required.
     /// Inputs: indicator (Field?), mesh (Mesh).
     /// Outputs: constraints (Constraints?), mesh (Mesh), parent (CellMap?).
     virtual void apply(Ctx& ctx, const mesh_transform::ApplyIn& in, mesh_transform::ApplyOut& out) = 0;

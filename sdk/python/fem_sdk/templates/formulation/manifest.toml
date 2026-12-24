@@ -11,3 +11,9 @@ description = "The conductivity"
 type = "number"
 exclusiveMinimum = 0
 default = 1.0
+
+# What `fem conform` tests the module with: the same equation written as a weak form,
+# which the matrices and vectors of the module are compared with.
+[[conformance.cases]]
+problem = "conformance/problem.toml"
+params = { k = 2.0 }

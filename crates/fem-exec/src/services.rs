@@ -131,7 +131,7 @@ impl Engine {
     }
 
     fn reply_mat(&self, cx: &ServiceCtx<'_>, m: &CsrMatrix, unit: Unit) -> Res<Value> {
-        let o = m.to_pxf(&self.alloc, unit, false).map_err(pxf_err)?;
+        let o = m.to_pxf(&self.alloc, unit).map_err(pxf_err)?;
         Ok(cx.reply_obj(Arc::new(o)))
     }
 

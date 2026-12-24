@@ -27,11 +27,16 @@ use crate::handle::NoCallbacks;
 use crate::host::{CallSpec, Host, InstanceId};
 
 pub(crate) fn space_err(e: ErrorObject) -> fem_space::SpaceError {
+    // What the module itself said, not that it failed.
+    let mut said = &e;
+    while let Some(c) = said.cause.as_deref() {
+        said = c;
+    }
+    let code = said.code.as_str();
     let mut known = fem_ids::ERRORS.iter().map(|c| c.code);
+    let code = known.find(|c| c.as_str() == code);
     fem_space::SpaceError::Module {
-        code: known
-            .find(|c| c.as_str() == e.code.as_str())
-            .unwrap_or(codes::HOST_MODULE_ERROR),
+        code: code.unwrap_or(codes::HOST_MODULE_ERROR),
         module: e.module.unwrap_or_else(|| "a module".into()),
         msg: e.message,
     }

@@ -33,7 +33,7 @@ class Monolithic(Interface):
     }
 
     def run(self, fn: F) -> F:
-        """The run operation.
+        """Does all the stages of its span; params is what the problem file says about them, mesh is there when the span starts after it.
 
         Required.
         Inputs: mesh (Mesh?), params (Params).

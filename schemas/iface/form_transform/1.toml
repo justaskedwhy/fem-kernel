@@ -11,6 +11,7 @@ checks = [
 [[operation]]
 name     = "transform"
 required = true
+summary  = "Rewrites the form, a tree in the meta of the WeakForm; storage declares the unknowns that the new form needs in addition"
 inputs   = { form = "WeakForm" }
 outputs  = { form = "WeakForm", storage = "AuxDecl[]?" }
 
@@ -19,3 +20,5 @@ deterministic = { type = "bool", default = true, description = "Same inputs give
 max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
 accepts  = { type = "string[]", default = [], description = "Form patterns it takes" }
 produces = { type = "string[]", default = [] }
+preserves  = { type = "enum", values = ["none", "exact"], default = "none", description = "exact: the new form gives the same matrices and vectors as the old one" }
+idempotent = { type = "bool", default = false, description = "Transforming its own result changes nothing" }

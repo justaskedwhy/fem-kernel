@@ -1,0 +1,55 @@
+# The weak forms of the pack, all on the left side of `... = 0`. The unknown
+# is u and the test function v; {dim} is the dimension of the space. A
+# coefficient of a vector form lists three components, of which the first
+# {dim} are used.
+
+[[form]]
+name = "mass"
+about = "(u, v)"
+weak_form = "u*v*dx"
+symmetric = true
+
+[[form]]
+name = "laplace"
+about = "(k grad u, grad v)"
+weak_form = "k*inner(grad(u), grad(v))*dx"
+symmetric = true
+[form.coefficients]
+k = ["1 + 0.5*x"]
+
+[[form]]
+name = "elasticity"
+about = "linear elasticity, isotropic"
+vector = true
+define = ["eps = sym(grad(u))", "sigma = 2*mu*eps + lambda*tr(eps)*Identity({dim})"]
+weak_form = "inner(sigma, sym(grad(v)))*dx"
+symmetric = true
+[form.coefficients]
+mu = ["1"]
+lambda = ["1.5"]
+
+[[form]]
+name = "advection"
+about = "(b . grad u, v)"
+weak_form = "dot(b, grad(u))*v*dx"
+[form.coefficients]
+b = ["1", "-0.5", "0.25"]
+
+[[form]]
+name = "neo_hookean"
+about = "a compressible Neo-Hookean solid"
+vector = true
+define = ["F = Identity({dim}) + grad(u)", "P = mu*(F - inv(F).T) + lambda*log(det(F))*inv(F).T"]
+weak_form = "inner(P, grad(v))*dx"
+symmetric = true
+nonlinear = true
+[form.coefficients]
+mu = ["1"]
+lambda = ["2"]
+
+[[form]]
+name = "fractional"
+about = "a Caputo derivative of order 1/2 with diffusion"
+weak_form = "dt_frac(u, 0.5)*v*dx + inner(grad(u), grad(v))*dx"
+symmetric = true
+orders = [0.5, 0.0]

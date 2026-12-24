@@ -6,7 +6,7 @@ version = "1.0.0"
 type = "linalg"
 license = "Apache-2.0"
 language = "rust"
-description = "Sparse direct solver (faer): Cholesky for matrices marked positive definite, LU otherwise. The factorization is reused by later solves."
+description = "Sparse direct solver (faer): Cholesky for symmetric positive definite matrices, LU otherwise. The factorization is reused by later solves."
 
 [interface]
 implements = ["linalg/1"]
@@ -29,6 +29,6 @@ type = "object"
 additionalProperties = false
 
 [parameters.properties.method]
-description = "auto (default): Cholesky when the kernel marks the matrix positive definite, else LU"
+description = "auto (default): Cholesky for symmetric matrices with a positive diagonal, LU when that fails and for all others"
 type = "string"
 enum = ["auto", "lu", "cholesky"]

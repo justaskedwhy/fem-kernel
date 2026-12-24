@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://conformance/report/1.0",
+  "title": "ConformanceReport",
+  "description": "What `fem conform` found, as in .fem/conformance/<id>@<version>.json (D-116).",
+  "type": "object",
+  "required": ["report_version", "module", "suite", "fixtures", "kernel", "level", "started", "passed", "tests"],
+  "properties": {
+    "report_version": { "type": "integer", "minimum": 1 },
+    "module": {
+      "type": "object",
+      "required": ["id", "version", "type", "tree_hash"],
+      "properties": {
+        "id": { "type": "string" },
+        "version": { "type": "string" },
+        "type": { "type": "string" },
+        "tree_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      },
+      "additionalProperties": false
+    },
+    "suite": { "type": "string", "description": "Version of the test suite" },
+    "fixtures": { "type": "string", "description": "Version of the fixture pack" },
+    "kernel": {
+      "type": "object",
+      "required": ["version", "kernel_api"],
+      "properties": {
+        "version": { "type": "string" },
+        "kernel_api": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "level": { "type": "string", "enum": ["basic", "strict"], "description": "The level that was asked for" },
+    "tier": { "type": "string", "description": "How the module was called: T0, T1 or T2" },
+    "started": { "type": "string", "description": "RFC 3339, UTC" },
+    "passed": { "type": "boolean", "description": "No test failed" },
+    "complete": { "type": "boolean", "description": "Every test of the level was asked for, not a choice of them (--only)" },
+    "tests": { "type": "array", "items": { "$ref": "#/$defs/TestResult" } }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "TestResult": {
+      "type": "object",
+      "required": ["id", "level", "verdict", "seconds"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^conform\\.[a-z_]+\\.[0-9]{3}$" },
+        "level": { "type": "string", "enum": ["basic", "strict", "perf"] },
+        "purpose": { "type": "string" },
+        "verdict": { "type": "string", "enum": ["pass", "fail", "skip", "info"] },
+        "code": { "type": "string", "description": "Error code of a failure" },
+        "message": { "type": "string", "description": "Why it failed or was skipped" },
+        "details": { "description": "More about a failure" },
+        "seconds": { "type": "number", "minimum": 0 },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "tolerance": {
+          "type": "object",
+          "description": "Only when the manifest loosened it",
+          "required": ["default", "used"],
+          "properties": { "default": { "type": "number" }, "used": { "type": "number" } },
+          "additionalProperties": false
+        },
+        "metrics": { "type": "object", "description": "Measurements of a perf test", "additionalProperties": { "type": "number" } },
+        "kept": { "type": "string", "description": "Folder with the inputs and outputs of a failed test (--keep)" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

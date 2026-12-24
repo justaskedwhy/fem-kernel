@@ -9,7 +9,7 @@ use std::sync::Arc;
 use fem_assembly::Integral;
 use fem_form::{BasisView, LocalKernel, MeasureKind, OutKind};
 use fem_host::plugs::{CompiledKernel, element_spec};
-use fem_host::{CallSpec, Host, InstanceId, ModuleRecord};
+use fem_host::{CallSpec, Host, InstanceId, ModuleRecord, list_item};
 use fem_ids::{codes, warnings};
 use fem_mesh::RefCell;
 use fem_pxf::{DType, PxfBuilder, PxfObject};
@@ -181,7 +181,8 @@ impl Compiler {
                         p.form.text()
                     );
                     let w = ErrorObject::new(warnings::FORM_COMPILER_FALLBACK, m);
-                    self.host.warn(w.with_module(self.record.id.as_str()));
+                    let w = w.with_module(self.record.id.as_str());
+                    self.host.warn(w.with_cause(e));
                     out.push(None);
                 }
             }
@@ -262,7 +263,7 @@ impl Compiler {
                     .input("form", Arc::new(form))
                     .input("rule", Arc::new(self.rule(&on, degree, &rule)?));
                 for (k, s) in specs.into_iter().enumerate() {
-                    spec = spec.input(&format!("elements[{k}]"), Arc::new(s));
+                    spec = spec.input(&list_item("elements", k), Arc::new(s));
                 }
                 spec.stage = Some(fem_ids::StageId::new("local_forms"));
                 let out = self.host.call(self.id, spec)?;

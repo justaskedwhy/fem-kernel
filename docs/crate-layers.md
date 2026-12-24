@@ -1,6 +1,6 @@
 # Crate layers
 
-The kernel is split into 18 crates in 7 layers. A crate may only depend on
+The kernel is split into 20 crates in 7 layers. A crate may only depend on
 crates in a lower layer, so the build always goes bottom-up and there are no
 cycles. Every crate except `fem-quadrature` also depends
 on `fem-ids`.
@@ -15,12 +15,14 @@ on `fem-ids`.
 | | fem-transport | schema, runtime, shm, pxf |
 | | fem-space | units, schema, runtime, shm, pxf, mesh |
 | | fem-form | units, schema, runtime, shm, pxf |
+| | fem-fixtures | units, shm, pxf, mesh |
 | L3 Kernel services | fem-host | units, schema, runtime, shm, pxf, mesh, transport, space, form |
 | | fem-assembly | units, quadrature, runtime, shm, pxf, mesh, space, form |
 | L4 Orchestration | fem-plan | units, schema, pxf, mesh, form, host |
 | | fem-exec (above fem-plan) | units, schema, runtime, shm, pxf, mesh, store, space, form, host, assembly, plan (transport: test-module binary only) |
 | | fem-tools | schema, pxf, host |
-| L5 Entry | fem-cli (the `fem` binary) | schema, host, exec, tools (pxf, shm, transport, units: test-module binary only) |
+| | fem-conform (above fem-exec) | units, schema, quadrature, shm, pxf, mesh, space, form, fixtures, host, assembly, plan, exec |
+| L5 Entry | fem-cli (the `fem` binary) | schema, host, exec, tools, conform (pxf, shm, transport, units: test-module binary only) |
 
 Some edges exist because a crate implements a trait defined lower down:
 fem-store implements the shm `ReleaseHook`, fem-host and fem-exec implement the
@@ -34,7 +36,12 @@ scratch bytes one block needs, and fem-exec reserves them.
 Layer L4 follows the phases of a run (D-129): fem-plan loads, resolves, checks
 and lowers a problem without running a module, fem-exec executes the plan and
 reports. fem-tools holds the commands that run no problem, so that a run does
-not pull in their dependencies (gix).
+not pull in their dependencies (gix). fem-conform tests modules (LLD 13b): its
+suites call them through fem-host and run small problems through fem-exec.
+
+fem-fixtures is data: the meshes, forms, exact solutions and systems that the
+suites, the SDKs and the examples share. No crate on the path of a run depends
+on it.
 
 Outside the layers sit the reference modules in `modules/` and the crate they
 share, `fem-module-rt` (depends on fem-ids and fem-schema only). They are

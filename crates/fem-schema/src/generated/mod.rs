@@ -9,6 +9,7 @@
     clippy::pedantic
 )]
 
+pub mod conformance;
 pub mod envelope;
 pub mod error;
 pub mod iface;

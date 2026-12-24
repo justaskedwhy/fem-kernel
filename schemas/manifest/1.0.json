@@ -142,6 +142,28 @@
       },
       "additionalProperties": false
     },
+    "conformance": {
+      "type": "object",
+      "description": "What `fem conform` needs to know about this module (D-116)",
+      "properties": {
+        "tolerances": {
+          "type": "object",
+          "description": "Test id = its tolerance, when the method cannot meet the default; at most 100 times the default",
+          "additionalProperties": { "type": "number", "exclusiveMinimum": 0 }
+        },
+        "not_for": {
+          "type": "object",
+          "description": "Standard example = why the module does not claim to solve it; `fem test --examples` skips it. A folder such as E04_stokes, or one problem file such as E03_cooks_membrane/problem",
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "cases": {
+          "type": "array",
+          "description": "Settings to test the module with; without any it is tested once, with its default params",
+          "items": { "$ref": "#/$defs/ConformanceCase" }
+        }
+      },
+      "additionalProperties": false
+    },
     "ports": {
       "type": "object",
       "properties": {
@@ -247,6 +269,42 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "ConformanceCase": {
+      "type": "object",
+      "properties": {
+        "params": {
+          "type": "object",
+          "description": "Params of the module's slot",
+          "additionalProperties": true
+        },
+        "problem": {
+          "type": "string",
+          "description": "A problem file in the module's folder to test it in, for modules that the common test problems do not fit. The suite puts the module into its slot. For a formulation it holds the weak form of the same equation, which the module is compared with (D-134)"
+        },
+        "measure": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "For meshers: the exact length, area or volume of the domain, in the mesh's length unit"
+        },
+        "order": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "For time integrators: the convergence order with these params"
+        },
+        "a_stable": {
+          "type": "boolean",
+          "description": "For time integrators: with these params the solution stays bounded for every step size (A-stable)"
+        },
+        "qp_state": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "For formulations: field = its new value as an expression of the unknowns and the old values, e.g. \"alpha + u*u\""
+        }
+      },
+      "additionalProperties": false
+    },
     "Driver": {
       "type": "object",
       "description": "One way to start the module",

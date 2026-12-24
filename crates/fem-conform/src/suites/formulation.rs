@@ -1,0 +1,382 @@
+//! `formulation/1`: element matrices, against the weak form of the same
+//! equation (D-134).
+
+use fem_exec::system::At;
+use fem_ids::codes;
+use fem_schema::ErrorObject;
+use toml::{Table, Value};
+
+use super::Suite;
+use crate::ctx::{Case, Ctx, R, Rig, Stop, contract, difference, ensure, largest, skip, within};
+use crate::geo::numbers;
+use crate::systems::{
+    Assembled, assemble, bare, distorted, interior, same, skewness, state, weak_form,
+};
+use crate::{Level, Test, always, problems};
+
+/// The suite.
+pub const SUITE: Suite = Suite {
+    tests: TESTS,
+    sample,
+};
+
+const TESTS: &[Test] = &[
+    Test {
+        id: "conform.formulation.001",
+        purpose: "Matrices and vectors have the shape of the block, and every number is finite",
+        level: Level::Basic,
+        needs: always,
+        expects: codes::HOST_PORT_TYPE,
+        causes: "matrices is (cells, test dofs, trial dofs) and vectors (cells, test dofs); for block.meta.out = \"vector\" the module returned the matrix.",
+        run: shapes,
+    },
+    Test {
+        id: "conform.formulation.002",
+        purpose: "The matrices are symmetric, as declared",
+        level: Level::Basic,
+        needs: symmetric,
+        expects: codes::CONFORMANCE_ACCURACY,
+        causes: "symmetric = true in the manifest for an equation with a first derivative, or test and trial functions mixed up.",
+        run: symmetry,
+    },
+    Test {
+        id: "conform.formulation.003",
+        purpose: "Matrices and vectors are those of the weak form of the same equation",
+        level: Level::Strict,
+        needs: always,
+        expects: codes::CONFORMANCE_ACCURACY,
+        causes: "Everything stands on the left side of = 0, so loads have a minus sign. The derivatives are those on the reference cell: they need jinv.",
+        run: reference,
+    },
+    Test {
+        id: "conform.formulation.004",
+        purpose: "The new values at the quadrature points are those of the given expressions",
+        level: Level::Strict,
+        needs: stores,
+        expects: codes::CONFORMANCE_ACCURACY,
+        causes: "New values computed from those of the last Newton iteration instead of the last accepted solution.",
+        run: points,
+    },
+    Test {
+        id: "conform.formulation.005",
+        purpose: "The operation action is the matrix times the vector",
+        level: Level::Strict,
+        needs: acts,
+        expects: codes::CONFORMANCE_ACCURACY,
+        causes: "action has the residual instead of the derivative times u.",
+        run: action,
+    },
+    Test {
+        id: "conform.formulation.006",
+        purpose: "A linear solution is reproduced on a mesh of distorted cells (patch test)",
+        level: Level::Strict,
+        needs: always,
+        expects: codes::CONFORMANCE_ACCURACY,
+        causes: "detj left out or used once for the whole block, or gradients mapped with the transposed Jacobian.",
+        run: patch,
+    },
+    Test {
+        id: "conform.formulation.007",
+        purpose: "The matrix is the derivative of the residual, by finite differences",
+        level: Level::Strict,
+        needs: always,
+        expects: codes::CONFORMANCE_ACCURACY,
+        causes: "A term of the tangent is missing: Newton then still converges, only slowly.",
+        run: tangent,
+    },
+    super::perf("conform.formulation.008"),
+];
+
+fn symmetric(cx: &Ctx) -> Result<(), String> {
+    let ok = cx.can("symmetric");
+    ok.then_some(()).ok_or("symmetric is false".into())
+}
+
+fn acts(cx: &Ctx) -> Result<(), String> {
+    let ok = cx.can("action");
+    ok.then_some(()).ok_or("action is false".into())
+}
+
+fn stored(cx: &Ctx) -> Vec<String> {
+    let all = cx.module.manifest.storage.iter();
+    let all = all.filter(|s| s.kind.to_string() == "qp_state");
+    all.map(|s| s.name.clone()).collect()
+}
+
+fn stores(cx: &Ctx) -> Result<(), String> {
+    match stored(cx).is_empty() {
+        true => Err("the manifest has no [[storage]] of the kind qp_state".into()),
+        false => Ok(()),
+    }
+}
+
+/// What the module needs before it can be tested further.
+const HINT: &str = "give the module a problem of the same equation written as a weak form: \
+[[conformance.cases]] problem = \"conformance/problem.toml\"";
+
+/// A case with its problem; without one, Laplace's equation.
+fn of_case(cx: &Ctx, case: &Case) -> R<Table> {
+    match case.problem {
+        Some(_) => cx.problem(case),
+        None => Ok(problems::solution("linear_2d", "tri", 4, 1)),
+    }
+}
+
+/// `p` with the module as its equation. The qp_state fields are then the
+/// module's own.
+fn formulated(cx: &Ctx, case: &Case, p: &Table) -> R<Table> {
+    let mut p = bare(p);
+    problems::fill(&mut p, "formulation", &cx.reference(), &case.params, "");
+    if let Some(f) = p.get_mut("fields").and_then(Value::as_table_mut) {
+        stored(cx).iter().for_each(|n| drop(f.remove(n)));
+    }
+    Ok(p)
+}
+
+fn size(rig: &Rig) -> R<usize> {
+    Ok(rig.engine.system()?.n())
+}
+
+/// The module's system for every case, assembled at `state`.
+fn each(cx: &mut Ctx, mut f: impl FnMut(&mut Ctx, &Case, &Rig, Assembled) -> R) -> R {
+    for case in cx.cases.clone() {
+        let p = of_case(cx, &case)?;
+        let p = formulated(cx, &case, &p)?;
+        let rig = cx.prepared(&p)?;
+        let a = assemble(&rig, 0.0, &state(size(&rig)?))?;
+        f(cx, &case, &rig, a)?;
+        cx.done(rig);
+    }
+    Ok(())
+}
+
+fn sample(cx: &mut Ctx) -> R {
+    each(cx, |_, _, _, _| Ok(()))
+}
+
+fn shapes(cx: &mut Ctx) -> R {
+    // The kernel checks what each call returns.
+    each(cx, |cx, _, _, a| {
+        let zero = a.matrices.values().all(|m| largest(&m.data) == 0.0);
+        ensure(!zero, || "every matrix is zero".into())?;
+        let calls = cx.calls();
+        let facets = |c: &crate::ctx::Record| c.operation.as_deref() == Some("local_facets");
+        if cx.can("facets") && !calls.iter().any(facets) {
+            cx.warnings
+                .push("facets is declared, but the test problem has no facets with tags".into());
+        }
+        Ok(())
+    })
+}
+
+fn symmetry(cx: &mut Ctx) -> R {
+    let tol = cx.tol(1e-12);
+    each(cx, |_, _, _, a| {
+        for (n, m) in &a.matrices {
+            within(skewness(m), tol, || format!("{n} against its transpose"))?;
+        }
+        Ok(())
+    })
+}
+
+/// The kernel's own system for a case with a weak form.
+fn by_kernel(cx: &mut Ctx, case: &Case) -> R<Option<Rig>> {
+    if case.problem.is_none() {
+        return Ok(None);
+    }
+    let p = cx.problem(case)?;
+    match weak_form(&p) {
+        Some(_) => cx.reference_rig(&bare(&p)).map(Some),
+        None => contract(format!("the case's problem has no weak form: {HINT}")),
+    }
+}
+
+fn reference(cx: &mut Ctx) -> R {
+    let tol = cx.tol(1e-10);
+    let mut seen = 0;
+    each(cx, |cx, case, _, a| {
+        let Some(kernel) = by_kernel(cx, case)? else {
+            return Ok(());
+        };
+        let b = assemble(&kernel, 0.0, &state(size(&kernel)?))?;
+        seen += 1;
+        same(&a, &b, tol, "against the weak form")
+    })?;
+    ensure(seen > 0, || HINT.into())
+}
+
+fn points(cx: &mut Ctx) -> R {
+    let tol = cx.tol(1e-10);
+    let mut left = stored(cx);
+    each(cx, |cx, case, rig, _| {
+        if case.qp_state.is_empty() {
+            return Ok(());
+        }
+        let Some(kernel) = by_kernel(cx, case)? else {
+            return Ok(());
+        };
+        let u = state(size(&kernel)?);
+        let (sys, at) = (rig.engine.system()?, u.clone());
+        crate::systems::fill_points(rig, &sys)?;
+        let new = rig.par(move |ctx| sys.new_points(ctx, At::state(0.0, &at)))?;
+        for (name, expr) in &case.qp_state {
+            let Some((_, new)) = new.iter().find(|(n, _)| n == name) else {
+                return contract(format!("no new values of {name} were asked for"));
+            };
+            let sys = kernel.engine.system()?;
+            crate::systems::fill_points(&kernel, &sys)?;
+            let (n, e, at) = (name.clone(), expr.clone(), u.clone());
+            let want = kernel.par(move |ctx| sys.point_values(ctx, &n, &e, At::state(0.0, &at)))?;
+            ensure(want.len() == new.len(), || {
+                format!(
+                    "{name} has {} numbers, in the weak form's problem {}: give [fields.{name}] \
+                     there the degree (space = {{ degree = n }}) that the module's rule has",
+                    new.len(),
+                    want.len()
+                )
+            })?;
+            within(
+                difference(new, &want) / largest(&want).max(1.0),
+                tol,
+                || format!("the new {name} against {expr}"),
+            )?;
+            left.retain(|n| n != name);
+        }
+        Ok(())
+    })?;
+    ensure(left.is_empty(), || {
+        format!(
+            "no case says what the new values of {} are: [[conformance.cases]] qp_state = \
+             {{ {} = \"<expression>\" }}",
+            left.join(", "),
+            left[0]
+        )
+    })
+}
+
+fn action(cx: &mut Ctx) -> R {
+    let tol = cx.tol(1e-12);
+    each(cx, |_, _, rig, a| {
+        let sys = rig.engine.system()?;
+        let n = sys.n();
+        let u = state(n);
+        let x = numbers(n);
+        let name = match sys.forms.transient() {
+            true => "the derivative of K u - F",
+            false => "the Jacobian",
+        };
+        let want = a.matrices[name].matvec(&x);
+        let got = rig.par(move |ctx| {
+            let terms = match sys.forms.transient() {
+                true => {
+                    let k = sys.named.get("K").map(|k| (1.0, k));
+                    let j = sys.rhs_jacobian.as_ref().map(|j| (-1.0, j));
+                    k.into_iter().chain(j).collect()
+                }
+                false => vec![(1.0, &sys.jacobian)],
+            };
+            sys.action(ctx, &terms, &x, At::state(0.0, &u))
+        })?;
+        let scale = largest(&want).max(f64::MIN_POSITIVE);
+        within(difference(&got, &want) / scale, tol, || {
+            "action against matrix times vector".into()
+        })
+    })
+}
+
+fn patch(cx: &mut Ctx) -> R {
+    let tol = cx.tol(1e-10);
+    let mut why = None;
+    for case in cx.cases.clone() {
+        let own = of_case(cx, &case)?;
+        let mut p = bare(&own);
+        let first = cx.prepared(&formulated(cx, &case, &p)?)?;
+        let dim = first.engine.system()?.mesh.dim;
+        cx.done(first);
+        distorted(&mut p, dim);
+        // The names of the parts of its own mesh are not on this one.
+        let (Ok(rig), Ok(kernel)) = (
+            cx.prepared(&formulated(cx, &case, &p)?),
+            cx.reference_rig(&p),
+        ) else {
+            why = Some("the problem of the case needs the parts of its own mesh");
+            continue;
+        };
+        let u = affine(&kernel)?;
+        let (a, b) = (assemble(&rig, 0.0, &u)?, assemble(&kernel, 0.0, &u)?);
+        let sys = kernel.engine.system()?;
+        let mut inner = Vec::new();
+        for f in &sys.fields {
+            inner.extend(interior(&f.space)?);
+        }
+        for (n, v) in &a.vectors {
+            let size = a.matrices.values().map(|m| largest(&m.data));
+            let scale = size.fold(f64::MIN_POSITIVE, f64::max);
+            let inside = |v: &[f64]| {
+                let v = v.iter().zip(&inner).filter(|(_, i)| **i);
+                largest(&v.map(|(v, _)| *v).collect::<Vec<_>>()) / scale
+            };
+            if inside(&b.vectors[n]) > 1e-12 {
+                why = Some("a linear function does not solve the equation of the case");
+                continue;
+            }
+            within(inside(v), tol, || {
+                format!("{n} at a linear solution, inside the domain")
+            })?;
+            why = None;
+        }
+        cx.done(rig);
+        cx.done(kernel);
+    }
+    why.map_or(Ok(()), skip)
+}
+
+/// Every unknown a linear function of the point.
+fn affine(rig: &Rig) -> R<Vec<f64>> {
+    let sys = rig.engine.system()?;
+    rig.par(move |ctx| {
+        let mut u = Vec::with_capacity(sys.n());
+        for (k, f) in sys.fields.iter().enumerate() {
+            let one = f.space.interpolate(ctx, &|x: &[f64; 3], out: &mut [f64]| {
+                for (c, o) in out.iter_mut().enumerate() {
+                    let c = (c + k) as f64;
+                    *o = 0.5 + 0.02 * (1.0 + c) * x[0] - 0.03 * x[1] + 0.01 * (c - 0.5) * x[2];
+                }
+            });
+            u.extend(one.map_err(|e| ErrorObject::new(e.code(), e.to_string()))?);
+        }
+        Ok(u)
+    })
+}
+
+fn tangent(cx: &mut Ctx) -> R {
+    let tol = cx.tol(1e-6);
+    const H: f64 = 1e-4;
+    each(cx, |_, _, rig, a| {
+        let u = state(size(rig)?);
+        let dir = numbers(u.len());
+        let at = |h: f64| -> R<Assembled> {
+            let v: Vec<f64> = u.iter().zip(&dir).map(|(u, d)| u + h * 0.01 * d).collect();
+            assemble(rig, 0.0, &v)
+        };
+        let (up, down) = (at(H)?, at(-H)?);
+        for (n, (up, down)) in up
+            .vectors
+            .keys()
+            .zip(up.vectors.values().zip(down.vectors.values()))
+        {
+            let fd = up.iter().zip(down).map(|(a, b)| (a - b) / (2.0 * H * 0.01));
+            let fd: Vec<f64> = fd.collect();
+            let j = match n.as_str() {
+                "the residual" => "the Jacobian",
+                _ => "the derivative of K u - F",
+            };
+            let want = a.matrices[j].matvec(&dir);
+            let scale = largest(&want).max(f64::MIN_POSITIVE);
+            within(difference(&fd, &want) / scale, tol, || {
+                format!("{j} against finite differences of {n}")
+            })?;
+        }
+        Ok::<(), Stop>(())
+    })
+}

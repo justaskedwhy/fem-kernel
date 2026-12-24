@@ -13,6 +13,7 @@ fem-ids.workspace = true
 fem-schema.workspace = true
 fem-pxf.workspace = true
 fem-host.workspace = true
+blake3.workspace = true
 gix.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

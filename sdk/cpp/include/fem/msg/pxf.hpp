@@ -317,7 +317,10 @@ struct FieldSplitMeta {
 /// What a linear solve did. The schema checks the header's meta; x-pxf lists the arrays.
 struct LinalgReportMeta {
     bool converged{};
+    /// True when the module tried another method first and that one failed
+    std::optional<bool> fell_back{};
     std::optional<std::int64_t> iterations{};
+    /// The method that gave the solution
     std::optional<std::string> method{};
     std::optional<double> wall_time_s{};
     /// Fields this version does not know.

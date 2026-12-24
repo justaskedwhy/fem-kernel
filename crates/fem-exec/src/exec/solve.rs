@@ -137,9 +137,7 @@ impl Run {
         let (a, b) = self
             .eng
             .par("project", move |ctx| s.projection_system(ctx, i, &v, t, k))?;
-        let a = a
-            .to_pxf(&self.eng.alloc, Unit::ONE, true)
-            .map_err(asm_err)?;
+        let a = a.to_pxf(&self.eng.alloc, Unit::ONE).map_err(asm_err)?;
         let b = self.eng.vector(&b, Unit::ONE)?;
         let (x, _) = self
             .eng
@@ -351,7 +349,7 @@ impl Run {
                     fem_assembly::reduced_system(&a, None, &cons).map_err(asm_err)
                 };
                 let object = |a: &fem_assembly::CsrMatrix, unit| {
-                    let a = a.to_pxf(&alloc, unit, true);
+                    let a = a.to_pxf(&alloc, unit);
                     a.map(Arc::new).map_err(asm_err)
                 };
                 let atoms = &sys.forms.eqs[0].time.atoms;
@@ -548,7 +546,7 @@ impl Run {
             .param("t_end", json!(times.end));
         for (k, slot) in l.state.committed().iter().enumerate() {
             let v = self.eng.vector(&Engine::read_slot(slot)?, unit)?;
-            spec = spec.input(&item("state", k), v);
+            spec = spec.input(&list_item("state", k), v);
         }
         spec.stage = Some(fem_ids::StageId::new("solve"));
         let id = l
@@ -661,7 +659,7 @@ impl Run {
                 ));
             }
             for (k, slot) in l.state.scratch().iter().enumerate() {
-                let port = item("state_new", k);
+                let port = list_item("state_new", k);
                 let o = out.output(&port).ok_or_else(|| {
                     ErrorObject::new(codes::HOST_PORT_TYPE, format!("step returned no {port}"))
                 })?;

@@ -10,9 +10,9 @@ const InterfaceSpec& spec() {
         "formulation",
         "formulation/1.0",
         {
-            {"local", true, {{"block", "CellBatch", false, false, true}}, {{"matrices", "LocalMatrices", false, true, true}, {"qp_state", "Field", true, true, true}, {"vectors", "LocalVectors", false, true, true}}},
-            {"local_facets", false, {{"block", "FacetBatch", false, false, true}}, {{"matrices", "LocalMatrices", false, true, true}, {"vectors", "LocalVectors", false, true, true}}},
-            {"action", false, {{"block", "CellBatch", false, false, true}, {"u", "Vector", false, false, true}}, {{"vectors", "LocalVectors", false, false, true}}},
+            {"local", true, {{"block", "CellBatch", false, false, true}}, {{"matrices", "LocalMatrices", false, true, true}, {"qp_state", "Field", true, true, true}, {"vectors", "LocalVectors", false, true, true}}, {}},
+            {"local_facets", false, {{"block", "FacetBatch", false, false, true}}, {{"matrices", "LocalMatrices", false, true, true}, {"vectors", "LocalVectors", false, true, true}}, {}},
+            {"action", false, {{"block", "CellBatch", false, false, true}, {"u", "Vector", false, false, true}}, {{"vectors", "LocalVectors", false, false, true}}, {}},
         }};
     return s;
 }

@@ -23,9 +23,8 @@ def rule(ctx, call):
     Returns rule: points (Q, dim) and weights (Q), which add up to the cell's size.
     """
     if call.cell_type not in CELLS or call.degree > 1:
-        raise FemError(
-            codes.schema.invalid, f"no rule of degree {call.degree} on {call.cell_type!r}"
-        )
+        why = f"no rule of degree {call.degree} on {call.cell_type!r}"
+        raise FemError(codes.element.unsupported_degree, why)
     # TODO: your rules.
     middle, size = CELLS[call.cell_type]
     r = pxf.QuadratureRule(

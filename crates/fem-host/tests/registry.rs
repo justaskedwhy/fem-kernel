@@ -101,7 +101,23 @@ fn the_lock_pins_versions_and_hashes_under_the_update_policy() {
         check_lock(&lock, &rec, UpdatePolicy::Locked).unwrap(),
         LockState::NotConformant
     );
-    lock.set_conformance(&rec.id, "basic", true, KERNEL_API);
+    let result = |suite: &str, hash: String| {
+        let c = serde_json::json!({
+            "suite": suite, "level": "basic", "passed": true,
+            "kernel_api": KERNEL_API, "tree_hash": hash,
+        });
+        serde_json::from_value(c).unwrap()
+    };
+    // A pass of other files says nothing about these (D-105).
+    lock.set_conformance(&rec.id, result(CONFORMANCE_SUITE, "0".repeat(64)));
+    assert_eq!(
+        check_lock(&lock, &rec, UpdatePolicy::Locked).unwrap(),
+        LockState::NotConformant
+    );
+    lock.set_conformance(&rec.id, result("0.9.0", rec.hash.to_hex()));
+    assert_eq!(lock.outdated_suite(&rec.id), Some("0.9.0"));
+    lock.set_conformance(&rec.id, result(CONFORMANCE_SUITE, rec.hash.to_hex()));
+    assert_eq!(lock.outdated_suite(&rec.id), None);
     assert_eq!(
         check_lock(&lock, &rec, UpdatePolicy::Locked).unwrap(),
         LockState::Ok

@@ -63,7 +63,7 @@ class FunctionSpace(Interface):
     }
 
     def build(self, fn: F) -> F:
-        """The build operation.
+        """Numbers the global dofs; elements has the element of each block of cells, components how many numbers the field has at each node.
 
         Required.
         Params: components (int).
@@ -82,7 +82,7 @@ class FunctionSpace(Interface):
         return self._operation("interpolate", fn)
 
     def transfer(self, fn: F) -> F:
-        """The transfer operation.
+        """Carries a solution over to the space of a changed mesh.
 
         Optional.
         Inputs: from (DofMap), parent (CellMap?), to (DofMap), u (Vector).

@@ -172,7 +172,7 @@ impl Run {
                     }
                 }
                 for k in 0.. {
-                    let Some(o) = out.output(&item("fields", k)) else {
+                    let Some(o) = out.output(&list_item("fields", k)) else {
                         break;
                     };
                     let name = o.meta()["name"].as_str().unwrap_or("field");
@@ -285,8 +285,8 @@ impl Run {
                 .param("run_file", json!("../results.h5"));
             for (k, (name, oid)) in w.nodes.iter().enumerate() {
                 let obj = self.stored("write", *oid)?;
-                names.insert(item("objects", k), json!(format!("/objects/{name}")));
-                spec = spec.input(&item("objects", k), obj);
+                names.insert(list_item("objects", k), json!(format!("/objects/{name}")));
+                spec = spec.input(&list_item("objects", k), obj);
             }
             spec = spec.param("run_paths", Value::Object(names));
             spec.stage = Some(fem_ids::StageId::new("write"));

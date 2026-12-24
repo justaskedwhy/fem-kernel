@@ -1,5 +1,6 @@
 #!/bin/bash
-# Makes a module of every type with `fem new` and runs the test that comes with it.
+# Makes a module of every type with `fem new` and runs the tests that come with it, `fem
+# conform` at both levels included, and one standard example run per language.
 #
 #   sdk/test-templates.sh python|cpp [<cmake option>...]
 #
@@ -30,14 +31,18 @@ for type in $types; do
   dir=mylab.my-$type
   case $lang in
     python)
-      (cd "$dir" && python3 -m pytest -q && ruff_if_there) || failed+=" $type"
+      (cd "$dir" && python3 -m pytest -q -rs && ruff_if_there) || failed+=" $type"
       ;;
     cpp)
       { cmake -S "$dir" -B "$dir/build" "$@" > /dev/null && cmake --build "$dir/build" &&
-        ctest --test-dir "$dir/build" --output-on-failure; } || failed+=" $type"
+        ctest --test-dir "$dir/build" --output-on-failure -LE examples; } || failed+=" $type"
       ;;
   esac
 done
+
+# A template that takes part in the examples as it is.
+echo "== $lang standard examples"
+fem test --examples mylab.my-time_integrator || failed+=" examples"
 
 if [ -n "$failed" ]; then
   echo "failed:$failed"

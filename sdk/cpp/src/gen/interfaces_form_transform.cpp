@@ -10,7 +10,7 @@ const InterfaceSpec& spec() {
         "form_transform",
         "form_transform/1.0",
         {
-            {"transform", true, {{"form", "WeakForm", false, false, true}}, {{"form", "WeakForm", false, false, true}, {"storage", "AuxDecl", true, true, true}}},
+            {"transform", true, {{"form", "WeakForm", false, false, true}}, {{"form", "WeakForm", false, false, true}, {"storage", "AuxDecl", true, true, true}}, {}},
         }};
     return s;
 }

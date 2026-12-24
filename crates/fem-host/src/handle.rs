@@ -629,3 +629,11 @@ impl ModuleHandle for T0Handle {
         self
     }
 }
+
+/// `port`, then `port[1]`, `port[2]`, ...: the objects of a list port.
+pub fn list_item(port: &str, k: usize) -> String {
+    match k {
+        0 => port.into(),
+        _ => format!("{port}[{k}]"),
+    }
+}

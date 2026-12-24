@@ -57,7 +57,7 @@ struct StepOut : Out {
 /// The base of time_integrator modules: Owns the scheme and dt; the kernel owns the loop, the state and the output.
 class TimeIntegrator : public Module {
 public:
-    /// The init operation. Required.
+    /// Called once before the first step; system says which time derivatives the equation has. Required.
     /// Inputs: system (TimeSystem).
     /// Outputs: nothing.
     virtual void init(Ctx& ctx, const time_integrator::InitIn& in, time_integrator::InitOut& out) = 0;

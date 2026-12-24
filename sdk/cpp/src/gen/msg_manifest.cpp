@@ -22,6 +22,29 @@ json AuthorError::to_json() const {
     return o;
 }
 
+ConformanceCase ConformanceCase::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"a_stable", "measure", "order", "params", "problem", "qp_state"}, true);
+    ConformanceCase o;
+    f.maybe("a_stable", o.a_stable, [](const json& j, const std::string& at) { return get_bool(j, at); });
+    f.maybe("measure", o.measure, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("order", o.order, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("problem", o.problem, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("qp_state", o.qp_state, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_text(j, at); }); });
+    return o;
+}
+
+json ConformanceCase::to_json() const {
+    json o = json::object();
+    put(o, "a_stable", a_stable);
+    put(o, "measure", measure);
+    put(o, "order", order);
+    put(o, "params", params);
+    put(o, "problem", problem);
+    put(o, "qp_state", qp_state);
+    return o;
+}
+
 Driver Driver::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"command", "library", "symbol", "tier"}, true);
     Driver o;
@@ -38,6 +61,23 @@ json Driver::to_json() const {
     put(o, "library", library);
     put(o, "symbol", symbol);
     put(o, "tier", tier);
+    return o;
+}
+
+ManifestConformance ManifestConformance::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"cases", "not_for", "tolerances"}, true);
+    ManifestConformance o;
+    f.maybe("cases", o.cases, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return ConformanceCase::parse(j, at); }); });
+    f.maybe("not_for", o.not_for, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_text(j, at); }); });
+    f.maybe("tolerances", o.tolerances, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); }); });
+    return o;
+}
+
+json ManifestConformance::to_json() const {
+    json o = json::object();
+    put(o, "cases", cases);
+    put(o, "not_for", not_for);
+    put(o, "tolerances", tolerances);
     return o;
 }
 
@@ -290,9 +330,10 @@ json Storage::to_json() const {
 }
 
 Manifest Manifest::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"capabilities", "entry", "error", "interface", "macros", "manifest_version", "module", "parameters", "ports", "provides", "requires", "span", "storage", "tests", "units"}, true);
+    const Fields f(j, at, {"capabilities", "conformance", "entry", "error", "interface", "macros", "manifest_version", "module", "parameters", "ports", "provides", "requires", "span", "storage", "tests", "units"}, true);
     Manifest o;
     f.maybe("capabilities", o.capabilities, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("conformance", o.conformance, [](const json& j, const std::string& at) { return ManifestConformance::parse(j, at); });
     f.need("entry", o.entry, [](const json& j, const std::string& at) { return ManifestEntry::parse(j, at); });
     f.maybe("error", o.error, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return AuthorError::parse(j, at); }); });
     f.need("interface", o.interface, [](const json& j, const std::string& at) { return ManifestInterface::parse(j, at); });
@@ -313,6 +354,7 @@ Manifest Manifest::parse(const json& j, const std::string& at) {
 json Manifest::to_json() const {
     json o = json::object();
     put(o, "capabilities", capabilities);
+    put(o, "conformance", conformance);
     put(o, "entry", entry);
     put(o, "error", error);
     put(o, "interface", interface);

@@ -10,7 +10,7 @@ mod factor;
 use std::time::Instant;
 
 use csr::Csr;
-use factor::{Factor, Method};
+use factor::{Factor, Method, may_be_spd};
 use fem_module_rt::{Cx, Module, Out, Reply, Res, Stop, bad_param, codes, fail};
 use serde_json::{Value, json};
 
@@ -71,12 +71,16 @@ impl Module for Direct {
             "setup" => {
                 let a = Csr::read(cx.input("matrix")?)?;
                 let old = self.factor.take();
-                self.factor = Some(Factor::new(a, self.method, old, cx.stop())?);
+                let f = Factor::new(a, self.method, old, cx.stop())?;
+                if f.fell_back {
+                    cx.info("the matrix is symmetric but not positive definite: LU in place of Cholesky");
+                }
+                self.factor = Some(f);
                 Ok(Reply::new())
             }
             "solve" => {
                 let clock = Instant::now();
-                let f = self
+                let mut f = self
                     .factor
                     .as_ref()
                     .ok_or_else(|| fail(codes::HOST_MODULE_ERROR, "solve before setup"))?;
@@ -88,9 +92,18 @@ impl Module for Direct {
                         format!("rhs has {} entries, the matrix {} rows", b.len(), f.a.n),
                     ));
                 }
-                let (x, history) = solve(f, b, cx.stop())?;
-                let last = *history.last().expect("at least one residual");
-                if !last.is_finite() || last > BAD_RESIDUAL {
+                let bad = |h: &[f64]| h.last().is_none_or(|r| !r.is_finite() || *r > BAD_RESIDUAL);
+                let (mut x, mut history) = solve(f, b, cx.stop())?;
+                // Nearly not positive definite; LU has pivots.
+                if bad(&history) && self.method == Method::Auto && may_be_spd(&f.a) && !f.fell_back
+                {
+                    cx.info("Cholesky left a large residual: LU in its place");
+                    let lu = Factor::after_cholesky(f.a.clone(), None, cx.stop())?;
+                    f = self.factor.insert(lu);
+                    (x, history) = solve(f, b, cx.stop())?;
+                }
+                if bad(&history) {
+                    let last = history[history.len() - 1];
                     return Err(fail(
                         codes::LINALG_SINGULAR,
                         format!(
@@ -107,6 +120,7 @@ impl Module for Direct {
                         "iterations": history.len(),
                         "wall_time_s": clock.elapsed().as_secs_f64(),
                         "method": f.method(),
+                        "fell_back": f.fell_back,
                     }),
                 )
                 .f64("residual_history", &[history.len()], Some("1"), history);
@@ -127,7 +141,7 @@ mod tests {
     use fem_module_rt::testing::Loaded;
 
     /// A dense matrix as CSR, zeros dropped.
-    fn csr(a: &[Vec<f64>], spd: bool) -> Out {
+    fn csr(a: &[Vec<f64>], symmetric: bool) -> Out {
         let n = a.len();
         let (mut p, mut j, mut v) = (vec![0i64], vec![], vec![]);
         for row in a {
@@ -141,7 +155,7 @@ mod tests {
         let nnz = j.len();
         Out::new(
             "CsrMatrix",
-            json!({"shape": [n, n], "symmetric": spd, "spd_hint": spd}),
+            json!({"shape": [n, n], "symmetric": symmetric}),
         )
         .i64("indptr", &[n + 1], p)
         .i32("indices", &[nnz], j)
@@ -220,6 +234,45 @@ mod tests {
             assert_eq!(rep.meta()["converged"], true);
             assert!(rep.meta()["method"].as_str().unwrap().contains(name));
         }
+    }
+
+    #[test]
+    fn an_indefinite_symmetric_matrix_falls_back_to_lu() {
+        // Strongly coupled unknowns: a positive diagonal does not help.
+        let mut a = matrix(12, true);
+        (a[3][4], a[4][3]) = (9.0, 9.0);
+        let b: Vec<f64> = (0..12).map(noise).collect();
+        let answers = ["auto", "lu"].map(|method| {
+            let mut m = Loaded::<Direct>::new(json!({ "method": method })).unwrap();
+            m.run("setup", json!({}), vec![("matrix", csr(&a, true))])
+                .unwrap();
+            let r = m
+                .run("solve", json!({}), vec![("rhs", Out::vector(b.clone()))])
+                .unwrap();
+            let rep = r.output("report");
+            assert_eq!(rep.meta()["fell_back"], method == "auto");
+            assert!(rep.meta()["method"].as_str().unwrap().contains("LU"));
+            r.output("solution").f64("values").unwrap().to_vec()
+        });
+        assert_eq!(answers[0], answers[1]);
+        // A diagonal entry that is not positive: no attempt.
+        for d in [0.0, -6.0] {
+            let mut a = matrix(12, true);
+            a[3][3] = d;
+            let mut m = Loaded::<Direct>::new(json!({})).unwrap();
+            m.run("setup", json!({}), vec![("matrix", csr(&a, true))])
+                .unwrap();
+            let r = m
+                .run("solve", json!({}), vec![("rhs", Out::vector(b.clone()))])
+                .unwrap();
+            let rep = r.output("report");
+            assert_eq!(rep.meta()["fell_back"], false);
+            assert!(rep.meta()["method"].as_str().unwrap().contains("LU"));
+        }
+        // Asked for by name, it is an error.
+        let mut m = Loaded::<Direct>::new(json!({"method": "cholesky"})).unwrap();
+        let e = m.run("setup", json!({}), vec![("matrix", csr(&a, true))]);
+        assert_eq!(e.unwrap_err().code.as_str(), codes::LINALG_SINGULAR.0);
     }
 
     #[test]

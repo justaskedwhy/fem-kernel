@@ -27,12 +27,23 @@ struct PortSpec {
     bool object = true;
 };
 
+/// One param of an operation.
+struct ParamSpec {
+    std::string_view name;
+    /// `number`, `int`, `string` or `string[]`.
+    std::string_view type;
+};
+
 /// One operation of an interface.
 struct OperationSpec {
     std::string_view name;
     bool required = false;
     std::vector<PortSpec> inputs;
     std::vector<PortSpec> outputs;
+    std::vector<ParamSpec> params{};
+
+    /// Throws `schema.invalid` when a param of a call has another type.
+    void check(const json& params) const;
 };
 
 /// One module interface.

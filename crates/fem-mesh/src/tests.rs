@@ -537,6 +537,15 @@ fn orderings_round_trip() {
     let g = o.convert(&v, "vtk", "gmsh", &reg, &a).unwrap();
     let back = o.convert(&g, "gmsh", "pxf-1", &reg, &a).unwrap();
     assert_eq!(back.content_hash(), h0);
+
+    // A cell type that does not fit its connectivity is refused.
+    let mut meta = obj.meta().clone();
+    meta["cell_blocks"][0]["cell_type"] = json!("quad9");
+    let mut header = obj.header().clone();
+    header.meta = meta;
+    let wrong = PxfObject::assemble(header, obj.arrays().clone()).unwrap();
+    let e = o.convert(&wrong, "pxf-1", "vtk", &reg, &a).unwrap_err();
+    assert!(e.to_string().contains("4 nodes per cell"), "{e}");
 }
 
 fn pyramid_descriptor() -> Value {

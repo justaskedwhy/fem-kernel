@@ -34,7 +34,7 @@ class MeshTransform(Interface):
     }
 
     def apply(self, fn: F) -> F:
-        """The apply operation.
+        """indicator is an error per cell, when the problem has one; parent says which old cell each new one lies in, and is required when cells were split or merged.
 
         Required.
         Inputs: indicator (Field?), mesh (Mesh).

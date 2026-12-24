@@ -14,6 +14,7 @@ checks = [
 [[operation]]
 name     = "apply"
 required = true
+summary  = "indicator is an error per cell, when the problem has one; parent says which old cell each new one lies in, and is required when cells were split or merged"
 inputs   = { mesh = "Mesh", indicator = "Field?" }
 outputs  = { mesh = "Mesh", parent = "CellMap?", constraints = "Constraints?" }
 services = ["core.memory.alloc"]

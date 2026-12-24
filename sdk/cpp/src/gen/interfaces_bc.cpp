@@ -10,8 +10,8 @@ const InterfaceSpec& spec() {
         "bc",
         "bc/1.0",
         {
-            {"values", true, {{"points", "Array", false, false, true}, {"tags", "Array", false, false, true}}, {{"values", "Array", false, false, true}}},
-            {"constraints", false, {{"space", "DofMap", false, false, true}}, {{"constraints", "Constraints", false, false, true}}},
+            {"values", true, {{"points", "Array", false, false, true}, {"tags", "Array", false, false, true}}, {{"values", "Array", false, false, true}}, {{"derivative", "int"}, {"t", "number"}}},
+            {"constraints", false, {{"space", "DofMap", false, false, true}}, {{"constraints", "Constraints", false, false, true}}, {{"t", "number"}}},
         }};
     return s;
 }

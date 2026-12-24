@@ -47,3 +47,16 @@ description = "Order of the geometry (nodes per cell); default 1"
 type = "integer"
 minimum = 1
 maximum = 2
+
+# What `fem conform` makes: the unit square and cube with these.
+[[conformance.cases]]
+params = { cells = 4 }
+
+[[conformance.cases]]
+params = { cells = 3, order = 2 }
+
+[[conformance.cases]]
+params = { cells = 3, cell = "tri", order = 2 }
+
+[[conformance.cases]]
+params = { cells = [2, 3, 4], cell = "tet", order = 2 }

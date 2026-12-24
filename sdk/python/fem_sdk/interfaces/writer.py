@@ -35,7 +35,7 @@ class Writer(Interface):
     }
 
     def write(self, fn: F) -> F:
-        """The write operation.
+        """Called at every output time with the mesh and every field at its nodes; files names what was written, relative to out_dir.
 
         Required.
         Params: out_dir (string), step (int), t (number).

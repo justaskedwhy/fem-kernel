@@ -10,7 +10,7 @@ const InterfaceSpec& spec() {
         "quadrature",
         "quadrature/1.0",
         {
-            {"rule", true, {}, {{"rule", "QuadratureRule", false, false, true}}},
+            {"rule", true, {}, {{"rule", "QuadratureRule", false, false, true}}, {{"cell_type", "string"}, {"degree", "int"}}},
         }};
     return s;
 }

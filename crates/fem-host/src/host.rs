@@ -19,7 +19,7 @@ use crate::arbiter::ModuleArbiter;
 use crate::batch::{BatchExecutor, DEFAULT_MAX_ENTRIES};
 use crate::handle::{CallbackReply, Callbacks, ModuleHandle, Request, T0Handle, T1Handle, Tier};
 use crate::registry::{
-    LockState, ModuleRecord, ModulesLock, Origin, Registry, UpdatePolicy, check_lock,
+    GivenModule, LockState, ModuleRecord, ModulesLock, Origin, Registry, UpdatePolicy, check_lock,
 };
 use crate::services::{
     ALWAYS_ALLOWED, ObjTable, ServiceCtx, ServiceProvider, ServiceSet, ServiceTable, requires_of,
@@ -81,6 +81,38 @@ pub struct HostConfig {
     pub units_check: UnitsCheck,
     /// Threads offered to each module in `initialize`.
     pub threads: u32,
+    /// Modules that are code of the calling program; their records are in
+    /// the registry.
+    pub given: Vec<GivenModule>,
+    /// Sees every call to a module when it is over.
+    pub observer: Option<Observer>,
+}
+
+/// One finished call, as an [`Observer`] sees it.
+#[derive(Debug)]
+pub struct Called<'a> {
+    /// The call.
+    pub call: CallId,
+    /// The instance.
+    pub instance: &'a Instance,
+    /// What was asked.
+    pub spec: &'a CallSpec,
+    /// What came back.
+    pub outcome: &'a Result<CallOutput, ErrorObject>,
+    /// Seconds it took.
+    pub seconds: f64,
+    /// Services the module asked for without declaring them (D-029).
+    pub undeclared: &'a [String],
+}
+
+/// Sees every call to a module: `fem conform` records them.
+#[derive(Clone)]
+pub struct Observer(pub Arc<dyn Fn(&Called<'_>) + Send + Sync>);
+
+impl std::fmt::Debug for Observer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Observer")
+    }
 }
 
 impl HostConfig {
@@ -99,6 +131,8 @@ impl HostConfig {
             hash_check: true,
             units_check: UnitsCheck::Error,
             threads: 1,
+            given: Vec::new(),
+            observer: None,
         }
     }
 }
@@ -279,10 +313,13 @@ impl Host {
     /// A host over a scanned registry.
     pub fn new(
         cfg: HostConfig,
-        registry: Registry,
+        mut registry: Registry,
         rt: Arc<Runtime>,
         alloc: Arc<Allocator>,
     ) -> Host {
+        for g in &cfg.given {
+            registry.insert(g.record.clone());
+        }
         let batch = BatchExecutor {
             max_entries: cfg.batch_max_entries,
         };
@@ -417,7 +454,18 @@ impl Host {
         let lock = self.cfg.lock.clone().unwrap_or_else(ModulesLock::empty);
         let state = check_lock(&lock, rec, self.cfg.update);
         let problem = match state {
-            Ok(LockState::Ok) => return Ok(()),
+            Ok(LockState::Ok) => {
+                if let Some(old) = lock.outdated_suite(&rec.id) {
+                    let m = format!(
+                        "{} passed version {old} of the conformance suites; run `fem conform` on it again with version {}",
+                        rec.label(),
+                        crate::registry::CONFORMANCE_SUITE
+                    );
+                    let w = ErrorObject::new(warnings::REGISTRY_SUITE_OUTDATED, m);
+                    self.warn(w.with_module(rec.id.as_str()));
+                }
+                return Ok(());
+            }
             Ok(LockState::Unpinned) => ErrorObject::new(
                 codes::HOST_NOT_CONFORMANT,
                 format!("{} is not in modules.lock", rec.label()),
@@ -524,6 +572,10 @@ impl Host {
         name: &str,
         want: Option<Tier>,
     ) -> Result<Box<dyn ModuleHandle>, ErrorObject> {
+        let given = self.cfg.given.iter().find(|g| g.record.id == rec.id);
+        if let Some(open) = given.and_then(|g| g.open.as_ref()) {
+            return Ok(open());
+        }
         let calls_dir = self.cfg.run_dir.join("modules").join(sanitize(name));
         let mut tried = Vec::new();
         for d in rec.drivers() {
@@ -907,6 +959,7 @@ impl Host {
                 .flat_map(|(_, o)| fem_pxf::shm::segments(o))
                 .collect(),
             allocated: Vec::new(),
+            undeclared: Vec::new(),
         };
         let req = Request {
             method: &spec.method,
@@ -916,6 +969,7 @@ impl Host {
             deadline: spec.deadline,
         };
         let r = inst.handle.request(req, &mut cb);
+        let undeclared = std::mem::take(&mut cb.undeclared);
         drop(cb);
         // Safety net (D-064, D-107): whatever route the call took.
         let left = self.arbiter.release_all(call.0);
@@ -985,6 +1039,17 @@ impl Host {
                 _ => e,
             }
         });
+        let seconds = t0.elapsed().as_secs_f64();
+        if let Some(o) = &self.cfg.observer {
+            o.0(&Called {
+                call,
+                instance: &inst,
+                spec: &spec,
+                outcome: &out,
+                seconds,
+                undeclared: &undeclared,
+            });
+        }
         self.log
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1002,7 +1067,7 @@ impl Host {
                     .iter()
                     .map(|(p, o)| (p.clone(), o.content_hash().to_hex()))
                     .collect(),
-                duration_s: t0.elapsed().as_secs_f64(),
+                duration_s: seconds,
                 ok: out.is_ok(),
             });
         out
@@ -1359,6 +1424,7 @@ struct HostCallbacks<'h> {
     tree: Tree,
     inputs: Vec<Segment>,
     allocated: Vec<Segment>,
+    undeclared: Vec<String>,
 }
 
 impl HostCallbacks<'_> {
@@ -1509,6 +1575,7 @@ impl HostCallbacks<'_> {
             );
         }
         if !self.inst.requires.contains(method) && !ALWAYS_ALLOWED.contains(&method) {
+            self.undeclared.push(method.to_string());
             return Err(ErrorObject::new(
                 codes::HOST_SERVICE_MISSING,
                 format!(

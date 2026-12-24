@@ -495,7 +495,8 @@ fn services(s: &Schemas) -> String {
 // -------------------------------------------------------------- interfaces
 
 fn param_ty(t: &str) -> &'static str {
-    match t {
+    // Every param may be missing; the models say so.
+    match t.trim_end_matches('?') {
         "number" => "float",
         "int" => "int",
         "string" => "str",

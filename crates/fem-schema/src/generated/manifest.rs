@@ -100,6 +100,45 @@ impl ::std::str::FromStr for AuthorErrorCategory {
         }
     }
 }
+#[doc = "`ConformanceCase`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ConformanceCase {
+    #[doc = "For time integrators: with these params the solution stays bounded for every step size (A-stable)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub a_stable: ::std::option::Option<bool>,
+    #[doc = "For meshers: the exact length, area or volume of the domain, in the mesh's length unit"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub measure: ::std::option::Option<f64>,
+    #[doc = "For time integrators: the convergence order with these params"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub order: ::std::option::Option<f64>,
+    #[doc = "Params of the module's slot"]
+    #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
+    pub params: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    #[doc = "A problem file in the module's folder to test it in, for modules that the common test problems do not fit. The suite puts the module into its slot. For a formulation it holds the weak form of the same equation, which the module is compared with (D-134)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub problem: ::std::option::Option<::std::string::String>,
+    #[doc = "For formulations: field = its new value as an expression of the unknowns and the old values, e.g. \"alpha + u*u\""]
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub qp_state: ::std::collections::HashMap<::std::string::String, ::std::string::String>,
+}
 #[doc = "One way to start the module"]
 #[derive(
     :: serde :: Deserialize,
@@ -186,12 +225,18 @@ impl ::std::str::FromStr for DriverTier {
     }
 }
 #[doc = "fem-module.toml: what a module is, how to start it and what it can do."]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     #[doc = "Keys defined per interface; unknown keys are kept and ignored"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub capabilities: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub conformance: ::std::option::Option<ManifestConformance>,
     pub entry: ManifestEntry,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub error: ::std::vec::Vec<AuthorError>,
@@ -242,6 +287,74 @@ pub struct Manifest {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub units: ::std::option::Option<ManifestUnits>,
+}
+#[doc = "What `fem conform` needs to know about this module (D-116)"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestConformance {
+    #[doc = "Settings to test the module with; without any it is tested once, with its default params"]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub cases: ::std::vec::Vec<ConformanceCase>,
+    #[doc = "Standard example = why the module does not claim to solve it; `fem test --examples` skips it. A folder such as E04_stokes, or one problem file such as E03_cooks_membrane/problem"]
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub not_for: ::std::collections::HashMap<::std::string::String, ManifestConformanceNotForValue>,
+    #[doc = "Test id = its tolerance, when the method cannot meet the default; at most 100 times the default"]
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub tolerances: ::std::collections::HashMap<::std::string::String, f64>,
+}
+#[doc = "`ManifestConformanceNotForValue`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct ManifestConformanceNotForValue(::std::string::String);
+impl ::std::ops::Deref for ManifestConformanceNotForValue {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<ManifestConformanceNotForValue> for ::std::string::String {
+    fn from(value: ManifestConformanceNotForValue) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for ManifestConformanceNotForValue {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ManifestConformanceNotForValue {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for ManifestConformanceNotForValue {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for ManifestConformanceNotForValue {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ManifestConformanceNotForValue {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`ManifestEntry`"]
 #[derive(

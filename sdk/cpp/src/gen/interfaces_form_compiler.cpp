@@ -10,7 +10,7 @@ const InterfaceSpec& spec() {
         "form_compiler",
         "form_compiler/1.0",
         {
-            {"compile", true, {{"elements", "ElementSpec", true, false, true}, {"form", "WeakForm", false, false, true}, {"rule", "QuadratureRule", false, false, true}}, {{"library", "CompiledFormulation", false, false, true}}},
+            {"compile", true, {{"elements", "ElementSpec", true, false, true}, {"form", "WeakForm", false, false, true}, {"rule", "QuadratureRule", false, false, true}}, {{"library", "CompiledFormulation", false, false, true}}, {{"basis", "string[]"}, {"coefficients", "string[]"}, {"dir", "string"}, {"out", "string"}, {"targets", "string[]"}}},
         }};
     return s;
 }

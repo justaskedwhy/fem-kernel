@@ -268,7 +268,11 @@ fn rewrite(
             None => b.fill_bytes(slot, r.bytes())?,
             Some((pf, pt)) => {
                 let src = r.as_slice::<i32>()?;
-                let k = a.shape()[1].max(1);
+                let k = a.shape().get(1).copied().unwrap_or(0);
+                if k != pf.len() || k != pt.len() {
+                    let m = format!("{path}: {k} nodes per cell, its cell type has {}", pf.len());
+                    return Err(MeshError::Array(m));
+                }
                 b.fill(slot, |w: &mut [i32]| {
                     let mut pxf = vec![0i32; k];
                     for (row_in, row_out) in src.chunks_exact(k).zip(w.chunks_exact_mut(k)) {

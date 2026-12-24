@@ -384,6 +384,13 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             quadrature: one(&def.space.quadrature, "quadrature"),
             function_space: one(&def.space.function_space, "function_space"),
         };
+        if let Some(m) = s.element.as_ref().and_then(vector_element) {
+            d.error(
+                codes::FORM_UNSUPPORTED,
+                &format!("fields.{f}.space.element"),
+                m,
+            );
+        }
         spaces.insert(f.clone(), s);
     }
     let mut bcs = Vec::new();
@@ -810,6 +817,23 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
             .unwrap_or(2),
         interpolate,
     })
+}
+
+/// Why the assembly cannot use the elements of a module, by its manifest.
+fn vector_element(u: &SlotUse) -> Option<String> {
+    let map = u.record.capability("mapping").and_then(Json::as_str);
+    let map = map.unwrap_or("identity");
+    let shapes = u.record.capability("value_shapes").and_then(Json::as_array);
+    let scalar = shapes.is_none_or(|l| l.is_empty() || l.iter().any(|s| s == "scalar"));
+    (map != "identity" || !scalar).then(|| unsupported_element(&u.module_ref, map))
+}
+
+/// Assembly takes values as they are on the reference cell and has no signs
+/// for the dofs of shared edges and faces.
+pub fn unsupported_element(family: &str, map: &str) -> String {
+    format!(
+        "{family} elements with vector values or the {map} map are not supported yet by the assembly"
+    )
 }
 
 /// What the integrator's `accepts` capability allows (D-033).

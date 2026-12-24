@@ -1,0 +1,133 @@
+# Manufactured solutions: an equation, its data and the exact answer. The
+# unknown is u, the test function v, and u has its exact values on the whole
+# boundary unless `free` says that the equation needs none. A solution that
+# changes with time t starts from `initial` and runs until `end`. `example` names the standard example with the same exact solution;
+# a test compares them.
+
+[[solution]]
+name = "linear_2d"
+about = "Laplace, a linear solution: the patch test"
+form = "laplace"
+dim = 2
+weak_form = "inner(grad(u), grad(v))*dx = 0"
+exact = ["1 + 2*x - 3*y"]
+
+[[solution]]
+name = "linear_3d"
+about = "Laplace, a linear solution: the patch test"
+form = "laplace"
+dim = 3
+weak_form = "inner(grad(u), grad(v))*dx = 0"
+exact = ["1 + 2*x - 3*y + 0.5*z"]
+
+[[solution]]
+name = "elastic_patch_2d"
+about = "Elasticity, linear displacements: the patch test"
+form = "elasticity"
+dim = 2
+define = ["eps = sym(grad(u))", "sigma = 2*mu*eps + lambda*tr(eps)*Identity(2)"]
+weak_form = "inner(sigma, sym(grad(v)))*dx = 0"
+exact = ["0.1*x + 0.2*y", "-0.05*x + 0.15*y"]
+[solution.coefficients]
+mu = ["1"]
+lambda = ["1.5"]
+
+[[solution]]
+name = "poisson_2d"
+about = "Poisson, one sine wave"
+form = "laplace"
+dim = 2
+weak_form = "inner(grad(u), grad(v))*dx = f*v*dx"
+exact = ["sin(pi*x)*sin(pi*y)"]
+example = "E01_poisson/problem.toml"
+[solution.coefficients]
+f = ["2*pi^2*sin(pi*x)*sin(pi*y)"]
+
+[[solution]]
+name = "poisson_3d"
+about = "Poisson, one sine wave"
+form = "laplace"
+dim = 3
+weak_form = "inner(grad(u), grad(v))*dx = f*v*dx"
+exact = ["sin(pi*x)*sin(pi*y)*sin(pi*z)"]
+example = "E02_poisson_3d/problem.toml"
+[solution.coefficients]
+f = ["3*pi^2*sin(pi*x)*sin(pi*y)*sin(pi*z)"]
+
+[[solution]]
+name = "elasticity_2d"
+about = "Linear elasticity, one sine wave in each component"
+form = "elasticity"
+dim = 2
+define = ["eps = sym(grad(u))", "sigma = 2*mu*eps + lambda*tr(eps)*Identity(2)"]
+weak_form = "inner(sigma, sym(grad(v)))*dx = dot(f, v)*dx"
+exact = ["sin(pi*x)*sin(pi*y)", "sin(pi*x)*sin(pi*y)"]
+[solution.coefficients]
+mu = ["1"]
+lambda = ["2"]
+f = [
+    "2*pi^2*sin(pi*x)*sin(pi*y) + 3*pi^2*(sin(pi*x)*sin(pi*y) - cos(pi*x)*cos(pi*y))",
+    "2*pi^2*sin(pi*x)*sin(pi*y) + 3*pi^2*(sin(pi*x)*sin(pi*y) - cos(pi*x)*cos(pi*y))",
+]
+
+[[solution]]
+name = "neo_hookean_2d"
+about = "A Neo-Hookean block pulled into a sine wave by a body force"
+form = "neo_hookean"
+dim = 2
+define = [
+    "F = Identity(2) + grad(u)",
+    "P = mu*(F - inv(F).T) + lambda*log(det(F))*inv(F).T",
+    "Jx = 1 + dot(c, dphi)",
+    "w = hc/Jx",
+    "f = -mu*lap - (mu + lambda*(1 - log(Jx)))*(w - dphi*dot(c, w)/Jx)",
+]
+weak_form = "inner(P, grad(v))*dx = dot(f, v)*dx"
+exact = ["0.1*sin(pi*x)*sin(pi*y)", "0.05*sin(pi*x)*sin(pi*y)"]
+[solution.coefficients]
+mu = ["1"]
+lambda = ["2"]
+c = ["0.1", "0.05"]
+dphi = ["pi*cos(pi*x)*sin(pi*y)", "pi*sin(pi*x)*cos(pi*y)"]
+hc = [
+    "pi^2*(-0.1*sin(pi*x)*sin(pi*y) + 0.05*cos(pi*x)*cos(pi*y))",
+    "pi^2*(0.1*cos(pi*x)*cos(pi*y) - 0.05*sin(pi*x)*sin(pi*y))",
+]
+lap = ["-0.2*pi^2*sin(pi*x)*sin(pi*y)", "-0.1*pi^2*sin(pi*x)*sin(pi*y)"]
+
+[[solution]]
+name = "decay"
+about = "dt(u) + u = 0: the same everywhere, so only the time steps show"
+form = "mass"
+dim = 2
+weak_form = "dt(u)*v*dx + u*v*dx = 0"
+exact = ["exp(-t)"]
+free = true
+order = 1
+initial = ["1"]
+end = 1.0
+
+[[solution]]
+name = "oscillation"
+about = "dt2(u) + 9 u = 0, from rest"
+form = "mass"
+dim = 2
+weak_form = "dt2(u)*v*dx + 9*u*v*dx = 0"
+exact = ["cos(3*t)"]
+free = true
+order = 2
+initial = ["1"]
+rate = ["0"]
+end = 1.0
+
+[[solution]]
+name = "heat_2d"
+about = "The heat equation, one sine wave that dies out"
+form = "laplace"
+dim = 2
+weak_form = "dt(u)*v*dx + inner(grad(u), grad(v))*dx = 0"
+exact = ["exp(-2*pi^2*t)*sin(pi*x)*sin(pi*y)"]
+order = 1
+initial = ["sin(pi*x)*sin(pi*y)"]
+end = 0.1
+example = "E06_heat/problem.toml"

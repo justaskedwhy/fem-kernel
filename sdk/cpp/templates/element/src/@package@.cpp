@@ -46,7 +46,7 @@ public:
 private:
     static void check(const std::string& cell_type, std::int64_t order) {
         if (cell_type != "tri" || order != 1)
-            throw fem::Error(fem::codes::schema::invalid, "no order " + std::to_string(order) + " on " + cell_type);
+            throw fem::Error(fem::codes::element::unsupported_degree, "no order " + std::to_string(order) + " on " + cell_type);
     }
 };
 

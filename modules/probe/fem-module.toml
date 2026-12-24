@@ -33,3 +33,7 @@ description = "One list of coordinates per point, such as [[\"0.5 m\", \"0.25 m\
 type = "array"
 minItems = 1
 items = { type = "array", minItems = 1, maxItems = 3, items = { oneOf = [{ type = "number" }, { type = "string" }] } }
+
+[[conformance.cases]]
+problem = "conformance/problem.toml"
+params = { points = [[0.5, 0.25], [0.1, 0.9]] }

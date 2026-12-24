@@ -6,7 +6,9 @@
 namespace fem::msg::manifest {
 
 struct AuthorError;
+struct ConformanceCase;
 struct Driver;
+struct ManifestConformance;
 struct ManifestEntry;
 struct ManifestInterface;
 struct ManifestModule;
@@ -35,6 +37,25 @@ struct AuthorError {
     json to_json() const;
 };
 
+struct ConformanceCase {
+    /// For time integrators: with these params the solution stays bounded for every step size (A-stable)
+    std::optional<bool> a_stable{};
+    /// For meshers: the exact length, area or volume of the domain, in the mesh's length unit
+    std::optional<double> measure{};
+    /// For time integrators: the convergence order with these params
+    std::optional<double> order{};
+    /// Params of the module's slot
+    std::optional<std::map<std::string, json>> params{};
+    /// A problem file in the module's folder to test it in, for modules that the common test problems do not fit. The suite puts the module into its slot. For a formulation it holds the weak form of the same equation, which the module is compared with (D-134)
+    std::optional<std::string> problem{};
+    /// For formulations: field = its new value as an expression of the unknowns and the old values, e.g. "alpha + u*u"
+    std::optional<std::map<std::string, std::string>> qp_state{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static ConformanceCase parse(const json& j, const std::string& at = "ConformanceCase");
+    json to_json() const;
+};
+
 /// One way to start the module
 struct Driver {
     /// Command for T0 and T1; T0 may use {input} and {output}
@@ -47,6 +68,20 @@ struct Driver {
 
     /// Reads and checks it; throws `schema.invalid`.
     static Driver parse(const json& j, const std::string& at = "Driver");
+    json to_json() const;
+};
+
+/// What `fem conform` needs to know about this module (D-116)
+struct ManifestConformance {
+    /// Settings to test the module with; without any it is tested once, with its default params
+    std::optional<std::vector<ConformanceCase>> cases{};
+    /// Standard example = why the module does not claim to solve it; `fem test --examples` skips it. A folder such as E04_stokes, or one problem file such as E03_cooks_membrane/problem
+    std::optional<std::map<std::string, std::string>> not_for{};
+    /// Test id = its tolerance, when the method cannot meet the default; at most 100 times the default
+    std::optional<std::map<std::string, double>> tolerances{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static ManifestConformance parse(const json& j, const std::string& at = "ManifestConformance");
     json to_json() const;
 };
 
@@ -226,6 +261,8 @@ struct Storage {
 struct Manifest {
     /// Keys defined per interface; unknown keys are kept and ignored
     std::optional<std::map<std::string, json>> capabilities{};
+    /// What `fem conform` needs to know about this module (D-116)
+    std::optional<ManifestConformance> conformance{};
     ManifestEntry entry{};
     std::optional<std::vector<AuthorError>> error{};
     ManifestInterface interface{};

@@ -63,17 +63,17 @@ struct EvaluateOut : Out {
 /// The base of element modules: Describes and tabulates a finite element on a reference cell.
 class Element : public Module {
 public:
-    /// The describe operation. Required.
+    /// Which dofs the element has, and on which vertex, edge, face or cell each sits; vertices first, then edges, faces and the inside. Required.
     /// Inputs: nothing.
     /// Outputs: spec (ElementSpec).
     virtual void describe(Ctx& ctx, const element::DescribeIn& in, element::DescribeOut& out) = 0;
 
-    /// The tabulate operation. Required.
+    /// The basis functions at points of the reference cell, and their derivatives when nderiv is 1. Required.
     /// Inputs: points (Array).
     /// Outputs: table (BasisTable).
     virtual void tabulate(Ctx& ctx, const element::TabulateIn& in, element::TabulateOut& out) = 0;
 
-    /// The evaluate operation. Optional.
+    /// The function with the given dofs at points of the reference cell. Optional.
     /// Inputs: dofs (Array), points (Array).
     /// Outputs: values (Array).
     virtual void evaluate(Ctx& ctx, const element::EvaluateIn& in, element::EvaluateOut& out);

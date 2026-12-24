@@ -32,7 +32,7 @@ struct TransformOut : Out {
 /// The base of form_transform modules: WeakForm in, WeakForm out; may declare extra storage.
 class FormTransform : public Module {
 public:
-    /// The transform operation. Required.
+    /// Rewrites the form, a tree in the meta of the WeakForm; storage declares the unknowns that the new form needs in addition. Required.
     /// Inputs: form (WeakForm).
     /// Outputs: form (WeakForm), storage (AuxDecl[]?).
     virtual void transform(Ctx& ctx, const form_transform::TransformIn& in, form_transform::TransformOut& out) = 0;

@@ -58,7 +58,7 @@ fn identity(n: usize) -> Csr {
         indptr: (0..=n).collect(),
         indices: (0..n).collect(),
         data: vec![1.0; n],
-        spd: true,
+        symmetric: true,
     }
 }
 
@@ -393,16 +393,23 @@ impl Module for Eigen {
             Value::Null => &self.params[key],
             v => v,
         };
-        let nev = get("nev").as_u64().unwrap_or(6).max(1) as usize;
-        let which = match get("which").as_str() {
-            None | Some("smallest") => Which::Smallest,
-            Some("largest") => Which::Largest,
-            Some("target") => Which::Target(
-                get("target")
-                    .as_f64()
-                    .ok_or_else(|| bad_param("target", "which = \"target\" needs a number"))?,
+        let nev = match (get("nev"), get("nev").as_u64()) {
+            (Value::Null, _) => 6,
+            (_, Some(n)) if n > 0 => n as usize,
+            (v, _) => return Err(bad_param("nev", format!("{v} is not a positive count"))),
+        };
+        let target = match (get("target"), get("target").as_f64()) {
+            (Value::Null, _) => None,
+            (_, Some(t)) => Some(t),
+            (v, None) => return Err(bad_param("target", format!("{v} is not a number"))),
+        };
+        let which = match (get("which"), get("which").as_str()) {
+            (Value::Null, _) | (_, Some("smallest")) => Which::Smallest,
+            (_, Some("largest")) => Which::Largest,
+            (_, Some("target")) => Which::Target(
+                target.ok_or_else(|| bad_param("target", "which = \"target\" needs a number"))?,
             ),
-            Some(w) => {
+            (w, _) => {
                 return Err(bad_param(
                     "which",
                     format!("{w}: smallest, largest or target"),

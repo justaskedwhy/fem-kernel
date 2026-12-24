@@ -14,10 +14,12 @@
 //! - `crates/fem-schema/src/generated/*.rs` from the JSON Schemas listed in [`SCHEMAS`]
 //! - `crates/fem-units-capi/include/fem_units.h` from the crate's source
 //! - the generated parts of the Python and C++ SDKs ([`sdk`])
+//! - the reference pages of the user guide in `docs/book/src` ([`book`])
 //!
 //! CI runs `check`, so the committed code can never drift from the schemas
 //! (D-070, L-07).
 
+mod book;
 mod deferred;
 mod modules;
 mod sdk;
@@ -66,6 +68,10 @@ const SCHEMAS: &[SchemaSpec] = &[
     SchemaSpec {
         file: "run/1.0.json",
         module: "run",
+    },
+    SchemaSpec {
+        file: "conformance/report/1.0.json",
+        module: "conformance",
     },
 ];
 
@@ -168,7 +174,9 @@ fn generate(root: &Path) -> Result<BTreeMap<PathBuf, String>, String> {
         root.join("crates/fem-units-capi/include/fem_units.h"),
         gen_units_header(root)?,
     );
-    out.extend(sdk::generate(root)?);
+    let schemas = sdk::Schemas::load(root)?;
+    out.extend(sdk::generate(root, &schemas)?);
+    out.extend(book::generate(root, &schemas)?);
     Ok(out)
 }
 

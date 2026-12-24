@@ -10,7 +10,7 @@ const InterfaceSpec& spec() {
         "writer",
         "writer/1.0",
         {
-            {"write", true, {{"objects", "", true, false, true}}, {{"files", "FileList", false, false, false}}},
+            {"write", true, {{"objects", "", true, false, true}}, {{"files", "FileList", false, false, false}}, {{"out_dir", "string"}, {"step", "int"}, {"t", "number"}}},
         }};
     return s;
 }

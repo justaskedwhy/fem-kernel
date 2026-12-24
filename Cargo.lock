@@ -952,7 +952,9 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "clap",
+ "fem-conform",
  "fem-exec",
+ "fem-fixtures",
  "fem-host",
  "fem-ids",
  "fem-pxf",
@@ -965,8 +967,37 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "tempfile",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "fem-conform"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "fem-assembly",
+ "fem-exec",
+ "fem-fixtures",
+ "fem-form",
+ "fem-host",
+ "fem-ids",
+ "fem-mesh",
+ "fem-plan",
+ "fem-pxf",
+ "fem-quadrature",
+ "fem-runtime",
+ "fem-schema",
+ "fem-shm",
+ "fem-space",
+ "fem-store",
+ "fem-units",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -992,6 +1023,24 @@ dependencies = [
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
+]
+
+[[package]]
+name = "fem-fixtures"
+version = "0.0.0"
+dependencies = [
+ "fem-form",
+ "fem-ids",
+ "fem-mesh",
+ "fem-pxf",
+ "fem-quadrature",
+ "fem-runtime",
+ "fem-shm",
+ "fem-space",
+ "fem-units",
+ "serde",
+ "serde_json",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -1332,6 +1381,7 @@ dependencies = [
 name = "fem-tools"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "fem-host",
  "fem-ids",
  "fem-pxf",

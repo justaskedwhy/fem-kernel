@@ -1,0 +1,40 @@
+<!-- SUMMARY.md is made from docs/book/SUMMARY.in.md by `cargo xtask gen`. -->
+
+# Summary
+
+[Introduction](index.md)
+
+# Using the kernel
+
+- [Installing](start/install.md)
+- [A first run](start/first-run.md)
+- [Problem files](problem/overview.md)
+  - [Values and units](problem/values.md)
+  - [Equations](problem/equations.md)
+  - [Time, eigenvalues and Newton](problem/time.md)
+  - [Checking the answer](problem/expect.md)
+  - [All keys](problem/reference.md)
+
+# Writing a module
+
+- [Five rungs](writing/ladder.md)
+- [With Python](writing/python.md)
+- [With C++](writing/cpp.md)
+- [Testing a module](writing/testing.md)
+- [Publishing a module](writing/publishing.md)
+- [The manifest](writing/manifest.md)
+- [Module types](types/index.md)
+@types@
+
+# Standard examples
+
+- [Standard examples](examples/index.md)
+@examples@
+
+# Reference
+
+- [Commands and exit codes](reference/cli.md)
+- [Settings](reference/settings.md)
+- [The run folder](reference/run-folder.md)
+- [Services](reference/services.md)
+- [Error codes](reference/errors.md)

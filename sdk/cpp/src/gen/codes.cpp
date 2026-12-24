@@ -14,6 +14,8 @@ const Code* find(std::string_view text) noexcept {
         &batch::duplicate_id,
         &batch::too_many,
         &batch::type_mismatch,
+        &conformance::accuracy,
+        &conformance::contract,
         &element::unsupported_degree,
         &expect::failed,
         &form::kernel_mismatch,

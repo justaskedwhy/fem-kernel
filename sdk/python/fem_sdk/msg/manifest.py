@@ -18,6 +18,15 @@ class AuthorError(Closed):
     meaning: str | None = None
 
 
+class ConformanceCase(Closed):
+    a_stable: bool | None = _F(default=None, description="For time integrators: with these params the solution stays bounded for every step size (A-stable)")
+    measure: float | None = _F(default=None, description="For meshers: the exact length, area or volume of the domain, in the mesh's length unit")
+    order: float | None = _F(default=None, description="For time integrators: the convergence order with these params")
+    params: dict[str, Any] | None = _F(default=None, description="Params of the module's slot")
+    problem: str | None = _F(default=None, description="A problem file in the module's folder to test it in, for modules that the common test problems do not fit. The suite puts the module into its slot. For a formulation it holds the weak form of the same equation, which the module is compared with (D-134)")
+    qp_state: dict[str, str] | None = _F(default=None, description="For formulations: field = its new value as an expression of the unknowns and the old values, e.g. \"alpha + u*u\"")
+
+
 class Driver(Closed):
     """One way to start the module"""
 
@@ -31,6 +40,7 @@ class Manifest(Closed):
     """fem-module.toml: what a module is, how to start it and what it can do."""
 
     capabilities: dict[str, Any] | None = _F(default=None, description="Keys defined per interface; unknown keys are kept and ignored")
+    conformance: ManifestConformance | None = _F(default=None, description="What `fem conform` needs to know about this module (D-116)")
     entry: ManifestEntry
     error: list[AuthorError] | None = None
     interface: ManifestInterface
@@ -45,6 +55,14 @@ class Manifest(Closed):
     storage: list[Storage] | None = None
     tests: ManifestTests | None = None
     units: ManifestUnits | None = None
+
+
+class ManifestConformance(Closed):
+    """What `fem conform` needs to know about this module (D-116)"""
+
+    cases: list[ConformanceCase] | None = _F(default=None, description="Settings to test the module with; without any it is tested once, with its default params")
+    not_for: dict[str, str] | None = _F(default=None, description="Standard example = why the module does not claim to solve it; `fem test --examples` skips it. A folder such as E04_stokes, or one problem file such as E03_cooks_membrane/problem")
+    tolerances: dict[str, float] | None = _F(default=None, description="Test id = its tolerance, when the method cannot meet the default; at most 100 times the default")
 
 
 class ManifestEntry(Closed):

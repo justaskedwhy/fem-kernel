@@ -104,7 +104,7 @@ struct ExtractOut : Out {
 /// The base of function_space modules: Builds the DofMap, extraction, weights, implied constraints and optional geometry map.
 class FunctionSpace : public Module {
 public:
-    /// The build operation. Required.
+    /// Numbers the global dofs; elements has the element of each block of cells, components how many numbers the field has at each node. Required.
     /// Inputs: elements (ElementSpec[]), mesh (Mesh).
     /// Outputs: parts (SpaceParts).
     virtual void build(Ctx& ctx, const function_space::BuildIn& in, function_space::BuildOut& out) = 0;
@@ -114,7 +114,7 @@ public:
     /// Outputs: values (Vector).
     virtual void interpolate(Ctx& ctx, const function_space::InterpolateIn& in, function_space::InterpolateOut& out);
 
-    /// The transfer operation. Optional.
+    /// Carries a solution over to the space of a changed mesh. Optional.
     /// Inputs: from (DofMap), parent (CellMap?), to (DofMap), u (Vector).
     /// Outputs: values (Vector).
     virtual void transfer(Ctx& ctx, const function_space::TransferIn& in, function_space::TransferOut& out);

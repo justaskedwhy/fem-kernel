@@ -50,6 +50,39 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  # Every standard example with every reference module in its slot. The
+  # conformance tests of the modules are part of `cargo test`.
+  examples:
+    name: standard examples with every reference module
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libhdf5-dev
+      - run: cargo build --release --locked -p fem-cli
+      - run: cargo xtask modules --release --out target/modules
+      - run: for m in target/modules/*/; do target/release/fem test --examples "$m"; done
+        env:
+          FEM_BUILTIN_MODULES: ${{ github.workspace }}/target/modules
+
+  # The user guide. crates/fem-cli/tests/book.rs checks its links and code.
+  book:
+    name: user guide
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: install mdBook
+        run: |
+          curl -sSfLo mdbook.tar.gz https://github.com/rust-lang/mdBook/releases/download/v0.5.4/mdbook-v0.5.4-x86_64-unknown-linux-gnu.tar.gz
+          echo "3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7  mdbook.tar.gz" | sha256sum --check
+          tar -xzf mdbook.tar.gz -C "$RUNNER_TEMP" mdbook
+      - name: build, without warnings
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/mdbook" build docs/book 2>&1 | tee book.log
+          ! grep -E "WARN|ERROR" book.log
+
   # Generated code (fem-ids error catalog, fem-schema types) must match
   # schemas/ exactly (D-070). If this fails: run `cargo xtask gen` and commit.
   codegen:
@@ -118,6 +151,8 @@ jobs:
           echo "$PWD/target/release" >> "$GITHUB_PATH"
           echo "FEM_BUILTIN_MODULES=$PWD/target/modules" >> "$GITHUB_ENV"
       - run: sdk/test-templates.sh python
+      - name: conformance of the examples
+        run: for e in sdk/python/examples/*/; do fem test --conformance "$e"; done
       - run: sdk/test-e1.sh python
 
   # The same for the C++ SDK, installed.
@@ -173,6 +208,8 @@ jobs:
           echo "$PWD/target/release" >> "$GITHUB_PATH"
           echo "FEM_BUILTIN_MODULES=$PWD/target/modules" >> "$GITHUB_ENV"
       - run: sdk/test-templates.sh cpp
+      - name: conformance of the examples
+        run: for e in sdk/cpp/examples/*/; do fem test --conformance "$e"; done
       - run: sdk/test-e1.sh cpp
 
   # Model-checks every interleaving of readers, writers and seal on the

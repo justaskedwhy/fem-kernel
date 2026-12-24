@@ -4,3 +4,7 @@ span = ["mesh", "solve"]        # the stages this module replaces
 [parameters]
 type = "object"
 additionalProperties = false
+
+# What `fem conform` tests the module with: a problem of its kind with a known answer.
+[[conformance.cases]]
+problem = "conformance/problem.toml"

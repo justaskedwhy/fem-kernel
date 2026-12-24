@@ -11,6 +11,14 @@
 #
 # Builds a test program for ctest. FEM_MODULE_FILE is the path of the module, for
 # fem::testing::FakeKernel.
+#
+# fem_add_conformance_tests([FOLDER <module folder>])
+#
+# With the program `fem` on the PATH (or named by FEM_PROGRAM), adds tests of the built
+# module with the real kernel: conformance_basic, conformance_strict, and the standard
+# examples, which take minutes and have the label `examples`:
+#     ctest --test-dir build -LE examples       all but the examples
+#     ctest --test-dir build -L examples        only them
 
 set(_fem_cmake_dir "${CMAKE_CURRENT_LIST_DIR}")
 
@@ -91,4 +99,22 @@ function(fem_add_module_test name)
       "FEM_MODULE_MANIFEST=\"$<TARGET_PROPERTY:${arg_MODULE},FEM_MANIFEST>\"")
   endif()
   add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+function(fem_add_conformance_tests)
+  cmake_parse_arguments(PARSE_ARGV 0 arg "" "FOLDER" "")
+  if(NOT arg_FOLDER)
+    set(arg_FOLDER "${CMAKE_CURRENT_SOURCE_DIR}")
+  endif()
+  find_program(FEM_PROGRAM fem DOC "The FEM kernel")
+  if(NOT FEM_PROGRAM)
+    message(STATUS "fem is not on the PATH: no conformance tests")
+    return()
+  endif()
+  foreach(level IN ITEMS basic strict)
+    add_test(NAME conformance_${level}
+             COMMAND "${FEM_PROGRAM}" test --conformance "${arg_FOLDER}" --level ${level})
+  endforeach()
+  add_test(NAME examples COMMAND "${FEM_PROGRAM}" test --examples "${arg_FOLDER}")
+  set_tests_properties(examples PROPERTIES LABELS examples)
 endfunction()

@@ -11,9 +11,11 @@
 ///     FEM_TEST_MAIN
 ///
 /// The checks throw `Failure`, so they also work inside GoogleTest or Catch2.
+#include <complex>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -122,7 +124,30 @@ struct System {
     std::map<std::string, Matrix> operators() const;
 };
 
+/// `matrix x = rhs`; `solution` is empty when no x solves it.
+struct LinearSystem {
+    Matrix matrix;
+    std::vector<double> rhs;
+    std::optional<std::vector<double>> solution;
+    bool symmetric = false;
+    bool positive_definite = false;
+};
+
+/// `k x = l m x`; `values` are all l, smallest first.
+struct EigenProblem {
+    Matrix k;
+    Matrix m;
+    std::vector<std::complex<double>> values;
+    bool symmetric = false;
+};
+
 namespace systems {
+/// A linear system of the kernel's fixture pack, which the conformance suites use too:
+/// `laplace_2d`, `convection_diffusion`, `saddle_point` or `pure_neumann` (no solution).
+LinearSystem linear(const std::string& name);
+/// An eigenproblem of the pack: `diagonal`, `laplace_1d`, `laplace_2d`, `string` or
+/// `ring` (not symmetric).
+EigenProblem eigen(const std::string& name);
 /// `u' + rate u = 0`; from `u(0) = 1` the solution is `exp(-rate t)`.
 System scalar_decay(double rate = 1.0);
 /// `u'' + omega^2 u = 0`; from `u = 1, u' = 0` it is `cos(omega t)`.
@@ -281,6 +306,13 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+/// Tests the module in `folder` with the real kernel: `fem test --conformance` at `level`
+/// "basic" or "strict" (D-050, D-116). `examples` also runs every standard example the
+/// module can take part in (D-104), which takes minutes. Throws a `Failure` with the
+/// report when a test fails. Needs the `fem` program, named by FEM or found on PATH; in
+/// CMakeLists.txt, `fem_add_conformance_tests` makes ctest entries of the same.
+void conformance(const std::string& folder, const std::string& level = "basic", bool examples = false);
 
 }  // namespace fem::testing
 

@@ -14,6 +14,7 @@ checks = [
 [[operation]]
 name     = "init"
 required = true
+summary  = "Called once before the first step; system says which time derivatives the equation has"
 params   = { t0 = "number", t_end = "number" }
 inputs   = { system = "TimeSystem" }
 outputs  = {}

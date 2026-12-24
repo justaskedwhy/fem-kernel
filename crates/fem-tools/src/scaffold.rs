@@ -88,6 +88,11 @@ pub fn new_module(new: &NewModule) -> Res<PathBuf> {
         // First, because the text it brings in may have marks too.
         ("@manifest@", manifest.trim().to_owned()),
         ("@id@", id.as_str().to_owned()),
+        // What [expect] calls its numbers.
+        (
+            "@name@",
+            id.as_str().rsplit('.').next().unwrap_or("").to_owned(),
+        ),
         ("@package@", package_name(id.as_str())),
         ("@class@", class_name(id.as_str())),
         ("@type@", ty.to_owned()),

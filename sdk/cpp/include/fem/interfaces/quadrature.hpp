@@ -30,7 +30,7 @@ struct RuleOut : Out {
 /// The base of quadrature modules: Quadrature rule on a reference cell.
 class Quadrature : public Module {
 public:
-    /// The rule operation. Required.
+    /// Points and weights that integrate polynomials up to degree exactly on the reference cell. Required.
     /// Inputs: nothing.
     /// Outputs: rule (QuadratureRule).
     virtual void rule(Ctx& ctx, const quadrature::RuleIn& in, quadrature::RuleOut& out) = 0;

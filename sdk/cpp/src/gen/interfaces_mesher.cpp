@@ -10,7 +10,7 @@ const InterfaceSpec& spec() {
         "mesher",
         "mesher/1.0",
         {
-            {"generate", true, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"mesh", "Mesh", false, false, true}, {"refcells", "RefCell", true, true, true}}},
+            {"generate", true, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"mesh", "Mesh", false, false, true}, {"refcells", "RefCell", true, true, true}}, {}},
         }};
     return s;
 }

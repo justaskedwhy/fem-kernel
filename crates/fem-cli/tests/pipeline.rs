@@ -1270,3 +1270,93 @@ fn the_parts_of_a_mixed_space_have_their_own_units() {
     let e = p.refused("same", &with_fields(&mixed("", "", "units = \"m/s\"\n")));
     assert!(e.contains("units"), "{e}");
 }
+
+/// Vector values and Piola maps would give wrong numbers (v1.1, D-135).
+#[test]
+fn elements_with_vector_values_are_refused() {
+    let e1 = with(
+        &example("E01_poisson/problem.toml"),
+        "space = { degree = 1 }",
+        "space = { degree = 1, element = \"test.flux@^0.1\" }",
+    );
+    let deferred = |s: &str| {
+        assert!(s.contains("form.unsupported"), "{s}");
+        assert!(s.contains("not supported yet by the assembly"), "{s}");
+    };
+    // By the manifest, while planning: no module has started.
+    for (says, map) in [
+        (
+            "mapping = \"contravariant_piola\"",
+            "contravariant_piola map",
+        ),
+        ("value_shapes = [\"vector\"]", "vector values"),
+    ] {
+        let p = Project::new().module("test.flux", "element", &format!("[capabilities]\n{says}\n"));
+        let o = p.fem("said", &e1, &[]);
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        deferred(&text(&o));
+        assert!(text(&o).contains(map), "{}", text(&o));
+        let run = std::fs::read(p.path().join("runs/said/run.json")).unwrap();
+        let run: Value = serde_json::from_slice(&run).unwrap();
+        assert_eq!(run["calls"].as_array().map(Vec::len), Some(0));
+    }
+    // A manifest that does not say it: by what the module answers, before
+    // anything is assembled.
+    let p = Project::new().module("test.flux", "element", "");
+    let s = p.refused("silent", &e1);
+    deferred(&s);
+    assert!(s.contains("contravariant_piola map"), "{s}");
+}
+
+/// `auto` in the reference solvers: the method for symmetric positive
+/// definite matrices first, the general one when it fails (D-135).
+#[test]
+fn solvers_choose_their_method_by_the_matrix() {
+    let p = Project::new();
+    let slot = |text: &str, set: &str| {
+        let new = format!("[linalg.default]\nuse = {set}\n");
+        with(
+            text,
+            "[linalg.default]\nuse = \"fem.ref.direct@^1\"\n",
+            &new,
+        )
+    };
+    let (direct, cg) = ("\"fem.ref.direct@^1\"", "\"fem.ref.cg_amg@^1\"");
+    let used = |r: &Value| {
+        let l = &r["linalg"]["default"];
+        let m: Vec<String> = l["methods"].as_object().unwrap().keys().cloned().collect();
+        (m, l["fell_back"].as_u64().unwrap())
+    };
+
+    let e1 = example("E01_poisson/problem.toml");
+    let (m, back) = used(&p.run("e1", &e1));
+    assert_eq!((m, back), (vec!["sparse Cholesky (faer)".to_string()], 0));
+    let (m, back) = used(&p.run("e1_cg", &slot(&e1, cg)));
+    assert!(m.iter().all(|m| m.starts_with("CG")) && back == 0, "{m:?}");
+
+    // Symmetric with a positive diagonal, but shifted past the first
+    // eigenvalue of the Laplacian: indefinite.
+    let (shifted, _) = e1.split_once("[expect.exact]").unwrap();
+    let form = "inner(grad(u), grad(v))*dx";
+    let shifted = with(shifted, form, &format!("{form} - 50*u*v*dx"));
+    let lu = |text: &str| slot(text, &format!("{direct}\nparams = {{ method = \"lu\" }}"));
+    // The pressure of a nearly incompressible body has a negative diagonal,
+    // which rules Cholesky out without an attempt.
+    let mesh = "examples/E03_cooks_membrane/cook.msh";
+    std::fs::copy(root().join(mesh), p.path().join("cook.msh")).unwrap();
+    let cook = example("E03_cooks_membrane/nearly_incompressible.toml");
+    for (name, text, tried) in [("shifted", &*shifted, 1), ("cook", &*cook, 0)] {
+        let (m, back) = used(&p.run(name, text));
+        assert_eq!((m, back), (vec!["sparse LU (faer)".to_string()], tried));
+        let other = format!("{name}_lu");
+        let (m, back) = used(&p.run(&other, &lu(text)));
+        assert_eq!((m, back), (vec!["sparse LU (faer)".to_string()], 0));
+        let u = "objects/u_000000/values";
+        assert_eq!(result(&p, name, u), result(&p, &other, u));
+    }
+    let (m, back) = used(&p.run("shifted_cg", &slot(&shifted, cg)));
+    assert!(
+        m.iter().all(|m| m.starts_with("GMRES")) && back == 1,
+        "{m:?}"
+    );
+}

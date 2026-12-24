@@ -181,8 +181,9 @@ class LinalgReportMeta(Open):
     """What a linear solve did. The schema checks the header's meta; x-pxf lists the arrays."""
 
     converged: bool
+    fell_back: bool | None = _F(default=None, description="True when the module tried another method first and that one failed")
     iterations: Annotated[int, _F(ge=0)] | None = None
-    method: str | None = None
+    method: str | None = _F(default=None, description="The method that gave the solution")
     wall_time_s: float | None = None
 
 

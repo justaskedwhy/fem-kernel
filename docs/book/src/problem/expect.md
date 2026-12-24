@@ -1,0 +1,47 @@
+# Checking the answer
+
+`[expect]` says what the answer should be. `fem run` checks it at the end and stops with
+exit code 5 when something is off, so an example is also a test.
+
+## Single values
+
+```toml
+[expect]
+"max.u" = { value = 1.0, rtol = 1e-2 }
+"probe.T[0]" = { value = "412.3 K", rtol = 1e-3, at = "600 s" }
+```
+
+| Quantity | |
+|---|---|
+| `max.<field>`, `min.<field>` | largest and smallest value |
+| `error.l2.<field>`, `error.h1.<field>` | how far the solution, or its gradient, is from `[expect.exact]` |
+| `<module>.<scalar>` | what a postprocessor returns, such as `probe.u[0]` |
+| `newton.iterations` | the most that any solve took |
+| `energy.drift` | how much the energy changes over a run, relative to its start |
+| `eigen.value[k]`, `error.eigen` | an eigenvalue, and the largest relative error of those in `[expect.exact]` |
+
+With one field its name can be left out. A value passes when it is within `rtol` times the
+expected one, or within `atol`.
+
+## Rates
+
+An error alone says little; how fast it falls says that the method works. This runs the
+problem on four meshes, each twice as fine as the last:
+
+```toml
+[expect.exact]
+u = { expr = "sin(pi*x)*sin(pi*y)" }
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "mesh.refine"        # or "time.dt0", which halves the time step
+levels = 4
+rate = { value = 2.0, tol = 0.1 }
+
+[expect.convergence.gradient]
+quantity = "error.h1"
+rate = { value = 1.0, tol = 0.1 }
+```
+
+To find an exact solution, choose one and compute the load from it (the method of
+manufactured solutions). The [standard examples](../examples/index.md) do this.

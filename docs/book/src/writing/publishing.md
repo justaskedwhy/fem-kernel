@@ -1,0 +1,39 @@
+# Publishing a module
+
+A module is a folder, so a git repository is all it takes:
+
+1. Pass `fem conform . --level strict` and look at `fem test --examples .`.
+2. Set `version` in `fem-module.toml`. Versions follow [semver](https://semver.org): others
+   ask for `^1.2` and trust that 1.3 still works for them.
+3. Give it a licence: `license` in the manifest is an SPDX name such as `Apache-2.0`.
+4. Commit, tag and push: `git tag v1.2.0 && git push --tags`.
+
+Compiled modules must be built on the machine that uses them, or bring libraries for each
+platform; `[[entry.driver]]` can list several.
+
+## Using one
+
+In the project folder:
+
+```sh
+fem modules add git+https://example.org/mylab/my_solver@v1.2.0
+```
+
+copies the module to `modules/`, runs the basic tests and writes to `modules.lock`: the
+version, the commit, a hash of every byte and the result of the tests. Commit that file, and
+everybody who runs the project uses the same modules, or hears that they do not.
+
+| Command | |
+|---|---|
+| `fem modules list` | what is installed, and whether it matches the lock |
+| `fem modules verify` | fails when something changed |
+| `fem modules lock` | pins what is there now |
+| `fem modules diff <a> <b>` | what differs between two copies |
+
+A module from somebody else is a program that runs with your rights. The tests check that it
+works, not that it means well.
+
+## Names
+
+The part before the dot is the publisher, for example your group. `fem.` and `ext.` are
+reserved.

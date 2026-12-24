@@ -160,6 +160,7 @@ pub fn run(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Option<Res<(Value, Ou
         "run" if c.module.starts_with("test.whole") => Some(whole(a, m, c)),
         "apply" if c.module.starts_with("test.cells") => one("mesh", own_cells(a, c)),
         "describe" | "tabulate" | "rule" if c.module.starts_with("test.big") => big(a, c),
+        "describe" if c.module == "test.flux" => one("spec", Ok(flux(a, c))),
         "transform" => Some(rewritten(a, c).map(|o| (json!({}), o))),
         _ => None,
     }
@@ -288,6 +289,23 @@ fn own_cells(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
         .i32("facets/0/connectivity", &[tags.len(), 2], &sides)
         .i32("facets/0/tags", &[tags.len()], &tags)
         .done())
+}
+
+/// What a Raviart-Thomas element of lowest order says about itself.
+fn flux(a: &Allocator, c: &Call<'_>) -> PxfObject {
+    let meta = json!({
+        "family": "RT", "order": 1, "cell_type": c.params["cell_type"], "value_shape": [2],
+        "dofs_per_entity": {"vertex": 0, "edge": 1, "face": 0, "cell": 0},
+        "continuity": "Hdiv", "mapping": "contravariant_piola",
+    });
+    Make::new::<types::ElementSpec>(a, meta)
+        .f64(
+            "ref_dof_points",
+            &[3, 2],
+            Unit::ONE,
+            &[0.5, 0.0, 0.0, 0.5, 0.5, 0.5],
+        )
+        .done()
 }
 
 /// The bilinear element and a Gauss rule on the square with side 2.

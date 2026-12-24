@@ -43,3 +43,8 @@ description = "Error always allowed, in the unit of the solution"
 type = "number"
 minimum = 0
 default = 1e-8
+
+# What `fem conform` expects of the scheme. There is no `order`: it is measured with steps of
+# one size, and this scheme always chooses its own.
+[[conformance.cases]]
+a_stable = true

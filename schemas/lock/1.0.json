@@ -92,6 +92,16 @@
             "passed": {
               "type": "boolean"
             },
+            "tree_hash": {
+              "type": "string",
+              "description": "The folder that was tested; the result holds for no other (D-105)",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "report_hash": {
+              "type": "string",
+              "description": "BLAKE3 of the report in .fem/conformance",
+              "pattern": "^[0-9a-f]{64}$"
+            },
             "kernel_api": {
               "type": "string"
             }

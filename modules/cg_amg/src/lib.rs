@@ -13,7 +13,7 @@ mod precond;
 use std::time::Instant;
 
 use csr::Csr;
-use fem_module_rt::{Cx, Module, Out, Reply, Res, Stop, bad_param, codes, fail};
+use fem_module_rt::{Cx, ErrorObject, Module, Out, Reply, Res, Stop, bad_param, codes, fail};
 use precond::{Near, Precond};
 use serde_json::{Value, json};
 
@@ -46,7 +46,33 @@ impl Default for Settings {
 #[derive(Debug, Default)]
 pub struct CgAmg {
     set: Settings,
-    ready: Option<(Csr, Precond, bool)>,
+    ready: Option<Ready>,
+}
+
+/// What `setup` leaves for `solve`.
+#[derive(Debug)]
+struct Ready {
+    a: Csr,
+    cg: Option<Precond>,
+    /// Made with the first solve for which CG fails, if `auto` chose CG.
+    gmres: Option<Precond>,
+    /// CG was no choice already in `setup`.
+    fell_back: bool,
+}
+
+/// The preconditioner `name` for CG or GMRES.
+fn precond(name: &str, cg: bool, a: &Csr, set: &Settings, cx: &Cx<'_>) -> Res<Precond> {
+    match (name, cg) {
+        ("amg", _) | ("auto", true) => Precond::amg(a, near(cx, a.n)?, set.strength, cx.stop()),
+        ("ilu0", _) | ("auto", false) => Precond::ilu0(a, cx.stop()),
+        ("jacobi", _) => Precond::jacobi(a),
+        _ => Ok(Precond::None),
+    }
+}
+
+/// The user stopped the call, which is no reason to try another method.
+fn cancelled(e: &ErrorObject) -> bool {
+    e.code.as_str() == codes::RUNTIME_CANCELLED.0
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -274,26 +300,40 @@ impl Module for CgAmg {
             "setup" => {
                 self.ready = None;
                 let a = Csr::read(cx.input("matrix")?)?;
-                let cg = match self.set.method.as_str() {
-                    "auto" => a.spd,
-                    m => m == "cg",
-                };
-                let m = match (self.set.precond.as_str(), cg) {
-                    ("amg", _) | ("auto", true) => {
-                        Precond::amg(&a, near(cx, a.n)?, self.set.strength, cx.stop())?
+                let (set, auto) = (&self.set, self.set.method == "auto");
+                let make = |cg: bool| precond(&set.precond, cg, &a, set, cx);
+                let (mut cg, mut gmres, mut fell_back) = (None, None, false);
+                if set.method == "cg" || (auto && a.symmetric) {
+                    match make(true) {
+                        Ok(m) => cg = Some(m),
+                        Err(e) if !auto || cancelled(&e) => return Err(e),
+                        Err(e) => {
+                            cx.info(&format!("GMRES in place of CG: {}", e.message));
+                            fell_back = true;
+                        }
                     }
-                    ("ilu0", _) | ("auto", false) => Precond::ilu0(&a, cx.stop())?,
-                    ("jacobi", _) => Precond::jacobi(&a)?,
-                    _ => Precond::None,
-                };
-                self.ready = Some((a, m, cg));
+                }
+                if cg.is_none() {
+                    gmres = Some(make(false)?);
+                }
+                self.ready = Some(Ready {
+                    a,
+                    cg,
+                    gmres,
+                    fell_back,
+                });
                 Ok(Reply::new())
             }
             "solve" => {
                 let clock = Instant::now();
-                let (a, m, use_cg) = self
+                let Ready {
+                    a,
+                    cg: with_cg,
+                    gmres: with_gmres,
+                    fell_back,
+                } = self
                     .ready
-                    .as_ref()
+                    .as_mut()
                     .ok_or_else(|| fail(codes::HOST_MODULE_ERROR, "solve before setup"))?;
                 let b = cx.input("rhs")?.f64("values")?;
                 let mut x = match cx.input_opt("x0") {
@@ -314,29 +354,48 @@ impl Module for CgAmg {
                 let s = &self.set;
                 let nb = norm(b);
                 let goal = (s.rtol * nb).max(s.atol);
-                let history = if nb == 0.0 {
+                let (max, auto) = (s.max_iterations, s.method == "auto");
+                let mut fell_back = *fell_back;
+                let mut done = None;
+                if nb == 0.0 {
                     x.fill(0.0);
-                    vec![0.0]
-                } else if *use_cg {
-                    cg(a, m, b, &mut x, goal, s.max_iterations, cx.stop())?
-                } else {
-                    gmres(
-                        a,
-                        m,
-                        b,
-                        &mut x,
-                        goal,
-                        s.max_iterations,
-                        s.restart,
-                        cx.stop(),
-                    )?
+                    done = Some(vec![0.0]);
+                } else if let Some(m) = with_cg {
+                    let start = x.clone();
+                    let why = match cg(a, m, b, &mut x, goal, max, cx.stop()) {
+                        Ok(h) if !auto || h[h.len() - 1] <= goal => {
+                            done = Some(h);
+                            String::new()
+                        }
+                        Ok(h) => format!("no convergence in {} iterations", h.len() - 1),
+                        Err(e) if !auto || cancelled(&e) => return Err(e),
+                        Err(e) => e.message,
+                    };
+                    // Every solve tries CG again, so that a resumed run does
+                    // the same as one without a break.
+                    if done.is_none() {
+                        cx.info(&format!("GMRES in place of CG: {why}"));
+                        x = start;
+                        fell_back = true;
+                    }
+                }
+                let by_cg = with_cg.is_some() && done.is_some();
+                let history = match done {
+                    Some(h) => h,
+                    None => {
+                        if with_gmres.is_none() {
+                            *with_gmres = Some(precond(&s.precond, false, a, s, cx)?);
+                        }
+                        let m = with_gmres.as_ref().expect("just made");
+                        gmres(a, m, b, &mut x, goal, max, s.restart, cx.stop())?
+                    }
                 };
                 let last = history[history.len() - 1];
-                let method = if *use_cg {
-                    "CG".to_string()
-                } else {
-                    format!("GMRES({})", s.restart)
+                let (method, m) = match by_cg {
+                    true => ("CG".to_string(), with_cg.as_ref()),
+                    false => (format!("GMRES({})", s.restart), with_gmres.as_ref()),
                 };
+                let name = m.map_or_else(String::new, Precond::name);
                 let scale = if nb == 0.0 { 1.0 } else { nb };
                 let report = Out::new(
                     "LinalgReport",
@@ -344,7 +403,8 @@ impl Module for CgAmg {
                         "converged": last <= goal,
                         "iterations": history.len() - 1,
                         "wall_time_s": clock.elapsed().as_secs_f64(),
-                        "method": format!("{method}, {}", m.name()),
+                        "method": format!("{method}, {name}"),
+                        "fell_back": fell_back,
                     }),
                 )
                 .f64(
@@ -374,7 +434,7 @@ mod tests {
         let mut a = Csr {
             n: n * n,
             indptr: vec![0],
-            spd: wind == 0.0,
+            symmetric: wind == 0.0,
             ..Csr::default()
         };
         for j in 0..n {
@@ -397,18 +457,21 @@ mod tests {
     }
 
     fn port(a: &Csr) -> Out {
-        Out::new("CsrMatrix", json!({"shape": [a.n, a.n], "spd_hint": a.spd}))
-            .i64(
-                "indptr",
-                &[a.n + 1],
-                a.indptr.iter().map(|&v| v as i64).collect(),
-            )
-            .i32(
-                "indices",
-                &[a.indices.len()],
-                a.indices.iter().map(|&v| v as i32).collect(),
-            )
-            .f64("data", &[a.data.len()], Some("1"), a.data.clone())
+        Out::new(
+            "CsrMatrix",
+            json!({"shape": [a.n, a.n], "symmetric": a.symmetric}),
+        )
+        .i64(
+            "indptr",
+            &[a.n + 1],
+            a.indptr.iter().map(|&v| v as i64).collect(),
+        )
+        .i32(
+            "indices",
+            &[a.indices.len()],
+            a.indices.iter().map(|&v| v as i32).collect(),
+        )
+        .f64("data", &[a.data.len()], Some("1"), a.data.clone())
     }
 
     fn solve(a: &Csr, params: Value) -> Res<Answer> {
@@ -455,7 +518,7 @@ mod tests {
         let mut a = Csr {
             n: size,
             indptr: vec![0],
-            spd: true,
+            symmetric: true,
             ..Csr::default()
         };
         for r in rows {
@@ -574,13 +637,28 @@ mod tests {
         for r in 0..a.n {
             for k in a.indptr[r]..a.indptr[r + 1] {
                 if a.indices[k] == r {
-                    a.data[k] = -1.0;
+                    a.data[k] = -1.25;
                 }
             }
         }
         let p = json!({"method": "cg", "preconditioner": "none"});
         let e = solve(&a, p).unwrap_err();
         assert_eq!(e.code.as_str(), codes::LINALG_BREAKDOWN.0);
+
+        // `auto` goes on with GMRES, for the same answer.
+        for precond in ["jacobi", "none"] {
+            let run = |method: &str| {
+                solve(&a, json!({"method": method, "preconditioner": precond})).unwrap()
+            };
+            let (auto, gmres) = (run("auto"), run("gmres"));
+            iterations(&auto);
+            let (r, g) = (auto.output("report"), gmres.output("report"));
+            assert_eq!(r.meta()["method"], g.meta()["method"]);
+            assert_eq!(r.meta()["fell_back"], true);
+            assert_eq!(g.meta()["fell_back"], false);
+            let x = |a: &Answer| a.output("solution").f64("values").unwrap().to_vec();
+            assert_eq!(x(&auto), x(&gmres));
+        }
     }
 
     #[test]

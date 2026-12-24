@@ -10,9 +10,12 @@ public:
     // in.matrix(): a CsrMatrix. Keep what `solve` needs, as copies: inputs end with the
     // call. fem/eigen.hpp and fem/petsc.hpp turn it into matrices of these libraries.
     void setup(fem::Ctx&, const fem::linalg::SetupIn& in, fem::linalg::SetupOut&) override {
-        // TODO: factorize, or set up a preconditioner.
+        // TODO: factorize, or set up a preconditioner. A dense matrix is for small systems only.
         const fem::CsrMatrix a(in.matrix());
         n_ = a.rows();
+        if (n_ > 2000)
+            throw fem::Error(fem::codes::module::not_implemented,
+                             std::to_string(n_) + " unknowns are too many for this solver");
         a_.assign(n_ * n_, 0.0);
         for (std::size_t i = 0; i < n_; ++i)
             for (auto k = a.indptr()[i]; k < a.indptr()[i + 1]; ++k)
