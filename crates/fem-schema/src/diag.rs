@@ -18,7 +18,7 @@
 use std::ops::Range;
 
 use codespan_reporting::diagnostic::{Diagnostic as CsDiagnostic, Label};
-use codespan_reporting::files::SimpleFile;
+use codespan_reporting::files::SimpleFiles;
 use codespan_reporting::term;
 use fem_ids::{ErrorCode, codes};
 
@@ -107,9 +107,7 @@ impl Diagnostics {
     /// Turns a [`SchemaError`] into diagnostics, locating each problem in
     /// the TOML `text` of `file`.
     pub fn from_toml_error(err: &SchemaError, file: &str, text: &str) -> Diagnostics {
-        let located = |path: &str, key: Option<&str>| {
-            locate_toml(text, path, key.is_some()).map(|r| span(file, text, r))
-        };
+        let located = |path: &str, key: Option<&str>| locate(file, text, path, key.is_some());
         let diags = match err {
             SchemaError::Syntax { line, col, message } => vec![Diagnostic {
                 severity: Severity::Error,
@@ -154,13 +152,17 @@ impl Diagnostics {
     /// Renders every diagnostic compiler style, plus a summary line. Plain
     /// text (no colour); the CLI may render with colour itself.
     pub fn render(&self, file: &str, text: &str) -> String {
-        self.render_first(file, text, usize::MAX)
+        self.render_first(&[(file, text)], usize::MAX)
     }
 
-    /// The same with at most `max` errors: the first ones, since the later
-    /// ones often follow from them.
-    pub fn render_first(&self, file: &str, text: &str, max: usize) -> String {
-        let files = SimpleFile::new(file, text);
+    /// The same for places in several files (name and text), with at most
+    /// `max` errors: the first ones, since the later ones often follow from
+    /// them.
+    pub fn render_first(&self, texts: &[(&str, &str)], max: usize) -> String {
+        let mut files = SimpleFiles::new();
+        for (name, text) in texts {
+            files.add(*name, *text);
+        }
         let config = term::Config::default();
         let mut out = String::new();
         let mut errors = 0;
@@ -186,8 +188,9 @@ impl Diagnostics {
             }
             .with_code(d.code.as_str())
             .with_message(&message);
-            if let Some(s) = &d.span {
-                let label = Label::primary((), s.bytes.clone());
+            let file = |s: &Span| texts.iter().position(|(name, _)| *name == s.file);
+            if let Some((s, id)) = d.span.as_ref().and_then(|s| Some((s, file(s)?))) {
+                let label = Label::primary(id, s.bytes.clone());
                 cs = cs.with_labels(vec![match &d.suggestion {
                     Some(sug) => label.with_message(sug),
                     None => label,
@@ -241,7 +244,23 @@ pub fn check_toml<T: Schema>(file: &str, text: &str) -> Result<T, Diagnostics> {
 /// checks outside fem-schema (fem-plan's plan-time checks) that report
 /// into the same diagnostics.
 pub fn locate(file: &str, text: &str, path: &str, key: bool) -> Option<Span> {
-    locate_toml(text, path, key).map(|r| span(file, text, r))
+    locate_toml(text, path, key).map(|(r, _)| span(file, text, r))
+}
+
+/// The same over several files (name and text) that make one document: the
+/// file that has the most of the path, the first of those that have as much.
+pub fn locate_in(files: &[(String, String)], path: &str, key: bool) -> Option<Span> {
+    let all = files.iter().filter_map(|(file, text)| {
+        let (r, deep) = locate_toml(text, path, key)?;
+        Some((deep, span(file, text, r)))
+    });
+    let mut best: Option<(usize, Span)> = None;
+    for (deep, s) in all {
+        if best.as_ref().is_none_or(|b| deep > b.0) {
+            best = Some((deep, s));
+        }
+    }
+    best.map(|b| b.1)
 }
 
 fn span(file: &str, text: &str, bytes: Range<usize>) -> Span {
@@ -275,12 +294,12 @@ fn offset_of(text: &str, line: usize, col: usize) -> Option<usize> {
 
 /// Finds the byte range of a dotted path (`a.b[2].c`) in TOML text: the key
 /// itself when `want_key`, else the value. Falls back to the closest parent
-/// that exists.
-fn locate_toml(text: &str, path: &str, want_key: bool) -> Option<Range<usize>> {
+/// that exists. Also gives how many parts of the path were there.
+fn locate_toml(text: &str, path: &str, want_key: bool) -> Option<(Range<usize>, usize)> {
     use toml::de::{DeTable, DeValue};
     let root = DeTable::parse(text).ok()?;
     let segs = split_path(path);
-    let mut best: Option<Range<usize>> = None;
+    let mut best: Option<(Range<usize>, usize)> = None;
     let mut cur_table: Option<&DeTable<'_>> = Some(root.get_ref());
     let mut cur_value: Option<&DeValue<'_>> = None;
     for (i, seg) in segs.iter().enumerate() {
@@ -298,11 +317,12 @@ fn locate_toml(text: &str, path: &str, want_key: bool) -> Option<Range<usize>> {
                 else {
                     break;
                 };
-                best = Some(if last && want_key {
+                let place = if last && want_key {
                     key.span()
                 } else {
                     val.span()
-                });
+                };
+                best = Some((place, i + 1));
                 cur_table = None;
                 cur_value = Some(val.get_ref());
             }
@@ -311,13 +331,13 @@ fn locate_toml(text: &str, path: &str, want_key: bool) -> Option<Range<usize>> {
                     break;
                 };
                 let Some(item) = items.get(*n) else { break };
-                best = Some(item.span());
+                best = Some((item.span(), i + 1));
                 cur_table = None;
                 cur_value = Some(item.get_ref());
             }
         }
     }
-    best.filter(|r| r.end <= text.len())
+    best.filter(|(r, _)| r.end <= text.len())
 }
 
 enum Seg {

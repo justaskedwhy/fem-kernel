@@ -296,7 +296,7 @@ fn check_contents(m: &Manifest) -> Result<(), (fem_ids::ErrorCode, String)> {
     }
     if let Some(t) = &m.module.timeout {
         let no = |e| (codes::HOST_MANIFEST, format!("[module] timeout: {e}"));
-        crate::negotiate::seconds(t, &fem_units::UnitTable::builtin()).map_err(no)?;
+        crate::negotiate::seconds(t, fem_units::UnitTable::builtin()).map_err(no)?;
     }
     for (name, s) in [("parameters", &m.parameters), ("geometry", &m.geometry)] {
         let s = serde_json::Value::Object(s.clone());

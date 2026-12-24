@@ -1,5 +1,7 @@
 //! `fem new`: a problem file or a module.
 
+#![allow(clippy::result_large_err)] // the usual error object, once per command
+
 use std::io::{BufRead, IsTerminal, Write};
 
 use fem_conform::examples;

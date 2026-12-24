@@ -726,9 +726,13 @@ fn t1() {
         memory: Default::default(),
     };
     // Test knobs from the slot's params: crash_on = "<operation>" exits
-    // the process in that call; step_sleep_ms slows each step down.
+    // the process in that call; step_sleep_ms slows each step down;
+    // fail_with = "<code>" makes every operation fail with this code.
     let mut crash_on = String::new();
+    let mut fail_with = Value::Null;
     let mut step_sleep_ms = 0u64;
+    // sleep_ms: every operation takes this much longer.
+    let mut sleep_ms = 0u64;
     // counting = true: steps shrink with the number of steps taken, which
     // only the module knows.
     let mut counting = false;
@@ -749,7 +753,9 @@ fn t1() {
                     "configure" => {
                         st.config = params.clone();
                         crash_on = params["crash_on"].as_str().unwrap_or_default().into();
+                        fail_with = params["fail_with"].clone();
                         step_sleep_ms = params["step_sleep_ms"].as_u64().unwrap_or(0);
+                        sleep_ms = params["sleep_ms"].as_u64().unwrap_or(0);
                         counting = params["counting"] == true;
                         st.more_services = params["more_services"] == true;
                         Ok(json!({}))
@@ -778,9 +784,13 @@ fn t1() {
                         if op == "step" && step_sleep_ms > 0 {
                             std::thread::sleep(std::time::Duration::from_millis(step_sleep_ms));
                         }
+                        std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
                         let mut inputs = BTreeMap::new();
                         m.input_names.clear();
-                        let mut err = None;
+                        let mut err = fail_with.as_str().map(|code| RpcError {
+                            data: Some(json!({"code": code, "category": "numerical", "message": "as asked"})),
+                            ..fail("as asked")
+                        });
                         if let Some(ins) = params["inputs"].as_object() {
                             for (port, r) in ins {
                                 let h = &r["header"];

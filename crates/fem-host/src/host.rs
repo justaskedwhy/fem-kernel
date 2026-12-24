@@ -462,7 +462,7 @@ impl Host {
         let all = self.timeouts.lock().unwrap_or_else(|e| e.into_inner());
         let own = || {
             let t = rec.manifest.module.timeout.as_ref()?;
-            crate::negotiate::seconds(t, &UnitTable::builtin()).ok()
+            crate::negotiate::seconds(t, UnitTable::builtin()).ok()
         };
         all.get(slot).copied().or_else(own)
     }

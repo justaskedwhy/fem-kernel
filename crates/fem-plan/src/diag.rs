@@ -1,29 +1,68 @@
 //! Plan-time diagnostics: every check reports here, with the place in the
 //! problem file, and the run stops only after all checks ran (D-091, L-48).
 
-use fem_ids::ErrorCode;
-use fem_schema::diag::locate;
+use fem_ids::{ErrorCode, codes};
+use fem_schema::diag::{Span, locate_in};
 use fem_schema::{Diagnostic, Diagnostics, ErrorObject, Severity, suggest};
+
+/// What the user wrote: the files that make up a problem, and the values
+/// given on the command line.
+#[derive(Debug, Default, Clone)]
+pub struct Sources {
+    /// Name and text: the problem file, then the ones it includes, each
+    /// before those it includes itself.
+    pub files: Vec<(String, String)>,
+    /// `--set key=value`, in order.
+    pub set: Vec<String>,
+}
+
+impl Sources {
+    /// One file.
+    pub fn one(file: &str, text: &str) -> Sources {
+        Sources {
+            files: vec![(file.into(), text.into())],
+            set: vec![],
+        }
+    }
+
+    /// The `--set` that gave the value at `path`.
+    fn set(&self, path: &str) -> Option<&String> {
+        self.set.iter().rfind(|o| {
+            let key = o.split('=').next().unwrap_or_default().trim();
+            let rest = path.strip_prefix(key);
+            rest.is_some_and(|r| r.is_empty() || r.starts_with(['.', '[']))
+        })
+    }
+}
 
 /// The diagnostics of one plan, with the text they point into.
 #[derive(Debug, Default, Clone)]
 pub struct Diags {
     /// The list.
     pub list: Diagnostics,
-    /// File name as shown.
-    pub file: String,
-    /// problem.toml as run.
-    pub text: String,
+    /// What they point into.
+    pub sources: Sources,
 }
 
 impl Diags {
-    /// For `file` with `text`.
-    pub fn new(file: &str, text: &str) -> Diags {
+    /// For a problem from these files.
+    pub fn new(sources: Sources) -> Diags {
         Diags {
             list: Diagnostics::default(),
-            file: file.into(),
-            text: text.into(),
+            sources,
         }
+    }
+
+    /// Where `path` is, and the note on a value that is in no file.
+    fn place(&self, code: ErrorCode, path: &str) -> (Option<Span>, Vec<String>) {
+        if path.is_empty() {
+            return (None, vec![]);
+        }
+        if let Some(o) = self.sources.set(path) {
+            return (None, vec![format!("from the command line: --set {o}")]);
+        }
+        let key = code == codes::SCHEMA_UNKNOWN_KEY;
+        (locate_in(&self.sources.files, path, key), vec![])
     }
 
     fn push(
@@ -33,11 +72,7 @@ impl Diags {
         path: &str,
         msg: String,
     ) -> &mut Diagnostic {
-        let span = if path.is_empty() {
-            None
-        } else {
-            locate(&self.file, &self.text, path, false)
-        };
+        let (span, notes) = self.place(code, path);
         self.list.push(Diagnostic {
             severity,
             code,
@@ -46,7 +81,7 @@ impl Diags {
             message: msg,
             suggestion: None,
             help: None,
-            notes: vec![],
+            notes,
         });
         self.list.0.last_mut().expect("just pushed")
     }
@@ -86,9 +121,16 @@ impl Diags {
         }
     }
 
-    /// Adds schema diagnostics.
+    /// Adds schema diagnostics of the document that the sources make.
     pub fn extend(&mut self, d: Diagnostics) {
-        self.list.0.extend(d.0);
+        for mut x in d.0 {
+            if !x.path.is_empty() {
+                let (span, notes) = self.place(x.code, &x.path);
+                x.span = span;
+                x.notes.extend(notes);
+            }
+            self.list.0.push(x);
+        }
     }
 
     /// True if any is an error.
@@ -98,16 +140,19 @@ impl Diags {
 
     /// Compiler-style text (D-070).
     pub fn render(&self) -> String {
-        self.list.render(&self.file, &self.text)
+        self.render_first(usize::MAX)
     }
 
     /// The same with at most `max` errors.
     pub fn render_first(&self, max: usize) -> String {
-        self.list.render_first(&self.file, &self.text, max)
+        let files = self.sources.files.iter();
+        let files: Vec<_> = files.map(|(n, t)| (n.as_str(), t.as_str())).collect();
+        self.list.render_first(&files, max)
     }
 
     /// One JSON object per diagnostic, for `--log json` (LLD 14).
     pub fn json_lines(&self) -> Vec<serde_json::Value> {
+        let main = self.sources.files.first().map(|(name, _)| name);
         self.list
             .0
             .iter()
@@ -120,7 +165,7 @@ impl Diags {
                     },
                     "code": d.code.as_str(),
                     "path": d.path,
-                    "file": d.span.as_ref().map(|s| s.file.clone()).unwrap_or_else(|| self.file.clone()),
+                    "file": d.span.as_ref().map(|s| &s.file).or(main),
                     "line": d.span.as_ref().map(|s| s.line),
                     "column": d.span.as_ref().map(|s| s.column),
                     "message": d.message,

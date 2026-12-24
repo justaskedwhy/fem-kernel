@@ -181,7 +181,8 @@ fn description_at(schema: &Value, schema_path: &str) -> Option<String> {
 }
 
 /// The closest allowed name within edit distance 2, or 1 for names of up to
-/// three letters unless they only have the same letters; if any.
+/// three letters unless they only have the same letters; if any. Of two
+/// that are as close, the one with the same end (`cels`: `cells`, not `cell`).
 pub fn suggest(key: &str, allowed: &[String]) -> Option<String> {
     let letters = |s: &str| {
         let mut l: Vec<char> = s.to_lowercase().chars().collect();
@@ -193,7 +194,7 @@ pub fn suggest(key: &str, allowed: &[String]) -> Option<String> {
         .iter()
         .map(|a| (edit_distance(key, a), a))
         .filter(|(d, a)| near(*d, a))
-        .min_by_key(|(d, a)| (*d, (*a).clone()))
+        .min_by_key(|(d, a)| (*d, a.chars().last() != key.chars().last(), (*a).clone()))
         .map(|(_, a)| a.clone())
 }
 

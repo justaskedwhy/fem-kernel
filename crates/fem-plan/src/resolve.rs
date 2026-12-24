@@ -252,7 +252,7 @@ fn slot(
 ) -> Option<SlotUse> {
     if let Some(t) = &s.timeout {
         // Seconds of the clock, whatever the units of the problem are.
-        match fem_host::negotiate::seconds(t, &fem_units::UnitTable::builtin()) {
+        match fem_host::negotiate::seconds(t, fem_units::UnitTable::builtin()) {
             Ok(t) => host.set_timeout(name, t),
             Err(e) => {
                 d.error(codes::PLAN_PROBLEM, &format!("{name}.timeout"), e);
@@ -854,6 +854,11 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
         Some(OutputTimes::At(list)) => {
             for (k, q) in list.iter().enumerate() {
                 if let Some(v) = time(Some(q), &format!("output.times.at[{k}]"), d) {
+                    // `end` in another unit may differ in the last digit.
+                    let v = match (v - end).abs() < 1e-12 * end.abs() {
+                        true => end,
+                        false => v,
+                    };
                     if v < start || v > end {
                         d.error(
                             codes::PLAN_PROBLEM,

@@ -86,11 +86,12 @@ impl Scale {
     /// of time in a problem file are brought together this way, once, when
     /// the file is loaded (D-137); nothing else is rescaled (D-015).
     pub fn apply(self, v: f64) -> f64 {
-        let v = v * self.num as f64 * std::f64::consts::PI.powi(self.pi_pow.into());
+        let v = v * std::f64::consts::PI.powi(self.pi_pow.into());
         let tens = 10f64.powi(self.pow10.unsigned_abs().into());
+        // Whole numbers first, so that 0.1 min is 6 s and not a bit more.
         match self.pow10 {
-            0.. => v * tens / self.den as f64,
-            _ => v / (tens * self.den as f64),
+            0.. => v * (self.num as f64 * tens) / self.den as f64,
+            _ => v * self.num as f64 / (tens * self.den as f64),
         }
     }
 

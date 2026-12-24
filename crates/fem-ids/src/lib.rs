@@ -7,7 +7,7 @@
 //! What is in this crate, and nothing more:
 //!
 //! - Numeric ids ([`TaskId`], [`SegmentId`], [`LeaseId`], [`ObjectId`],
-//!   [`CallId`], [`RunId`], [`HistoryId`]). Each is a *newtype*: a struct that
+//!   [`CallId`], [`HistoryId`]). Each is a *newtype*: a struct that
 //!   wraps one integer, so the compiler stops you from passing a `TaskId` where
 //!   an `ObjectId` is expected.
 //! - Name ids ([`ModuleId`], [`StageId`], [`ServiceName`]): shared strings.
@@ -121,11 +121,6 @@ numeric_id!(
 numeric_id!(
     /// One call into a module, issued by fem-host.
     CallId,
-    u64
-);
-numeric_id!(
-    /// One run of the kernel; names the run folder and its checkpoints.
-    RunId,
     u64
 );
 numeric_id!(

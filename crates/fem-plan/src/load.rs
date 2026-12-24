@@ -13,7 +13,7 @@ use serde_json::{Value as Json, json};
 use toml::{Table, Value as Toml};
 
 use crate::PlanOptions;
-use crate::diag::Diags;
+use crate::diag::{Diags, Sources};
 use crate::mixed;
 
 /// Where a setting's value came from (D-104).
@@ -115,6 +115,8 @@ pub struct Problem {
     pub dir: PathBuf,
     /// problem.toml as run: after includes and --set (D-104).
     pub text: String,
+    /// The files it came from, for messages.
+    pub sources: Sources,
     /// BLAKE3 of `text`.
     pub hash: Hash256,
     /// --set overrides in order.
@@ -140,7 +142,7 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
     let raw = match std::fs::read_to_string(&opts.problem) {
         Ok(t) => t,
         Err(e) => {
-            let mut d = Diags::new(&file, "");
+            let mut d = Diags::new(Sources::one(&file, ""));
             d.error(
                 codes::PLAN_PROBLEM,
                 "",
@@ -155,7 +157,7 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
         .map(Path::to_path_buf)
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| PathBuf::from("."));
-    let mut d = Diags::new(&file, &raw);
+    let mut d = Diags::new(Sources::one(&file, &raw));
     let table: Table = match raw.parse() {
         Ok(t) => t,
         Err(_) => {
@@ -172,12 +174,15 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
     } else {
         let mut inc = Includes {
             root: &dir,
-            sources: vec![raw.clone()],
+            sources: vec![(file.clone(), raw.clone())],
             open: std::fs::canonicalize(&opts.problem).into_iter().collect(),
         };
         // The file itself wins over its includes.
         let mut merged = inc.merge(&includes, &dir, "include", &mut d).table;
-        let mut sources = inc.sources;
+        d.sources = Sources {
+            files: inc.sources,
+            set: opts.overrides.clone(),
+        };
         let mut own = table.clone();
         own.remove("include");
         overlay(&mut merged, own);
@@ -196,15 +201,11 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
                 Toml::Array(includes.iter().map(|s| Toml::String(s.clone())).collect()),
             );
         }
-        sources.retain(|s| !s.is_empty());
-        let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
+        let sources = d.sources.files.clone();
+        let sources = sources.iter().map(|(_, t)| t.as_str());
+        let sources: Vec<&str> = sources.filter(|s| !s.is_empty()).collect();
         mixed::expand(&mut merged, &sources, &mut d);
-        let s = toml::to_string(&merged).unwrap_or_default();
-        d = Diags {
-            text: s.clone(),
-            ..d
-        };
-        s
+        toml::to_string(&merged).unwrap_or_default()
     };
     if d.has_errors() {
         return Err(d);
@@ -257,6 +258,7 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
         dir,
         hash: Hash256(*blake3::hash(text.as_bytes()).as_bytes()),
         text,
+        sources: d.sources,
         overrides: opts.overrides.clone(),
         doc,
         settings,
@@ -319,8 +321,8 @@ fn join(at: &str, key: &str) -> String {
 struct Includes<'a> {
     /// The folder of the problem file, for the names in messages.
     root: &'a Path,
-    /// The texts read so far.
-    sources: Vec<String>,
+    /// The files read so far, with their names in messages.
+    sources: Vec<(String, String)>,
     /// The files being read, one included by the other.
     open: Vec<PathBuf>,
 }
@@ -369,7 +371,7 @@ impl Includes<'_> {
         let text = std::fs::read_to_string(p).map_err(|e| e.to_string());
         let table = text.and_then(|s| {
             let t = s.parse::<Table>().map_err(|e| e.to_string());
-            self.sources.push(s);
+            self.sources.push((self.name(p), s));
             t
         });
         let mut table = match table {

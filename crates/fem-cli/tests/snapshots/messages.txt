@@ -1,0 +1,146 @@
+==== a key
+error[schema.unknown_key]: unknown key `degre` in [fields.u.space]
+   ┌─ p.toml:14:11
+   │
+14 │ space = { degre = 1 }
+   │           ^^^^^ did you mean `degree`?
+   │
+   = help: keys allowed here: components, degree, element, function_space, mixed, quadrature
+   = see: fem explain schema.unknown_key
+
+1 error, 0 warnings.
+
+==== a table
+error[schema.unknown_key]: unknown key `linalgs` in the document
+   ┌─ p.toml:24:2
+   │
+24 │ [linalgs.default]
+   │  ^^^^^^^ did you mean `linalg`?
+   │
+   = help: keys allowed here: bc, cell_type, checkpoint, coefficients, constraint, dev, eigen, equations, expect, failure, fields, form_compiler, form_transform, geometry, include, initial, linalg, macros, memory, mesh, mesh_transform, mesher, meta, modules, monolithic, nonlinear, output, postprocessor, runtime, schema, service_provider, space, span, time, time_integrator, units, writer
+   = see: fem explain schema.unknown_key
+
+1 error, 0 warnings.
+
+==== a value of a module
+error[schema.invalid]: fem.ref.box_mesher@1.0.0: "sqare" is not a value of this key
+  ┌─ p.toml:7:9
+  │
+7 │ shape = "sqare"
+  │         ^^^^^^^ did you mean "square"?
+  │
+  = help: one of square, rectangle, cube, box
+  = see: fem explain schema.invalid
+
+1 error, 0 warnings.
+
+==== a param of a module
+error[schema.invalid]: fem.ref.box_mesher@1.0.0: "cells" is a required property
+   ┌─ p.toml:11:10
+   │
+11 │ params = { cels = 4 }
+   │          ^^^^^^^^^^^^
+   │
+   = see: fem explain schema.invalid
+
+error[schema.unknown_key]: fem.ref.box_mesher@1.0.0: unknown key `cels` in [mesher.params]
+   ┌─ p.toml:11:12
+   │
+11 │ params = { cels = 4 }
+   │            ^^^^ did you mean `cells`?
+   │
+   = help: keys allowed here: cell, cells, order
+   = see: fem explain schema.unknown_key
+
+2 errors, 0 warnings.
+
+==== a tag
+error[plan.problem]: tag "lfet" is not one that fem.ref.box_mesher@1.0.0 makes here
+   ┌─ p.toml:21:6
+   │
+21 │ on = "lfet"
+   │      ^^^^^^ did you mean "left"?
+   │
+   = help: its tags are left, right, bottom, top
+   = see: fem explain plan.problem
+
+1 error, 0 warnings.
+
+==== a field
+error[plan.problem]: w is not an unknown field
+   ┌─ p.toml:20:9
+   │
+20 │ field = "w"
+   │         ^^^ did you mean `u`?
+   │
+   = help: the unknowns are u
+   = see: fem explain plan.problem
+
+1 error, 0 warnings.
+
+==== a module
+error[plan.module_missing]: module fem.ref.box_meshr is not installed
+   ┌─ p.toml:10:7
+   │
+10 │ use = "fem.ref.box_meshr@^1"
+   │       ^^^^^^^^^^^^^^^^^^^^^^ did you mean fem.ref.box_mesher?
+   │
+   = help: name an installed module, or install one with `fem modules add`; `fem modules list` shows all
+   = installed mesher modules: fem.ref.box_mesher, fem.ref.gmsh
+   = searched: --module-dir, [modules] search_path, ./modules, ~/.fem/modules, FEM_MODULE_PATH
+   = see: fem explain plan.module_missing
+
+1 error, 0 warnings.
+
+==== a module without its publisher
+error[schema.invalid]: "direct@^1" does not match "^[a-z0-9_-]+(\.[a-z0-9_-]+)+@.+$"
+   ┌─ p.toml:25:7
+   │
+25 │ use = "direct@^1"
+   │       ^^^^^^^^^^^
+   │
+   = help: expected: Module id at a version range, e.g. "fem.ref.bdf@^1" (D-104, D-105)
+   = see: fem explain schema.invalid
+
+1 error, 0 warnings.
+
+==== no solver
+error[plan.module_missing]: no linear solver chosen
+ = help: add a [linalg.default] table, e.g.
+   [linalg.default]
+   use = "fem.ref.direct@^1"
+ = installed linalg modules: fem.ref.cg_amg, fem.ref.direct, fem.ref.eigen
+ = see: fem explain plan.module_missing
+
+1 error, 0 warnings.
+
+==== no mesher
+error[plan.module_missing]: no mesher chosen
+ = help: add a [mesher] table, e.g.
+   [mesher]
+   use = "fem.ref.box_mesher@^1"
+ = installed mesher modules: fem.ref.box_mesher, fem.ref.gmsh
+ = see: fem explain plan.module_missing
+
+1 error, 0 warnings.
+
+==== a function
+error[form.unknown_op]: 1:16: unknown operator 'gard'; did you mean 'grad'?
+  inner(grad(u), gard(v))*dx = v*dx
+                 ^^^^
+   ┌─ p.toml:17:13
+   │
+17 │ weak_form = "inner(grad(u), gard(v))*dx = v*dx"
+   │             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   │
+   = see: fem explain form.unknown_op
+
+1 error, 0 warnings.
+
+==== an empty file
+error[problem.empty]: this file has no problem tables
+ = help: start from a template: `fem new problem DIR --kind static`
+ = or copy an example: `fem new problem DIR --from E03`
+ = see: fem explain problem.empty
+
+1 error, 0 warnings.

@@ -28,6 +28,9 @@ The path counts from the problem file.
 Now `Ctrl-Space` under `[time]` lists its keys, after `use = ` the installed modules, and inside
 `params = { }` the params of the modules that fit there. Hovering over a key shows its text.
 
+A file with an `include` looks incomplete to the editor, because it reads that one file: leave
+out the `#:schema` line there. `fem check` puts the files together first.
+
 The editor sees shapes and names only. `fem check` finds the rest: units, tags of the mesh,
 fields and equations that do not fit together.
 

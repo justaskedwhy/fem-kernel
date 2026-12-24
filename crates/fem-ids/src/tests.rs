@@ -14,7 +14,6 @@ fn numeric_ids_are_plain_numbers_on_the_wire() {
             serde_json::to_string(&SegmentId(raw)).unwrap(),
             serde_json::to_string(&LeaseId(raw)).unwrap(),
             serde_json::to_string(&CallId(raw)).unwrap(),
-            serde_json::to_string(&RunId(raw)).unwrap(),
             serde_json::to_string(&HistoryId(raw)).unwrap(),
         ] {
             assert_eq!(json, raw.to_string());

@@ -46,7 +46,7 @@ fn params_and_geometry_are_checked_while_planning() {
         "schema.unknown_key",
         &[
             "unknown key `cels` in [mesher.params]",
-            "did you mean `cell`",
+            "did you mean `cells`",
         ],
     );
     let bad = with(&e1, "cells = 4,", "cells = 0,");

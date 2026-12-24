@@ -273,8 +273,7 @@ fn begin(
     folder: RunFolder,
     dry: bool,
 ) -> Result<Run, Box<Outcome>> {
-    let file = fem_plan::load::display_name(&problem.path);
-    let mut d = Diags::new(&file, &problem.text);
+    let mut d = Diags::new(problem.sources.clone());
     let started = rfc3339();
     let clock = Instant::now();
     let _ = folder.write("problem.toml", problem.text.as_bytes());
@@ -805,7 +804,14 @@ impl Run {
         for w in self.eng.store().take_warnings() {
             self.host.warn(ErrorObject::new(w.code, w.message));
         }
-        let warnings = self.host.warnings();
+        // What the plan said already is said once.
+        let planned = |w: &ErrorObject| {
+            let all = &self.d.list.0;
+            all.iter()
+                .any(|p| p.code.as_str() == w.code.as_str() && p.message == w.message)
+        };
+        let mut warnings = self.host.warnings();
+        warnings.retain(|w| !planned(w));
         let unverified = self.unverified();
         let valid = unverified.is_empty();
         let outputs: Vec<OutputRecord> = self
