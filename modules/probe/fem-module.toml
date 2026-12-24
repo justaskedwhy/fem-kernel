@@ -37,3 +37,6 @@ items = { type = "array", minItems = 1, maxItems = 3, items = { oneOf = [{ type 
 [[conformance.cases]]
 problem = "conformance/problem.toml"
 params = { points = [[0.5, 0.25], [0.1, 0.9]] }
+
+[conformance.not_for]
+E15_adaptive_l_shape = "the points to look at belong to the problem, and this example names none"

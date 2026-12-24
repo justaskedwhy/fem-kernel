@@ -60,3 +60,6 @@ type = "array"
 items = { type = "number" }
 minItems = 3
 maxItems = 3
+
+[conformance.not_for]
+"E07_elastic_wave/central_difference_rate" = "its steps are just below the stability limit of its own mesh, and cells of half the size halve that limit"

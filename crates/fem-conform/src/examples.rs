@@ -256,7 +256,9 @@ impl Module<'_> {
                 if ty == "postprocessor" && !p.contains_key(&ty) {
                     return none("postprocessor");
                 }
-                if ty == "mesh_transform" && self.refines() {
+                let there = p.get(&ty).and_then(Value::as_array);
+                let there = there.is_some_and(|l| l.iter().any(|e| self.is(e)));
+                if ty == "mesh_transform" && !there && self.refines() {
                     fewer_levels(p);
                 }
                 let list = p.entry(ty).or_insert_with(|| Value::Array(vec![]));
