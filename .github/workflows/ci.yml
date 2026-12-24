@@ -79,6 +79,7 @@ jobs:
           tar -xzf mdbook.tar.gz -C "$RUNNER_TEMP" mdbook
       - name: build, without warnings
         run: |
+          set -o pipefail
           "$RUNNER_TEMP/mdbook" build docs/book 2>&1 | tee book.log
           ! grep -E "WARN|ERROR" book.log
 

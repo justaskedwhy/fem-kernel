@@ -60,10 +60,11 @@ fn without_ids(text: &str) -> String {
     }
     out.push_str(rest);
     // "D-041; default unknown"
-    if let Some((first, after)) = out.split_once("; ") {
-        if first.starts_with("D-") {
-            return after.to_string();
-        }
+    if let Some((_, after)) = out
+        .split_once("; ")
+        .filter(|(first, _)| first.starts_with("D-"))
+    {
+        return after.to_string();
     }
     if out.starts_with("D-") && !out.contains(' ') {
         return String::new();

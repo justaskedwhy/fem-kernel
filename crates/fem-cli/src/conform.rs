@@ -275,6 +275,7 @@ fn run_examples(con: &Console, folder: &Path) -> i32 {
 
 /// `fem test`.
 pub fn test_module(con: &Console, a: &TestArgs) -> i32 {
+    #[allow(clippy::result_large_err)] // the usual error object
     let folder = |f: &Path| {
         let f = f.to_string_lossy();
         tools::module_folder(&scope(&a.scope), &f)
