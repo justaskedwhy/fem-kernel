@@ -620,6 +620,8 @@ struct ProblemFileExpect {
     std::optional<Convergence> convergence{};
     /// Exact solution per field, for error.l2 and error.h1
     std::optional<std::map<std::string, Value>> exact{};
+    /// error.l2 and error.h1 count only the points where this is positive, such as { expr = "0.75 - x" } to leave out a boundary layer
+    std::optional<Value> where{};
     /// The other fields, by name.
     std::map<std::string, Expect> unknown{};
 

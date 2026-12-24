@@ -260,6 +260,7 @@ class ProblemFileExpect(Open):
     __pydantic_extra__: dict[str, Expect]
     convergence: Convergence | None = _F(default=None, description="Runs the problem at several levels and checks how fast an error falls")
     exact: dict[str, Value] | None = _F(default=None, description="Exact solution per field, for error.l2 and error.h1")
+    where: Value | None = _F(default=None, description="error.l2 and error.h1 count only the points where this is positive, such as { expr = \"0.75 - x\" } to leave out a boundary layer")
 
 
 class Quantity3(Closed):

@@ -1208,3 +1208,22 @@ fn a_mesh_file_is_counted_before_the_run() {
     let (guess, real) = (number(&said, " unknowns"), number(&run, " unknowns"));
     assert!((guess / real - 1.0).abs() < 0.05, "{guess} and {real}");
 }
+
+/// `[expect] where` picks the points that the errors count (E8), and a
+/// place outside the mesh is not an error of zero.
+#[test]
+fn errors_are_measured_only_where_the_problem_says() {
+    let p = Project::new();
+    let e1 = example("E01_poisson/problem.toml");
+    let with = |place: &str| format!("{e1}\n[expect]\nwhere = {{ expr = \"{place}\" }}\n");
+    let errors = |r: &Value| r["stats"]["convergence"][0]["values"]["error.l2.u"].as_f64();
+    let all = errors(&p.run("all", &e1)).unwrap();
+    let half = errors(&p.run("half", &with("0.5 - x"))).unwrap();
+    // The solution and the mesh are the same on both sides of the middle.
+    assert!(
+        (half * 2f64.sqrt() / all - 1.0).abs() < 0.05,
+        "{half} of {all}"
+    );
+    let said = p.refused("none", &with("-1 - x"));
+    assert!(said.contains("nowhere positive"), "{said}");
+}

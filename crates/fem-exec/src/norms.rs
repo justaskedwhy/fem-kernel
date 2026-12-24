@@ -2,6 +2,8 @@
 //! the error and the L2 norm of its gradient (the H1 seminorm), integrated
 //! with a Gauss rule well above the element's degree.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use fem_assembly::{AssemblyPlan, CoeffSource, Integral, PointFn, RuleSource, assemble_scalar};
 use fem_form::{
     CellBatch, CoefNeed, CoefSource, FormError, KernelNeeds, LocalKernel, LocalOut, MeasureKind,
@@ -11,13 +13,44 @@ use fem_runtime::TaskCtx;
 use fem_schema::ErrorObject;
 use fem_space::FunctionSpace;
 
+use fem_ids::codes;
 use fem_plan::units::Val;
 
 /// Integrates |u_h - u|^2, or |grad u_h - grad u|^2, over each cell.
-/// Coefficient 0 is the field, coefficient 1 the exact values.
+/// Coefficient 0 is the field, coefficient 1 the exact values. Only the points
+/// count where coefficient 2 is positive.
 struct ErrorKernel {
     needs: KernelNeeds,
     grad: bool,
+    /// Some point counted.
+    any: AtomicBool,
+}
+
+/// The part of the gradients `g` along a cell of lower dimension than the
+/// space: `u_h` has no gradient across the cell, but an exact solution given
+/// as a function of space has one. The rows of `jinv` (dim x gdim) span the
+/// directions of the cell.
+fn along(g: &mut [f64], jinv: &[f64], gdim: usize) {
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    let mut own = [[0.0; 3]; 2];
+    for a in 0..jinv.len() / gdim {
+        let (done, rest) = own.split_at_mut(a);
+        let q = &mut rest[0][..gdim];
+        q.copy_from_slice(&jinv[a * gdim..(a + 1) * gdim]);
+        for p in done {
+            let s = dot(p, q);
+            q.iter_mut().zip(&*p).for_each(|(q, p)| *q -= s * p);
+        }
+        let len = dot(q, q).sqrt();
+        q.iter_mut().for_each(|q| *q /= len);
+    }
+    let own = &own[..jinv.len() / gdim];
+    for g in g.chunks_exact_mut(gdim) {
+        let parts = [0, 1].map(|a| own.get(a).map_or(0.0, |q| dot(g, q)));
+        for (i, g) in g.iter_mut().enumerate() {
+            *g = own.iter().zip(parts).map(|(q, s)| q[i] * s).sum();
+        }
+    }
 }
 
 impl ErrorKernel {
@@ -38,6 +71,7 @@ impl ErrorKernel {
         };
         ErrorKernel {
             grad,
+            any: AtomicBool::new(false),
             needs: KernelNeeds {
                 measure: MeasureKind::Dx,
                 out: OutKind::Scalar,
@@ -48,6 +82,7 @@ impl ErrorKernel {
                 coefficients: vec![
                     need("u_h", CoefSource::State, ncomp, grad),
                     need("u", CoefSource::Coef, exact, false),
+                    need("where", CoefSource::Coef, 1, false),
                 ],
                 geom: Default::default(),
                 qp_state: None,
@@ -69,29 +104,44 @@ impl LocalKernel for ErrorKernel {
         let (uh, u) = (&b.coeffs[0], &b.coeffs[1]);
         let have = if self.grad { uh.grads } else { uh.values };
         let n = self.needs.coefficients[1].shape.size();
+        let (gdim, k) = (b.geom.gdim, b.geom.gdim * b.geom.dim);
+        let mut want = vec![0.0; n];
+        let mut any = false;
         for (c, o) in out.iter_mut().enumerate() {
             *o = (0..b.n_qp)
                 .map(|q| {
                     let p = c * b.n_qp + q;
-                    let d2: f64 = (p * n..(p + 1) * n)
-                        .map(|k| (have[k] - u.values[k]).powi(2))
-                        .sum();
+                    if b.coeffs[2].values[p] <= 0.0 {
+                        return 0.0;
+                    }
+                    any = true;
+                    want.copy_from_slice(&u.values[p * n..(p + 1) * n]);
+                    if self.grad && b.geom.dim < gdim {
+                        let own = p * k..(p + 1) * k;
+                        along(&mut want, &b.geom.jinv[own], gdim);
+                    }
+                    let have = &have[p * n..(p + 1) * n];
+                    let d2: f64 = have.iter().zip(&want).map(|(a, b)| (a - b).powi(2)).sum();
                     b.qweights[q] * b.geom.detj[p] * d2
                 })
                 .sum();
+        }
+        if any {
+            self.any.store(true, Ordering::Relaxed);
         }
         Ok(())
     }
 }
 
 /// (L2 error, L2 error of the gradient) of `values` over `space` against
-/// `exact` (one value per component) at time `t`. `rules` are for cells
+/// `exact` (one value per component) at time `t`, over the points where the
+/// second of the pair is positive. `rules` are for cells
 /// the kernel has no quadrature for.
 pub fn errors(
     ctx: &TaskCtx,
     space: &FunctionSpace,
     values: &[f64],
-    exact: &[Val],
+    (exact, within): (&[Val], Option<&Val>),
     t: f64,
     rules: Option<&dyn RuleSource>,
 ) -> Result<(f64, f64), ErrorObject> {
@@ -120,11 +170,19 @@ pub fn errors(
                 *o = v.at(x, t);
             }
         };
+        let within = within.cloned();
+        let counts = move |x: &[f64], t: f64, out: &mut [f64]| {
+            out[0] = within.as_ref().map_or(1.0, |w| w.at(x, t));
+        };
         let coeffs = [
             CoeffSource::Field { space, values },
             CoeffSource::Function {
                 size: vals.len(),
                 f: &f as &PointFn,
+            },
+            CoeffSource::Function {
+                size: 1,
+                f: &counts as &PointFn,
             },
         ];
         let integral = Integral {
@@ -142,6 +200,30 @@ pub fn errors(
         *norm = assemble_scalar(ctx, &[(&plan, integral)])
             .map_err(bad)?
             .sqrt();
+        if !kernel.any.load(Ordering::Relaxed) {
+            let m = "[expect] where is nowhere positive on the mesh, so no error can be measured";
+            return Err(ErrorObject::new(codes::PLAN_BAD_VALUE, m).with_stage("postprocess"));
+        }
     }
     Ok((norms[0], norms[1]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::along;
+
+    #[test]
+    fn only_the_part_along_the_cell_is_left() {
+        // Two directions of the plane x + y + z = 0, not at right angles.
+        let plane = [2.0, -2.0, 0.0, 1.0, 1.0, -2.0];
+        let mut g = [4.0, 1.0, 1.0, 5.0, 5.0, 5.0];
+        along(&mut g, &plane, 3);
+        for (a, b) in g.iter().zip([2.0, -1.0, -1.0, 0.0, 0.0, 0.0]) {
+            assert!((a - b).abs() < 1e-14, "{g:?}");
+        }
+        // A wire along (3, 4) in the plane.
+        let mut g = [1.0, 0.0];
+        along(&mut g, &[3.0, 4.0], 2);
+        assert!((g[0] - 0.36).abs() < 1e-14 && (g[1] - 0.48).abs() < 1e-14);
+    }
 }

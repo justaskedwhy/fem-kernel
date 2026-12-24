@@ -1,0 +1,34 @@
+# E7 with central differences: the order in time. A load keeps the plate
+# swinging in a shape that Q2 has exactly, so what is left is the error of the
+# time steps.
+schema = "fem.problem/1.0"
+include = ["central_difference.toml"]
+
+[meta]
+name = "E7 elastic wave, order of central differences"
+description = "rho dt2(u) - div(sigma(u)) = f, a forced pressure wave with free-slip walls"
+
+[mesher]
+params = { cells = 16 }
+
+[coefficients]
+f = { expr = ["(6 - 9*pi^2*x*(1 - x))*cos(3*pi*t)", "0"] }
+
+[equations]
+weak_form = "rho*dot(dt2(u), v)*dx + inner(sigma, sym(grad(v)))*dx = dot(f, v)*dx"
+
+[initial.u]
+value = { expr = ["x*(1 - x)", "0"] }
+
+[time]
+end = 1
+dt0 = 0.01
+
+[expect.exact]
+u = { expr = ["x*(1 - x)*cos(3*pi*t)", "0"] }
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "time.dt0"
+levels = 3
+rate = { value = 2.0, tol = 0.1 }

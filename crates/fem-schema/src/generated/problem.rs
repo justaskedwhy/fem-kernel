@@ -587,6 +587,14 @@ pub struct ExpectTable {
     #[doc = "Exact solution per field, for error.l2 and error.h1"]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub exact: ::std::collections::HashMap<::std::string::String, Value>,
+    #[doc = "error.l2 and error.h1 count only the points where this is positive, such as { expr = \"0.75 - x\" } to leave out a boundary layer"]
+    #[serde(
+        rename = "where",
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub where_: ::std::option::Option<Value>,
     #[serde(flatten)]
     pub extra: ::std::collections::HashMap<::std::string::String, Expect>,
 }

@@ -272,6 +272,8 @@ pub struct Expectations {
     /// Exact solution per field, one value per component; the exact
     /// eigenvalues under `eigen`.
     pub exact: BTreeMap<String, Vec<Val>>,
+    /// The errors count only the points where this is positive.
+    pub within: Option<Val>,
     /// Expected values.
     pub entries: Vec<Entry>,
     /// The study, if any.
@@ -325,6 +327,14 @@ impl Expectations {
                 }
                 Err(e) => {
                     d.error(codes::PLAN_BAD_VALUE, &p, e);
+                }
+            }
+        }
+        if let Some(v) = &table.where_ {
+            match ucx.values(v, 1) {
+                Ok(v) => out.within = v.into_iter().next(),
+                Err(e) => {
+                    d.error(codes::PLAN_BAD_VALUE, "expect.where", e);
                 }
             }
         }

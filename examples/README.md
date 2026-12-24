@@ -30,6 +30,7 @@ target/release/fem run examples/E01_poisson/problem.toml
 | [E13](E13_laplace_eigenvalues/README.md) | Eigenvalues of the Laplacian |
 | [E14](E14_dg_poisson/README.md) | Poisson with interior penalty DG |
 | [E15](E15_adaptive_l_shape/README.md) | Adaptive refinement on an L-shaped domain |
+| [E16](E16_sphere/README.md) | Laplace–Beltrami on the unit sphere |
 
-The [user guide](../docs/book/src/examples/index.md) has a page on each. E5, E12, E16, E17 and the Maxwell part of E13 need modules that are not
-there yet.
+The [user guide](../docs/book/src/examples/index.md) has a page on each.
+E5, E12, E17 and the Maxwell part of E13 need modules that are not there yet.

@@ -38,10 +38,18 @@ elements*, section 3.5.1
 (https://www.ices.utexas.edu/media/reports/2007/0726.pdf). It confirms the
 setup (plane strain, E = 240.565, ν = 0.4999, a load of 100 along the 16 long
 edge, which is the traction 6.25) and that the value belongs to the top right
-corner. It gives its converged value only as a curve, at about 8. We found no
-second paper that prints the number, so 8.075 rests on one source. The 1 %
-tolerance stays: it covers the 0.4 % that this mesh is below its own finer
-one, and an element that locks misses it by far.
+corner. It gives its converged value only as a curve, at about 8.
+
+The number has a second source with another Young's modulus: A. Chen and
+N. Sukumar, *Stress-hybrid virtual element method on quadrilateral meshes for
+compressible and nearly-incompressible linear elasticity*, section 5.4
+(https://arxiv.org/abs/2304.04941), has the value 7.769 for E = 250 and
+ν = 0.4999999 with the same traction, from K. Park, H. Chi and G. H. Paulino,
+*B-bar virtual element method for nearly incompressible and compressible
+materials*, Meccanica (2020). With a given load the displacement goes with
+1/E, so that is 7.769 · 250/240.565 = 8.074 here, 0.02 % from 8.075. The 1 %
+tolerance covers the 0.4 % that this mesh is below its own finer one; an
+element that locks misses it by far.
 
 ## `problem.toml`
 

@@ -28,7 +28,7 @@ examples! {
     "E03_cooks_membrane": "cook.geo" "cook.msh" "nearly_incompressible.toml" "problem.toml";
     "E04_stokes": "problem.toml";
     "E06_heat": "bdf2.toml" "problem.toml";
-    "E07_elastic_wave": "central_difference.toml" "problem.toml";
+    "E07_elastic_wave": "central_difference.toml" "central_difference_rate.toml" "problem.toml";
     "E08_advection_diffusion": "dg.toml" "dg_rate.toml" "problem.toml" "supg_rate.toml";
     "E09_nonlinear_diffusion": "p1.toml" "problem.toml";
     "E10_neo_hookean": "problem.toml";
@@ -36,6 +36,7 @@ examples! {
     "E13_laplace_eigenvalues": "p1_tri.toml" "problem.toml";
     "E14_dg_poisson": "p2.toml" "problem.toml";
     "E15_adaptive_l_shape": "p1_tri.toml" "p2_quad.toml" "problem.toml" "quad.msh" "tri.msh" "uniform.toml";
+    "E16_sphere": "p2.toml" "problem.toml" "sphere.msh" "sphere_p2.msh";
 }
 
 /// The names of the standard examples: `E01_poisson`, ...

@@ -48,5 +48,18 @@ The meshes of [`[adapt]`](overview.md#a-finer-mesh-where-it-matters) can be meas
 their number: `h = N^(-1/dim)`. `skip = 5` leaves the first five meshes out of the rate, which
 are often too coarse to show it. [E15](../examples/E15_adaptive_l_shape.md) does this.
 
+A layer that no mesh resolves, or a corner where the solution is known to be rough, hides how
+well the rest converges. `where` leaves it out: the errors count only the points where it is
+positive.
+
+```toml
+[expect]
+where = { expr = "0.75 - x" }
+```
+
+[E8](../examples/E08_advection_diffusion.md) measures its orders next to a layer this way. On a
+surface or a wire in space, the error of the gradient is that along the cells, as in
+[E16](../examples/E16_sphere.md).
+
 To find an exact solution, choose one and compute the load from it (the method of
 manufactured solutions). The [standard examples](../examples/index.md) do this.

@@ -41,3 +41,22 @@ default = 0.5
 type = "number"
 exclusiveMinimum = 0
 maximum = 1
+
+[parameters.properties.sphere]
+description = "For a mesh of cells on the surface of a sphere: moves every point, old and new, to the sphere, so that finer meshes come closer to it. Numbers in the units of the mesh"
+type = "object"
+additionalProperties = false
+required = ["radius"]
+
+[parameters.properties.sphere.properties.radius]
+description = "Its radius"
+type = "number"
+exclusiveMinimum = 0
+
+[parameters.properties.sphere.properties.center]
+description = "Its centre"
+default = [0, 0, 0]
+type = "array"
+items = { type = "number" }
+minItems = 3
+maxItems = 3

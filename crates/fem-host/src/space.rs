@@ -101,7 +101,7 @@ impl ModuleSpace {
         i.is_some_and(|i| i.record.capability(key).and_then(Value::as_bool) == Some(true))
     }
 
-    fn tables(&self, dim: u8) -> Result<Vec<(String, (u8, u8))>> {
+    fn tables(&self, dim: u8) -> Result<Tables> {
         let i = self.module.host.instance(self.module.id);
         i.map_or(Ok(vec![]), |i| named_tables(&i.record, dim))
             .map_err(space_err)
@@ -377,12 +377,12 @@ pub fn topology_needs(
     Ok(TopologyNeeds::of(own.into_iter().map(|(_, pair)| pair)))
 }
 
+/// Tables of a mesh by name, each with its two dimensions.
+type Tables = Vec<(String, (u8, u8))>;
+
 /// The tables in the capability `topology` (`cells_edges`), each with its two
 /// dimensions. One that does not exist on this mesh is left out.
-fn named_tables(
-    record: &ModuleRecord,
-    dim: u8,
-) -> std::result::Result<Vec<(String, (u8, u8))>, ErrorObject> {
+fn named_tables(record: &ModuleRecord, dim: u8) -> std::result::Result<Tables, ErrorObject> {
     let side = |s: &str| match s {
         "cells" => Some(dim),
         "facets" => Some(dim.saturating_sub(1)),
@@ -395,7 +395,8 @@ fn named_tables(
     for n in list.into_iter().flatten() {
         let n = n.as_str().unwrap_or_default();
         let pair = n.split_once('_');
-        let pair = pair.and_then(|(a, b)| Some((side(a)?, side(b)?)).filter(|_| a != b));
+        let pair = pair.filter(|(a, b)| a != b);
+        let pair = pair.and_then(|(a, b)| Some((side(a)?, side(b)?)));
         let Some((a, b)) = pair else {
             let m = format!("the capability topology lists {n:?}, which is not a table of a mesh");
             return Err(ErrorObject::new(codes::HOST_MANIFEST, m)

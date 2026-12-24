@@ -11,6 +11,10 @@
 //! (Doerfler's marking), and those that would otherwise get a neighbour
 //! more than one split finer. The rest meet the new cells in hanging
 //! faces (D-078). That works for cells with straight sides (order 1).
+//!
+//! New points lie on the cells they come from, so a rough sphere stays
+//! rough however fine its cells. With `sphere` every point of a surface mesh
+//! is moved to the sphere, along the line through its centre.
 
 // Module errors are ErrorObjects, the wire type (D-096).
 #![allow(clippy::result_large_err)]
@@ -28,6 +32,50 @@ use serde_json::{Value, json};
 pub struct Refine {
     levels: usize,
     theta: f64,
+    sphere: Option<Sphere>,
+}
+
+/// The surface a mesh stands for.
+#[derive(Debug, Clone, Copy)]
+struct Sphere {
+    center: [f64; 3],
+    radius: f64,
+}
+
+impl Sphere {
+    fn read(v: &Value) -> Res<Option<Sphere>> {
+        if v.is_null() {
+            return Ok(None);
+        }
+        let mut center = [0.0; 3];
+        if !v["center"].is_null() {
+            let c = v["center"].as_array().filter(|c| c.len() == 3);
+            for (k, x) in center.iter_mut().enumerate() {
+                let c = c.and_then(|c| c[k].as_f64());
+                *x = c.ok_or_else(|| bad_param("sphere.center", "three numbers are required"))?;
+            }
+        }
+        let radius = v["radius"].as_f64().filter(|r| *r > 0.0);
+        let radius = radius.ok_or_else(|| bad_param("sphere.radius", "a positive number"))?;
+        Ok(Some(Sphere { center, radius }))
+    }
+
+    fn pull(&self, points: &mut [f64]) -> Res<()> {
+        for x in points.chunks_exact_mut(3) {
+            let d = [0, 1, 2].map(|k| x[k] - self.center[k]);
+            let r = d.iter().map(|d| d * d).sum::<f64>().sqrt();
+            if r < 1e-6 * self.radius {
+                return Err(bad_param(
+                    "sphere.center",
+                    "the mesh has a point there, which has no place on the sphere",
+                ));
+            }
+            for k in 0..3 {
+                x[k] = self.center[k] + d[k] * (self.radius / r);
+            }
+        }
+        Ok(())
+    }
 }
 
 fn unsupported(msg: String) -> ErrorObject {
@@ -446,6 +494,7 @@ impl Module for Refine {
                 as usize,
         };
         self.theta = p_number(params, "theta", 0.5)?;
+        self.sphere = Sphere::read(&params["sphere"])?;
         Ok(())
     }
 
@@ -462,6 +511,16 @@ impl Module for Refine {
             facets: blocks(m, &reg, "facet_blocks", "facets", "tags")?,
             meta: m.meta().clone(),
         };
+        if let Some(s) = &self.sphere {
+            if (&g.meta["dim"], &g.meta["gdim"]) != (&json!(2), &json!(3)) {
+                let m = format!(
+                    "is for a surface in space, and the cells of this mesh are {}D in {}D",
+                    g.meta["dim"], g.meta["gdim"]
+                );
+                return Err(bad_param("sphere", m));
+            }
+            s.pull(&mut g.points)?;
+        }
         let coarse: usize = g.cells.iter().map(|b| b.conn.len() / b.nodes).sum();
         let mut parent: Vec<i32> = (0..coarse as i32).collect();
         let indicator = cx.input_opt("indicator");
@@ -481,6 +540,9 @@ impl Module for Refine {
             let (finer, p) = refine(&g, &reg, marks.clone(), cx.stop())?;
             parent = p.iter().map(|&c| parent[c as usize]).collect();
             g = finer;
+            if let Some(s) = &self.sphere {
+                s.pull(&mut g.points)?;
+            }
         }
         let list = |b: &[Block]| b.iter().map(|b| b.meta.clone()).collect::<Vec<_>>();
         let mut meta = g.meta.clone();
@@ -515,6 +577,12 @@ mod tests {
 
     /// One cell with the nodes of its reference cell, mapped by `f`.
     fn one(cell: CellTypeId, order: u8, f: impl Fn([f64; 3]) -> [f64; 3]) -> Out {
+        let dim = RefCellRegistry::builtin().get(cell).dim;
+        one_in(dim, cell, order, f)
+    }
+
+    /// The same in a space of dimension `gdim`.
+    fn one_in(gdim: u8, cell: CellTypeId, order: u8, f: impl Fn([f64; 3]) -> [f64; 3]) -> Out {
         let reg = RefCellRegistry::builtin();
         let c = reg.get(cell);
         let l = c.layout(order).unwrap();
@@ -522,7 +590,7 @@ mod tests {
         let n = l.len();
         Out::new(
             "Mesh",
-            json!({"dim": c.dim, "gdim": c.dim, "node_ordering": "pxf-1",
+            json!({"dim": c.dim, "gdim": gdim, "node_ordering": "pxf-1",
                 "cell_blocks": [{"cell_type": format!("{}{n}", c.name), "order": order}]}),
         )
         .f64("points", &[n, 3], Some("m"), pts)
@@ -600,6 +668,33 @@ mod tests {
             let r = (p[0] - 0.1 * p[1] * p[1]) * 4.0;
             assert!((r - r.round()).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn the_points_of_a_surface_move_to_its_sphere() {
+        // One side of the cube around the unit sphere, moved by (1, 0, 0).
+        let f = |x: [f64; 3]| [2.0 * x[0], 2.0 * x[1] - 1.0, 1.0];
+        let run = |radius: f64, order: u8, gdim: u8| {
+            let m = one_in(gdim, CellTypeId::QUAD, order, f);
+            let sphere = json!({"center": [1, 0, 0], "radius": radius});
+            Loaded::<Refine>::new(json!({"levels": 2, "sphere": sphere}))?.run(
+                "apply",
+                json!({}),
+                vec![("mesh", m)],
+            )
+        };
+        for order in [1, 2] {
+            let a = run(2.0, order, 3).unwrap();
+            let m = a.output("mesh");
+            assert_eq!(m.shape("blocks/0/connectivity").unwrap()[0], 16);
+            for x in m.f64("points").unwrap().chunks(3) {
+                let r = ((x[0] - 1.0).powi(2) + x[1] * x[1] + x[2] * x[2]).sqrt();
+                assert!((r - 2.0).abs() < 1e-14, "{x:?}");
+            }
+        }
+        let e = run(2.0, 1, 2).unwrap_err();
+        assert!(e.message.contains("2D in 2D"), "{}", e.message);
+        assert!(run(0.0, 1, 3).is_err());
     }
 
     #[test]

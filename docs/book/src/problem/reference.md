@@ -47,7 +47,7 @@ Every table and key that a problem file can have. A key that is not here is an e
 | `memory` | [Memory](#memory) | Memory budget |
 | `modules` | [Modules](#modules) | Where modules are searched, and how they are updated |
 | `dev` | [Dev](#dev) | Dev mode: run modules that are not pinned or tested |
-| `expect` | `{ convergence, exact }` | Checked after the run; for examples and tests |
+| `expect` | `{ convergence, exact, where }` | Checked after the run; for examples and tests |
 
 ## `[expect]`
 
@@ -56,6 +56,7 @@ Checked after the run; for examples and tests.
 | Key | Value | |
 |---|---|---|
 | `exact` | table of [Value](#value) | Exact solution per field, for error.l2 and error.h1 |
+| `where` | [Value](#value) | error.l2 and error.h1 count only the points where this is positive, such as { expr = "0.75 - x" } to leave out a boundary layer |
 | `convergence` | [Convergence](#convergence) | Runs the problem at several levels and checks how fast an error falls |
 
 Any other key: [Expect](#expect).

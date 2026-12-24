@@ -711,10 +711,11 @@ json Initial::to_json() const {
 }
 
 ProblemFileExpect ProblemFileExpect::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"convergence", "exact"}, false);
+    const Fields f(j, at, {"convergence", "exact", "where"}, false);
     ProblemFileExpect o;
     f.maybe("convergence", o.convergence, [](const json& j, const std::string& at) { return Convergence::parse(j, at); });
     f.maybe("exact", o.exact, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return parse_Value(j, at); }); });
+    f.maybe("where", o.where, [](const json& j, const std::string& at) { return parse_Value(j, at); });
     f.rest(o.unknown, [](const json& j, const std::string& at) { return Expect::parse(j, at); });
     return o;
 }
@@ -723,6 +724,7 @@ json ProblemFileExpect::to_json() const {
     json o = write(unknown);
     put(o, "convergence", convergence);
     put(o, "exact", exact);
+    put(o, "where", where);
     return o;
 }
 
