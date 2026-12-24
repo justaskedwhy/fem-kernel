@@ -76,6 +76,18 @@ fn write_module(root: &Path, m: &Mod<'_>, lib: Option<&Path>) -> PathBuf {
     dir
 }
 
+/// The record `fem conform` leaves when a module passed.
+fn passed(r: &ModuleRecord) -> fem_schema::generated::lock::LockedModuleConformance {
+    serde_json::from_value(json!({
+        "suite": CONFORMANCE_SUITE,
+        "level": "basic",
+        "passed": true,
+        "kernel_api": KERNEL_API,
+        "tree_hash": r.hash.to_hex(),
+    }))
+    .unwrap()
+}
+
 fn runtime() -> Arc<Runtime> {
     Runtime::new(RuntimeConfig::with_cores(2)).unwrap()
 }
@@ -108,7 +120,7 @@ impl Env {
         if !dev {
             for r in reg.modules() {
                 lock.pin(r);
-                lock.set_conformance(&r.id, "basic", true, KERNEL_API);
+                lock.set_conformance(&r.id, passed(&r));
             }
         }
         let mut cfg = HostConfig::new(self.root.join("run"));
@@ -638,7 +650,7 @@ fn a_hash_mismatch_blocks_the_run_and_dev_mode_runs_it_with_a_warning() {
     let mut lock = ModulesLock::empty();
     for r in reg.modules() {
         lock.pin(r);
-        lock.set_conformance(&r.id, "basic", true, KERNEL_API);
+        lock.set_conformance(&r.id, passed(&r));
     }
     // The files change after the lock was written.
     std::fs::write(dir.join("extra.txt"), "edited").unwrap();

@@ -27,6 +27,10 @@ pub mod codes {
     pub const BATCH_TOO_MANY: ErrorCode = ErrorCode("batch.too_many");
     /// A referenced result does not fit the parameter
     pub const BATCH_TYPE_MISMATCH: ErrorCode = ErrorCode("batch.type_mismatch");
+    /// A module's numbers are further from the known answer than the test allows
+    pub const CONFORMANCE_ACCURACY: ErrorCode = ErrorCode("conformance.accuracy");
+    /// A module does not do what its interface or its manifest says
+    pub const CONFORMANCE_CONTRACT: ErrorCode = ErrorCode("conformance.contract");
     /// Degree not supported for this cell
     pub const ELEMENT_UNSUPPORTED_DEGREE: ErrorCode = ErrorCode("element.unsupported_degree");
     /// An [expect] check of the problem file did not hold
@@ -364,6 +368,18 @@ pub const ERRORS: &[CatalogEntry] = &[
         category: Some(Category::InvalidParams),
         meaning: "A referenced result does not fit the parameter",
         from: "D-101",
+    },
+    CatalogEntry {
+        code: codes::CONFORMANCE_ACCURACY,
+        category: Some(Category::InvalidOutput),
+        meaning: "A module's numbers are further from the known answer than the test allows",
+        from: "D-116",
+    },
+    CatalogEntry {
+        code: codes::CONFORMANCE_CONTRACT,
+        category: Some(Category::InvalidOutput),
+        meaning: "A module does not do what its interface or its manifest says",
+        from: "D-116",
     },
     CatalogEntry {
         code: codes::ELEMENT_UNSUPPORTED_DEGREE,
@@ -1231,6 +1247,8 @@ pub mod warnings {
     pub const PLAN_OUTPUT_DT_MISMATCH: ErrorCode = ErrorCode("plan.output_dt_mismatch");
     /// A module's content hash changed since the last run of this problem
     pub const REGISTRY_HASH_CHANGED: ErrorCode = ErrorCode("registry.hash_changed");
+    /// The conformance record is from an older major version of the suites
+    pub const REGISTRY_SUITE_OUTDATED: ErrorCode = ErrorCode("registry.suite_outdated");
     /// Dev-mode module run without a lock entry
     pub const REGISTRY_UNPINNED: ErrorCode = ErrorCode("registry.unpinned");
     /// A deprecated key or message field is used
@@ -1308,6 +1326,12 @@ pub const WARNINGS: &[CatalogEntry] = &[
         category: None,
         meaning: "A module's content hash changed since the last run of this problem",
         from: "D-105",
+    },
+    CatalogEntry {
+        code: warnings::REGISTRY_SUITE_OUTDATED,
+        category: None,
+        meaning: "The conformance record is from an older major version of the suites",
+        from: "D-116",
     },
     CatalogEntry {
         code: warnings::REGISTRY_UNPINNED,

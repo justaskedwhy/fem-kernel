@@ -39,6 +39,7 @@ use fem_schema::ErrorObject;
 use serde_json::Value;
 
 pub use arbiter::TaskArbiter;
+pub use exec::Prepared;
 pub use fem_plan::{Diags, PlanOptions, RunFolder};
 
 /// How a run ended; maps onto exit codes (D-092, L-54).
@@ -243,6 +244,12 @@ impl Session {
     /// `fem check`: phases 2 to 6 (D-091).
     pub fn check(self) -> Outcome {
         exec::drive(self.opts, self.problem, self.folder, true)
+    }
+
+    /// Every box before the solve, for programs that look at the system
+    /// itself (`fem conform`).
+    pub fn prepare(self) -> Result<Prepared, Box<Outcome>> {
+        exec::prepare(self.opts, self.problem, self.folder)
     }
 
     /// `fem run`: every phase.

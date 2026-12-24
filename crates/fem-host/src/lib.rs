@@ -44,10 +44,12 @@ pub use handle::{
     Tier,
 };
 pub use host::{
-    CallLog, CallOutput, CallSpec, Host, HostConfig, Instance, InstanceId, KERNEL_API, UnitsCheck,
+    CallLog, CallOutput, CallSpec, Called, Host, HostConfig, Instance, InstanceId, KERNEL_API,
+    Observer, UnitsCheck,
 };
 pub use registry::{
-    DiffLine, LOCK_FILE, LockState, MANIFEST_FILE, ModuleRecord, ModulesLock, Origin, Registry,
-    SearchPath, TofuIndex, UpdatePolicy, check_lock, check_module_id, diff, load_module, tree_hash,
+    CONFORMANCE_SUITE, DiffLine, GivenModule, LOCK_FILE, LockState, MANIFEST_FILE, ModuleRecord,
+    ModulesLock, OpenModule, Origin, Registry, SearchPath, TofuIndex, UpdatePolicy, check_lock,
+    check_module_id, diff, load_module, tree_hash,
 };
 pub use services::{FnService, ObjTable, ServiceCtx, ServiceProvider, ServiceSet, ServiceTable};

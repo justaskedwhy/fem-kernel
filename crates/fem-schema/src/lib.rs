@@ -14,6 +14,7 @@
 //! | message frame | `schemas/msg/envelope/1.0.json` | [`Message`] | lenient |
 //! | interface descriptor | `schemas/iface/1.0.json` | [`Interface`] | strict |
 //! | run.json | `schemas/run/1.0.json` | [`RunRecord`] | strict |
+//! | conformance report | `schemas/conformance/report/1.0.json` | [`ConformanceReport`] | strict |
 //!
 //! Two more pieces are read at run time rather than generated: the 14
 //! interface descriptors `schemas/iface/<type>/1.toml` ([`iface`]) and the
@@ -62,6 +63,7 @@ pub use fem_ids::{
     CallId, Category, ErrorCode, Hash256, LeaseId, ModuleId, ObjectId, StageId, TaskId,
 };
 
+pub use generated::conformance::ConformanceReport;
 pub use generated::envelope::Message;
 pub use generated::envelope::{
     BatchEntry, BatchEntryResult, BatchEntryResultStatus, BatchParams, BatchResult,
@@ -221,6 +223,15 @@ impl_schema!(
     Some("run_version")
 );
 impl_schema!(
+    ConformanceReport,
+    "conformance.report",
+    1,
+    0,
+    "conformance/report/1.0.json",
+    Strict,
+    Some("report_version")
+);
+impl_schema!(
     Message,
     "msg.envelope",
     1,
@@ -235,6 +246,7 @@ pub const SUPPORTED: &[SchemaId] = &[
     <ProblemFile as Schema>::ID,
     <Interface as Schema>::ID,
     <RunRecord as Schema>::ID,
+    <ConformanceReport as Schema>::ID,
     <Manifest as Schema>::ID,
     <Lock as Schema>::ID,
     <ErrorObject as Schema>::ID,

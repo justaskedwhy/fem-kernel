@@ -357,6 +357,11 @@ impl Registry {
         }
     }
 
+    /// Adds a module, or puts it in the place of the one with its id.
+    pub fn insert(&mut self, rec: ModuleRecord) {
+        self.modules.insert(rec.id.clone(), rec);
+    }
+
     /// A registry from records already loaded (tests, `fem modules add`).
     pub fn from_records(records: impl IntoIterator<Item = ModuleRecord>) -> Registry {
         Registry {
@@ -422,6 +427,29 @@ fn edit_distance(a: &str, b: &str) -> usize {
         prev = cur;
     }
     prev[b.len()]
+}
+
+/// A module that a program hands to the host itself, next to the installed
+/// ones: `fem conform` gives the module under test and the parts around it.
+#[derive(Clone)]
+pub struct GivenModule {
+    /// The module. Its origin decides whether it is admitted without a
+    /// conformance record, like that of an installed one.
+    pub record: ModuleRecord,
+    /// Opens it when it is code of that program; `None` starts one of the
+    /// drivers in its folder.
+    pub open: Option<OpenModule>,
+}
+
+/// Makes the handle of a [`GivenModule`].
+pub type OpenModule = std::sync::Arc<dyn Fn() -> Box<dyn crate::ModuleHandle> + Send + Sync>;
+
+impl std::fmt::Debug for GivenModule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("GivenModule")
+            .field(&self.record.label())
+            .finish()
+    }
 }
 
 /// Splits `"id@range"`. A bare major (`^1`, `1`) is a caret range.
@@ -577,18 +605,26 @@ impl ModulesLock {
         }
     }
 
-    /// Records a conformance result (written by `fem conform`, M6).
-    pub fn set_conformance(&mut self, id: &ModuleId, suite: &str, passed: bool, kernel_api: &str) {
+    /// Records what `fem conform` found for a pinned module.
+    pub fn set_conformance(&mut self, id: &ModuleId, c: LockedModuleConformance) {
         if let Some(m) = self.entries.get_mut(id.as_str()) {
-            m.conformance = Some(LockedModuleConformance {
-                suite: Some(suite.to_string()),
-                level: None,
-                passed: Some(passed),
-                kernel_api: Some(kernel_api.to_string()),
-            });
+            m.conformance = Some(c);
         }
     }
+
+    /// The conformance record of a module when an older major version of the
+    /// suite wrote it, and that version: worth another `fem conform`.
+    pub fn outdated_suite(&self, id: &ModuleId) -> Option<&str> {
+        let c = self.get(id)?.conformance.as_ref()?;
+        let suite = c.suite.as_deref()?;
+        let major = |v: &str| Version::parse(v).map_or(0, |v| v.major);
+        (major(suite) < major(CONFORMANCE_SUITE)).then_some(suite)
+    }
 }
+
+/// Version of the conformance suites (semver): a new test is a minor bump.
+/// It is here because the host reads the records they leave (D-116).
+pub const CONFORMANCE_SUITE: &str = "1.0.0";
 
 /// What checking an installed module against the lock found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -644,11 +680,14 @@ pub fn check_lock(
         .with_module(rec.id.as_str())
         .with_hint("if the change is intended, bump the module's version and run `fem modules lock`; `fem modules diff` shows what changed"));
     }
-    let passed = m
-        .conformance
-        .as_ref()
-        .and_then(|c| c.passed)
-        .unwrap_or(false);
+    // A result holds for the files that were tested (D-105).
+    let passed = m.conformance.as_ref().is_some_and(|c| {
+        let tested = c
+            .tree_hash
+            .as_ref()
+            .is_none_or(|h| h.as_str() == m.hash.as_str());
+        c.passed == Some(true) && tested
+    });
     Ok(if passed {
         LockState::Ok
     } else {

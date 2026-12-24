@@ -66,6 +66,10 @@ pub struct PlanOptions {
     pub resume: Option<PathBuf>,
     /// Do not search `~/.fem/modules` and `FEM_MODULE_PATH` (tests).
     pub isolated: bool,
+    /// Modules the caller hands over itself (`fem conform`).
+    pub given: Vec<fem_host::GivenModule>,
+    /// Sees every call to a module (`fem conform`).
+    pub observer: Option<fem_host::Observer>,
 }
 
 impl PlanOptions {

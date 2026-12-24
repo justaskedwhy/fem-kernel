@@ -100,6 +100,28 @@ impl ::std::str::FromStr for AuthorErrorCategory {
         }
     }
 }
+#[doc = "`ConformanceCase`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ConformanceCase {
+    #[doc = "For meshers: the exact length, area or volume of the domain, in the mesh's length unit"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub measure: ::std::option::Option<f64>,
+    #[doc = "Params of the module's slot"]
+    #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
+    pub params: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    #[doc = "A problem file in the module's folder to test it in, for modules that the common test problems do not fit. The suite puts the module into its slot. For a formulation it holds the weak form of the same equation, which the module is compared with (D-134)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub problem: ::std::option::Option<::std::string::String>,
+}
 #[doc = "One way to start the module"]
 #[derive(
     :: serde :: Deserialize,
@@ -186,12 +208,18 @@ impl ::std::str::FromStr for DriverTier {
     }
 }
 #[doc = "fem-module.toml: what a module is, how to start it and what it can do."]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     #[doc = "Keys defined per interface; unknown keys are kept and ignored"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub capabilities: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub conformance: ::std::option::Option<ManifestConformance>,
     pub entry: ManifestEntry,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub error: ::std::vec::Vec<AuthorError>,
@@ -242,6 +270,17 @@ pub struct Manifest {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub units: ::std::option::Option<ManifestUnits>,
+}
+#[doc = "What `fem conform` needs to know about this module (D-116)"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestConformance {
+    #[doc = "Settings to test the module with; without any it is tested once, with its default params"]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub cases: ::std::vec::Vec<ConformanceCase>,
+    #[doc = "Test id = its tolerance, when the method cannot meet the default; at most 100 times the default"]
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub tolerances: ::std::collections::HashMap<::std::string::String, f64>,
 }
 #[doc = "`ManifestEntry`"]
 #[derive(

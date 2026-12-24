@@ -207,6 +207,20 @@ impl Answer {
     }
 }
 
+/// The manifest `initialize` answers from in tests.
+const MANIFEST: &str = r#"manifest_version = 1
+[module]
+id = "fem.ref.tested"
+version = "1.2.3"
+type = "linalg"
+license = "Apache-2.0"
+[interface]
+implements = ["linalg/1"]
+[[entry.driver]]
+tier = "T2"
+library = "libtested.so"
+"#;
+
 /// One loaded module.
 pub struct Loaded<M: Module> {
     table: FemModuleV1,
@@ -232,7 +246,7 @@ impl<M: Module> Loaded<M> {
             close: None,
         };
         // SAFETY: `table` is a writable fem_module_v1.
-        assert_eq!(unsafe { open::<M>(&mut table) }, 0);
+        assert_eq!(unsafe { open::<M>(&mut table, MANIFEST) }, 0);
         let mut m = Loaded {
             table,
             cancelled: false,
@@ -622,5 +636,21 @@ mod tests {
             })
             .unwrap_err();
         assert_eq!(e.code.as_str(), codes::HOST_SERVICE_MISSING.0);
+    }
+
+    #[test]
+    fn a_module_says_who_it_is_and_which_methods_it_lacks() {
+        let mut m = Loaded::<Scale>::new(json!({})).unwrap();
+        let mut ask = |method: &str| {
+            let none: Services<'_> = &mut |n, _| panic!("service {n}");
+            m.call(method, json!({"kernel_api": "1.0"}), vec![], none)
+        };
+        let a = ask("initialize").unwrap().json;
+        assert_eq!(a["module"], "fem.ref.tested");
+        assert_eq!(a["version"], "1.2.3");
+        assert_eq!(a["interface"], "linalg/1");
+        assert_eq!(ask("shutdown").unwrap().json, json!({}));
+        let e = ask("dance").unwrap_err();
+        assert_eq!(e.code.as_str(), codes::MODULE_NOT_IMPLEMENTED.0);
     }
 }

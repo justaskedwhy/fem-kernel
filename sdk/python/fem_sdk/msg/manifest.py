@@ -18,6 +18,12 @@ class AuthorError(Closed):
     meaning: str | None = None
 
 
+class ConformanceCase(Closed):
+    measure: float | None = _F(default=None, description="For meshers: the exact length, area or volume of the domain, in the mesh's length unit")
+    params: dict[str, Any] | None = _F(default=None, description="Params of the module's slot")
+    problem: str | None = _F(default=None, description="A problem file in the module's folder to test it in, for modules that the common test problems do not fit. The suite puts the module into its slot. For a formulation it holds the weak form of the same equation, which the module is compared with (D-134)")
+
+
 class Driver(Closed):
     """One way to start the module"""
 
@@ -31,6 +37,7 @@ class Manifest(Closed):
     """fem-module.toml: what a module is, how to start it and what it can do."""
 
     capabilities: dict[str, Any] | None = _F(default=None, description="Keys defined per interface; unknown keys are kept and ignored")
+    conformance: ManifestConformance | None = _F(default=None, description="What `fem conform` needs to know about this module (D-116)")
     entry: ManifestEntry
     error: list[AuthorError] | None = None
     interface: ManifestInterface
@@ -45,6 +52,13 @@ class Manifest(Closed):
     storage: list[Storage] | None = None
     tests: ManifestTests | None = None
     units: ManifestUnits | None = None
+
+
+class ManifestConformance(Closed):
+    """What `fem conform` needs to know about this module (D-116)"""
+
+    cases: list[ConformanceCase] | None = _F(default=None, description="Settings to test the module with; without any it is tested once, with its default params")
+    tolerances: dict[str, float] | None = _F(default=None, description="Test id = its tolerance, when the method cannot meet the default; at most 100 times the default")
 
 
 class ManifestEntry(Closed):

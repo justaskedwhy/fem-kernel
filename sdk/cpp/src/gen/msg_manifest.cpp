@@ -22,6 +22,23 @@ json AuthorError::to_json() const {
     return o;
 }
 
+ConformanceCase ConformanceCase::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"measure", "params", "problem"}, true);
+    ConformanceCase o;
+    f.maybe("measure", o.measure, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("problem", o.problem, [](const json& j, const std::string& at) { return get_text(j, at); });
+    return o;
+}
+
+json ConformanceCase::to_json() const {
+    json o = json::object();
+    put(o, "measure", measure);
+    put(o, "params", params);
+    put(o, "problem", problem);
+    return o;
+}
+
 Driver Driver::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"command", "library", "symbol", "tier"}, true);
     Driver o;
@@ -38,6 +55,21 @@ json Driver::to_json() const {
     put(o, "library", library);
     put(o, "symbol", symbol);
     put(o, "tier", tier);
+    return o;
+}
+
+ManifestConformance ManifestConformance::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"cases", "tolerances"}, true);
+    ManifestConformance o;
+    f.maybe("cases", o.cases, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return ConformanceCase::parse(j, at); }); });
+    f.maybe("tolerances", o.tolerances, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); }); });
+    return o;
+}
+
+json ManifestConformance::to_json() const {
+    json o = json::object();
+    put(o, "cases", cases);
+    put(o, "tolerances", tolerances);
     return o;
 }
 
@@ -290,9 +322,10 @@ json Storage::to_json() const {
 }
 
 Manifest Manifest::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"capabilities", "entry", "error", "interface", "macros", "manifest_version", "module", "parameters", "ports", "provides", "requires", "span", "storage", "tests", "units"}, true);
+    const Fields f(j, at, {"capabilities", "conformance", "entry", "error", "interface", "macros", "manifest_version", "module", "parameters", "ports", "provides", "requires", "span", "storage", "tests", "units"}, true);
     Manifest o;
     f.maybe("capabilities", o.capabilities, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("conformance", o.conformance, [](const json& j, const std::string& at) { return ManifestConformance::parse(j, at); });
     f.need("entry", o.entry, [](const json& j, const std::string& at) { return ManifestEntry::parse(j, at); });
     f.maybe("error", o.error, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return AuthorError::parse(j, at); }); });
     f.need("interface", o.interface, [](const json& j, const std::string& at) { return ManifestInterface::parse(j, at); });
@@ -313,6 +346,7 @@ Manifest Manifest::parse(const json& j, const std::string& at) {
 json Manifest::to_json() const {
     json o = json::object();
     put(o, "capabilities", capabilities);
+    put(o, "conformance", conformance);
     put(o, "entry", entry);
     put(o, "error", error);
     put(o, "interface", interface);

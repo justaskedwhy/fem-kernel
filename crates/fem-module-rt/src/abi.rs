@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::{Cx, ErrorObject, Module, Obj, Res, codes, fail};
 
@@ -246,14 +246,39 @@ impl HostCalls for Host<'_> {
     }
 }
 
+/// What the kernel holds: the module and the text of its manifest.
+struct State<M> {
+    module: M,
+    manifest: &'static str,
+}
+
+/// The answer to `initialize`: who the module is, from its manifest.
+fn descriptor(manifest: &str, params: &Value) -> Res<Value> {
+    let m: fem_schema::Manifest = fem_schema::from_toml(manifest)
+        .map_err(|e| fail(codes::HOST_MANIFEST, format!("the module's manifest: {e}")))?;
+    let api = params.get("kernel_api").and_then(Value::as_str);
+    Ok(json!({
+        "module": m.module.id.as_str(),
+        "version": m.module.version.as_str(),
+        "kernel_api": api.unwrap_or("1.0"),
+        "pxf": "1.0",
+        "interface": m.interface.implements.first().map(|i| i.as_str()),
+        "transport": "T2",
+    }))
+}
+
 fn dispatch<M: Module>(
-    m: &mut M,
+    State {
+        module: m,
+        manifest,
+    }: &mut State<M>,
     host: &dyn HostCalls,
     method: &str,
     params: Value,
     bufs: &BTreeMap<String, &[u8]>,
 ) -> Res<Value> {
     match method {
+        "initialize" => descriptor(manifest, &params),
         "configure" => m.configure(&params).map(|()| Value::Object(Map::new())),
         "run" => {
             let Value::Object(mut p) = params else {
@@ -284,7 +309,11 @@ fn dispatch<M: Module>(
         }
         "checkpoint" => m.checkpoint(),
         "restore" => m.restore(&params).map(|()| Value::Object(Map::new())),
-        _ => Ok(Value::Object(Map::new())),
+        "shutdown" => Ok(Value::Object(Map::new())),
+        _ => Err(fail(
+            codes::MODULE_NOT_IMPLEMENTED,
+            format!("no method `{method}`"),
+        )),
     }
 }
 
@@ -307,7 +336,7 @@ unsafe extern "C" fn call<M: Module>(
         // and makes one call at a time (D-087).
         let (m, api, method, params, bufs) = unsafe {
             (
-                &mut *state.cast::<M>(),
+                &mut *state.cast::<State<M>>(),
                 &*api,
                 CStr::from_ptr(method).to_string_lossy().into_owned(),
                 CStr::from_ptr(params).to_string_lossy().into_owned(),
@@ -362,7 +391,7 @@ unsafe extern "C" fn free_result(_state: *mut c_void, r: *mut FemResult) {
 unsafe extern "C" fn close<M: Module>(state: *mut c_void) {
     if !state.is_null() {
         // SAFETY: the box `open` made, closed once by the kernel.
-        let b = unsafe { Box::from_raw(state.cast::<M>()) };
+        let b = unsafe { Box::from_raw(state.cast::<State<M>>()) };
         let _ = catch_unwind(AssertUnwindSafe(move || drop(b)));
     }
 }
@@ -371,13 +400,17 @@ unsafe extern "C" fn close<M: Module>(state: *mut c_void) {
 ///
 /// # Safety
 /// `out` is NULL or a writable `fem_module_v1`.
-pub unsafe fn open<M: Module>(out: *mut FemModuleV1) -> i32 {
+pub unsafe fn open<M: Module>(out: *mut FemModuleV1, manifest: &'static str) -> i32 {
     if out.is_null() {
         return 1;
     }
-    let Ok(m) = catch_unwind(|| Box::new(M::default())) else {
+    let Ok(m) = catch_unwind(|| M::default()) else {
         return 1;
     };
+    let m = Box::new(State {
+        module: m,
+        manifest,
+    });
     // SAFETY: see the function's contract.
     unsafe {
         out.write(FemModuleV1 {
@@ -391,7 +424,8 @@ pub unsafe fn open<M: Module>(out: *mut FemModuleV1) -> i32 {
     0
 }
 
-/// Exports a [`Module`](crate::Module) type as `fem_module_open_v1`.
+/// Exports a [`Module`](crate::Module) type as `fem_module_open_v1`. The
+/// `fem-module.toml` next to the crate's `Cargo.toml` says who it is.
 #[macro_export]
 macro_rules! export_module {
     ($t:ty) => {
@@ -403,7 +437,12 @@ macro_rules! export_module {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn fem_module_open_v1(out: *mut $crate::abi::FemModuleV1) -> i32 {
             // SAFETY: the kernel passes a writable fem_module_v1.
-            unsafe { $crate::abi::open::<$t>(out) }
+            unsafe {
+                $crate::abi::open::<$t>(
+                    out,
+                    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/fem-module.toml")),
+                )
+            }
         }
     };
 }

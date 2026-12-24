@@ -183,6 +183,10 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 
 # ---------- Standard codes for module authors ----------
 "expect.failed"               = { category = "numerical", from = "D-104", meaning = "An [expect] check of the problem file did not hold" }
+
+# ---------- Conformance ----------
+"conformance.contract"        = { category = "invalid_output", from = "D-116", meaning = "A module does not do what its interface or its manifest says" }
+"conformance.accuracy"        = { category = "invalid_output", from = "D-116", meaning = "A module's numbers are further from the known answer than the test allows" }
 "linalg.not_converged"        = { category = "numerical", from = "D-107", meaning = "Iterative linear solve hit its limit" }
 "linalg.singular"             = { category = "numerical", from = "D-107", meaning = "Matrix singular or factorization broke down" }
 "linalg.breakdown"            = { category = "numerical", from = "D-107", meaning = "Krylov breakdown" }
@@ -212,4 +216,5 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "mesh.topology_jit"           = { from = "D-077", meaning = "Topology not declared, built during the run" }
 "registry.unpinned"           = { from = "D-105", meaning = "Dev-mode module run without a lock entry" }
 "registry.hash_changed"       = { from = "D-105", meaning = "A module's content hash changed since the last run of this problem" }
+"registry.suite_outdated"     = { from = "D-116", meaning = "The conformance record is from an older major version of the suites" }
 "host.nesting_deep"           = { from = "D-098", meaning = "Service nesting reached three quarters of the limit" }

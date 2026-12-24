@@ -14,7 +14,11 @@ struct LockedModuleConformance {
     std::optional<std::string> kernel_api{};
     std::optional<std::string> level{};
     std::optional<bool> passed{};
+    /// BLAKE3 of the report in .fem/conformance
+    std::optional<std::string> report_hash{};
     std::optional<std::string> suite{};
+    /// The folder that was tested; the result holds for no other (D-105)
+    std::optional<std::string> tree_hash{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static LockedModuleConformance parse(const json& j, const std::string& at = "LockedModuleConformance");
