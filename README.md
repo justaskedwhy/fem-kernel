@@ -5,21 +5,35 @@ Rust) stays fixed; anyone can write plug-in **modules** in any language (new
 mesh systems, elements, solvers, time integrators, writers) and run them
 through the standard examples.
 
-Status: **milestone M1, base crates.** `fem-ids`, `fem-units`, `fem-schema`,
-`fem-runtime` and `fem-shm` are implemented and tested. The other crates are
-still empty (M2 onwards).
+A problem is a TOML file with the equation in weak form. The kernel reads it, plans
+the run, calls the modules, checks what they return, and assembles, steps and stores.
+
+```sh
+cargo build --release -p fem-cli && cargo xtask modules --release
+target/release/fem run examples/E01_poisson/problem.toml
+```
+
+**[The user guide](docs/book/src/index.md)** covers installing, problem files, writing
+and testing modules, every module type and the standard examples. Read it on GitHub
+from [its table of contents](docs/book/src/SUMMARY.md), or build it with
+[mdBook](https://rust-lang.github.io/mdBook/): `mdbook serve docs/book --open`.
+
+Status: the kernel, twelve reference modules, the Python and C++ SDKs and the
+conformance tests are there (milestones M0 to M6). Nothing is released yet, and
+interfaces may still change. [docs/deferred.md](docs/deferred.md) lists what the kernel
+refuses for now.
 
 ## Layout
 
 | Path | What lives there |
 |---|---|
-| `crates/` | The 16 kernel crates, one folder each (see [docs/crate-layers.md](docs/crate-layers.md)) |
+| `crates/` | The 20 kernel crates and a few helpers for modules, one folder each (see [docs/crate-layers.md](docs/crate-layers.md)) |
 | `schemas/` | Central JSON Schemas; Rust and SDK types are generated from them |
 | `catalog.toml` | Names everyone must agree on: services, error codes, module types |
 | `modules/` | Reference modules, each with its own `fem-module.toml` |
 | `sdk/` | SDKs for writing modules: Python, C++ (Julia later) |
-| `examples/` | Standard examples E1 to E17 with their expected results |
-| `docs/` | Developer documentation |
+| `examples/` | Standard examples with their expected results |
+| `docs/` | The user guide (`docs/book/`) and developer documentation |
 
 ## Building (new to Rust? start here)
 

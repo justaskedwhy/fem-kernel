@@ -77,7 +77,7 @@ fn cell(text: &str) -> String {
 }
 
 fn code(text: &str) -> String {
-    format!("`{}`", text.replace('|', "\\|"))
+    format!("`{text}`")
 }
 
 // ------------------------------------------------------------- JSON Schemas
@@ -340,7 +340,8 @@ fn type_page(root: &Path, s: &Schemas, ty: &str, title: &str) -> Result<String, 
         let default = c.get("default").map(|d| code(&d.to_string()));
         let doc = cell(text("description").unwrap_or_default());
         let default = default.unwrap_or_default();
-        writeln!(out, "| `{k}` | {} | {default} | {doc} |", code(&t)).unwrap();
+        let t = code(&t).replace('|', "\\|");
+        writeln!(out, "| `{k}` | {t} | {default} | {doc} |").unwrap();
     }
     out.push_str("\n## What the kernel checks\n\n");
     for c in raw["checks"].as_array().into_iter().flatten() {

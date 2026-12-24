@@ -141,6 +141,23 @@ def test_decay():
 
 For one operation: `k.call("solve", rhs=np.ones(4)).solution`.
 
+## Tests with the kernel
+
+`fem conform . --level strict` tests a module with the real kernel, and
+`fem test --examples .` runs the standard examples with it. From pytest:
+
+```python
+from fem_sdk.testing import conformance
+
+
+def test_conformance():
+    conformance(".", level="strict", examples=False)
+```
+
+It needs `fem` on the PATH, or in the variable `FEM`. A module from `fem new` has these
+tests, and a GitHub workflow that runs them.
+[Testing a module](../../docs/book/src/writing/testing.md) says more.
+
 ## Files instead of shared memory
 
 With `tier = "T0"` the kernel starts the module once per call and exchanges HDF5

@@ -3,7 +3,8 @@
 The standard examples, one folder each: problem files whose `[expect]` table
 `fem run` checks after the run, and a README that says where the known answer
 comes from. A run ends with exit code 0 when every check holds and 5 when one
-does not. `cargo test -p fem-cli --test examples` runs them all.
+does not. `cargo test -p fem-cli --test examples` runs them all, and
+`fem test --examples <module folder>` runs them with a module of yours in its slot.
 
 They use the reference modules in `modules/`. Build those once, next to the
 `fem` binary:
@@ -29,5 +30,5 @@ target/release/fem run examples/E01_poisson/problem.toml
 | [E13](E13_laplace_eigenvalues/README.md) | Eigenvalues of the Laplacian |
 | [E14](E14_dg_poisson/README.md) | Poisson with interior penalty DG |
 
-E5, E12, E15, E16, E17 and the Maxwell part of E13 need modules that are not
+The [user guide](../docs/book/src/examples/index.md) has a page on each. E5, E12, E15, E16, E17 and the Maxwell part of E13 need modules that are not
 there yet.

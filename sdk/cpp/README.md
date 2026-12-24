@@ -18,7 +18,7 @@ README. Any of the 14 module types can stand in the place of `linalg`.
 
 ## A complete module
 
-Element matrices of `-div(k0 grad u)`:
+Element matrices and residual vectors of `-div(k0 grad u)`:
 
 ```cpp
 #include <fem/sdk.hpp>
@@ -32,6 +32,16 @@ struct Diffusion : fem::Formulation {
     void eval_cells(fem::Ctx&, const fem::CellBatch& b, fem::LocalOut& out) const override {
         const auto dphi = b.grad_basis();
         const auto wdet = b.weights_detj();
+        if (!out.wants_matrices()) {  // the residual at the state u
+            const auto du = b.grad_coefficient(b.test_field());
+            auto R = out.vectors();
+            for (std::size_t c = 0; c < b.ncells(); ++c)
+                for (std::size_t q = 0; q < b.nqp(); ++q)
+                    for (std::size_t i = 0; i < b.ndofs(); ++i)
+                        for (std::size_t d = 0; d < b.gdim(); ++d)
+                            R(c, i) += k0 * wdet(c, q) * dphi(c, q, i, d) * du(c, q, 0, d);
+            return;
+        }
         auto K = out.matrices();
         for (std::size_t c = 0; c < b.ncells(); ++c)
             for (std::size_t q = 0; q < b.nqp(); ++q)
@@ -55,6 +65,7 @@ fem_add_module(diffusion SOURCES src/diffusion.cpp TIER T2)
 
 enable_testing()
 fem_add_module_test(test_diffusion SOURCES test/test_diffusion.cpp MODULE diffusion)
+fem_add_conformance_tests()
 ```
 
 `fem-module.toml` next to it gives the module its id, version, params and the path of
@@ -137,6 +148,20 @@ FEM_TEST_MAIN
 For one operation there is `k.call("solve", {{"rhs", b}}).vector("solution")`; for a
 time integrator, set `k.system = systems::scalar_decay()` and use `k.integrate(...)`.
 The checks throw, so they also work inside GoogleTest or Catch2.
+
+## Tests with the kernel
+
+`fem conform . --level strict` tests a module with the real kernel, and
+`fem test --examples .` runs the standard examples with it. In CMake,
+
+```cmake
+fem_add_conformance_tests()
+```
+
+adds both to `ctest` when `fem` is found; the examples have the label `examples`, so
+`ctest -LE examples` leaves them out. Inside a test, `fem::testing::conformance(".",
+"strict")` does the first. A module from `fem new` has these tests, and a GitHub workflow
+that runs them. [Testing a module](../../docs/book/src/writing/testing.md) says more.
 
 ## Installing
 

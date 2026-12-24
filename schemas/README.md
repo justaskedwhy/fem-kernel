@@ -27,7 +27,8 @@ must produce, one `code path` per line.
 ## Changing a schema
 
 1. Edit the JSON file (or `error/catalog.toml`).
-2. Run `cargo xtask gen` to regenerate the Rust code.
+2. Run `cargo xtask gen` to regenerate the Rust code, the types of the SDKs and the
+   pages of the user guide that are made from the schemas.
 3. Add or update an example under `examples/`.
 4. Commit the schema, the generated code and the example together.
 

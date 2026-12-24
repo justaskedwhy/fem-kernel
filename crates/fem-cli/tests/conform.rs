@@ -54,21 +54,14 @@ fn every_reference_module_passes_strict() {
     assert!(failed.is_empty(), "{failed}");
 }
 
-const ID: &str = "mylab.a.direct";
-
-/// The direct solver under the id of somebody else.
-fn third_party(parent: &Path, more: &str) -> PathBuf {
-    let dir = parent.join(ID);
-    let of = |p: &Path| std::fs::read_to_string(p.join(fem_host::MANIFEST_FILE));
-    let direct = std::fs::read_dir(modules())
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .find(|p| of(p).is_ok_and(|t| t.contains("\"fem.ref.direct\"")))
-        .expect("the direct solver");
-    copy_dir(&direct, &dir);
+/// The reference module `name` under the id of somebody else, `mylab.a.<name>`.
+fn third_party(parent: &Path, name: &str, more: &str) -> PathBuf {
+    let (old, id) = (format!("fem.ref.{name}"), format!("mylab.a.{name}"));
+    let dir = parent.join(&id);
+    copy_dir(&modules().join(name), &dir);
     // The library answers with its id too, so the new one is as long as the old one.
-    let old = b"fem.ref.direct";
-    assert_eq!(old.len(), ID.len());
+    let old = old.as_bytes();
+    assert_eq!(old.len(), id.len());
     for f in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
         if !f.is_file() {
             continue;
@@ -77,7 +70,7 @@ fn third_party(parent: &Path, more: &str) -> PathBuf {
         let mut at = 0;
         while let Some(i) = bytes[at..].windows(old.len()).position(|w| w == old) {
             at += i + old.len();
-            bytes[at - old.len()..at].copy_from_slice(ID.as_bytes());
+            bytes[at - old.len()..at].copy_from_slice(id.as_bytes());
         }
         if f.ends_with(fem_host::MANIFEST_FILE) {
             bytes.extend(more.as_bytes());
@@ -111,7 +104,7 @@ fn lock(project: &Path) -> Value {
 fn a_module_runs_once_it_has_passed() {
     let (there, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let project = project.path();
-    let src = third_party(there.path(), "");
+    let src = third_party(there.path(), "direct", "");
 
     // Copied by hand, there is no record.
     copy_dir(&src, &project.join("modules/mylab.a.direct"));
@@ -151,7 +144,7 @@ fn a_module_runs_once_it_has_passed() {
 fn installing_a_module_tests_it() {
     let (there, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let project = project.path();
-    let src = third_party(there.path(), "");
+    let src = third_party(there.path(), "direct", "");
     let o = fem(project, &["modules", "add", src.to_str().unwrap()]);
     code(&o, 0);
     assert_eq!(lock(project)["conformance"]["passed"], true);
@@ -164,7 +157,7 @@ fn a_module_that_fails_has_an_exit_code_and_kept_calls() {
     let project = project.path();
     // No solver is that accurate.
     let more = "\n[conformance.tolerances]\n\"conform.linalg.005\" = 1e-300\n";
-    let src = third_party(there.path(), more);
+    let src = third_party(there.path(), "direct", more);
     let args = [
         "conform",
         src.to_str().unwrap(),
@@ -197,4 +190,29 @@ fn tests_are_listed_and_explained() {
     let o = fem(here.path(), &["conform", "not.here"]);
     code(&o, 1);
     assert!(text(&o).contains("neither a folder nor the id"));
+}
+
+#[test]
+fn fem_test_runs_what_the_ci_of_a_module_does() {
+    let there = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let dir = third_party(there.path(), "newmark", "");
+    let test = |what: &str| fem(project.path(), &["test", what, dir.to_str().unwrap()]);
+
+    code(&test("--conformance"), 0);
+    let o = test("--examples");
+    code(&o, 0);
+    let s = text(&o);
+    assert!(s.contains("2 passed, 0 failed"), "{s}");
+    assert!(s.contains("skip E01_poisson/problem"), "{s}");
+
+    // E7 measures the order that the manifest claims.
+    let path = dir.join(fem_host::MANIFEST_FILE);
+    let manifest = std::fs::read_to_string(&path).unwrap();
+    let wrong = manifest.replace("\norder = 2\n", "\norder = 3\n");
+    assert_ne!(manifest, wrong);
+    std::fs::write(&path, wrong).unwrap();
+    let o = test("--examples");
+    code(&o, 3);
+    assert!(text(&o).contains("expect.failed"), "{}", text(&o));
 }

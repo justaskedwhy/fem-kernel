@@ -17,7 +17,7 @@ use = "mylab.my_linalg@^0.1"
 
 Factorize or build a preconditioner; reused by later solves while reuses_setup holds.
 
-- Inputs: `dof_coords: Array?`, `field_split: FieldSplit?`, `matrix: CsrMatrix \| Operator`, `near_nullspace: Array?`
+- Inputs: `dof_coords: Array?`, `field_split: FieldSplit?`, `matrix: CsrMatrix | Operator`, `near_nullspace: Array?`
 - Outputs: nothing
 
 ### `solve` (optional)
@@ -32,7 +32,7 @@ Required when ops includes solve.
 Required when ops includes eigen; B is the optional mass matrix.
 
 - Params: `nev: int`, `target: number`, `which: string`
-- Inputs: `a: CsrMatrix \| Operator`, `b: CsrMatrix?`
+- Inputs: `a: CsrMatrix | Operator`, `b: CsrMatrix?`
 - Outputs: `report: LinalgReport`, `result: EigenResult`
 
 A `?` marks what may be missing, `[]` a list, and `|` a choice. Next to these, every module answers `configure` with the params of its slot; the SDKs do that.

@@ -48,8 +48,8 @@ Point by point: x (gdim numbers), then the Jacobian dx_i/dxi_a row by row.
 
 Called only when the extraction kind is module; block lists the cell of each local vector.
 
-- Inputs: `block: Array`, `local: LocalMatrices \| LocalVectors`
-- Outputs: `local: LocalMatrices \| LocalVectors`
+- Inputs: `block: Array`, `local: LocalMatrices | LocalVectors`
+- Outputs: `local: LocalMatrices | LocalVectors`
 
 A `?` marks what may be missing, `[]` a list, and `|` a choice. Next to these, every module answers `configure` with the params of its slot; the SDKs do that.
 
