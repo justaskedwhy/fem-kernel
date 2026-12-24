@@ -640,7 +640,8 @@ struct FakeKernel::Impl {
             if (p.contains("x") == p.contains("values"))
                 throw Error(codes::schema::invalid, "an entry is x or values, one of them");
             if (p.contains("x")) e.values["x"] = arg(p, "x");
-            for (const auto& [n, v] : p.value("values", json::object()).items()) e.values[n] = values_of(known(v));
+            const json named = p.value("values", json::object());
+            for (const auto& [n, v] : named.items()) e.values[n] = values_of(known(v));
             for (const auto& [n, x] : e.values)
                 if (x.size() != h.size)
                     throw Error(codes::store::history_shape, std::to_string(x.size()) + " values, the history has " +
