@@ -817,6 +817,19 @@
         "rtol": {
           "type": "number"
         },
+        "terms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Term"
+          },
+          "minItems": 1,
+          "description": "In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rhs of the TimeSystem"
+        },
+        "b": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector",
+          "description": "What the step knows already, such as -M u_old / dt; without it zero"
+        },
         "max_iters": {
           "type": "integer",
           "minimum": 1

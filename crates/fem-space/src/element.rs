@@ -158,6 +158,18 @@ pub trait Element: Send + Sync + Debug {
     /// Basis values (and derivatives up to `nderiv`) at reference points.
     fn tabulate(&self, pts: &[[f64; 3]], nderiv: u8, out: &mut BasisTable) -> Result<()>;
 
+    /// Values of functions given by their dofs, `(functions, ndofs)`, at
+    /// reference points, `(functions, points)`, when the element has its
+    /// own way to compute them (D-043). `None`: the table gives them.
+    fn evaluate(&self, _dofs: &[f64], _pts: &[[f64; 3]]) -> Result<Option<Vec<f64>>> {
+        Ok(None)
+    }
+
+    /// True when [`Element::evaluate`] has an answer.
+    fn evaluates(&self) -> bool {
+        false
+    }
+
     /// How values map to the physical cell.
     fn mapping(&self) -> MapKind {
         self.spec().mapping

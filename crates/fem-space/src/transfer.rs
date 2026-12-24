@@ -49,6 +49,22 @@ impl CellMap {
         let parent = obj.array("parent")?.read()?.as_slice::<i32>()?.to_vec();
         Ok(CellMap { kind, parent })
     }
+
+    /// The map after the new cells got other numbers: cell `i` had the
+    /// number `from[i]`.
+    pub fn reordered(self, from: &[usize]) -> CellMap {
+        let parent = match self.kind {
+            CellMapKind::Refine => from.iter().map(|&c| self.parent[c]).collect(),
+            CellMapKind::Coarsen => {
+                let mut to = vec![0; from.len()];
+                for (new, &old) in from.iter().enumerate() {
+                    to[old] = new as i32;
+                }
+                self.parent.iter().map(|&c| to[c as usize]).collect()
+            }
+        };
+        CellMap { parent, ..self }
+    }
 }
 
 /// How far `xi` lies outside a built-in reference cell (0 inside);
@@ -65,7 +81,7 @@ fn outside(cell: &str, xi: &[f64; 3]) -> Option<f64> {
         "hex" => neg(x) + over(x) + neg(y) + over(y) + neg(z) + over(z),
         "wedge" => neg(x) + neg(y) + over(x + y) + neg(z) + over(z),
         "pyramid" => neg(z) + over(z) + neg(x) + neg(y) + over(x + z) + over(y + z),
-        _ => return None,
+        _ => fem_mesh::polygon::outside(fem_mesh::polygon::sides(cell)?, xi),
     })
 }
 

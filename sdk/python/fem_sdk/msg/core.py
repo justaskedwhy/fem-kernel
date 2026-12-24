@@ -254,6 +254,7 @@ class NoResult(Closed):
 
 class NonlinearSolveParams(Closed):
     atol: float | None = None
+    b: ObjId | None = _F(default=None, description="What the step knows already, such as -M u_old / dt; without it zero")
     jacobian_every: Annotated[int, _F(ge=1)] | None = None
     line_search: bool | None = None
     max_iters: Annotated[int, _F(ge=1)] | None = None
@@ -261,6 +262,7 @@ class NonlinearSolveParams(Closed):
     rtol: float | None = None
     slot: str | None = _F(default=None, description="linalg slot name, default \"default\" (D-103, D-118)")
     t: float | None = None
+    terms: Annotated[list[Term], _F(min_length=1)] | None = _F(default=None, description="In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rhs of the TimeSystem")
     u: ObjId
 
 

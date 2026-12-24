@@ -34,6 +34,7 @@ impl Module for Gauss {
         cx.stop().check()?;
         let cell = cx.param("cell_type").as_str().unwrap_or_default();
         let dim = CELLS.iter().find(|c| c.0 == cell).map(|c| c.1);
+        let dim = dim.or(cell.starts_with("polygon").then_some(2));
         let degree = cx
             .param("degree")
             .as_u64()
@@ -123,6 +124,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn polygons_have_rules_too() {
+        let mut m = Loaded::<Gauss>::new(json!({})).unwrap();
+        let p = json!({"cell_type": "polygon6", "degree": 2});
+        let r = m.run("rule", p, vec![]).unwrap();
+        let w: f64 = r.output("rule").f64("weights").unwrap().iter().sum();
+        assert!((w - 1.5 * 3f64.sqrt()).abs() < 1e-13);
     }
 
     #[test]

@@ -927,3 +927,263 @@ fn adapt_says_what_it_needs() {
         &["give its levels instead"],
     );
 }
+
+/// E1 on a square of `cells` by `cells` quads, or on what `tiles` makes of
+/// them; the errors only have to be numbers.
+fn e1_on(cells: u32, more: &str) -> String {
+    let e1 = example("E01_poisson/problem.toml");
+    let e1 = with(
+        &e1,
+        "cells = 4, cell = \"tri\"",
+        &format!("cells = {cells}, cell = \"quad\""),
+    );
+    let e1 = &e1[..e1.find("[expect.convergence]").unwrap()];
+    format!(
+        "{e1}[expect]\n\"error.l2\" = {{ value = 0.0, atol = 1.0 }}\n\
+         \"error.h1\" = {{ value = 0.0, atol = 1.0 }}\n{more}"
+    )
+}
+
+const TILES: &str = "[[mesh_transform]]\nuse = \"test.tiles@^0.1\"\n";
+
+/// The two errors of [`e1_on`], H1 first.
+fn errors(p: &Project, name: &str, problem: &str) -> [f64; 2] {
+    p.run(name, problem);
+    let r = std::fs::read(p.path().join("runs").join(name).join("run.json")).unwrap();
+    let r: Value = serde_json::from_slice(&r).unwrap();
+    [0, 1].map(|k| r["expect"][k]["value"].as_f64().unwrap())
+}
+
+#[test]
+fn polygons_of_any_length_make_a_mesh() {
+    let takes = "[capabilities]\npolytopes = true\nmax_order = 4\n";
+    let p = Project::new()
+        .module("test.tiles", "mesh_transform", "")
+        .module("test.nodal", "element", takes)
+        .module(
+            "test.nodal_not",
+            "element",
+            "[capabilities]\nmax_order = 4\n",
+        )
+        .module(
+            "test.least",
+            "quadrature",
+            "[capabilities]\nmax_degree = 9\n",
+        );
+    // Cells with 4, 5, 6 and 8 sides converge like quadrilaterals.
+    let [a, b] = [8, 16].map(|n| errors(&p, &format!("tiles{n}"), &e1_on(n, TILES)));
+    let rate = [0, 1].map(|k| (a[k] / b[k]).log2());
+    assert!((rate[1] - 2.0).abs() < 0.1, "{rate:?} from {a:?} and {b:?}");
+    assert!((rate[0] - 1.0).abs() < 0.1, "{rate:?} from {a:?} and {b:?}");
+    let files = p.path().join("runs/tiles8/output");
+    assert!(std::fs::read_dir(files).unwrap().count() > 0);
+
+    // The same functions from a module, with the rules of the reference one.
+    let own = |id: &str| {
+        let element =
+            format!("degree = 1, element = \"{id}@^0.1\", quadrature = \"fem.ref.gauss@^1\" }}");
+        with(&e1_on(8, TILES), "degree = 1 }", &element)
+    };
+    let x = errors(&p, "module", &own("test.nodal"));
+    for k in [0, 1] {
+        assert!((x[k] - a[k]).abs() < 1e-6 * a[k], "{x:?} and {a:?}");
+    }
+
+    // A linear solution comes out exactly.
+    let flat = with(&e1_on(4, TILES), "2*pi^2*sin(pi*x)*sin(pi*y)", "0*x");
+    let flat = with(&flat, "value = 0\n", "value = { expr = \"x + 2*y\" }\n");
+    let flat = with(&flat, "sin(pi*x)*sin(pi*y)", "x + 2*y");
+    let x = errors(&p, "flat", &flat);
+    assert!(x[0] < 1e-5 && x[1] < 1e-6, "{x:?}");
+
+    // Modules say whether they know polygons, and the kernel has order 1.
+    let e = p.refused("not", &own("test.nodal_not"));
+    assert!(e.contains("does not take polygons"), "{e}");
+    let rule = "degree = 1, quadrature = \"test.least@^0.1\" }";
+    let e = p.refused("rule", &with(&e1_on(4, TILES), "degree = 1 }", rule));
+    assert!(e.contains("does not take polygons"), "{e}");
+    let e = p.refused(
+        "two",
+        &with(&e1_on(4, TILES), "degree = 1 }", "degree = 2 }"),
+    );
+    assert!(e.contains("order 1 only"), "{e}");
+}
+
+#[test]
+fn element_modules_have_several_dofs_per_face() {
+    let takes = "[capabilities]\nmax_order = 4\n";
+    let p = Project::new()
+        .module("test.nodal", "element", takes)
+        .module("test.nodal_perms", "element", takes)
+        .module("test.nodal_silent", "element", takes);
+    for (cell, degree) in [("tet", 4), ("hex", 3)] {
+        let on = |more: &str| {
+            let t = with(
+                &e1_on(2, ""),
+                "cell = \"quad\"",
+                &format!("cell = \"{cell}\""),
+            );
+            let t = with(&t, "shape = \"square\"", "shape = \"cube\"");
+            let t = with(
+                &t,
+                "\"bottom\", \"top\"]",
+                "\"bottom\", \"top\", \"front\", \"back\"]",
+            );
+            let t = with(
+                &t,
+                "2*pi^2*sin(pi*x)*sin(pi*y)",
+                "3*pi^2*sin(pi*x)*sin(pi*y)*sin(pi*z)",
+            );
+            let t = with(
+                &t,
+                "{ expr = \"sin(pi*x)*sin(pi*y)\" }",
+                "{ expr = \"sin(pi*x)*sin(pi*y)*sin(pi*z)\" }",
+            );
+            with(&t, "degree = 1 }", &format!("degree = {degree}{more} }}"))
+        };
+        let kernel = errors(&p, &format!("{cell}_kernel"), &on(""));
+        // From the points of the dofs, or from the order the module gives.
+        for id in ["test.nodal", "test.nodal_perms"] {
+            let own = on(&format!(", element = \"{id}@^0.1\""));
+            let x = errors(&p, &format!("{cell}_{id}"), &own);
+            for k in [0, 1] {
+                assert!(
+                    (x[k] - kernel[k]).abs() < 1e-7 * kernel[k],
+                    "{x:?} and {kernel:?}"
+                );
+            }
+        }
+        let own = ", element = \"test.nodal_silent@^0.1\"";
+        let e = p.refused(&format!("{cell}_silent"), &on(own));
+        assert!(e.contains("face_perms"), "{e}");
+    }
+}
+
+/// A square where everything is constant in space.
+const POINT: &str = r#"schema = "fem.problem/1.0"
+[units]
+system = "nondimensional"
+[geometry]
+shape = "square"
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 2 }
+[fields.u]
+space = { degree = 1 }
+units = "1"
+[linalg.default]
+use = "fem.ref.direct@^1"
+"#;
+
+#[test]
+fn an_integrator_leaves_newton_to_the_kernel() {
+    let asks = "[requires.services]\n\"core.nonlinear.solve\" = \"^1\"\n\
+                \"core.assemble.action\" = \"^1\"\n";
+    let p = Project::new().module("test.newton", "time_integrator", asks);
+    let of = |slot: &str| {
+        format!(
+            "{POINT}[equations]\nweak_form = \"dt(u)*v*dx + u^3*v*dx = 0\"\n\
+             [initial.u]\nvalue = 1\n[time]\nend = 1\ndt0 = 0.25\n[time_integrator]\n{slot}"
+        )
+    };
+    p.run(
+        "bdf",
+        &of("use = \"fem.ref.bdf@^1\"\nparams = { order = 1 }\n"),
+    );
+    p.run(
+        "own",
+        &of("use = \"test.newton@^0.1\"\nparams = { newton = true }\n"),
+    );
+    let (a, b) = (p.field("bdf", "u"), p.field("own", "u"));
+    let mut u = 1.0f64;
+    for _ in 0..4 {
+        // u1 + dt u1^3 = u0.
+        let old = u;
+        for _ in 0..20 {
+            u -= (u + 0.25 * u.powi(3) - old) / (1.0 + 0.75 * u * u);
+        }
+    }
+    assert!(a.len() == 9 && b.len() == 9);
+    let near = |x: &[f64]| x.iter().all(|x| (x - u).abs() < 1e-9);
+    assert!(near(&a) && near(&b), "{u}: {a:?} and {b:?}");
+
+    // It has to say what the step is.
+    let slot = "use = \"test.newton@^0.1\"\nparams = { newton = true, terms = false }\n";
+    let e = p.refused("bare", &of(slot));
+    assert!(e.contains("needs terms"), "{e}");
+}
+
+#[test]
+fn outputs_between_steps_are_cubic_with_the_rate() {
+    let p = Project::new();
+    // u = t^2, which Newmark's method and a cubic both give exactly.
+    let t = format!(
+        "{POINT}[equations]\nweak_form = \"dt2(u)*v*dx = 2*v*dx\"\n\
+         [initial.u]\nvalue = 0\nrate = 0\n[time]\nend = 1\ndt0 = 0.25\n\
+         [time_integrator]\nuse = \"fem.ref.newmark@^1\"\n\
+         [output]\ntimes = {{ every = 0.1 }}\noff_grid = \"interpolate\"\n"
+    );
+    p.run("line", &t);
+    let path = p.path().join("runs/line/results.h5");
+    let names = fem_pxf::hdf5::names(&path).unwrap();
+    let alloc = fem_shm::Allocator::new(std::sync::Arc::new(fem_shm::NoopHook));
+    let mut own: Vec<&String> = names.iter().filter(|n| n.starts_with("u_0")).collect();
+    own.sort();
+    assert_eq!(own.len(), 11, "{names:?}");
+    for (k, n) in own.iter().enumerate() {
+        let o = fem_pxf::hdf5::read_named(&path, Some(n), &alloc).unwrap();
+        let v: Vec<f64> = o.array("values").unwrap().to_vec().unwrap();
+        let want = (0.1 * k as f64).powi(2);
+        assert!(
+            v.iter().all(|x| (x - want).abs() < 1e-12),
+            "{n}: {v:?} for {want}"
+        );
+    }
+}
+
+#[test]
+fn elements_evaluate_fields_themselves() {
+    let says = |more: &str| {
+        format!(
+            "[capabilities]\nfamilies = [\"P\"]\ncell_types = [\"quad\"]\nmax_order = 2\n\
+             evaluate = true\n{more}"
+        )
+    };
+    let p = Project::new()
+        .module("test.nodal", "element", &says(""))
+        .module("test.nodal_wrong", "element", &says(""));
+    let of = |element: &str| {
+        let space = format!("components = 2, degree = 2{element} }}");
+        let t = with(&e1_on(3, ""), "degree = 1 }", &space);
+        let t = with(&t, "= f*v*dx", "= dot(f, v)*dx");
+        let t = with(&t, "\"2*pi^2*sin(pi*x)*sin(pi*y)\"", "[\"x\", \"1 + y\"]");
+        let t = with(&t, "value = 0\n", "value = [0, 0]\n");
+        with(&t, "\"sin(pi*x)*sin(pi*y)\"", "[\"0\", \"0\"]")
+    };
+    let nodes = |id: &str| {
+        let own = format!(", element = \"{id}@^0.1\"");
+        p.run(id, &of(&own));
+        p.field(id, "u_nodes")
+    };
+    p.run("kernel", &of(""));
+    let kernel = p.field("kernel", "u_nodes");
+    assert!(kernel.len() == 32 && kernel.iter().any(|x| x.abs() > 0.01));
+    let near = |x: &[f64], by: f64| {
+        let mut both = x.iter().zip(&kernel);
+        both.all(|(x, k)| (x - by * k).abs() < 1e-9)
+    };
+    assert!(near(&nodes("test.nodal"), 1.0));
+    // Asked for: this one says twice the values.
+    assert!(near(&nodes("test.nodal_wrong"), 2.0));
+
+    // The conformance tests compare it with the table.
+    let conform = |id: &str| {
+        let m = format!("modules/{id}");
+        let mut c = p.command(&["conform", &m, "--level", "strict"]);
+        support::text(&c.output().unwrap())
+    };
+    let said = conform("test.nodal");
+    assert!(said.contains("pass conform.element.009"), "{said}");
+    let said = conform("test.nodal_wrong");
+    assert!(said.contains("fail conform.element.009"), "{said}");
+}

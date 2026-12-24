@@ -8,7 +8,7 @@ use fem_mesh::CellBlock;
 use fem_pxf::{DType, PxfBuilder, PxfObject};
 use fem_schema::ErrorObject;
 use fem_shm::Allocator;
-use fem_space::BasisTable;
+use fem_space::{BasisTable, EVALUATE_CELLS};
 use fem_units::Unit;
 use serde_json::json;
 
@@ -55,9 +55,26 @@ pub fn node_values(f: &FieldSpace, u: &[f64]) -> Res<Vec<f64>> {
         };
         // Basis values at the block's mesh nodes.
         let points = refcell.layout(*order).map(|l| l.points.clone());
+        let points = points.unwrap_or_default();
+        if f.space.elements()[b].evaluates() {
+            let conn: Vec<i32> = conn.to_vec().map_err(err)?;
+            let cells: Vec<i32> = (starts[b] as i32..starts[b + 1] as i32).collect();
+            let nodes = conn.chunks(EVALUATE_CELLS * points.len().max(1));
+            for (part, nodes) in cells.chunks(EVALUATE_CELLS).zip(nodes) {
+                let v = f.space.evaluate(b as u16, part, u, &points);
+                let v = v.map_err(space)?.unwrap_or_default();
+                for (&p, v) in nodes.iter().zip(v.chunks_exact(nc)) {
+                    let p = p as usize;
+                    count[p] += 1;
+                    let own = &mut sum[p * nc..][..nc];
+                    own.iter_mut().zip(v).for_each(|(s, v)| *s += v);
+                }
+            }
+            continue;
+        }
         let mut t = BasisTable::default();
         f.space.elements()[b]
-            .tabulate(&points.unwrap_or_default(), 0, &mut t)
+            .tabulate(&points, 0, &mut t)
             .map_err(space)?;
         let conn: Vec<i32> = conn.to_vec().map_err(err)?;
         let cells: Vec<i32> = (starts[b] as i32..starts[b + 1] as i32).collect();

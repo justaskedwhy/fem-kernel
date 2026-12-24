@@ -32,8 +32,9 @@ The basis functions at points of the reference cell, and their derivatives when 
 
 ### `evaluate` (optional)
 
-The function with the given dofs at points of the reference cell.
+Functions with the given dofs (functions, dofs) at points of the reference cell, as (functions, points): what the table gives, computed another way. Asked for instead of the table with the capability evaluate, for the values of a field at the nodes of a mesh.
 
+- Params: `cell_type: string`, `order: int`
 - Inputs: `dofs: Array`, `points: Array`
 - Outputs: `values: Array`
 
@@ -48,11 +49,12 @@ What `[capabilities]` in the manifest can say:
 | `cell_types` | `string[]` | `[]` |  |
 | `continuity` | `"H1", "Hdiv", "Hcurl", "L2"` | `"H1"` |  |
 | `deterministic` | `bool` | `true` | Same inputs give bit-identical outputs |
+| `evaluate` | `bool` | `false` | Has the operation evaluate |
 | `families` | `string[]` | `[]` |  |
 | `mapping` | `"identity", "covariant_piola", "contravariant_piola", "double_covariant_piola", "double_contravariant_piola"` | `"identity"` |  |
 | `max_cells` | `int` | `0` | Largest block the module accepts; 0 = no limit |
 | `max_order` | `int` | `1` |  |
-| `polytopes` | `bool` | `false` |  |
+| `polytopes` | `bool` | `false` | Takes polygons. cell_type is then polygon&lt;n>, such as polygon5: the regular one with n sides, 3 to 32, its vertices on the unit circle counter-clockwise from (1, 0) |
 | `value_shapes` | `string[]` | `["scalar"]` |  |
 
 ## What the kernel checks

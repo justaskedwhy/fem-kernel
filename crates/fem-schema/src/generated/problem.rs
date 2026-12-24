@@ -1673,7 +1673,7 @@ pub struct Output {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub node_ordering: ::std::option::Option<::std::string::String>,
-    #[doc = "An output time between two steps: snap takes the nearest step, interpolate asks the time integrator (D-103)"]
+    #[doc = "An output time between two steps: snap takes the nearest step, interpolate the line between the two, or the cubic when the state has the time derivative too, as for dt2(u) (D-103)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1688,7 +1688,7 @@ pub struct Output {
     )]
     pub times: ::std::option::Option<OutputTimes>,
 }
-#[doc = "An output time between two steps: snap takes the nearest step, interpolate asks the time integrator (D-103)"]
+#[doc = "An output time between two steps: snap takes the nearest step, interpolate the line between the two, or the cubic when the state has the time derivative too, as for dt2(u) (D-103)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,

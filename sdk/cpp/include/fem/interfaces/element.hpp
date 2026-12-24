@@ -45,6 +45,8 @@ struct TabulateOut : Out {
 /// The inputs of `evaluate`.
 struct EvaluateIn : In {
     using In::In;
+    std::string cell_type() const { return param<std::string>("cell_type", {}); }
+    std::int64_t order() const { return param<std::int64_t>("order", {}); }
     /// `dofs`: Array.
     fem::Array dofs() const { return In::array("dofs"); }
     /// `points`: Array.
@@ -73,7 +75,7 @@ public:
     /// Outputs: table (BasisTable).
     virtual void tabulate(Ctx& ctx, const element::TabulateIn& in, element::TabulateOut& out) = 0;
 
-    /// The function with the given dofs at points of the reference cell. Optional.
+    /// Functions with the given dofs (functions, dofs) at points of the reference cell, as (functions, points): what the table gives, computed another way. Asked for instead of the table with the capability evaluate, for the values of a field at the nodes of a mesh. Optional.
     /// Inputs: dofs (Array), points (Array).
     /// Outputs: values (Array).
     virtual void evaluate(Ctx& ctx, const element::EvaluateIn& in, element::EvaluateOut& out);

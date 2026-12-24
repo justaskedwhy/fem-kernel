@@ -22,7 +22,7 @@ on `fem-ids`.
 | | fem-exec (above fem-plan) | units, schema, runtime, shm, pxf, mesh, store, space, form, host, assembly, plan (transport: test-module binary only) |
 | | fem-tools | schema, runtime, shm, pxf, host |
 | | fem-conform (above fem-exec) | units, schema, quadrature, shm, pxf, mesh, space, form, fixtures, host, assembly, plan, exec |
-| L5 Entry | fem-cli (the `fem` binary) | schema, host, exec, tools, conform (pxf, shm, transport, units: test-module binary only) |
+| L5 Entry | fem-cli (the `fem` binary) | schema, host, exec, tools, conform (mesh, pxf, shm, space, transport, units: test-module binary only) |
 
 Some edges exist because a crate implements a trait defined lower down:
 fem-store implements the shm `ReleaseHook`, fem-host and fem-exec implement the

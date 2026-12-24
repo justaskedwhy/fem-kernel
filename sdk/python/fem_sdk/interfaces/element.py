@@ -20,6 +20,7 @@ class Element(Interface):
         "cell_types": [],
         "continuity": "H1",
         "deterministic": True,
+        "evaluate": False,
         "families": [],
         "mapping": "identity",
         "max_cells": 0,
@@ -45,7 +46,7 @@ class Element(Interface):
         "evaluate": Operation(
             "evaluate",
             required=False,
-            params=[],
+            params=["cell_type", "order"],
             inputs=(Port("dofs", ("Array",), False, False, True), Port("points", ("Array",), False, False, True),),
             outputs=(Port("values", ("Array",), False, False, True),),
         ),
@@ -72,9 +73,10 @@ class Element(Interface):
         return self._operation("tabulate", fn)
 
     def evaluate(self, fn: F) -> F:
-        """The function with the given dofs at points of the reference cell.
+        """Functions with the given dofs (functions, dofs) at points of the reference cell, as (functions, points): what the table gives, computed another way. Asked for instead of the table with the capability evaluate, for the values of a field at the nodes of a mesh.
 
         Optional.
+        Params: cell_type (string), order (int).
         Inputs: dofs (Array), points (Array).
         Outputs: values (Array).
         """

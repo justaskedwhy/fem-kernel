@@ -214,7 +214,7 @@ Output settings.
 | Key | Value | Default | |
 |---|---|---|---|
 | `times` | `{ every }` or `{ at }` or `{ every_steps }` | | Output times; without them the start and the end only |
-| `off_grid` | `"snap"`, `"interpolate"` | `"snap"` | An output time between two steps: snap takes the nearest step, interpolate asks the time integrator |
+| `off_grid` | `"snap"`, `"interpolate"` | `"snap"` | An output time between two steps: snap takes the nearest step, interpolate the line between the two, or the cubic when the state has the time derivative too, as for dt2(u) |
 | `node_ordering` | text | | Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes |
 | `compression` | whole number | `0` | Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small |
 | `fields` | list of text | | Fields to write; without it all |

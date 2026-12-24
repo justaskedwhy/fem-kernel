@@ -16,6 +16,7 @@ before the first release.
 | `resuming a convergence study or an adaptive run is not supported yet: a checkpoint holds one of its levels` | `--resume` with `[expect.convergence]` or `[adapt]` | D-102 | v1.1 (D-133) |
 | `functionals (scalar output) are not supported yet by the reference evaluator` | scalar forms; no problem file asks for one, a caller of fem-form can | D-086 | v1.1 (D-133) |
 | `serendipity cells are not supported yet; use quad9 or hex27` | quad8 and hex20 meshes | D-017 | v1.1 (D-133) |
+| `fields on polyhedra, and on polygons with more than 32 sides, are not supported yet` | a basis on polyhedra needs the cell itself, which element/1 does not pass on: a new operation of element modules | D-021 | v1.1 (proposed) |
 | `{family} elements with vector values or the {map} map are not supported yet by the assembly` | element modules for H(div) and H(curl): Piola maps in the assembly, signs of shared dofs | D-024, D-043 | v1.1 (D-135) |
 | `matrix-free solves are not supported yet: the kernel always sends the matrix` | an `Operator` instead of the matrix for modules with `accepts_operator` | D-089 | v1.1 (D-135) |
 

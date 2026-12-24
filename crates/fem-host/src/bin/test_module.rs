@@ -385,6 +385,35 @@ fn run(
             });
             (res, vec![])
         }
+        // Backward Euler with the kernel's Newton loop.
+        ("step", _) if st.config["newton"] == true => {
+            let (t, dt) = (
+                params["t"].as_f64().unwrap(),
+                params["dt"].as_f64().unwrap(),
+            );
+            let r = |id: &str| json!({"$ref": id});
+            let mut batch = json!({"requests": [
+                {"id": "m", "method": "core.assemble.action",
+                 "params": {"op": "M", "x": "$input:state", "scale": -1.0 / dt}},
+                {"id": "u1", "method": "core.nonlinear.solve", "keep": true,
+                 "params": {"u": "$input:state", "t": t + dt, "terms": [[1.0 / dt, "M"]], "b": r("m")}}
+            ]});
+            if st.config["terms"] == false {
+                let l = batch["requests"][1]["params"].as_object_mut();
+                l.expect("params").retain(|k, _| k != "terms" && k != "b");
+            }
+            substitute(&mut batch, params);
+            let ans = env.service("batch", batch)?;
+            let last = &ans["results"][1];
+            if last["status"] != "ok" {
+                return Err(fail(format!("step batch failed: {ans}")));
+            }
+            let res = json!({
+                "outputs": {"state_new": {"ref": last["result"]["ref"]}},
+                "result": {"status": "accepted", "dt_next": dt},
+            });
+            (res, vec![])
+        }
         ("step", _) => {
             let t = params["t"].as_f64().unwrap_or(0.0);
             let t_end = params["t_end"].as_f64().unwrap_or(f64::INFINITY);

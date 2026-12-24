@@ -68,6 +68,7 @@ const TypeSpec* type_spec(std::string_view type) {
         {"ElementSpec", "1.0", {},
          {
              {"ref_dof_points", DType::f64, {"L", "dim"}, false, "dimensionless", ""},
+             {"face_perms", DType::i32, {"F", "8", "K"}, false, "index", "K"},
          }},
         {"ErrorIndicator", "1.0", {},
          {

@@ -76,7 +76,8 @@ fn points_for(degree: u8) -> usize {
 }
 
 /// A rule exact for polynomials of `degree` on the named built-in cell
-/// (`point`, `line`, `quad`, `hex`, `tri`, `tet`, `wedge`, `pyramid`).
+/// (`point`, `line`, `quad`, `hex`, `tri`, `tet`, `wedge`, `pyramid`, and
+/// the regular polygons `polygon3` to `polygon32`).
 pub fn rule(cell: &str, degree: u8) -> Option<Rule> {
     let n = points_for(degree);
     let (x, w) = gauss_legendre(n);
@@ -160,7 +161,38 @@ pub fn rule(cell: &str, degree: u8) -> Option<Rule> {
                 }
             }
         }
-        _ => return None,
+        _ => return polygon(cell.strip_prefix("polygon")?.parse().ok()?, degree),
+    }
+    Some(r)
+}
+
+/// How much higher the degree on a polygon is than asked for: the basis is
+/// rational there, and its integrals must be good enough for constant
+/// gradients to come out right.
+const RATIONAL: u8 = 8;
+
+/// A rule on the regular polygon with `n` sides and its vertices on the
+/// unit circle: that of the triangle on each of the triangles between a
+/// side and the centre.
+fn polygon(n: usize, degree: u8) -> Option<Rule> {
+    if !(3..=32).contains(&n) {
+        return None;
+    }
+    let tri = rule("tri", degree.saturating_add(RATIONAL))?;
+    let at = |i: usize| (2.0 * std::f64::consts::PI * i as f64 / n as f64).sin_cos();
+    // Twice the area of every triangle.
+    let size = at(1).0;
+    let mut r = Rule {
+        points: Vec::with_capacity(n * tri.len()),
+        weights: Vec::with_capacity(n * tri.len()),
+    };
+    for i in 0..n {
+        let ((sa, ca), (sb, cb)) = (at(i), at(i + 1));
+        for (p, w) in tri.points.iter().zip(&tri.weights) {
+            let x = [p[0] * ca + p[1] * cb, p[0] * sa + p[1] * sb, 0.0];
+            r.points.push(x);
+            r.weights.push(w * size);
+        }
     }
     Some(r)
 }
@@ -181,6 +213,23 @@ mod tests {
                 let s: f64 = x.iter().zip(&w).map(|(x, w)| w * x.powi(k as i32)).sum();
                 assert!((s - 1.0 / (k as f64 + 1.0)).abs() < 1e-14, "n {n} k {k}");
             }
+        }
+    }
+
+    #[test]
+    fn polygons_are_integrated_over_all_of_them() {
+        for n in [3, 4, 5, 6, 32] {
+            let r = rule(&format!("polygon{n}"), 2).unwrap();
+            let turn = 2.0 * std::f64::consts::PI / n as f64;
+            let area = n as f64 / 2.0 * turn.sin();
+            assert!((integrate(&r, |_| 1.0) - area).abs() < 1e-13, "{n}");
+            assert!(integrate(&r, |x| x[0] + x[1]).abs() < 1e-13);
+            // The second moment of a regular polygon.
+            let want = area / 12.0 * (2.0 + turn.cos());
+            assert!((integrate(&r, |x| x[0] * x[0]) - want).abs() < 1e-13);
+        }
+        for name in ["polygon", "polygon2", "polygon33", "polygonal"] {
+            assert!(rule(name, 1).is_none(), "{name}");
         }
     }
 

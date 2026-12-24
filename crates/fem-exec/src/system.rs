@@ -25,7 +25,7 @@ use fem_plan::formulation::ModuleForm;
 use fem_runtime::TaskCtx;
 use fem_schema::ErrorObject;
 use fem_schema::generated::problem::ProblemFile;
-use fem_space::{Constraints, DefaultSpace, Element, FunctionSpace, Lagrange, SpaceBuilder};
+use fem_space::{Constraints, DefaultSpace, Element, FunctionSpace, SpaceBuilder};
 use fem_units::Unit;
 
 use fem_plan::diag::Diags;
@@ -306,19 +306,23 @@ impl Splitter<'_> {
     }
 }
 
+/// Why there is no element on a block without a reference cell.
+pub(crate) const POLYHEDRA: &str =
+    "fields on polyhedra, and on polygons with more than 32 sides, are not supported yet";
+
 fn lagrange(mesh: &Mesh, f: &FieldDef, d: &mut Diags) -> Option<Vec<Arc<dyn Element>>> {
     let mut elements: Vec<Arc<dyn Element>> = Vec::new();
     for (b, blk) in mesh.blocks().iter().enumerate() {
         let Some(cell) = blk.refcell() else {
             d.error(
-                codes::PLAN_PROBLEM,
+                codes::PLAN_NOT_SUPPORTED,
                 "fields",
-                format!("cell block {b} is polyhedral; Lagrange spaces need fixed cells"),
+                format!("{POLYHEDRA} (cell block {b})"),
             );
             return None;
         };
-        match Lagrange::on(cell.clone(), f.degree) {
-            Ok(l) => elements.push(Arc::new(l.blocked(f.ncomp))),
+        match fem_space::nodal(cell.clone(), f.degree, f.ncomp) {
+            Ok(l) => elements.push(l),
             Err(e) => {
                 let at = format!("fields.{}.space.degree", f.name);
                 d.error(e.code(), &at, e.to_string());
@@ -1126,7 +1130,15 @@ impl System {
     /// quadratic convergence. `None`: any other part, which has the degree
     /// it needs itself.
     fn newton_degree(&self, p: &Part) -> Option<u8> {
-        if !self.forms.nonlinear {
+        // On cells with straight sides and a constant Jacobian the rules of
+        // both are exact for a linear form.
+        let affine = |b: &fem_mesh::CellBlock| match b {
+            fem_mesh::CellBlock::Fixed { refcell, order, .. } => {
+                *order == 1 && refcell.vertices.len() == self.mesh.dim as usize + 1
+            }
+            fem_mesh::CellBlock::Poly { .. } => false,
+        };
+        if !self.forms.nonlinear && self.mesh.blocks().iter().all(affine) {
             return None;
         }
         let pairs = [

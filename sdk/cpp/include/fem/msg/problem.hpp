@@ -304,7 +304,7 @@ struct Output {
     std::optional<std::vector<std::string>> fields{};
     /// Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes (D-017)
     std::optional<std::string> node_ordering{};
-    /// An output time between two steps: snap takes the nearest step, interpolate asks the time integrator (D-103)
+    /// An output time between two steps: snap takes the nearest step, interpolate the line between the two, or the cubic when the state has the time derivative too, as for dt2(u) (D-103)
     std::optional<std::string> off_grid{};
     /// Output times; without them the start and the end only (D-103)
     std::optional<std::variant<OutputTimes1, OutputTimes2, OutputTimes3>> times{};

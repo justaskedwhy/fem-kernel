@@ -131,7 +131,8 @@ impl Run {
         let out = self.host.call(id, spec)?;
         self.register_cells(&out, m)?;
         let mesh = mesh_output(&out, m, "mesh")?;
-        self.mesh = Some(self.own_ordering(mesh, m)?);
+        let mesh = self.own_ordering(mesh, m)?;
+        self.mesh = Some(self.like_polygons(mesh)?.0);
         Ok(Flow::Next)
     }
 
@@ -170,6 +171,17 @@ impl Run {
         );
         let new = new.map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
         Ok(new.map_or(mesh, Arc::new))
+    }
+
+    /// The mesh with polygons of one length per block (D-021), and the
+    /// number each cell had before when that changes the order.
+    fn like_polygons(&self, mesh: Arc<PxfObject>) -> Res<(Arc<PxfObject>, Option<Vec<usize>>)> {
+        let new = fem_mesh::polygon::sorted(&mesh, &self.eng.alloc_of("mesh"));
+        let new = new.map_err(|e| ErrorObject::new(e.code(), e.to_string()).with_stage("mesh"))?;
+        Ok(match new {
+            Some(s) => (Arc::new(s.mesh), Some(s.from)),
+            None => (mesh, None),
+        })
     }
 
     /// The mesh in the kernel's node ordering: converted once, where it
@@ -222,8 +234,10 @@ impl Run {
             &self.eng.alloc_of("mesh"),
         );
         let own = own.map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
-        self.refined(&mesh, &new, out.output("parent"), out.output("constraints"))?;
-        self.mesh = Some(own.map_or(new, Arc::new));
+        let (own, order) = self.like_polygons(own.map_or(new.clone(), Arc::new))?;
+        let parent = out.output("parent").zip(Some(order.as_deref()));
+        self.refined(&mesh, &new, parent, out.output("constraints"))?;
+        self.mesh = Some(own);
         Ok(Flow::Next)
     }
 

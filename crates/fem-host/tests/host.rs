@@ -221,7 +221,10 @@ fn threads_call_copies_of_a_library_and_take_turns_with_a_process() {
         write_module(&env.modules(), &m, Some(&lib));
     }
     let host = env.host(true, |_| {});
-    let start = |id: &str| host.start(&format!("{id}@0.1"), id, json!({"k": 1})).unwrap();
+    let start = |id: &str| {
+        host.start(&format!("{id}@0.1"), id, json!({"k": 1}))
+            .unwrap()
+    };
     let both = |id, spec: &(dyn Fn() -> CallSpec + Sync)| {
         let turns = fem_host::formulation::Turns::default();
         std::thread::scope(|s| {
@@ -249,7 +252,11 @@ fn threads_call_copies_of_a_library_and_take_turns_with_a_process() {
     let t1 = start("test.t1");
     let before = host.instances().len();
     let x = input(&host, &[1.0]);
-    let scale = || CallSpec::run("scale").input("x", x.clone()).output("y", "Vector");
+    let scale = || {
+        CallSpec::run("scale")
+            .input("x", x.clone())
+            .output("y", "Vector")
+    };
     for r in both(t1, &scale) {
         assert_eq!(vals(r.output("y").unwrap()), [3.0]);
     }

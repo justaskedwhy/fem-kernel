@@ -798,7 +798,7 @@
             "snap",
             "interpolate"
           ],
-          "description": "An output time between two steps: snap takes the nearest step, interpolate asks the time integrator (D-103)",
+          "description": "An output time between two steps: snap takes the nearest step, interpolate the line between the two, or the cubic when the state has the time derivative too, as for dt2(u) (D-103)",
           "default": "snap"
         },
         "node_ordering": {

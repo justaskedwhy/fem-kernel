@@ -15,12 +15,12 @@
 //!   so walking around it goes a, b, d, c.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde::Deserialize;
 use smallvec::SmallVec;
 
-use crate::{MeshError, Result};
+use crate::{MeshError, Result, polygon};
 
 /// Small id for a reference cell type: index into the registry.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, PartialOrd, Ord)]
@@ -377,19 +377,7 @@ impl RefCell {
             quadrature: d.quadrature,
         };
         cell.like = cell.find_like(&RefCellRegistry::builtin());
-        // The nodes of a registered cell in a mesh are its vertices.
-        let mut layout = NodeLayout {
-            order: 1,
-            points: cell.vertices.clone(),
-            entity: (0..nv as u16).map(|v| (0, v)).collect(),
-            vertex_nodes: (0..nv as u16).collect(),
-            entity_nodes: Default::default(),
-        };
-        layout.entity_nodes[0] = (0..nv as u16).map(|v| vec![v]).collect();
-        for dd in 1..=cell.dim {
-            layout.entity_nodes[dd as usize] = vec![Vec::new(); cell.count(dd)];
-        }
-        cell.orders = vec![layout];
+        cell.orders = vec![cell.vertex_layout()];
         // Elements of higher order need the nodes of the shape.
         if cell.like.is_some() {
             cell.orders.extend(
@@ -399,6 +387,46 @@ impl RefCell {
             );
         }
         Ok(cell)
+    }
+
+    /// A cell whose only nodes are its vertices.
+    pub(crate) fn of_vertices(
+        name: String,
+        dim: u8,
+        vertices: Vec<[f64; 3]>,
+        entities: [Vec<Ent>; 3],
+    ) -> RefCell {
+        let mut cell = RefCell {
+            name,
+            dim,
+            vertices,
+            entities,
+            orient: OrientRule::LowestVertex,
+            orders: Vec::new(),
+            vtk_map: None,
+            gmsh_map: None,
+            like: None,
+            quadrature: None,
+        };
+        cell.orders = vec![cell.vertex_layout()];
+        cell
+    }
+
+    /// The nodes of a registered cell in a mesh are its vertices.
+    fn vertex_layout(&self) -> NodeLayout {
+        let nv = self.vertices.len();
+        let mut layout = NodeLayout {
+            order: 1,
+            points: self.vertices.clone(),
+            entity: (0..nv as u16).map(|v| (0, v)).collect(),
+            vertex_nodes: (0..nv as u16).collect(),
+            entity_nodes: Default::default(),
+        };
+        layout.entity_nodes[0] = (0..nv as u16).map(|v| vec![v]).collect();
+        for dd in 1..=self.dim {
+            layout.entity_nodes[dd as usize] = vec![Vec::new(); self.count(dd)];
+        }
+        layout
     }
 
     /// Generates the pxf-1 layout of order `p` for the shape of a built-in
@@ -643,8 +671,14 @@ const ALIASES: &[(&str, &str)] = &[
 ];
 
 impl RefCellRegistry {
-    /// point, line, tri, quad, tet, hex, wedge, pyramid.
+    /// point, line, tri, quad, tet, hex, wedge, pyramid, and the polygons
+    /// (see [`crate::polygon`]).
     pub fn builtin() -> RefCellRegistry {
+        static ONCE: OnceLock<RefCellRegistry> = OnceLock::new();
+        ONCE.get_or_init(RefCellRegistry::make).clone()
+    }
+
+    fn make() -> RefCellRegistry {
         let z = [0.0; 3];
         let cells = vec![
             RefCell::builtin("point", 0, vec![z], &[], &[]),
@@ -764,6 +798,8 @@ impl RefCellRegistry {
                 ],
             ),
         ];
+        let mut cells = cells;
+        cells.extend((3..=polygon::MAX_SIDES).map(polygon::refcell));
         let by_name = cells
             .iter()
             .enumerate()
@@ -827,7 +863,8 @@ impl RefCellRegistry {
             hint,
         };
         let id = self.lookup_base(base).ok_or_else(|| {
-            let names: Vec<&str> = self.by_name.keys().map(String::as_str).collect();
+            let names = self.by_name.keys().map(String::as_str);
+            let names: Vec<&str> = names.filter(|n| polygon::sides(n).is_none()).collect();
             unknown(did_you_mean(base, &names).map(|n| format!("did you mean `{n}`?")))
         })?;
         let cell = self.get(id);

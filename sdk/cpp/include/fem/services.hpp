@@ -120,12 +120,16 @@ struct MemoryAllocOptions {
 /// The rare arguments of `nonlinear.solve`.
 struct NonlinearSolveOptions {
     std::optional<double> atol{};
+    /// What the step knows already, such as -M u_old / dt; without it zero
+    Arg b{};
     std::optional<std::int64_t> jacobian_every{};
     std::optional<bool> line_search{};
     std::optional<std::int64_t> max_iters{};
     std::optional<double> rtol{};
     /// linalg slot name, default "default" (D-103, D-118)
     std::optional<std::string> slot{};
+    /// In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rhs of the TimeSystem
+    std::vector<Term> terms{};
 };
 
 /// The rare arguments of `vector.norm`.
@@ -450,7 +454,7 @@ public:
     /// Newton loop kept in the kernel: residual, Jacobian, linear solve, update.
     typename C::template result<Vector> solve(const Arg& u, std::optional<double> t = {}, const OutArg& out = {}, const NonlinearSolveOptions& o = {}) const {
         Request r("core.nonlinear.solve");
-        r.add("u", u).add("t", t).add(out).add("atol", o.atol).add("jacobian_every", o.jacobian_every).add("line_search", o.line_search).add("max_iters", o.max_iters).add("rtol", o.rtol).add("slot", o.slot);
+        r.add("u", u).add("t", t).add(out).add("atol", o.atol).add("b", o.b).add("jacobian_every", o.jacobian_every).add("line_search", o.line_search).add("max_iters", o.max_iters).add("rtol", o.rtol).add("slot", o.slot).add("terms", o.terms);
         return c_->template call<Vector>(r);
     }
 

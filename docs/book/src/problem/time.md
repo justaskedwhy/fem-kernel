@@ -26,7 +26,8 @@ every = 0.1
 
 `fem.ref.bdf` is for `dt(u)`, with order 1 or 2 and fixed or adaptive steps;
 `fem.ref.newmark` for `dt2(u)`. Steps end on the output times, unless
-`off_grid = "interpolate"` allows values in between.
+`off_grid = "interpolate"` allows values in between: on the line between two steps, or on
+the cubic that also fits `u'` when the integrator carries it, as `fem.ref.newmark` does.
 
 The times in a problem file carry units when the problem has them (`end = "2 s"`), and
 they must be times: `fem check` refuses `dt0 = "1 m"`. Other units of time than the one of the

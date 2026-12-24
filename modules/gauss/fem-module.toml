@@ -6,7 +6,7 @@ version = "1.0.0"
 type = "quadrature"
 license = "Apache-2.0"
 language = "rust"
-description = "Gauss rules on lines, quads and hexes, collapsed Gauss rules on triangles, tetrahedra, wedges and pyramids: the rules the kernel uses by default."
+description = "Gauss rules on lines, quads and hexes, collapsed Gauss rules on triangles, tetrahedra, wedges, pyramids and polygons: the rules the kernel uses by default."
 
 [interface]
 implements = ["quadrature/1"]
@@ -22,7 +22,7 @@ library = "libfem_ref_gauss.dylib"
 [capabilities]
 cell_types = ["line", "tri", "quad", "tet", "hex", "wedge", "pyramid"]
 max_degree = 30
-polytopes = false
+polytopes = true
 
 [parameters]
 type = "object"

@@ -1103,3 +1103,57 @@ fn transfer_through_a_cell_map_refines_and_coarsens_exactly() {
         );
     });
 }
+
+/// The basis on polygons (D-021): one at its vertex and zero at the others,
+/// linear along the sides, exact for linear functions; its derivatives are
+/// those of the values.
+#[test]
+fn polygons_have_a_nodal_basis() {
+    let reg = RefCellRegistry::builtin();
+    for n in [3, 4, 5, 6, 9] {
+        let cell = reg.get(reg.resolve(&format!("polygon{n}")).unwrap().0);
+        let el = crate::Polygonal::on(cell.clone(), 1).unwrap();
+        assert!(crate::Polygonal::on(cell.clone(), 2).is_err());
+        let mut t = BasisTable::default();
+        el.tabulate(&cell.vertices, 0, &mut t).unwrap();
+        for q in 0..n {
+            for i in 0..n {
+                let want = f64::from(u8::from(q == i));
+                assert!((t.value(q, i) - want).abs() < 1e-13, "{n}: {q} {i}");
+            }
+        }
+        // A third along side 0, and a point inside with neighbours.
+        let (a, b) = (cell.vertices[0], cell.vertices[1]);
+        let side = [0, 1, 2].map(|d| (2.0 * a[d] + b[d]) / 3.0);
+        let e = 1e-5;
+        let x = [0.21, -0.13, 0.0];
+        let pts = [
+            side,
+            x,
+            [x[0] + e, x[1], 0.0],
+            [x[0] - e, x[1], 0.0],
+            [x[0], x[1] + e, 0.0],
+            [x[0], x[1] - e, 0.0],
+        ];
+        el.tabulate(&pts, 2, &mut t).unwrap();
+        for i in 0..n {
+            let want = [2.0 / 3.0, 1.0 / 3.0].get(i).copied().unwrap_or(0.0);
+            assert!((t.value(0, i) - want).abs() < 1e-13);
+            for a in 0..2 {
+                let (p, m) = (2 + 2 * a, 3 + 2 * a);
+                let d = (t.value(p, i) - t.value(m, i)) / (2.0 * e);
+                assert!((d - t.deriv(1, i, a)).abs() < 1e-8);
+                for b in 0..2 {
+                    let d = (t.deriv(p, i, b) - t.deriv(m, i, b)) / (2.0 * e);
+                    assert!((d - t.second(1, i, b, a)).abs() < 1e-8);
+                }
+            }
+        }
+        for (q, p) in pts.iter().enumerate() {
+            for (d, x) in p.iter().enumerate().take(2) {
+                let s: f64 = (0..n).map(|i| t.value(q, i) * cell.vertices[i][d]).sum();
+                assert!((s - x).abs() < 1e-13);
+            }
+        }
+    }
+}

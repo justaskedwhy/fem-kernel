@@ -73,6 +73,17 @@ fn blame(e: ErrorObject, m: &SlotUse) -> ErrorObject {
     e.with_module(m.record.id.as_str())
 }
 
+/// The cubic with the values and rates `[u, u']` at both ends of a step of
+/// `dt`, at the part `w` of it (D-103).
+fn hermite(w: f64, dt: f64, old: [&[f64]; 2], new: [&[f64]; 2]) -> Vec<f64> {
+    let v = 1.0 - w;
+    let (from, to) = (v * v * (1.0 + 2.0 * w), w * w * (1.0 + 2.0 * v));
+    let (leave, arrive) = (dt * w * v * v, -dt * w * w * v);
+    (0..old[0].len())
+        .map(|i| from * old[0][i] + leave * old[1][i] + to * new[0][i] + arrive * new[1][i])
+        .collect()
+}
+
 impl Run {
     // ------------------------------------------------------------ initial data
 
@@ -828,8 +839,17 @@ impl Run {
                 let old = Engine::read_slot(&l.state.scratch()[0])?;
                 if times.interpolate {
                     let w = (o - t) / taken;
-                    let mix = old.iter().zip(&new).map(|(a, b)| a + w * (b - a));
-                    mix.collect()
+                    match (l.state.scratch().get(1), l.state.committed().get(1)) {
+                        (Some(a), Some(b)) => {
+                            let (a, b) = (Engine::read_slot(a)?, Engine::read_slot(b)?);
+                            hermite(w, taken, [&old, &a], [&new, &b])
+                        }
+                        // A state without u'.
+                        _ => {
+                            let mix = old.iter().zip(&new).map(|(a, b)| a + w * (b - a));
+                            mix.collect()
+                        }
+                    }
                 } else {
                     let (u, ts) = match o - t < t_new - o {
                         true => (old, t),

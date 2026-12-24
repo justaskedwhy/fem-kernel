@@ -159,6 +159,8 @@ pub struct Instance {
     pub name: String,
     handle: Box<dyn ModuleHandle>,
     busy: AtomicBool,
+    /// Held by [`Host::call_in_turn`].
+    turn: Mutex<()>,
     requires: ServiceSet,
     /// Longest time a call may take: of its slot, else of its manifest.
     timeout: Option<Duration>,
@@ -765,6 +767,7 @@ impl Host {
             name: name.to_string(),
             handle,
             busy: AtomicBool::new(false),
+            turn: Mutex::default(),
             timeout: self.timeout_of(&rec, name),
             config: config.as_object().cloned().unwrap_or_default(),
             seeds: config.as_object().map(seeds).unwrap_or_default(),
@@ -1035,6 +1038,15 @@ impl Host {
             objects: Arc::new(Mutex::new(ObjTable::default())),
         };
         self.call_in(id, spec, &tree)
+    }
+
+    /// The same for a module that several threads need at once, such as an
+    /// element while blocks are computed side by side: they wait for each
+    /// other. Not from inside a call.
+    pub fn call_in_turn(&self, id: InstanceId, spec: CallSpec) -> Result<CallOutput, ErrorObject> {
+        let inst = self.known(id)?;
+        let _turn = inst.turn.lock().unwrap_or_else(|e| e.into_inner());
+        self.call(id, spec)
     }
 
     /// A call made while serving a request (an `ext.*` service backed by

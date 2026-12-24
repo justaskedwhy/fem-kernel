@@ -196,6 +196,40 @@ impl FunctionSpace {
         }
     }
 
+    /// The field with the dof values `u` at reference points of `cells` of
+    /// a block, `(cells, points, components)`, from an element that
+    /// computes such values itself; `None` for the others.
+    pub fn evaluate(
+        &self,
+        block: u16,
+        cells: &[i32],
+        u: &[f64],
+        pts: &[[f64; 3]],
+    ) -> Result<Option<Vec<f64>>> {
+        let el = &self.elements[block as usize];
+        if !el.evaluates() {
+            return Ok(None);
+        }
+        let (n, bs) = (el.ndofs(), self.parts.dofmap.block_size());
+        let mut on = self.extractor(block, cells);
+        // Every component of a cell is a function.
+        let mut dofs = vec![0.0; cells.len() * bs * n];
+        for (c, own) in dofs.chunks_exact_mut(bs * n).enumerate() {
+            for (k, v) in on.coefficients(c, u)?.into_iter().enumerate() {
+                own[(k % bs) * n + k / bs] = v;
+            }
+        }
+        let Some(v) = el.evaluate(&dofs, pts)? else {
+            return Ok(None);
+        };
+        let mut out = vec![0.0; v.len()];
+        for (i, v) in v.into_iter().enumerate() {
+            let (f, q) = (i / pts.len(), i % pts.len());
+            out[(f / bs * pts.len() + q) * bs + f % bs] = v;
+        }
+        Ok(Some(out))
+    }
+
     /// True when the builder has an interpolation of its own.
     pub fn interpolates(&self) -> bool {
         self.interp.as_ref().is_some_and(|b| b.interpolates())
@@ -347,6 +381,20 @@ impl FunctionSpace {
                     SpaceError::NoFunctionals("target element has no functionals".into())
                 })?
                 .points;
+            let cells: Vec<i32> = (starts[b] as i32..starts[b + 1] as i32).collect();
+            for part in cells.chunks(EVALUATE_CELLS) {
+                let Some(x) = from.evaluate(b as u16, part, values, pts)? else {
+                    break;
+                };
+                for (c, x) in part.iter().zip(x.chunks_exact(pts.len() * bs)) {
+                    for (&nd, x) in dt.cell(*c as usize).iter().zip(x.chunks_exact(bs)) {
+                        v[nd as usize * bs..][..bs].copy_from_slice(x);
+                    }
+                }
+            }
+            if from.elements[b].evaluates() {
+                continue;
+            }
             from.elements[b].tabulate(pts, 0, &mut tab)?;
             for c in starts[b]..starts[b + 1] {
                 let src = ds.cell(c);
@@ -377,6 +425,9 @@ pub struct Extractor<'a> {
     from: usize,
     asked: Vec<Vec<f64>>,
 }
+
+/// Cells per call of a module's `evaluate`.
+pub const EVALUATE_CELLS: usize = 256;
 
 /// Cells per call of a module's `extract`.
 const EXTRACT_CELLS: usize = 256;

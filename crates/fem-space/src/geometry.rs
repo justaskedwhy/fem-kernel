@@ -8,7 +8,7 @@ use std::sync::Arc;
 use fem_mesh::{CellBlock, Mesh};
 
 use crate::element::{BasisTable, Element};
-use crate::lagrange::Lagrange;
+use crate::polygon::nodal;
 use crate::{Result, SpaceError};
 
 /// Geometry at points of a batch of cells, row-major:
@@ -86,7 +86,7 @@ pub struct NodeGeometry {
 }
 
 impl NodeGeometry {
-    /// The map of a mesh. Polygon blocks have no node map (D-021).
+    /// The map of a mesh. Polyhedra have no node map (D-021).
     pub fn new(mesh: &Mesh) -> Result<NodeGeometry> {
         NodeGeometry::with(mesh, &[])
     }
@@ -110,8 +110,8 @@ impl NodeGeometry {
                         let at = e.functionals().map(|f| &f.points);
                         at.is_some() && at == nodes
                     });
-                    let el: Arc<dyn Element> = match (Lagrange::on(refcell.clone(), *order), own) {
-                        (Ok(l), _) => Arc::new(l),
+                    let el: Arc<dyn Element> = match (nodal(refcell.clone(), *order, 1), own) {
+                        (Ok(l), _) => l,
                         (Err(_), Some(e)) => e.clone(),
                         (Err(e), None) => return Err(e),
                     };

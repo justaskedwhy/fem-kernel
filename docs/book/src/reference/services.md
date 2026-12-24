@@ -76,7 +76,7 @@ What a module can ask of the kernel while one of its operations runs. The manife
 
 | Service | Arguments | |
 |---|---|---|
-| `core.nonlinear.solve` | `u`, `t?`, `atol?`, `jacobian_every?`, `line_search?`, `max_iters?`, `out?`, `rtol?`, `slot?` | Newton loop kept in the kernel: residual, Jacobian, linear solve, update |
+| `core.nonlinear.solve` | `u`, `t?`, `atol?`, `b?`, `jacobian_every?`, `line_search?`, `max_iters?`, `out?`, `rtol?`, `slot?`, `terms?` | Newton loop kept in the kernel: residual, Jacobian, linear solve, update |
 
 ## `core.output`
 

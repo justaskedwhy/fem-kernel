@@ -18,6 +18,7 @@ use fem_store::{Owner, Store};
 use fem_units::Unit;
 use serde_json::{Map, Value, json};
 
+use crate::step::StepEquation;
 use crate::system::{At, System};
 
 /// Between the name of a history and that of one vector of its entries.
@@ -801,7 +802,8 @@ impl Engine {
     }
 
     /// The kernel's Newton loop, for `core.nonlinear.solve`. In stationary
-    /// runs the scheduler repeats the same steps as nodes.
+    /// runs the scheduler repeats the same steps as nodes. `step`: the
+    /// equation to solve in place of the stationary one.
     pub fn newton(
         &self,
         host: &Host,
@@ -809,11 +811,13 @@ impl Engine {
         slot: &str,
         u0: &[f64],
         t: f64,
+        step: Option<StepEquation>,
         limits: NewtonSettings,
     ) -> Res<(Newton, bool)> {
         let sys = self.system()?;
         self.time_operators(host, &sys, t)?;
         let mut n = Newton::new(sys, u0, t, limits)?;
+        n.step = step.map(Arc::new);
         loop {
             let r = self.par("residual", n.residual())?;
             match n.check(r)? {
@@ -841,12 +845,14 @@ pub enum NewtonStep {
     GivesUp,
 }
 
-/// Newton on the stationary residual (D-101): `J(u) du = -R(u)`,
+/// Newton on the stationary residual, or on the equation of an implicit
+/// step (D-101): `J(u) du = -R(u)`,
 /// `u += du`. With `line_search` the step is halved until the residual gets
 /// smaller; with `jacobian_every = k` the Jacobian, and so its setup in the
 /// solver, serves `k` steps.
 pub struct Newton {
     sys: Arc<System>,
+    step: Option<Arc<StepEquation>>,
     /// The iterate.
     pub u: Arc<Vec<f64>>,
     t: f64,
@@ -901,6 +907,7 @@ impl Newton {
         }
         Ok(Newton {
             sys,
+            step: None,
             u: Arc::new(u),
             t,
             limits,
@@ -928,7 +935,7 @@ impl Newton {
     /// The residual at the iterate, as a task.
     pub fn residual(&self) -> impl FnOnce(&TaskCtx) -> Res<Residual> + Send + 'static {
         let (s, u, t) = (self.sys.clone(), self.u.clone(), self.t);
-        let free = self.free.clone();
+        let (free, step) = (self.free.clone(), self.step.clone());
         let search = match self.limits.line_search {
             true => self.last.clone().zip(self.norms.last().copied()),
             false => None,
@@ -936,7 +943,11 @@ impl Newton {
         let (enough, later) = (self.enough(), !self.norms.is_empty());
         move |ctx| {
             let at = |u: &[f64]| -> Res<(Vec<f64>, f64)> {
-                match s.vector(ctx, &s.residual, At::state(t, u)) {
+                let r = match &step {
+                    Some(e) => e.residual(&s, ctx, t, u),
+                    None => s.vector(ctx, &s.residual, At::state(t, u)),
+                };
+                match r {
                     Ok(r) => {
                         let n = norm(&r, &free);
                         Ok((r, n))
@@ -1028,9 +1039,12 @@ impl Newton {
         alloc: &Arc<Allocator>,
     ) -> impl FnOnce(&TaskCtx) -> Res<Arc<PxfObject>> + Send + 'static {
         let (s, u, t) = (self.sys.clone(), self.u.clone(), self.t);
-        let alloc = alloc.clone();
+        let (alloc, step) = (alloc.clone(), self.step.clone());
         move |ctx| {
-            let j = s.matrix(ctx, &[(1.0, &s.jacobian)], At::state(t, &u))?;
+            let j = match &step {
+                Some(e) => e.jacobian(&s, ctx, t, &u)?,
+                None => s.matrix(ctx, &[(1.0, &s.jacobian)], At::state(t, &u))?,
+            };
             j.to_pxf(&alloc, s.forms.unit())
                 .map(Arc::new)
                 .map_err(|e| ErrorObject::new(e.code(), e.to_string()))

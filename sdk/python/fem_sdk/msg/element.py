@@ -96,6 +96,8 @@ class ElementEvaluateParams(Open):
     call: int | None = None
     stage: str | None = None
     cores: int | None = None
+    cell_type: str | None = None
+    order: int | None = None
     inputs: ElementEvaluateInputs
 
 

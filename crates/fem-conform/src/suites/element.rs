@@ -47,7 +47,7 @@ const TESTS: &[Test] = &[
         level: Level::Basic,
         needs: always,
         expects: codes::CONFORMANCE_CONTRACT,
-        causes: "More than one dof per face of a 3D cell: element/1 has no way to give their order in every orientation (D-024).",
+        causes: "face_perms that leaves out or repeats a dof, or two dofs of a face at one point.",
         run: permutations,
     },
     Test {
@@ -87,7 +87,43 @@ const TESTS: &[Test] = &[
         run: traces,
     },
     super::perf("conform.element.008"),
+    Test {
+        id: "conform.element.009",
+        purpose: "evaluate gives the values that follow from the table",
+        level: Level::Strict,
+        needs: evaluates,
+        expects: codes::CONFORMANCE_ACCURACY,
+        causes: "Functions and points swapped in the answer, or the dofs taken in another order than in tabulate.",
+        run: evaluated,
+    },
 ];
+
+fn evaluates(cx: &Ctx) -> Result<(), String> {
+    match cx.capability("evaluate") == true {
+        true => Ok(()),
+        false => Err("the module has no evaluate".into()),
+    }
+}
+
+fn evaluated(cx: &mut Ctx) -> R {
+    each(cx, &mut |_, _, cell, el| {
+        let (n, pts) = (el.ndofs(), inside(&cell.vertices));
+        let t = table(el, &pts, 0)?;
+        // Two functions at once.
+        let dofs: Vec<f64> = (0..2 * n).map(|i| 1.0 + (i * i % 7) as f64).collect();
+        let v = el.evaluate(&dofs, &pts)?.unwrap_or_default();
+        for (f, own) in dofs.chunks_exact(n).enumerate() {
+            for q in 0..pts.len() {
+                let want: f64 = own.iter().zip(0..).map(|(u, i)| u * t.value(q, i)).sum();
+                let got = v[f * pts.len() + q];
+                within((got - want).abs(), 1e-9 * (1.0 + want.abs()), || {
+                    format!("function {f} at point {q} of {}", cell.name)
+                })?;
+            }
+        }
+        Ok(())
+    })
+}
 
 fn continuous(cx: &Ctx) -> Result<(), String> {
     match cx.capability("continuity").as_str() {

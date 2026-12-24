@@ -27,7 +27,9 @@ pub enum CellBlock {
         /// `(C,)` i32 tags, if given.
         tags: Option<PxfArray>,
     },
-    /// Polytopal cells (D-021): CSR offsets into a flat vertex list. A
+    /// Polytopal cells (D-021) without a reference cell: polyhedra, and
+    /// polygons of several lengths in one block (see [`crate::polygon`]).
+    /// CSR offsets into a flat vertex list. A
     /// polygon lists its vertices walking around it; a polyhedron lists
     /// its vertices in any order and adds a face list in CSR.
     Poly {
@@ -278,6 +280,21 @@ impl Mesh {
                     }
                     None
                 };
+                let same = match faces {
+                    None => crate::polygon::common(&offsets.to_vec::<i64>()?),
+                    Some(_) => None,
+                };
+                if let Some(n) = same.filter(|n| conn.len() == n * (offsets.len() - 1)) {
+                    let (cell, order, _) = reg.resolve(&format!("polygon{n}"))?;
+                    blocks.push(CellBlock::Fixed {
+                        cell,
+                        refcell: reg.get(cell).clone(),
+                        order,
+                        conn: conn.reshaped(&[offsets.len() - 1, n])?,
+                        tags,
+                    });
+                    continue;
+                }
                 blocks.push(CellBlock::Poly {
                     dim,
                     offsets,

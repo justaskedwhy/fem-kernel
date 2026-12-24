@@ -150,6 +150,8 @@ public:
 
     /// `ref_dof_points` (L, dim), without unit; optional.
     view<const double, 2> ref_dof_points() const { return at("ref_dof_points").view<double, 2>(); }
+    /// `face_perms` (F, 8, K), indices; optional.
+    view<const std::int32_t, 3> face_perms() const { return at("face_perms").view<std::int32_t, 3>(); }
 };
 
 /// An error estimate per cell, for refinement.

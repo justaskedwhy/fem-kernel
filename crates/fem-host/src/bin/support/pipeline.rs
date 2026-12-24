@@ -1,13 +1,16 @@
 //! Pipeline roles of the test module: function spaces, boundary
 //! conditions, form transforms. The module id picks the variant.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 
+use fem_mesh::RefCellRegistry;
 use fem_pxf::{DType, PxfBuilder, PxfObject, PxfType, types};
 use fem_shm::Allocator;
+use fem_space::{BasisTable, Element};
 use fem_units::Unit;
 use serde_json::{Value, json};
 
@@ -184,7 +187,11 @@ pub fn run(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Option<Res<(Value, Ou
         "local" | "local_facets" | "action" | "assemble" => Some(formulation::run(a, c)),
         "run" if c.module.starts_with("test.whole") => Some(whole(a, m, c)),
         "apply" if c.module.starts_with("test.cells") => one("mesh", own_cells(a, c)),
+        "apply" if c.module == "test.tiles" => one("mesh", tiles(a, c)),
         "describe" | "tabulate" | "rule" if c.module.starts_with("test.big") => big(a, c),
+        "describe" if c.module.starts_with("test.nodal") => one("spec", nodal_spec(a, c)),
+        "tabulate" if c.module.starts_with("test.nodal") => one("table", nodal_table(a, c)),
+        "evaluate" if c.module.starts_with("test.nodal") => one("values", nodal_values(a, c)),
         "describe" if c.module == "test.flux" => one("spec", Ok(flux(a, c))),
         "transform" => Some(rewritten(a, c).map(|o| (json!({}), o))),
         _ => None,
@@ -314,6 +321,191 @@ fn own_cells(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
         .i32("facets/0/connectivity", &[tags.len(), 2], &sides)
         .i32("facets/0/tags", &[tags.len()], &tags)
         .done())
+}
+
+/// The truncated square tiling: every point of a mesh of quads that is not
+/// on the boundary becomes a small square standing on its tip, which cuts
+/// the corners off the cells around it. They have 5, 6 or 8 sides then.
+fn tiles(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
+    let mut points = c.numbers("mesh", "points")?;
+    let old = points.clone();
+    let cells = c.indices("mesh", "blocks/0/connectivity")?;
+    let sides = c.indices("mesh", "facets/0/connectivity")?;
+    let tags = c.indices("mesh", "facets/0/tags")?;
+    let outer: BTreeSet<i32> = sides.iter().copied().collect();
+    // The new point next to `v` on the way to `w`; the first one of every
+    // `v` takes its number.
+    let mut near: BTreeMap<i32, Vec<(i32, i32)>> = BTreeMap::new();
+    let mut toward = |v: i32, w: i32| -> i32 {
+        let known = near.entry(v).or_default();
+        if let Some((_, p)) = known.iter().find(|(x, _)| *x == w) {
+            return *p;
+        }
+        let at = |n: i32, d: usize| old[n as usize * 3 + d];
+        let x = [0, 1, 2].map(|d| at(v, d) + 0.25 * (at(w, d) - at(v, d)));
+        let p = match known.is_empty() {
+            true => {
+                points[v as usize * 3..][..3].copy_from_slice(&x);
+                v
+            }
+            false => {
+                points.extend(x);
+                points.len() as i32 / 3 - 1
+            }
+        };
+        known.push((w, p));
+        p
+    };
+    let mut rings: Vec<Vec<i32>> = Vec::new();
+    for q in cells.chunks(4) {
+        let walk = [q[0], q[1], q[3], q[2]];
+        let mut ring = Vec::new();
+        for i in 0..4 {
+            let (from, v, to) = (walk[(i + 3) % 4], walk[i], walk[(i + 1) % 4]);
+            match outer.contains(&v) {
+                true => ring.push(v),
+                false => ring.extend([toward(v, from), toward(v, to)]),
+            }
+        }
+        rings.push(ring);
+    }
+    for (v, mut list) in near {
+        let turn = |w: i32| {
+            let d = |k: usize| old[w as usize * 3 + k] - old[v as usize * 3 + k];
+            d(1).atan2(d(0))
+        };
+        list.sort_by(|a, b| turn(a.0).total_cmp(&turn(b.0)));
+        rings.push(list.into_iter().map(|(_, p)| p).collect());
+    }
+    let mut meta = c.input("mesh")?.meta().clone();
+    meta["cell_blocks"] = json!([{"cell_type": "polygon", "order": 1}]);
+    let mut offsets = vec![0];
+    for r in &rings {
+        offsets.push(offsets[offsets.len() - 1] + r.len() as i64);
+    }
+    let rings = rings.concat();
+    Ok(Make::new::<types::Mesh>(a, meta)
+        .f64("points", &[points.len() / 3, 3], Unit::ONE, &points)
+        .i64("blocks/0/offsets", &[offsets.len()], &offsets)
+        .i32("blocks/0/vertices", &[rings.len()], &rings)
+        .i32("facets/0/connectivity", &[tags.len(), 2], &sides)
+        .i32("facets/0/tags", &[tags.len()], &tags)
+        .done())
+}
+
+/// The kernel's nodal element that the call asks for.
+fn nodal(c: &Call<'_>) -> Res<Arc<dyn Element>> {
+    let name = c.params["cell_type"].as_str().unwrap_or_default();
+    let reg = RefCellRegistry::builtin();
+    let (id, _, _) = reg.resolve(name).map_err(|e| fail(e.to_string()))?;
+    let order = c.params["order"].as_u64().unwrap_or(1) as u8;
+    fem_space::nodal(reg.get(id).clone(), order, 1).map_err(|e| fail(e.to_string()))
+}
+
+/// Its dofs one entity after the other, the order element modules have; the
+/// kernel's own is another one on quadrilaterals and hexahedra.
+fn by_entity(el: &dyn Element) -> Vec<usize> {
+    let cell = el.refcell();
+    let mut out = Vec::new();
+    for d in 0..=cell.dim {
+        let n = if d == cell.dim {
+            1
+        } else {
+            cell.sub_entities(d).len()
+        };
+        let n = if d == 0 { cell.vertices.len() } else { n };
+        for e in 0..n {
+            out.extend(el.entity_dofs(d, e).iter().map(|&i| i as usize));
+        }
+    }
+    out
+}
+
+/// Its description with its points; as `test.nodal_perms` also with the order
+/// of the dofs of every face, as `test.nodal_silent` with neither.
+fn nodal_spec(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
+    let el = nodal(c)?;
+    let dim = el.refcell().dim as usize;
+    let own = |d: usize| el.entity_dofs(d as u8, 0).len();
+    let shared = |d: usize| if d < dim { own(d) } else { 0 };
+    let per = [shared(0), shared(1), shared(2), own(dim)];
+    let meta = json!({
+        "family": "P", "order": c.params["order"], "cell_type": c.params["cell_type"],
+        "value_shape": [], "continuity": "H1", "mapping": "identity",
+        "dofs_per_entity": {"vertex": per[0], "edge": per[1], "face": per[2], "cell": per[3]},
+    });
+    let mut o = Make::new::<types::ElementSpec>(a, meta);
+    if c.module == "test.nodal_silent" {
+        return Ok(o.done());
+    }
+    if c.module == "test.nodal_perms" {
+        let (faces, k) = (el.refcell().sub_entities(2).len(), per[2]);
+        let mut v = Vec::new();
+        for f in 0..faces {
+            let own = el.entity_dofs(2, f);
+            for code in 0..8 {
+                let dofs = el.entity_perm(2, f, code);
+                let place = |d: &u16| own.iter().position(|x| x == d).unwrap() as i32;
+                v.extend(dofs.iter().map(place));
+            }
+        }
+        o = o.i32("face_perms", &[faces, 8, k], &v);
+    }
+    let at = &el.functionals().ok_or_else(|| fail("no points"))?.points;
+    let order = by_entity(&*el);
+    let at: Vec<f64> = order.iter().flat_map(|&i| at[i][..dim].to_vec()).collect();
+    Ok(o.f64("ref_dof_points", &[el.ndofs(), dim], Unit::ONE, &at)
+        .done())
+}
+
+/// Its functions at points: twice what they are as `test.nodal_wrong`.
+fn nodal_values(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
+    let table = nodal_table(a, c)?;
+    let t: Vec<f64> = table
+        .array("values")
+        .and_then(|a| a.to_vec())
+        .map_err(|e| fail(e.to_string()))?;
+    let n = nodal(c)?.ndofs();
+    let dofs = c.numbers("dofs", "values")?;
+    let by = if c.module == "test.nodal_wrong" {
+        2.0
+    } else {
+        1.0
+    };
+    let mut out = Vec::new();
+    for u in dofs.chunks(n) {
+        let at = |t: &[f64]| by * t.iter().zip(u).map(|(t, u)| t * u).sum::<f64>();
+        out.extend(t.chunks(n).map(at));
+    }
+    let shape = [dofs.len() / n, t.len() / n];
+    let o = Make::new::<types::Array>(a, json!({}));
+    Ok(o.f64("values", &shape, Unit::ONE, &out).done())
+}
+
+fn nodal_table(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
+    let el = nodal(c)?;
+    let dim = el.refcell().dim as usize;
+    let mut points = Vec::new();
+    for p in c.numbers("points", "values")?.chunks(dim) {
+        let mut x = [0.0; 3];
+        x[..dim].copy_from_slice(p);
+        points.push(x);
+    }
+    let mut t = BasisTable::default();
+    el.tabulate(&points, 1, &mut t)
+        .map_err(|e| fail(e.to_string()))?;
+    let (n, k) = (points.len(), el.ndofs());
+    let order = by_entity(&*el);
+    let of = |all: &[f64], w: usize| -> Vec<f64> {
+        let at = (0..n).flat_map(|q| order.iter().map(move |i| (q * k + i) * w));
+        at.flat_map(|i| all[i..i + w].to_vec()).collect()
+    };
+    Ok(
+        Make::new::<types::BasisTable>(a, json!({"element_id": "nodal"}))
+            .f64("values", &[n, k, 1], Unit::ONE, &of(&t.values, 1))
+            .f64("derivs", &[n, k, dim, 1], Unit::ONE, &of(&t.derivs, dim))
+            .done(),
+    )
 }
 
 /// What a Raviart-Thomas element of lowest order says about itself.

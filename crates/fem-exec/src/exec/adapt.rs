@@ -118,12 +118,14 @@ impl Run {
         }
     }
 
-    /// Keeps what a transform says of its mesh besides the mesh.
+    /// Keeps what a transform says of its mesh besides the mesh: the parent
+    /// map, with the number each new cell has in it when that is another
+    /// one, and the constraints.
     pub(super) fn refined(
         &mut self,
         old: &PxfObject,
         new: &PxfObject,
-        parent: Option<&Arc<PxfObject>>,
+        parent: Option<(&Arc<PxfObject>, Option<&[usize]>)>,
         constraints: Option<&Arc<PxfObject>>,
     ) -> Res<()> {
         self.adapting.constraints = constraints.cloned();
@@ -132,10 +134,14 @@ impl Run {
         }
         let cells = fem_host::negotiate::cells;
         self.adapting.same = cells(old) == cells(new);
-        let (Some(p), Some((u, _))) = (parent, &self.last) else {
+        let (Some((p, order)), Some((u, _))) = (parent, &self.last) else {
             return Ok(());
         };
         let map = CellMap::from_pxf(p).map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
+        let map = match order {
+            Some(from) => map.reordered(from),
+            None => map,
+        };
         let sys = self.eng.system()?;
         let spaces = sys.fields.iter().map(|f| f.space.clone()).collect();
         self.adapting.moved = Some((spaces, u.clone(), map));

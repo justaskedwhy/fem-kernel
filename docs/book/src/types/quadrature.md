@@ -34,7 +34,7 @@ What `[capabilities]` in the manifest can say:
 | `deterministic` | `bool` | `true` | Same inputs give bit-identical outputs |
 | `max_cells` | `int` | `0` | Largest block the module accepts; 0 = no limit |
 | `max_degree` | `int` | `1` |  |
-| `polytopes` | `bool` | `false` |  |
+| `polytopes` | `bool` | `false` | Takes polygons. cell_type is then polygon&lt;n>, such as polygon5: the regular one with n sides, 3 to 32, its vertices on the unit circle counter-clockwise from (1, 0) |
 
 ## What the kernel checks
 

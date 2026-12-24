@@ -30,6 +30,7 @@ pub mod plugs;
 pub mod points;
 mod sched;
 pub mod services;
+pub mod step;
 pub mod system;
 mod whole;
 

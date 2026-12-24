@@ -1026,3 +1026,62 @@ fn inverted_cells_are_all_listed() {
         assert!(e.to_string().contains(&format!("and {} more", all - 20)));
     }
 }
+
+/// Polygons of one length are cells like any other, and blocks with more
+/// than one length are cut into such blocks (D-021).
+#[test]
+fn polygons_of_one_length_have_a_reference_cell() {
+    let a = alloc();
+    let meta = json!({"dim": 2, "gdim": 2, "node_ordering": "pxf-1",
+        "cell_blocks": [{"cell_type": "polygon"}]});
+    // Two rectangles with a triangle between them on top of a triangle.
+    let build = |rings: &[&[i32]]| {
+        let mut b = PxfBuilder::of::<types::Mesh>(&a, meta.clone());
+        let unit = Some("m".parse().unwrap());
+        let (mut off, mut all) = (vec![0i64], Vec::new());
+        for r in rings {
+            all.extend_from_slice(r);
+            off.push(all.len() as i64);
+        }
+        let n = rings.len();
+        let p = b.array("points", DType::F64, &[6, 3], unit).unwrap();
+        let o = b
+            .array("blocks/0/offsets", DType::I64, &[n + 1], None)
+            .unwrap();
+        let v = b
+            .array("blocks/0/vertices", DType::I32, &[all.len()], None)
+            .unwrap();
+        let t = b
+            .array("blocks/0/cell_tags", DType::I32, &[n], None)
+            .unwrap();
+        let q = b.array("partition", DType::I32, &[n], None).unwrap();
+        #[rustfmt::skip]
+        b.fill_from(p, &[0., 0., 0., 1., 0., 0., 1., 1., 0., 0., 1., 0., 2., 0.5, 0., 1., 0.5, 0.]).unwrap();
+        b.fill_from(o, &off).unwrap();
+        b.fill_from(v, &all).unwrap();
+        b.fill_from(t, &(10..10 + n as i32).collect::<Vec<_>>())
+            .unwrap();
+        b.fill_from(q, &(0..n as i32).collect::<Vec<_>>()).unwrap();
+        b.finish().unwrap()
+    };
+    let reg = RefCellRegistry::builtin();
+    let o = build(&[&[1, 4, 5], &[0, 1, 5, 2, 3], &[5, 4, 2]]);
+    let s = crate::polygon::sorted(&o, &a).unwrap().unwrap();
+    assert_eq!(s.from, [0, 2, 1]);
+    let m = Arc::new(Mesh::from_pxf(s.mesh, &reg).unwrap());
+    let names: Vec<_> = m.blocks().iter().map(|b| b.cell_name()).collect();
+    assert_eq!(names, ["polygon3", "polygon5"]);
+    let tags = |b: usize| m.blocks()[b].tags().unwrap().to_vec::<i32>().unwrap();
+    assert_eq!((tags(0), tags(1)), (vec![10, 12], vec![11]));
+    let part = m.partition().unwrap().to_vec::<i32>().unwrap();
+    assert_eq!(part, [0, 2, 1]);
+    assert!(crate::polygon::sorted(m.source(), &a).unwrap().is_none());
+    assert_eq!(counts(1, m), [6, 8, 3]);
+    // The straight corner of the ring of five is fine, a reentrant one or
+    // the wrong way around is not.
+    assert!(Mesh::from_pxf(build(&[&[0, 1, 5, 2, 3]]), &reg).is_ok());
+    for ring in [&[0, 1, 4, 5, 3][..], &[3, 2, 5, 1, 0]] {
+        let e = Mesh::from_pxf(build(&[ring]), &reg).unwrap_err();
+        assert!(matches!(e, MeshError::InvertedCells { .. }), "{e}");
+    }
+}

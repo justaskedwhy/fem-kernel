@@ -27,7 +27,7 @@ pub struct Lagrange {
     /// Rational pyramid space instead of polynomials.
     pyramid: bool,
     block: usize,
-    perms: HashMap<(u8, usize, u8), Vec<u16>>,
+    perms: Perms,
     functionals: LocalFunctionals,
 }
 
@@ -111,7 +111,7 @@ impl Lagrange {
             perms: HashMap::new(),
             functionals,
         };
-        el.perms = el.make_perms();
+        el.perms = nodal_perms(&el.refcell, &el.layout.points, &el.layout.entity_nodes);
         Ok(el)
     }
 
@@ -131,35 +131,36 @@ impl Lagrange {
     pub fn layout(&self) -> &NodeLayout {
         &self.layout
     }
+}
 
-    /// Orientation permutations of every shared entity (edges, and faces of
-    /// 3D cells), for every code.
-    fn make_perms(&self) -> HashMap<(u8, usize, u8), Vec<u16>> {
-        let mut out = HashMap::new();
-        let rc = &self.refcell;
-        for d in 1..rc.dim {
-            for (e, verts) in rc.sub_entities(d).iter().enumerate() {
-                let nodes = &self.layout.entity_nodes[d as usize][e];
-                let vx: Vec<[f64; 3]> = verts.iter().map(|&v| rc.vertices[v as usize]).collect();
-                let ncodes: u8 = match (d, verts.len()) {
-                    (1, _) => 2,
-                    (_, n) => 2 * n as u8,
-                };
-                for code in 0..ncodes {
-                    let mut keyed: Vec<(Vec<i64>, u16)> = nodes
-                        .iter()
-                        .map(|&nd| {
-                            let p = self.layout.points[nd as usize];
-                            (canonical_key(&vx, &p, d, code), nd)
-                        })
-                        .collect();
-                    keyed.sort();
-                    out.insert((d, e, code), keyed.into_iter().map(|(_, n)| n).collect());
-                }
+/// Dofs by entity dimension, entity and orientation code.
+pub type Perms = HashMap<(u8, usize, u8), Vec<u16>>;
+
+/// Orientation permutations of every shared entity (edges, and faces of 3D
+/// cells), for every code (D-024), of an element with its dofs at `points`:
+/// the dofs of an entity sorted by where they sit seen from its canonical
+/// orientation. `dofs[d][e]` are the dofs on entity `e` of dimension `d`.
+pub fn nodal_perms(rc: &RefCell, points: &[[f64; 3]], dofs: &[Vec<Vec<u16>>; 4]) -> Perms {
+    let mut out = HashMap::new();
+    for d in 1..rc.dim {
+        for (e, verts) in rc.sub_entities(d).iter().enumerate() {
+            let nodes = &dofs[d as usize][e];
+            let vx: Vec<[f64; 3]> = verts.iter().map(|&v| rc.vertices[v as usize]).collect();
+            let ncodes: u8 = match (d, verts.len()) {
+                (1, _) => 2,
+                (_, n) => 2 * n as u8,
+            };
+            for code in 0..ncodes {
+                let mut keyed: Vec<(Vec<i64>, u16)> = nodes
+                    .iter()
+                    .map(|&nd| (canonical_key(&vx, &points[nd as usize], d, code), nd))
+                    .collect();
+                keyed.sort();
+                out.insert((d, e, code), keyed.into_iter().map(|(_, n)| n).collect());
             }
         }
-        out
     }
+    out
 }
 
 fn eval(pyramid: bool, exps: &[[usize; 3]], k: usize, p: &[f64; 3]) -> poly::PolyEval {
