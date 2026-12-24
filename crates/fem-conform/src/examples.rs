@@ -454,7 +454,10 @@ mod tests {
             let dir = d.file_name().into_string().unwrap();
             for f in std::fs::read_dir(d.path()).unwrap().map(|f| f.unwrap()) {
                 let name = f.file_name().into_string().unwrap();
-                if !f.file_type().unwrap().is_file() || name == "README.md" || name == "modules.lock" {
+                if !f.file_type().unwrap().is_file()
+                    || name == "README.md"
+                    || name == "modules.lock"
+                {
                     continue;
                 }
                 n += 1;
