@@ -77,13 +77,7 @@ fn against(
 
 /// Fields, values and tags of `[[bc]]` and the tags of `[[constraint]]` and
 /// the integrals: everything about them that needs no mesh.
-pub fn conditions(
-    doc: &ProblemFile,
-    ucx: &UnitCtx,
-    pipe: &Pipeline,
-    forms: &Forms,
-    d: &mut Diags,
-) {
+pub fn conditions(doc: &ProblemFile, ucx: &UnitCtx, pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
     if pipe.spans.iter().any(|s| s.replaces("bc")) {
         return;
     }
@@ -115,7 +109,8 @@ pub fn conditions(
         }
         let known = ["component".to_string()];
         for key in bc.params.keys().filter(|k| **k != known[0]) {
-            let m = format!("unknown key `{key}`: without a module in `use` there is only component");
+            let m =
+                format!("unknown key `{key}`: without a module in `use` there is only component");
             let x = d.error(codes::SCHEMA_UNKNOWN_KEY, &format!("{p}.params.{key}"), m);
             x.suggestion = suggest(key, &known).map(|s| format!("did you mean `{s}`?"));
         }
@@ -389,9 +384,8 @@ fn matrices(pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
         }
         false => vec![forms.eqs.iter().map(|e| &e.form).collect()],
     };
-    let not = |m: &Vec<&fem_form::WeakForm>| {
-        fem_form::symmetric(m, &fields, dims, &value) == Some(false)
-    };
+    let not =
+        |m: &Vec<&fem_form::WeakForm>| fem_form::symmetric(m, &fields, dims, &value) == Some(false);
     if matrices.iter().any(not) {
         let kinds = matrix_kinds(&u.record);
         let m = format!(

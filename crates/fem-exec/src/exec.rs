@@ -406,7 +406,12 @@ fn begin(
     for u in pipe.uses() {
         // What the module says it needs, for the warnings about memory
         // (D-066). The manifest was checked when it was read.
-        let hint = u.record.manifest.memory.as_ref().and_then(|m| m.hint.as_ref());
+        let hint = u
+            .record
+            .manifest
+            .memory
+            .as_ref()
+            .and_then(|m| m.hint.as_ref());
         let hint = hint.and_then(|h| serde_json::to_value(h).ok());
         if let Some(b) = hint.and_then(|h| fem_plan::load::parse_bytes(&h).ok()) {
             eng.store().set_hint(Owner::Module(u.record.id.clone()), b);

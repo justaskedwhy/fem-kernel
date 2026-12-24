@@ -216,7 +216,8 @@ mod tests {
         let line = |k: u32| 1.0 / f64::from(k + 1);
         for deg in 0..8u8 {
             let n = u32::from(deg);
-            let all = (0..=n).flat_map(|a| (0..=n).flat_map(move |b| (0..=n).map(move |c| [a, b, c])));
+            let all =
+                (0..=n).flat_map(|a| (0..=n).flat_map(move |b| (0..=n).map(move |c| [a, b, c])));
             for e in all {
                 let [a, b, c] = e;
                 let want = |cell: &str| match cell {
@@ -236,7 +237,10 @@ mod tests {
                     let got = integrate(&r, |p| {
                         p.iter().zip(e).map(|(x, k)| x.powi(k as i32)).product()
                     });
-                    assert!((got - want).abs() < 1e-14, "{cell} degree {deg}: {e:?} {got} {want}");
+                    assert!(
+                        (got - want).abs() < 1e-14,
+                        "{cell} degree {deg}: {e:?} {got} {want}"
+                    );
                 }
             }
         }

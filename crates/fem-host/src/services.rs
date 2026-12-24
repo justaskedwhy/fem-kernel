@@ -124,7 +124,8 @@ impl ServiceCtx<'_> {
         let old = self.object(out)?;
         let shape = |o: &PxfObject| -> Vec<(String, Vec<usize>)> {
             let all = o.arrays().iter();
-            all.map(|(k, a)| (k.to_string(), a.shape().to_vec())).collect()
+            all.map(|(k, a)| (k.to_string(), a.shape().to_vec()))
+                .collect()
         };
         if old.object_type() != obj.object_type() || shape(&old) != shape(&obj) {
             return Err(ErrorObject::new(

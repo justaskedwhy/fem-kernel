@@ -43,7 +43,7 @@ class Manifest(Closed):
     conformance: ManifestConformance | None = _F(default=None, description="What `fem conform` needs to know about this module (D-116)")
     entry: ManifestEntry
     error: list[AuthorError] | None = None
-    geometry: dict[str, Any] | None = _F(default=None, description="Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097)")
+    geometry: dict[str, Any] | None = _F(default=None, description="Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097). `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key")
     interface: ManifestInterface
     macros: dict[str, str] | None = None
     manifest_version: Annotated[int, _F(ge=1)] = _F(description="1 for this spec")

@@ -256,7 +256,7 @@ ElementSpecMeta ElementSpecMeta::parse(const json& j, const std::string& at) {
     f.need("continuity", o.continuity, [](const json& j, const std::string& at) { return get_choice(j, at, {"H1", "Hcurl", "Hdiv", "L2"}); });
     f.need("dofs_per_entity", o.dofs_per_entity, [](const json& j, const std::string& at) { return ElementSpecMetaDofsPerEntity::parse(j, at); });
     f.need("family", o.family, [](const json& j, const std::string& at) { return get_text(j, at); });
-    f.maybe("mapping", o.mapping, [](const json& j, const std::string& at) { return get_choice(j, at, {"identity", "covariant_piola", "contravariant_piola", "double_piola"}); });
+    f.maybe("mapping", o.mapping, [](const json& j, const std::string& at) { return get_choice(j, at, {"identity", "covariant_piola", "contravariant_piola", "double_covariant_piola", "double_contravariant_piola"}); });
     f.need("order", o.order, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.need("value_shape", o.value_shape, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); }); });
     return o;

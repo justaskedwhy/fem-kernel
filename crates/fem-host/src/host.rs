@@ -1118,11 +1118,8 @@ impl Host {
         let text = |k: &str| w.get(k).and_then(Value::as_str);
         let m = text("message").or(w.as_str()).map(str::to_string);
         let m = m.unwrap_or_else(|| w.to_string());
-        let mut e = ErrorObject::new(
-            warnings::HOST_MODULE_WARNING,
-            format!("{}: {m}", inst.name),
-        )
-        .with_module(inst.record.id.as_str());
+        let mut e = ErrorObject::new(warnings::HOST_MODULE_WARNING, format!("{}: {m}", inst.name))
+            .with_module(inst.record.id.as_str());
         if let Some(c) = text("code") {
             e = e.with_detail("code", c.to_string());
         }
@@ -1296,7 +1293,10 @@ impl Host {
             };
             let e = ErrorObject::new(
                 codes::HOST_PORT_UNITS,
-                format!("{side} {port}/{path} of {} {says} {want}, got {have}", inst.name),
+                format!(
+                    "{side} {port}/{path} of {} {says} {want}, got {have}",
+                    inst.name
+                ),
             )
             .with_module(inst.record.id.as_str())
             .with_detail("port", port.to_string())

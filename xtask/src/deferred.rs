@@ -40,7 +40,10 @@ pub fn check(root: &Path) -> Vec<String> {
         }
         for (n, texts) in refused {
             let known = |m: &&String| listed.iter().any(|r| r.message == **m);
-            match (texts.iter().find(known), texts.iter().max_by_key(|m| m.len())) {
+            match (
+                texts.iter().find(known),
+                texts.iter().max_by_key(|m| m.len()),
+            ) {
                 (Some(m), _) => found.push(m.clone()),
                 (None, Some(m)) => out.push(format!(
                     "{f}:{n}: docs/deferred.md does not list this message: {m}"

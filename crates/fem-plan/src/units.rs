@@ -4,8 +4,8 @@
 //! its number and its unit, and units are only compared.
 
 use fem_form::Shape;
-use fem_schema::generated::problem::{ExprText, Quantity, Units, UnitsSystem, Value};
 use fem_ids::{ErrorCode, codes, warnings};
+use fem_schema::generated::problem::{ExprText, Quantity, Units, UnitsSystem, Value};
 use fem_units::{Unit, UnitTable};
 
 use crate::diag::Diags;
@@ -199,9 +199,7 @@ impl UnitCtx {
     /// The unit of the `k`-th time derivative of something in `u`, with the
     /// run's time in `time`.
     pub fn rate(&self, u: Unit, time: Unit, k: usize) -> Unit {
-        (0..k)
-            .try_fold(u, |u, _| u.div(time))
-            .unwrap_or(Unit::ONE)
+        (0..k).try_fold(u, |u, _| u.div(time)).unwrap_or(Unit::ONE)
     }
 
     /// A unit expression.

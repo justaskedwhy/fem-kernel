@@ -97,7 +97,7 @@ impl CoeffSource<'_> {
     /// Polynomial degree the coefficient counts with in the default
     /// quadrature degree. A function counts one above the test functions,
     /// so sampling it costs no order of convergence.
-    pub(crate) fn order(&self, block: usize, test: u8) -> u8 {
+    pub fn order(&self, block: usize, test: u8) -> u8 {
         match self {
             CoeffSource::Field { space, .. } => {
                 space.elements().get(block).map_or(0, |e| e.spec().order)

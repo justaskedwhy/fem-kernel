@@ -409,7 +409,11 @@ pub fn report_text(run: &Path) -> Res<String> {
 /// An entry of `expect` in run.json as one line.
 fn expectation(x: &Value) -> String {
     let mut s = x["name"].as_str().unwrap_or("-").to_string();
-    for (key, label) in [("value", ""), ("expected", "expected "), ("error", "error ")] {
+    for (key, label) in [
+        ("value", ""),
+        ("expected", "expected "),
+        ("error", "error "),
+    ] {
         if let Some(v) = x[key].as_f64() {
             s += &format!(", {label}{v:.6e}");
         }

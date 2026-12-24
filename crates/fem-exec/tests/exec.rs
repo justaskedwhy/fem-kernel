@@ -90,6 +90,10 @@ ny = 2
 [mesher]
 use = "test.mesher@^0.1"
 
+# The tests below read values by the number of their node.
+[space]
+renumber = false
+
 [fields.u]
 space = { degree = 1 }
 units = "1"
@@ -523,7 +527,10 @@ fn nonlinear_settings() {
     let plan = run("atol = 0.5\nrtol = 0.5").0.plan.unwrap();
     assert_eq!(
         plan["nonlinear"],
-        serde_json::json!({"rtol": 0.5, "atol": 0.5, "max_iterations": 25})
+        serde_json::json!({
+            "rtol": 0.5, "atol": 0.5, "max_iterations": 25,
+            "line_search": false, "jacobian_every": 1,
+        })
     );
     for (keys, words) in [
         ("rtol = 0", "rtol"),
@@ -651,11 +658,7 @@ fn eigen_tables_are_checked() {
         "only used with",
     );
     let wrong = format!("{both}\n{}", target.replace("m^-2", "s"));
-    bad(
-        &eigen(&wrong, SLOT),
-        "units.mismatch",
-        "the eigenvalues have",
-    );
+    bad(&eigen(&wrong, SLOT), "units.mismatch", "the target is in s");
     // Two statements of the problem, or parameters in two places.
     let twice = format!("{both}\n\n[equations]\n{form}");
     bad(&eigen(&twice, SLOT), "plan.problem", "not both");

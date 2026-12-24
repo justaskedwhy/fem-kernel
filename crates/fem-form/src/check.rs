@@ -133,6 +133,9 @@ pub fn crosscheck(
     Ok(())
 }
 
+/// Fills in a coefficient at a point, or says that it does not know it.
+pub type Values<'a> = dyn Fn(&str, &[f64], &mut [f64]) -> bool + 'a;
+
 /// Whether the matrices of `forms`, added up, are symmetric at every point:
 /// row `(a, v)` and column `(b, u)` give the same as row `(b, u)` and column
 /// `(a, v)`. `fields` are the unknowns with their numbers of components, and
@@ -144,7 +147,7 @@ pub fn symmetric(
     forms: &[&WeakForm],
     fields: &[(String, usize)],
     (dim, gdim): (usize, usize),
-    value: &dyn Fn(&str, &[f64], &mut [f64]) -> bool,
+    value: &Values<'_>,
 ) -> Option<bool> {
     // Two basis functions at one point, the same for every field.
     const FUNCTIONS: usize = 2;
@@ -223,7 +226,8 @@ pub fn symmetric(
                     }
                 };
                 let (rows, cols) = (fields[i].1 * FUNCTIONS, fields[j].1 * FUNCTIONS);
-                let place = |at: usize, side: usize, size: usize| side / size * all + at + side % size;
+                let place =
+                    |at: usize, side: usize, size: usize| side / size * all + at + side % size;
                 for (at, v) in out.iter().enumerate() {
                     let (c, at) = (at / (len / CELLS), at % (len / CELLS));
                     let (r, q) = (at / (cols * sides), at % (cols * sides));

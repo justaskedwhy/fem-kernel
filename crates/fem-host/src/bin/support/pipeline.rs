@@ -154,14 +154,21 @@ pub fn run(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Option<Res<(Value, Ou
     match c.op {
         // For the fallbacks: it starts and answers nothing.
         _ if c.module.starts_with("test.broken") => Some(Err(fail("broken on purpose"))),
-        "step" if c.params["dt"].as_f64() > c.params["config"]["fail_above"].as_f64().or(Some(f64::MAX)) => {
+        "step"
+            if c.params["dt"].as_f64()
+                > c.params["config"]["fail_above"].as_f64().or(Some(f64::MAX)) =>
+        {
             let dt = &c.params["dt"];
-            let e = ErrorObject::new(codes::LINALG_NOT_CONVERGED, format!("dt = {dt} is too much"));
+            let e = ErrorObject::new(
+                codes::LINALG_NOT_CONVERGED,
+                format!("dt = {dt} is too much"),
+            );
             Some(Err(super::RpcError {
                 data: serde_json::to_value(e).ok(),
                 ..fail("the step failed")
             }))
         }
+        "rule" if c.module == "test.least" => one("rule", Ok(least_rule(a, c))),
         "rule" if c.module == "test.light" => one("rule", Ok(light_rule(a, c))),
         "apply" if c.module == "test.lossy" => one("mesh", Ok(super::square_mesh(a, 3, 3))),
         "build" => one("parts", space(a, m, c)),
@@ -323,7 +330,6 @@ fn flux(a: &Allocator, c: &Call<'_>) -> PxfObject {
         .done()
 }
 
-/// The bilinear element and a Gauss rule on the square with side 2.
 /// One point in the middle with a weight that is too small.
 fn light_rule(a: &Allocator, c: &Call<'_>) -> PxfObject {
     let meta = json!({"cell_type": c.params["cell_type"], "degree": c.params["degree"]});
@@ -332,6 +338,38 @@ fn light_rule(a: &Allocator, c: &Call<'_>) -> PxfObject {
     o.f64("weights", &[1], Unit::ONE, &[0.4]).done()
 }
 
+/// Gauss points on the unit square, 3 by 3 up to degree 5, else 4 by 4: no
+/// more than the degree needs.
+fn least_rule(a: &Allocator, c: &Call<'_>) -> PxfObject {
+    let few = c.params["degree"].as_u64() <= Some(5);
+    let (x, w): (&[f64], &[f64]) = match few {
+        true => (&[0.0, 0.7745966692414834], &[8.0 / 9.0, 5.0 / 9.0]),
+        false => (
+            &[0.3399810435848563, 0.8611363115940526],
+            &[0.6521451548625461, 0.3478548451374538],
+        ),
+    };
+    let line: Vec<(f64, f64)> = [-1.0, 1.0]
+        .iter()
+        .flat_map(|s| x.iter().zip(w).map(move |(x, w)| (s * x, *w)))
+        .filter(|(x, _)| !(*x == 0.0 && x.is_sign_negative()))
+        .map(|(x, w)| ((1.0 + x) / 2.0, w / 2.0))
+        .collect();
+    let (mut points, mut weights) = (vec![], vec![]);
+    for (x, u) in &line {
+        for (y, v) in &line {
+            points.extend([*x, *y]);
+            weights.push(u * v);
+        }
+    }
+    let n = weights.len();
+    let meta = json!({"cell_type": c.params["cell_type"], "degree": c.params["degree"]});
+    let o = Make::new::<types::QuadratureRule>(a, meta);
+    let o = o.f64("points", &[n, 2], Unit::ONE, &points);
+    o.f64("weights", &[n], Unit::ONE, &weights).done()
+}
+
+/// The bilinear element and a Gauss rule on the square with side 2.
 fn big(a: &Allocator, c: &Call<'_>) -> Option<Res<(Value, Outs)>> {
     let one = |port: &str, o: PxfObject| Some(Ok((json!({}), vec![(port.to_string(), o)])));
     let cell = &c.params["cell_type"];

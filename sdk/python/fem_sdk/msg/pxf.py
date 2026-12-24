@@ -115,7 +115,7 @@ class ElementSpecMeta(Closed):
     continuity: Literal["H1", "Hcurl", "Hdiv", "L2"]
     dofs_per_entity: ElementSpecMetaDofsPerEntity
     family: str
-    mapping: Literal["identity", "covariant_piola", "contravariant_piola", "double_piola"] | None = None
+    mapping: Literal["identity", "covariant_piola", "contravariant_piola", "double_covariant_piola", "double_contravariant_piola"] | None = None
     order: Annotated[int, _F(ge=0)]
     value_shape: list[Annotated[int, _F(ge=1)]]
 

@@ -354,7 +354,11 @@ mod tests {
 
     #[test]
     fn a_step_too_small_to_matter_is_given_up() {
-        let s = Step { t: 1.0, wanted: 1e-15, dt: 1e-15 };
+        let s = Step {
+            t: 1.0,
+            wanted: 1e-15,
+            dt: 1e-15,
+        };
         assert!(s.reject(1e-10, "why").is_ok());
         let e = s.reject(1e-17, "Newton did not converge").unwrap_err();
         assert_eq!(e.code.as_str(), codes::INTEGRATOR_STEP_FAILED.as_str());

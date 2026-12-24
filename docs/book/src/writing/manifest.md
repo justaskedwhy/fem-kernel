@@ -14,7 +14,7 @@
 | `entry` (required) | `{ driver }` |  |
 | `capabilities` | table | Keys defined per interface; unknown keys are kept and ignored |
 | `parameters` | table | JSON Schema (as TOML) for the module's params table |
-| `geometry` | table | Meshers: JSON Schema (as TOML) for the problem file's [geometry] table |
+| `geometry` | table | Meshers: JSON Schema (as TOML) for the problem file's [geometry] table. `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key |
 | `memory` | `{ hint }` | What the module expects to use; nothing is reserved for it |
 | `tests` | `{ conformance, extra }` |  |
 | `conformance` | `{ cases, not_for, tolerances }` | What `fem conform` needs to know about this module |

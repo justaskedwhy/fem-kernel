@@ -79,7 +79,8 @@ impl ModuleRules {
         // The kernel's own rule knows the size of a built-in cell.
         let size = fem_assembly::quadrature::rule(cell, 1).map(|r| r.weights.iter().sum::<f64>());
         let sum: f64 = weights.iter().sum();
-        if let Some(size) = size.filter(|s| (sum - s).abs() > WEIGHT_SUM * s.max(1.0) || sum.is_nan())
+        if let Some(size) =
+            size.filter(|s| (sum - s).abs() > WEIGHT_SUM * s.max(1.0) || sum.is_nan())
         {
             let e = wrong(
                 codes::HOST_PORT_TYPE,
@@ -141,12 +142,10 @@ impl RuleSource for ModuleRules {
         if let Some(r) = known().get(&key) {
             return Ok(r.clone());
         }
-        let r = self
-            .ask(cell, degree)
-            .map_err(|e| {
-                let (code, m) = (e.code.as_str(), &e.message);
-                format!("quadrature of degree {degree} on {cell}: {code}: {m}")
-            })?;
+        let r = self.ask(cell, degree).map_err(|e| {
+            let (code, m) = (e.code.as_str(), &e.message);
+            format!("quadrature of degree {degree} on {cell}: {code}: {m}")
+        })?;
         known().insert(key, r.clone());
         Ok(r)
     }

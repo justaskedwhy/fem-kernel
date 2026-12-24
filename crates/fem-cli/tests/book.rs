@@ -242,10 +242,10 @@ fn unknown(v: &Value, schema: &Value, all: &Value, at: &str) -> Vec<String> {
 #[test]
 fn toml_has_only_keys_that_exist() {
     let read = |name: &str| -> Value {
-        let p = root().join("schemas").join(name).join("1.0.json");
+        let p = root().join("schemas").join(format!("{name}.json"));
         serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
     };
-    let (problem, manifest) = (read("problem"), read("manifest"));
+    let (problem, manifest) = (read("problem/1.0"), read("manifest/1.1"));
     let mut wrong = Vec::new();
     let mut seen = 0;
     for b in book().blocks.iter().filter(|b| b.lang == "toml") {

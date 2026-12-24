@@ -402,7 +402,9 @@ impl Engine {
             .is_some_and(|s| s.setup == Some(h));
         // Without this capability a setup serves one solve.
         let inst = host.instance(id);
-        let reuses = inst.as_ref().and_then(|i| i.capability("reuses_setup").cloned());
+        let reuses = inst
+            .as_ref()
+            .and_then(|i| i.capability("reuses_setup").cloned());
         if !same || reuses != Some(json!(true)) {
             if let Some(i) = &inst {
                 takes_matrix(i, slot, a)?;
@@ -953,7 +955,11 @@ pub(crate) fn known_params(
 /// get it. The plan did so for the matrices it could judge.
 fn takes_matrix(i: &fem_host::Instance, slot: &str, a: &PxfObject) -> Res<()> {
     let kinds = i.capability("matrix_kinds").and_then(Value::as_array);
-    let kinds: Vec<&str> = kinds.into_iter().flatten().filter_map(Value::as_str).collect();
+    let kinds: Vec<&str> = kinds
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
     if kinds.is_empty() || kinds.contains(&"general") {
         return Ok(());
     }

@@ -77,8 +77,9 @@ impl Project {
     pub fn field(&self, run: &str, name: &str) -> Vec<f64> {
         let path = self.path().join("runs").join(run).join("results.h5");
         let names = fem_pxf::hdf5::names(&path).unwrap();
-        let own = |n: &&String| n.trim_end_matches(|c: char| c.is_ascii_digit()) == format!("{name}_");
-        let last = names.iter().filter(own).next_back();
+        let own =
+            |n: &&String| n.trim_end_matches(|c: char| c.is_ascii_digit()) == format!("{name}_");
+        let last = names.iter().rfind(own);
         let last = last.unwrap_or_else(|| panic!("no {name} among {names:?}"));
         let a = fem_shm::Allocator::new(std::sync::Arc::new(fem_shm::NoopHook));
         let o = fem_pxf::hdf5::read_named(&path, Some(last), &a).unwrap();

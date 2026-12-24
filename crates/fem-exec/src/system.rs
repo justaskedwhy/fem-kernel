@@ -911,6 +911,46 @@ impl System {
         })
     }
 
+    /// The quadrature degree of a part of a nonlinear residual or of its
+    /// Jacobian: the highest that either needs there. With a rule each, the
+    /// matrix would not be the derivative of the vector, and Newton's
+    /// method would lose its quadratic convergence. `None`: any other part,
+    /// which has the degree it needs itself.
+    fn newton_degree(&self, p: &Part) -> Option<u8> {
+        if !self.forms.nonlinear {
+            return None;
+        }
+        let pairs = [
+            (Some(&self.residual), Some(&self.jacobian)),
+            (self.rhs.as_ref(), self.rhs_jacobian.as_ref()),
+        ];
+        let mut pairs = pairs.into_iter().map(|(f, df)| {
+            let both = f.into_iter().chain(df);
+            both.flat_map(|op| &op.parts).collect::<Vec<_>>()
+        });
+        let pair = pairs.find(|l| l.iter().any(|q| std::ptr::eq(*q, p)))?;
+        let there = pair.into_iter().filter(|q| q.key == p.key);
+        there.map(|q| self.degree_of(q)).max()
+    }
+
+    /// The degree [`Integral::degree_on`] chooses for a part, on every cell
+    /// block: a field has one order.
+    fn degree_of(&self, p: &Part) -> u8 {
+        let order = |f: &FieldSpace| f.space.elements().first().map_or(0, |e| e.spec().order);
+        let test = order(&self.fields[p.key.0]);
+        let trial = p.trial.map_or(0, |j| order(&self.fields[j]));
+        let coefficients = p.kernel.needs().coefficients.iter();
+        let coef = coefficients.map(|c| match c.source {
+            CoefSource::Coef if self.funcs.contains_key(&c.name) => test + 1,
+            CoefSource::Coef => match self.files.get(&c.name) {
+                Some(f) => f.source().order(0, test),
+                None => 0,
+            },
+            _ => self.field(&c.name).map_or(0, order),
+        });
+        test + trial + coef.max().unwrap_or(0)
+    }
+
     /// Runs `f` with the integrals of `sum c_k op_k` over `plans`.
     pub(crate) fn with_integrals<R>(
         &self,
@@ -937,7 +977,7 @@ impl System {
                 let test = &self.fields[p.key.0];
                 let (degree, rules) = match self.point_rule(p) {
                     Some((d, r)) => (Some(d), r),
-                    None => (None, test.rules.as_deref()),
+                    None => (self.newton_degree(p), test.rules.as_deref()),
                 };
                 let i = Integral {
                     kernel: &p.kernel,

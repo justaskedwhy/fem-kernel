@@ -276,8 +276,8 @@ pub fn load_module(root: &Path, origin: Origin) -> Result<ModuleRecord, ErrorObj
 /// What the manifest's schema cannot say: the unit aliases and the units of
 /// the ports parse, and `[parameters]` and `[geometry]` are JSON Schemas.
 fn check_contents(m: &Manifest) -> Result<(), (fem_ids::ErrorCode, String)> {
-    let table = crate::negotiate::unit_table(m)
-        .map_err(|e| (e.code(), format!("[units] aliases: {e}")))?;
+    let table =
+        crate::negotiate::unit_table(m).map_err(|e| (e.code(), format!("[units] aliases: {e}")))?;
     let sides = m.ports.iter().flat_map(|p| [&p.inputs, &p.outputs]);
     for (port, p) in sides.flatten() {
         for (path, u) in &p.units {
@@ -288,8 +288,12 @@ fn check_contents(m: &Manifest) -> Result<(), (fem_ids::ErrorCode, String)> {
     }
     for (name, s) in [("parameters", &m.parameters), ("geometry", &m.geometry)] {
         let s = serde_json::Value::Object(s.clone());
-        fem_schema::check_value(&s, &serde_json::json!({}), name)
-            .map_err(|e| (codes::HOST_MANIFEST, format!("[{name}] is not a JSON Schema: {e}")))?;
+        fem_schema::check_value(&s, &serde_json::json!({}), name).map_err(|e| {
+            (
+                codes::HOST_MANIFEST,
+                format!("[{name}] is not a JSON Schema: {e}"),
+            )
+        })?;
     }
     Ok(())
 }

@@ -276,7 +276,7 @@ struct Manifest {
     std::optional<ManifestConformance> conformance{};
     ManifestEntry entry{};
     std::optional<std::vector<AuthorError>> error{};
-    /// Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097)
+    /// Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097). `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key
     std::optional<std::map<std::string, json>> geometry{};
     ManifestInterface interface{};
     std::optional<std::map<std::string, std::string>> macros{};

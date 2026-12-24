@@ -159,9 +159,7 @@ pub(crate) fn accept(rec: &ModuleRecord, r: &Value) -> Result<Map<String, Value>
                 "{}: capability {k} is {v} in the answer to initialize, and {have} in the manifest; a module can only take capabilities back",
                 rec.label()
             );
-            return Err(
-                ErrorObject::new(codes::HOST_MANIFEST, m).with_module(rec.id.as_str())
-            );
+            return Err(ErrorObject::new(codes::HOST_MANIFEST, m).with_module(rec.id.as_str()));
         }
         out.insert(k.clone(), v.clone());
     }

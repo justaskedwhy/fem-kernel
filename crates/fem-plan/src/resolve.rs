@@ -991,9 +991,13 @@ pub fn check_forms(
             let what = if fractional && !points {
                 Some("fractional or distributed-order terms")
             } else if refused(true) {
-                Some("distributed orders whose weight does not depend on x (\"separable\" in its accepts.densities)")
+                Some(
+                    "distributed orders whose weight does not depend on x (\"separable\" in its accepts.densities)",
+                )
             } else if refused(false) {
-                Some("distributed orders whose weight depends on x (\"term\" in its accepts.densities)")
+                Some(
+                    "distributed orders whose weight depends on x (\"term\" in its accepts.densities)",
+                )
             } else {
                 None
             };

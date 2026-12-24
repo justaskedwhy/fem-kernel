@@ -240,7 +240,7 @@ pub struct Manifest {
     pub entry: ManifestEntry,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub error: ::std::vec::Vec<AuthorError>,
-    #[doc = "Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097)"]
+    #[doc = "Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097). `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub geometry: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     pub interface: ManifestInterface,

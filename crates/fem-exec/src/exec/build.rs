@@ -78,14 +78,19 @@ fn check_transform(
     }
     let is = |k: &str| m.record.capability(k) == Some(&Value::Bool(true));
     let tags = |o: &PxfObject| -> Vec<String> {
-        let names = o.meta()["tag_names"].as_object().cloned().unwrap_or_default();
+        let names = o.meta()["tag_names"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
         let names = names.values().filter_map(Value::as_str);
         names.map(str::to_string).collect()
     };
     if is("keeps_tags") {
         let now = tags(new);
         if let Some(lost) = tags(old).iter().find(|t| !now.contains(t)) {
-            let m = format!("{who} says it keeps the tags (keeps_tags), but the tag \"{lost}\" is gone");
+            let m = format!(
+                "{who} says it keeps the tags (keeps_tags), but the tag \"{lost}\" is gone"
+            );
             return Err(wrong(codes::HOST_PORT_TYPE, m));
         }
     }

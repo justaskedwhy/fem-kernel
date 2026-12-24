@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use fem_ids::{Hash256, codes};
-use fem_schema::generated::problem::ProblemFile;
 use fem_schema::diag::locate;
+use fem_schema::generated::problem::ProblemFile;
 use fem_schema::{Diagnostic, Diagnostics, Schema, Severity, check_toml, check_value};
 use serde_json::{Value as Json, json};
 use toml::{Table, Value as Toml};

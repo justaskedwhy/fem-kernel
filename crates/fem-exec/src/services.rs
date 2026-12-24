@@ -850,9 +850,9 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             let h = history(e, &a["handle"])?;
             let first = a["k"].as_u64().unwrap_or(0);
             let count = a["count"].as_u64().unwrap_or(1).max(1);
-            let names: Vec<&str> = a["names"].as_array().map_or(vec![], |l| {
-                l.iter().filter_map(Value::as_str).collect()
-            });
+            let names: Vec<&str> = a["names"]
+                .as_array()
+                .map_or(vec![], |l| l.iter().filter_map(Value::as_str).collect());
             let mut parts = e.history_parts(h);
             if parts.is_empty() {
                 parts.push(("x".into(), h));

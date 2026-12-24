@@ -56,7 +56,12 @@ pub(super) struct Written {
 fn ordering(doc: &fem_schema::generated::problem::ProblemFile, w: &SlotUse) -> String {
     let asked = doc.output.as_ref().and_then(|o| o.node_ordering);
     let asked = asked.map(|o| o.to_string());
-    let own = || w.record.capability("node_ordering")?.as_str().map(str::to_string);
+    let own = || {
+        w.record
+            .capability("node_ordering")?
+            .as_str()
+            .map(str::to_string)
+    };
     asked.or_else(own).unwrap_or_else(|| "vtk".into())
 }
 
@@ -237,8 +242,7 @@ impl Run {
                     // Two fields, or two modules, may use one name.
                     let mut header = o.header().clone();
                     header.meta["name"] = json!(name);
-                    let copy =
-                        PxfObject::assemble(header, o.arrays().clone()).map_err(pxf_err)?;
+                    let copy = PxfObject::assemble(header, o.arrays().clone()).map_err(pxf_err)?;
                     let name = format!("{name}_{n:06}");
                     let id = self.keep_output(name.clone(), None, t, step, copy)?;
                     self.objects.entry("derived").or_default().push(id);

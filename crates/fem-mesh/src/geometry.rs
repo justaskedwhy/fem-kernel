@@ -68,16 +68,16 @@ pub(crate) fn worst_corner(cell: &str, p: &[[f64; 3]]) -> Option<(usize, f64)> {
 /// cell.
 pub(crate) fn signed_volume(rc: &RefCell, p: &[[f64; 3]]) -> f64 {
     let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    let mean = |l: &[[f64; 3]]| [0, 1, 2].map(|k| l.iter().map(|q| q[k]).sum::<f64>() / l.len() as f64);
+    let mean =
+        |l: &[[f64; 3]]| [0, 1, 2].map(|k| l.iter().map(|q| q[k]).sum::<f64>() / l.len() as f64);
     // Of a face, twice its area times its normal; it points up in 2D.
     let normal = |l: &[[f64; 3]]| {
         let mut n = [0.0; 3];
         for (i, a) in l.iter().enumerate() {
             let b = &l[(i + 1) % l.len()];
-            for k in 0..3 {
-                let (u, v) = ((k + 1) % 3, (k + 2) % 3);
-                n[k] += a[u] * b[v] - a[v] * b[u];
-            }
+            n[0] += a[1] * b[2] - a[2] * b[1];
+            n[1] += a[2] * b[0] - a[0] * b[2];
+            n[2] += a[0] * b[1] - a[1] * b[0];
         }
         n
     };

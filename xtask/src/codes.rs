@@ -61,7 +61,9 @@ fn sdk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     for p in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let (p, name) = (p.path(), p.file_name().to_string_lossy().into_owned());
         if p.is_dir() {
-            if !matches!(&*name, "tests" | "gen" | "target" | "build" | "test") && !name.starts_with('.') {
+            if !matches!(&*name, "tests" | "gen" | "target" | "build" | "test")
+                && !name.starts_with('.')
+            {
                 sdk(&p, out);
             }
         } else if name != "codes.py" && [".py", ".cpp", ".hpp"].iter().any(|e| name.ends_with(e)) {

@@ -363,7 +363,9 @@ class FakeKernel:
             raise Cancelled()
         params = _json(params, method)
         if method == "core.memory.alloc":
-            size = np.dtype(params.get("dtype", "f8")).itemsize * math.prod(params.get("shape", [0]))
+            size = np.dtype(params.get("dtype", "f8")).itemsize * math.prod(
+                params.get("shape", [0])
+            )
             return self.allocate(params["bytes"] or size)
         if method == "batch":
             return self._batch(params)
@@ -781,9 +783,7 @@ class FakeKernel:
     ) -> dict[str, Any]:
         h = self._history(handle)
         if k + count > len(h.entries):
-            raise FemError(
-                codes.store.history_range, f"entry {k + count - 1} of {len(h.entries)}"
-            )
+            raise FemError(codes.store.history_range, f"entry {k + count - 1} of {len(h.entries)}")
         out = []
         for i in range(k, k + count):  # 0 is the newest
             e = h.entries[-1 - i]

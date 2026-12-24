@@ -241,7 +241,7 @@ fn cell_type_names() {
     assert_eq!(reg.resolve("hex64").unwrap(), (CellTypeId::HEX, 3, 64));
     assert_eq!(reg.resolve("prism6").unwrap(), (CellTypeId::WEDGE, 1, 6));
     let e = reg.resolve("quad8").unwrap_err();
-    assert_eq!(e.code(), codes::MESH_UNKNOWN_CELL_TYPE);
+    assert_eq!(e.code(), codes::PLAN_NOT_SUPPORTED);
     assert!(e.to_string().contains("serendipity"), "{e}");
     assert!(
         reg.resolve("qaud4")
@@ -1018,7 +1018,11 @@ fn inverted_cells_are_all_listed() {
             panic!("{e}");
         };
         assert_eq!((*count, cells.len()), (all, InvertedCell::MAX_LISTED));
-        assert!((cells[3].volume - volume).abs() < 1e-14, "{}", cells[3].volume);
+        assert!(
+            (cells[3].volume - volume).abs() < 1e-14,
+            "{}",
+            cells[3].volume
+        );
         assert!(e.to_string().contains(&format!("and {} more", all - 20)));
     }
 }

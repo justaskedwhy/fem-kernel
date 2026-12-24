@@ -206,7 +206,9 @@ def test_history_entries_with_names_count_from_the_newest(module):
     def step(ctx, call):
         h = ctx.core.history.open("s")
         u = call.inputs.state[0]
-        ctx.core.history.append(h, values={"u": u, "v": 10 * u}, step=ctx.state.get("n", 0), t=call.t)
+        ctx.core.history.append(
+            h, values={"u": u, "v": 10 * u}, step=ctx.state.get("n", 0), t=call.t
+        )
         ctx.state["n"] = ctx.state.get("n", 0) + 1
         if ctx.state["n"] == 3:
             r = ctx.core.history.read(h, 0, count=2, names=["v"])

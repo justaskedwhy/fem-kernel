@@ -3,13 +3,13 @@
 //! known or that also run without the module.
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
 use serde_json::Value;
 
 mod support;
 use support::project::{Project, example, with};
-use support::{root, text};
+use support::{modules, root, text};
 
 /// Both runs measured the same on every level of their study.
 fn same_errors(a: &Value, b: &Value, tol: f64) {
@@ -480,7 +480,11 @@ fn registered_cells_run_e1() {
             &cell("test.open", 1.0, rows, "[[0, 1]]", ""),
         )
         .module("test.big", "element", "")
-        .module("test.big_rule", "quadrature", "")
+        .module(
+            "test.big_rule",
+            "quadrature",
+            "[capabilities]\nmax_degree = 9\n",
+        )
         .module("test.writer", "writer", "");
     let e1 = with(
         &example("E01_poisson/problem.toml"),
@@ -746,6 +750,9 @@ shape = "square"
 [mesher]
 use = "fem.ref.box_mesher@^1"
 params = { cells = 1, cell = "quad" }
+# The test module gives a factor per node.
+[space]
+renumber = false
 [fields.u]
 space = { degree = 1 }
 units = "1"
@@ -780,7 +787,7 @@ u = 1
         ),
         (
             "test.points@^0.1",
-            "does not accept fractional or distributed-order terms",
+            "does not accept distributed orders whose weight does not depend on x",
         ),
     ] {
         let e = p.refused("classical", &with(problem, "test.spread@^0.1", integrator));
@@ -1213,7 +1220,7 @@ fn elements_with_vector_values_are_refused() {
         "space = { degree = 1, element = \"test.flux@^0.1\" }",
     );
     let deferred = |s: &str| {
-        assert!(s.contains("form.unsupported"), "{s}");
+        assert!(s.contains("plan.not_supported"), "{s}");
         assert!(s.contains("not supported yet by the assembly"), "{s}");
     };
     // By the manifest, while planning: no module has started.

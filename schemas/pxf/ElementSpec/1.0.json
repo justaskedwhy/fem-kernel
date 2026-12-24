@@ -73,7 +73,8 @@
         "identity",
         "covariant_piola",
         "contravariant_piola",
-        "double_piola"
+        "double_covariant_piola",
+        "double_contravariant_piola"
       ],
       "default": "identity"
     }

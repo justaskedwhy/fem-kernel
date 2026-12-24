@@ -20,8 +20,10 @@ pub enum MapKind {
     CovariantPiola,
     /// H(div): J / det J.
     ContravariantPiola,
-    /// Matrix fields: J ... J^T.
-    DoublePiola,
+    /// Matrix fields, tangential on both sides: J^-T ... J^-1.
+    DoubleCovariantPiola,
+    /// Matrix fields, normal on both sides: J ... J^T / det J^2.
+    DoubleContravariantPiola,
 }
 
 impl MapKind {
@@ -31,7 +33,8 @@ impl MapKind {
             MapKind::Identity => "identity",
             MapKind::CovariantPiola => "covariant_piola",
             MapKind::ContravariantPiola => "contravariant_piola",
-            MapKind::DoublePiola => "double_piola",
+            MapKind::DoubleCovariantPiola => "double_covariant_piola",
+            MapKind::DoubleContravariantPiola => "double_contravariant_piola",
         }
     }
 }
