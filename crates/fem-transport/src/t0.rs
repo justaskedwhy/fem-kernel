@@ -30,6 +30,8 @@ use crate::{Result, TransportError};
 /// One T0 call.
 #[derive(Clone, Debug)]
 pub struct T0Call {
+    /// The module, for messages.
+    pub module: fem_ids::ModuleId,
     /// Program and arguments, with placeholders.
     pub command: Vec<String>,
     /// The call folder (inside the run folder, D-061).
@@ -122,10 +124,10 @@ pub async fn run(call: &T0Call, alloc: &Allocator) -> Result<T0Output> {
         .kill_on_drop(true)
         .output()
         .await
-        .map_err(|e| TransportError::T0Failed {
+        .map_err(|e| TransportError::Spawn {
+            module: call.module.clone(),
             command: argv.clone(),
-            code: None,
-            stderr: vec![e.to_string()],
+            msg: e.to_string(),
         })?;
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         tracing::info!(target: "module", stream = "stdout", "{line}");

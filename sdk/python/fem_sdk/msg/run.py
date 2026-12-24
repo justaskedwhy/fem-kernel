@@ -11,14 +11,20 @@ from ._base import Closed
 
 
 class CallRecord(Closed):
+    bytes_in: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Size of the input objects")
+    bytes_out: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Size of the output objects")
     call: Annotated[int, _F(ge=0)]
     duration_s: Annotated[float, _F(ge=0)] | None = None
     inputs: dict[str, str] | None = _F(default=None, description="port or param = BLAKE3 hex of its content")
+    manifest_hash: Annotated[str, _F(pattern="^[0-9a-f]{64}$")] | None = _F(default=None, description="BLAKE3 of the manifest of the module that was called")
     method: str = _F(description="run operation, or a service name for a service call")
     metrics: dict[str, Any] | None = _F(default=None, description="What the module measured itself, from its reply")
     module: str
     ok: bool | None = None
+    params: dict[str, Any] | None = _F(default=None, description="Params of the call. A value of more than 1 KiB of JSON is { blake3, bytes } of it")
     parent: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The call this one is nested in (D-098)")
+    peak_memory: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Most memory the process of the module held so far, in bytes. T2 modules are in the kernel's process; not known for T0")
+    seeds: dict[str, Any] | None = _F(default=None, description="The params named seed or <name>_seed, those of the module's slot too: what a rerun needs for the same random numbers")
     stage: str | None = None
 
 

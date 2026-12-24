@@ -286,6 +286,10 @@ fn check_contents(m: &Manifest) -> Result<(), (fem_ids::ErrorCode, String)> {
                 .map_err(|e| (e.code(), format!("unit of {port}/{path}, {u:?}: {e}")))?;
         }
     }
+    if let Some(t) = &m.module.timeout {
+        let no = |e| (codes::HOST_MANIFEST, format!("[module] timeout: {e}"));
+        crate::negotiate::seconds(t, &fem_units::UnitTable::builtin()).map_err(no)?;
+    }
     for (name, s) in [("parameters", &m.parameters), ("geometry", &m.geometry)] {
         let s = serde_json::Value::Object(s.clone());
         fem_schema::check_value(&s, &serde_json::json!({}), name).map_err(|e| {
@@ -453,28 +457,24 @@ impl Registry {
         Ok(rec)
     }
 
-    fn suggest(&self, id: &str) -> Option<String> {
-        self.modules
-            .keys()
-            .map(|k| (edit_distance(k.as_str(), id), k))
-            .filter(|(d, _)| *d <= 3)
-            .min()
-            .map(|(_, k)| k.to_string())
+    /// The installed module whose id is closest to a misspelled one.
+    pub fn suggest(&self, id: &str) -> Option<String> {
+        let all: Vec<String> = self.modules.keys().map(ModuleId::to_string).collect();
+        // The publisher is often left out: `box_mesher`.
+        let last = |s: &str| s.rsplit('.').next().unwrap_or_default().to_string();
+        fem_schema::suggest(id, &all).or_else(|| {
+            let short: Vec<String> = all.iter().map(|k| last(k)).collect();
+            let hit = fem_schema::suggest(&last(id), &short)?;
+            let k = short.iter().position(|s| *s == hit)?;
+            Some(all[k].clone())
+        })
     }
-}
 
-fn edit_distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
-        let mut cur = vec![i + 1];
-        for (j, cb) in b.iter().enumerate() {
-            let sub = prev[j] + usize::from(ca != *cb);
-            cur.push(sub.min(prev[j + 1] + 1).min(cur[j] + 1));
-        }
-        prev = cur;
+    /// The ids of the installed modules of one type.
+    pub fn of_type(&self, ty: &str) -> Vec<String> {
+        let all = self.modules.values().filter(|m| m.module_type() == ty);
+        all.map(|m| m.id.to_string()).collect()
     }
-    prev[b.len()]
 }
 
 /// A module that a program hands to the host itself, next to the installed
@@ -608,7 +608,13 @@ impl ModulesLock {
             s.push('\n');
             s.push_str(&text);
         }
-        std::fs::write(path, s).map_err(|e| io_err(path, e))
+        // Whole or not at all, for a run that reads it at the same time.
+        let tmp = path.with_extension(format!("lock.{}", std::process::id()));
+        let done = std::fs::write(&tmp, s).and_then(|()| std::fs::rename(&tmp, path));
+        done.map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            io_err(path, e)
+        })
     }
 
     /// The entry for a module.

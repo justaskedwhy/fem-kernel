@@ -16,6 +16,7 @@ class Bc(Closed):
     field: str
     on: Union[str, list[str]]
     params: dict[str, Any] | None = _F(default=None, description="Parameters of the bc module")
+    timeout: Timeout | None = None
     use: ModuleRef | None = None
     value: Value | None = None
 
@@ -70,6 +71,7 @@ class Equations(Closed):
 
     define: list[str] | None = _F(default=None, description="\"name = expression\", evaluated in order (D-031)")
     params: dict[str, Any] | None = _F(default=None, description="Module parameters; checked against the module's own schema at plan time")
+    timeout: Timeout | None = None
     use: ModuleRef | None = None
     weak_form: Union[str, dict[str, str]] | None = _F(default=None, description="Weak form; one per field for mixed problems (D-028)")
 
@@ -275,6 +277,7 @@ class Slot(Closed):
 
     fallback: ModuleRef | None = None
     params: dict[str, Any] | None = _F(default=None, description="Module parameters; checked against the module's own schema at plan time")
+    timeout: Timeout | None = None
     use: ModuleRef
 
 
@@ -283,6 +286,7 @@ class SlotOptional(Closed):
 
     fallback: ModuleRef | None = None
     params: dict[str, Any] | None = _F(default=None, description="Module parameters")
+    timeout: Timeout | None = None
     use: ModuleRef | None = None
 
 
@@ -308,6 +312,7 @@ class Span(Closed):
 
     params: dict[str, Any] | None = _F(default=None, description="Module parameters")
     replaces: list[str] | None = _F(default=None, description="Contiguous stage ids (D-014)")
+    timeout: Timeout | None = None
     use: ModuleRef
 
 
@@ -355,6 +360,8 @@ class Value5(Closed):
 ModuleRef = Annotated[str, _F(pattern="^[a-z0-9_-]+(\\.[a-z0-9_-]+)+@.+$")]
 #: A quantity: "600 s" or { value = 600, units = "s" }; a bare number only where dimensionless
 Quantity = Union[float, str, Quantity3]
+#: Longest time one call of the module may take, such as "90 s" or "2 h"; then the run ends with transport.timeout. Default: the timeout of its manifest, else no limit (D-081)
+Timeout = str
 #: A value: bare number (dimensionless or nondimensional system), quantity, expression or file (D-104). Vectors are lists, matrices lists of rows (D-124)
 Value = Union[float, str, Value3, Value4, Value5, Annotated[list[Quantity], _F(min_length=1)], Annotated[list[Annotated[list[Quantity], _F(min_length=1)]], _F(min_length=1)]]
 

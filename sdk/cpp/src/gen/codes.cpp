@@ -71,6 +71,7 @@ const Code* find(std::string_view text) noexcept {
         &plan::service_missing,
         &plan::span,
         &plan::time_system,
+        &problem::empty,
         &problem::include_conflict,
         &problem::include_missing,
         &problem::override_invalid,

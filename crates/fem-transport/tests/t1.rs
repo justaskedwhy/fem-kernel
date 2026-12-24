@@ -343,6 +343,7 @@ fn t0_round_trip_with_a_shell_script() {
     )
     .unwrap();
     let call = T0Call {
+        module: fem_ids::ModuleId::new("test.echo"),
         command: vec![
             "sh".into(),
             script.display().to_string(),

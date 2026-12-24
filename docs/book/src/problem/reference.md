@@ -63,6 +63,12 @@ Module id at a version range, e.g. "fem.ref.bdf@^1".
 
 Text of the form `^[a-z0-9_-]+(\.[a-z0-9_-]+)+@.+$`.
 
+## Timeout
+
+Longest time one call of the module may take, such as "90 s" or "2 h"; then the run ends with transport.timeout. Default: the timeout of its manifest, else no limit.
+
+Text of the form `.*`.
+
 ## Quantity
 
 A quantity: "600 s" or { value = 600, units = "s" }; a bare number only where dimensionless.
@@ -90,6 +96,7 @@ A pipeline slot filled by one module.
 | Key | Value | |
 |---|---|---|
 | `use` (required) | [ModuleRef](#moduleref) |  |
+| `timeout` | [Timeout](#timeout) |  |
 | `params` | table | Module parameters; checked against the module's own schema at plan time |
 | `fallback` | [ModuleRef](#moduleref) |  |
 
@@ -100,6 +107,7 @@ A slot whose module may be left to the kernel default.
 | Key | Value | |
 |---|---|---|
 | `use` | [ModuleRef](#moduleref) |  |
+| `timeout` | [Timeout](#timeout) |  |
 | `params` | table | Module parameters |
 | `fallback` | [ModuleRef](#moduleref) |  |
 
@@ -150,6 +158,7 @@ Boundary data; no use = the kernel's default bc module.
 | `on` (required) | text or list of text |  |
 | `value` | [Value](#value) |  |
 | `use` | [ModuleRef](#moduleref) |  |
+| `timeout` | [Timeout](#timeout) |  |
 | `params` | table | Parameters of the bc module |
 
 ## Constraint
@@ -301,6 +310,7 @@ What is solved: a weak form, or a formulation module in its place (`use`).
 |---|---|---|
 | `weak_form` | text or table of text | Weak form; one per field for mixed problems |
 | `use` | [ModuleRef](#moduleref) |  |
+| `timeout` | [Timeout](#timeout) |  |
 | `params` | table | Module parameters; checked against the module's own schema at plan time |
 | `define` | list of text | "name = expression", evaluated in order |
 
@@ -311,6 +321,7 @@ A module replacing a contiguous range of stages.
 | Key | Value | |
 |---|---|---|
 | `use` (required) | [ModuleRef](#moduleref) |  |
+| `timeout` | [Timeout](#timeout) |  |
 | `params` | table | Module parameters |
 | `replaces` | list of text | Contiguous stage ids |
 

@@ -1,7 +1,9 @@
 //! Quantities and values of the problem file (D-015, D-037, D-104).
 //!
 //! The kernel never converts a value between units (D-015): a quantity is
-//! its number and its unit, and units are only compared.
+//! its number and its unit, and units are only compared. The one exception
+//! are times: `end = "10 min"` in a problem in seconds is 600, by the exact
+//! scale between the two units, here and nowhere else (D-137).
 
 use fem_form::Shape;
 use fem_ids::{ErrorCode, codes, warnings};
@@ -381,10 +383,9 @@ impl UnitCtx {
         }
     }
 
-    /// A time quantity at `path` as the number the run uses: divided by the
-    /// time scale when there is one (then both must have the same unit, since
-    /// the kernel converts nothing), else as given. Returns the number and
-    /// its unit; `None` after an error.
+    /// A time quantity at `path` as the number the run uses: in the unit of
+    /// the time scale and divided by it when there is one, else as given.
+    /// Returns the number and its unit; `None` after an error.
     pub fn time(&self, q: &Quantity, path: &str, d: &mut Diags) -> Option<(f64, Unit)> {
         let (v, u) = match self.quantity(q) {
             Ok(q) => q,
@@ -395,10 +396,40 @@ impl UnitCtx {
         };
         match self.time_scale {
             Some((ts, tu)) if u != Unit::ONE => {
-                let ok = self.same("the time", u, tu, path, d);
-                ok.then_some((v / ts, Unit::ONE))
+                let v = self.time_in(v, u, tu, path, d)?;
+                Some((v / ts, Unit::ONE))
             }
             _ => Some((v, u)),
+        }
+    }
+
+    /// The time `v` in `have` as a number in `want`: by their exact scale
+    /// when both are units of time (D-137). Any other pair is compared as
+    /// everything else is. `None` after an error.
+    pub fn time_in(
+        &self,
+        v: f64,
+        have: Unit,
+        want: Unit,
+        path: &str,
+        d: &mut Diags,
+    ) -> Option<f64> {
+        let time = |u: Unit| fem_units::nondimensionalize_time(Unit::ONE, u).is_ok();
+        if have == want || !time(have) || !time(want) {
+            return self.same("the time", have, want, path, d).then_some(v);
+        }
+        match have.scale.div(want.scale) {
+            Ok(s) => Some(s.apply(v)),
+            Err(_) => {
+                let m = format!(
+                    "the time is in {}, the run in {}, and no exact factor between them fits",
+                    have.canonical(),
+                    want.canonical()
+                );
+                d.error(codes::PROBLEM_SCALE_UNRELATED, path, m).help =
+                    Some("write both times in the same unit".into());
+                None
+            }
         }
     }
 }

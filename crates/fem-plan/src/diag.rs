@@ -3,7 +3,7 @@
 
 use fem_ids::ErrorCode;
 use fem_schema::diag::locate;
-use fem_schema::{Diagnostic, Diagnostics, ErrorObject, Severity};
+use fem_schema::{Diagnostic, Diagnostics, ErrorObject, Severity, suggest};
 
 /// The diagnostics of one plan, with the text they point into.
 #[derive(Debug, Default, Clone)]
@@ -46,6 +46,7 @@ impl Diags {
             message: msg,
             suggestion: None,
             help: None,
+            notes: vec![],
         });
         self.list.0.last_mut().expect("just pushed")
     }
@@ -68,6 +69,13 @@ impl Diags {
     /// A note at `path` (shown, never stops a run).
     pub fn note(&mut self, code: ErrorCode, path: &str, msg: impl Into<String>) -> &mut Diagnostic {
         self.push(Severity::Note, code, path, msg.into())
+    }
+
+    /// An error about a field that is not there, with the ones that are.
+    pub fn no_field(&mut self, code: ErrorCode, path: &str, name: &str, known: &[String]) {
+        let d = self.error(code, path, format!("{name} is not an unknown field"));
+        d.suggestion = suggest(name, known).map(|s| format!("did you mean `{s}`?"));
+        d.help = Some(format!("the unknowns are {}", known.join(", ")));
     }
 
     /// An error object from another crate, at `path`.
@@ -93,6 +101,11 @@ impl Diags {
         self.list.render(&self.file, &self.text)
     }
 
+    /// The same with at most `max` errors.
+    pub fn render_first(&self, max: usize) -> String {
+        self.list.render_first(&self.file, &self.text, max)
+    }
+
     /// One JSON object per diagnostic, for `--log json` (LLD 14).
     pub fn json_lines(&self) -> Vec<serde_json::Value> {
         self.list
@@ -113,6 +126,7 @@ impl Diags {
                     "message": d.message,
                     "suggestion": d.suggestion,
                     "help": d.help,
+                    "notes": d.notes,
                 })
             })
             .collect()

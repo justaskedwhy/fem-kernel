@@ -17,18 +17,30 @@ struct Setting;
 struct RunRecord;
 
 struct CallRecord {
+    /// Size of the input objects
+    std::optional<std::int64_t> bytes_in{};
+    /// Size of the output objects
+    std::optional<std::int64_t> bytes_out{};
     std::int64_t call{};
     std::optional<double> duration_s{};
     /// port or param = BLAKE3 hex of its content
     std::optional<std::map<std::string, std::string>> inputs{};
+    /// BLAKE3 of the manifest of the module that was called
+    std::optional<std::string> manifest_hash{};
     /// run operation, or a service name for a service call
     std::string method{};
     /// What the module measured itself, from its reply
     std::optional<std::map<std::string, json>> metrics{};
     std::string module{};
     std::optional<bool> ok{};
+    /// Params of the call. A value of more than 1 KiB of JSON is { blake3, bytes } of it
+    std::optional<std::map<std::string, json>> params{};
     /// The call this one is nested in (D-098)
     std::optional<std::int64_t> parent{};
+    /// Most memory the process of the module held so far, in bytes. T2 modules are in the kernel's process; not known for T0
+    std::optional<std::int64_t> peak_memory{};
+    /// The params named seed or <name>_seed, those of the module's slot too: what a rerun needs for the same random numbers
+    std::optional<std::map<std::string, json>> seeds{};
     std::optional<std::string> stage{};
 
     /// Reads and checks it; throws `schema.invalid`.

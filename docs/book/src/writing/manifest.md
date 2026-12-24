@@ -9,7 +9,7 @@
 | Key | Value | |
 |---|---|---|
 | `manifest_version` (required) | whole number | 1 for this spec |
-| `module` (required) | `{ authors, description, id, language, license, name, type, version }` |  |
+| `module` (required) | `{ authors, description, id, language, license, name, timeout, type, version }` |  |
 | `interface` (required) | `{ implements, kernel_api, pxf }` |  |
 | `entry` (required) | `{ driver }` |  |
 | `capabilities` | table | Keys defined per interface; unknown keys are kept and ignored |
@@ -38,6 +38,7 @@
 | `authors` | list of text |  |
 | `license` | text | SPDX id |
 | `description` | text |  |
+| `timeout` | text | Longest time one call may take unless the problem file says otherwise, such as "10 min"; no limit without it |
 | `language` | text | Informational only |
 
 ## `[interface]`
@@ -178,7 +179,10 @@ A module-defined error code.
 |---|---|---|
 | `code` (required) | text | &lt;module id>.&lt;name> (E-05) |
 | `category` (required) | `"invalid_params"`, `"unsupported"`, `"invalid_input"`, `"invalid_output"`, `"numerical"`, `"timeout_cancelled"`, `"crash"`, `"internal"` |  |
-| `meaning` | text |  |
+| `meaning` | text | What went wrong, in one line |
+| `causes` | list of text | What usually leads to it, for `fem explain` |
+| `fix` | text | What the user can do about it, for `fem explain` and the help line of the error |
+| `example` | text | Lines of a problem file before and after the fix |
 
 ## OperatorArg
 

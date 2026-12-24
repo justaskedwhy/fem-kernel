@@ -801,10 +801,12 @@ pub fn lower(
                 .collect();
             extra.sort();
             for k in extra {
-                d.error(
+                let known: Vec<String> = fields.iter().map(|f| f.name.clone()).collect();
+                d.no_field(
                     codes::PLAN_PROBLEM,
                     &format!("equations.weak_form.{k}"),
-                    format!("{k} is not an unknown field"),
+                    k,
+                    &known,
                 );
             }
         }

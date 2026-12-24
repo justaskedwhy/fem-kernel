@@ -225,6 +225,10 @@
       "description": "Module id at a version range, e.g. \"fem.ref.bdf@^1\" (D-104, D-105)",
       "pattern": "^[a-z0-9_-]+(\\.[a-z0-9_-]+)+@.+$"
     },
+    "Timeout": {
+      "type": "string",
+      "description": "Longest time one call of the module may take, such as \"90 s\" or \"2 h\"; then the run ends with transport.timeout. Default: the timeout of its manifest, else no limit (D-081)"
+    },
     "Quantity": {
       "description": "A quantity: \"600 s\" or { value = 600, units = \"s\" }; a bare number only where dimensionless",
       "oneOf": [
@@ -373,6 +377,7 @@
         "use": {
           "$ref": "#/$defs/ModuleRef"
         },
+        "timeout": { "$ref": "#/$defs/Timeout" },
         "params": {
           "type": "object",
           "description": "Module parameters; checked against the module's own schema at plan time"
@@ -390,6 +395,7 @@
         "use": {
           "$ref": "#/$defs/ModuleRef"
         },
+        "timeout": { "$ref": "#/$defs/Timeout" },
         "params": {
           "type": "object",
           "description": "Module parameters"
@@ -552,6 +558,7 @@
         "use": {
           "$ref": "#/$defs/ModuleRef"
         },
+        "timeout": { "$ref": "#/$defs/Timeout" },
         "params": {
           "type": "object",
           "description": "Parameters of the bc module"
@@ -1014,6 +1021,7 @@
         "use": {
           "$ref": "#/$defs/ModuleRef"
         },
+        "timeout": { "$ref": "#/$defs/Timeout" },
         "params": {
           "type": "object",
           "description": "Module parameters; checked against the module's own schema at plan time"
@@ -1038,6 +1046,7 @@
         "use": {
           "$ref": "#/$defs/ModuleRef"
         },
+        "timeout": { "$ref": "#/$defs/Timeout" },
         "params": {
           "type": "object",
           "description": "Module parameters"

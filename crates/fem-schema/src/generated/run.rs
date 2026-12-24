@@ -5,6 +5,20 @@
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CallRecord {
+    #[doc = "Size of the input objects"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub bytes_in: ::std::option::Option<u64>,
+    #[doc = "Size of the output objects"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub bytes_out: ::std::option::Option<u64>,
     pub call: u64,
     #[serde(
         default,
@@ -15,6 +29,13 @@ pub struct CallRecord {
     #[doc = "port or param = BLAKE3 hex of its content"]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub inputs: ::std::collections::HashMap<::std::string::String, ::std::string::String>,
+    #[doc = "BLAKE3 of the manifest of the module that was called"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub manifest_hash: ::std::option::Option<CallRecordManifestHash>,
     #[doc = "run operation, or a service name for a service call"]
     pub method: ::std::string::String,
     #[doc = "What the module measured itself, from its reply"]
@@ -27,6 +48,9 @@ pub struct CallRecord {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub ok: ::std::option::Option<bool>,
+    #[doc = "Params of the call. A value of more than 1 KiB of JSON is { blake3, bytes } of it"]
+    #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
+    pub params: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     #[doc = "The call this one is nested in (D-098)"]
     #[serde(
         default,
@@ -34,12 +58,80 @@ pub struct CallRecord {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub parent: ::std::option::Option<u64>,
+    #[doc = "Most memory the process of the module held so far, in bytes. T2 modules are in the kernel's process; not known for T0"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub peak_memory: ::std::option::Option<u64>,
+    #[doc = "The params named seed or <name>_seed, those of the module's slot too: what a rerun needs for the same random numbers"]
+    #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
+    pub seeds: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub stage: ::std::option::Option<::std::string::String>,
+}
+#[doc = "BLAKE3 of the manifest of the module that was called"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CallRecordManifestHash(::std::string::String);
+impl ::std::ops::Deref for CallRecordManifestHash {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<CallRecordManifestHash> for ::std::string::String {
+    fn from(value: CallRecordManifestHash) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for CallRecordManifestHash {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[0-9a-f]{64}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CallRecordManifestHash {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for CallRecordManifestHash {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for CallRecordManifestHash {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CallRecordManifestHash {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`ExpectResult`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]

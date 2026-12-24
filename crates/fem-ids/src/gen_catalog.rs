@@ -141,6 +141,8 @@ pub mod codes {
     pub const PLAN_SPAN: ErrorCode = ErrorCode("plan.span");
     /// Integrator does not accept the TimeSystem
     pub const PLAN_TIME_SYSTEM: ErrorCode = ErrorCode("plan.time_system");
+    /// The file has no table that says what to solve
+    pub const PROBLEM_EMPTY: ErrorCode = ErrorCode("problem.empty");
     /// Same key set in two included files
     pub const PROBLEM_INCLUDE_CONFLICT: ErrorCode = ErrorCode("problem.include_conflict");
     /// Included file not found
@@ -696,6 +698,12 @@ pub const ERRORS: &[CatalogEntry] = &[
         category: Some(Category::Unsupported),
         meaning: "Integrator does not accept the TimeSystem",
         from: "D-033",
+    },
+    CatalogEntry {
+        code: codes::PROBLEM_EMPTY,
+        category: Some(Category::InvalidParams),
+        meaning: "The file has no table that says what to solve",
+        from: "D-139",
     },
     CatalogEntry {
         code: codes::PROBLEM_INCLUDE_CONFLICT,

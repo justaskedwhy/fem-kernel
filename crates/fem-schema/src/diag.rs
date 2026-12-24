@@ -68,8 +68,10 @@ pub struct Diagnostic {
     pub message: String,
     /// A concrete fix: "did you mean `units_check`?".
     pub suggestion: Option<String>,
-    /// More help.
+    /// How to fix it.
     pub help: Option<String>,
+    /// More lines, such as what is installed for this slot.
+    pub notes: Vec<String>,
 }
 
 /// A list of diagnostics, errors and warnings together, returned whole.
@@ -117,6 +119,7 @@ impl Diagnostics {
                 message: message.clone(),
                 suggestion: None,
                 help: None,
+                notes: vec![],
             }],
             SchemaError::UnsupportedVersion { .. } => vec![Diagnostic {
                 severity: Severity::Error,
@@ -126,6 +129,7 @@ impl Diagnostics {
                 message: err.to_string(),
                 suggestion: None,
                 help: Some("upgrade the kernel, or write the file for a supported version".into()),
+                notes: vec![],
             }],
             SchemaError::Invalid { problems, .. } => problems
                 .iter()
@@ -137,6 +141,7 @@ impl Diagnostics {
                     message: p.message.clone(),
                     suggestion: p.suggestion.clone(),
                     help: p.help.clone(),
+                    notes: vec![],
                 })
                 .collect(),
         };
@@ -149,17 +154,38 @@ impl Diagnostics {
     /// Renders every diagnostic compiler style, plus a summary line. Plain
     /// text (no colour); the CLI may render with colour itself.
     pub fn render(&self, file: &str, text: &str) -> String {
+        self.render_first(file, text, usize::MAX)
+    }
+
+    /// The same with at most `max` errors: the first ones, since the later
+    /// ones often follow from them.
+    pub fn render_first(&self, file: &str, text: &str, max: usize) -> String {
         let files = SimpleFile::new(file, text);
         let config = term::Config::default();
         let mut out = String::new();
-        for d in &self.0 {
+        let mut errors = 0;
+        // Warnings that say the same are shown once, with their number.
+        let same = |a: &Diagnostic, b: &Diagnostic| {
+            a.severity == Severity::Warning && (a.code, &a.message) == (b.code, &b.message)
+        };
+        for (k, d) in self.0.iter().enumerate() {
+            errors += usize::from(d.severity == Severity::Error);
+            let shown = d.severity != Severity::Error || errors <= max;
+            if !shown || self.0[..k].iter().any(|e| same(d, e)) {
+                continue;
+            }
+            let n = self.0[k..].iter().filter(|e| same(d, e)).count();
+            let message = match n {
+                0 | 1 => d.message.clone(),
+                n => format!("{} (x{n})", d.message),
+            };
             let mut cs = match d.severity {
                 Severity::Error => CsDiagnostic::error(),
                 Severity::Warning => CsDiagnostic::warning(),
                 Severity::Note => CsDiagnostic::note(),
             }
             .with_code(d.code.as_str())
-            .with_message(&d.message);
+            .with_message(&message);
             if let Some(s) = &d.span {
                 let label = Label::primary((), s.bytes.clone());
                 cs = cs.with_labels(vec![match &d.suggestion {
@@ -172,12 +198,17 @@ impl Diagnostics {
             if let Some(h) = &d.help {
                 cs.notes.push(format!("help: {h}"));
             }
+            cs.notes.extend(d.notes.iter().cloned());
+            cs.notes.push(format!("see: fem explain {}", d.code));
             match term::emit_into_string(&config, &files, &cs) {
                 Ok(s) => out.push_str(&s),
                 Err(_) => {
                     out.push_str(&format!("{}[{}]: {}\n", sev(d.severity), d.code, d.message))
                 }
             }
+        }
+        if errors > max {
+            out.push_str(&format!("{} more (fem check --all)\n", errors - max));
         }
         let (e, w) = self.counts();
         out.push_str(&format!(

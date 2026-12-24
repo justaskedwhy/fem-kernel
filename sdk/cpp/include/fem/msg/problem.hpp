@@ -12,7 +12,6 @@ struct Failure;
 struct Memory;
 struct Mesh;
 struct Meta;
-struct Equations;
 struct MixedPart;
 struct Modules;
 struct Nonlinear;
@@ -29,13 +28,14 @@ struct Rate;
 struct RateCheck;
 struct Convergence;
 struct Runtime;
-struct Slot;
-struct SlotOptional;
 struct Space;
 struct Field;
 struct SpaceSettings;
-struct Span;
 struct Time;
+struct Equations;
+struct Slot;
+struct SlotOptional;
+struct Span;
 struct Units;
 struct Value3;
 struct Value4;
@@ -124,21 +124,6 @@ struct Meta {
 /// Module id at a version range, e.g. "fem.ref.bdf@^1" (D-104, D-105)
 using ModuleRef = std::string;
 ModuleRef parse_ModuleRef(const json& j, const std::string& at = "ModuleRef");
-
-/// What is solved: a weak form, or a formulation module in its place (`use`, D-134)
-struct Equations {
-    /// "name = expression", evaluated in order (D-031)
-    std::optional<std::vector<std::string>> define{};
-    /// Module parameters; checked against the module's own schema at plan time
-    std::optional<std::map<std::string, json>> params{};
-    std::optional<ModuleRef> use{};
-    /// Weak form; one per field for mixed problems (D-028)
-    std::optional<std::variant<std::string, std::map<std::string, std::string>>> weak_form{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static Equations parse(const json& j, const std::string& at = "Equations");
-    json to_json() const;
-};
 
 /// One part of a mixed space: the space and unit of one unknown (D-134)
 struct MixedPart {
@@ -356,30 +341,6 @@ struct Runtime {
     json to_json() const;
 };
 
-/// A pipeline slot filled by one module
-struct Slot {
-    std::optional<ModuleRef> fallback{};
-    /// Module parameters; checked against the module's own schema at plan time
-    std::optional<std::map<std::string, json>> params{};
-    ModuleRef use{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static Slot parse(const json& j, const std::string& at = "Slot");
-    json to_json() const;
-};
-
-/// A slot whose module may be left to the kernel default
-struct SlotOptional {
-    std::optional<ModuleRef> fallback{};
-    /// Module parameters
-    std::optional<std::map<std::string, json>> params{};
-    std::optional<ModuleRef> use{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static SlotOptional parse(const json& j, const std::string& at = "SlotOptional");
-    json to_json() const;
-};
-
 /// Function space of a field (D-043, D-060)
 struct Space {
     std::optional<std::variant<std::int64_t, std::string>> components{};
@@ -419,19 +380,6 @@ struct SpaceSettings {
     json to_json() const;
 };
 
-/// A module replacing a contiguous range of stages
-struct Span {
-    /// Module parameters
-    std::optional<std::map<std::string, json>> params{};
-    /// Contiguous stage ids (D-014)
-    std::optional<std::vector<std::string>> replaces{};
-    ModuleRef use{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static Span parse(const json& j, const std::string& at = "Span");
-    json to_json() const;
-};
-
 /// Time range (D-033)
 struct Time {
     std::optional<Quantity> dt0{};
@@ -442,6 +390,66 @@ struct Time {
 
     /// Reads and checks it; throws `schema.invalid`.
     static Time parse(const json& j, const std::string& at = "Time");
+    json to_json() const;
+};
+
+/// Longest time one call of the module may take, such as "90 s" or "2 h"; then the run ends with transport.timeout. Default: the timeout of its manifest, else no limit (D-081)
+using Timeout = std::string;
+Timeout parse_Timeout(const json& j, const std::string& at = "Timeout");
+
+/// What is solved: a weak form, or a formulation module in its place (`use`, D-134)
+struct Equations {
+    /// "name = expression", evaluated in order (D-031)
+    std::optional<std::vector<std::string>> define{};
+    /// Module parameters; checked against the module's own schema at plan time
+    std::optional<std::map<std::string, json>> params{};
+    std::optional<Timeout> timeout{};
+    std::optional<ModuleRef> use{};
+    /// Weak form; one per field for mixed problems (D-028)
+    std::optional<std::variant<std::string, std::map<std::string, std::string>>> weak_form{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Equations parse(const json& j, const std::string& at = "Equations");
+    json to_json() const;
+};
+
+/// A pipeline slot filled by one module
+struct Slot {
+    std::optional<ModuleRef> fallback{};
+    /// Module parameters; checked against the module's own schema at plan time
+    std::optional<std::map<std::string, json>> params{};
+    std::optional<Timeout> timeout{};
+    ModuleRef use{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Slot parse(const json& j, const std::string& at = "Slot");
+    json to_json() const;
+};
+
+/// A slot whose module may be left to the kernel default
+struct SlotOptional {
+    std::optional<ModuleRef> fallback{};
+    /// Module parameters
+    std::optional<std::map<std::string, json>> params{};
+    std::optional<Timeout> timeout{};
+    std::optional<ModuleRef> use{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static SlotOptional parse(const json& j, const std::string& at = "SlotOptional");
+    json to_json() const;
+};
+
+/// A module replacing a contiguous range of stages
+struct Span {
+    /// Module parameters
+    std::optional<std::map<std::string, json>> params{};
+    /// Contiguous stage ids (D-014)
+    std::optional<std::vector<std::string>> replaces{};
+    std::optional<Timeout> timeout{};
+    ModuleRef use{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Span parse(const json& j, const std::string& at = "Span");
     json to_json() const;
 };
 
@@ -503,6 +511,7 @@ struct Bc {
     std::variant<std::string, std::vector<std::string>> on{};
     /// Parameters of the bc module
     std::optional<std::map<std::string, json>> params{};
+    std::optional<Timeout> timeout{};
     std::optional<ModuleRef> use{};
     std::optional<Value> value{};
 

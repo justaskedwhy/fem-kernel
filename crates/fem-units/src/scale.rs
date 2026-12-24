@@ -81,8 +81,20 @@ impl Scale {
         Ok(out)
     }
 
-    /// The scale as a floating-point number (for messages only; the kernel
-    /// never rescales values, D-015).
+    /// `v` times this scale. Tens in the denominator are divided by, so that
+    /// 9 ms are 0.009 s and not 0.009000000000000001 s. Only related units
+    /// of time in a problem file are brought together this way, once, when
+    /// the file is loaded (D-137); nothing else is rescaled (D-015).
+    pub fn apply(self, v: f64) -> f64 {
+        let v = v * self.num as f64 * std::f64::consts::PI.powi(self.pi_pow.into());
+        let tens = 10f64.powi(self.pow10.unsigned_abs().into());
+        match self.pow10 {
+            0.. => v * tens / self.den as f64,
+            _ => v / (tens * self.den as f64),
+        }
+    }
+
+    /// The scale as a floating-point number, for messages.
     pub fn to_f64(self) -> f64 {
         10f64.powi(self.pow10 as i32)
             * std::f64::consts::PI.powi(self.pi_pow as i32)

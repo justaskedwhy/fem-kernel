@@ -97,10 +97,12 @@ pub fn conditions(doc: &ProblemFile, ucx: &UnitCtx, pipe: &Pipeline, forms: &For
             tags.check(t, &at, d);
         }
         let Some(f) = forms.fields.iter().find(|f| f.name == bc.field) else {
-            let m = format!("{} is not an unknown field", bc.field);
-            let x = d.error(codes::PLAN_PROBLEM, &format!("{p}.field"), m);
-            x.suggestion = suggest(&bc.field, &names).map(|s| format!("did you mean `{s}`?"));
-            x.help = Some(format!("the unknowns are {}", names.join(", ")));
+            d.no_field(
+                codes::PLAN_PROBLEM,
+                &format!("{p}.field"),
+                &bc.field,
+                &names,
+            );
             continue;
         };
         // A module's own business; the kernel checks what it answers.
@@ -257,6 +259,22 @@ pub fn settings(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags
     if retry && pipe.integrator.is_none() {
         let m = "retry_smaller_dt needs a [time_integrator], whose steps can be repeated with a smaller dt";
         d.error(codes::PLAN_PROBLEM, "failure.on_numerical", m);
+    }
+    // A timeout is for the calls of a module (D-081).
+    let no_module = |t: bool, u: bool| t && !u;
+    let mut alone = Vec::new();
+    for (k, bc) in doc.bc.iter().enumerate() {
+        if no_module(bc.timeout.is_some(), bc.use_.is_some()) {
+            alone.push(format!("bc[{k}]"));
+        }
+    }
+    let eq = doc.equations.as_ref();
+    if eq.is_some_and(|e| no_module(e.timeout.is_some(), e.use_.is_some())) {
+        alone.push("equations".into());
+    }
+    for at in alone {
+        let m = "timeout limits the calls of a module, and there is no module in `use` here";
+        d.error(codes::PLAN_PROBLEM, &format!("{at}.timeout"), m);
     }
     // Slots by name: which others a module asks for shows only in the run.
     let idle = [

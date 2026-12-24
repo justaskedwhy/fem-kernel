@@ -16,8 +16,26 @@
 #[serde(deny_unknown_fields)]
 pub struct AuthorError {
     pub category: AuthorErrorCategory,
+    #[doc = "What usually leads to it, for `fem explain`"]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub causes: ::std::vec::Vec<::std::string::String>,
     #[doc = "<module id>.<name> (E-05)"]
     pub code: ::std::string::String,
+    #[doc = "Lines of a problem file before and after the fix"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub example: ::std::option::Option<::std::string::String>,
+    #[doc = "What the user can do about it, for `fem explain` and the help line of the error"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub fix: ::std::option::Option<::std::string::String>,
+    #[doc = "What went wrong, in one line"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -656,6 +674,13 @@ pub struct ManifestModule {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub name: ::std::option::Option<::std::string::String>,
+    #[doc = "Longest time one call may take unless the problem file says otherwise, such as \"10 min\"; no limit without it (D-081)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout: ::std::option::Option<::std::string::String>,
     #[doc = "One of the fourteen module types (D-095, D-118)"]
     #[serde(rename = "type")]
     pub type_: ManifestModuleType,

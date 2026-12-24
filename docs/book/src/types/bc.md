@@ -42,7 +42,7 @@ What `[capabilities]` in the manifest can say:
 | `derivatives` | `int` | `0` | Highest time derivative values answers for when params has derivative; the kernel takes differences for the rest |
 | `deterministic` | `bool` | `true` | Same inputs give bit-identical outputs |
 | `kinds` | `list of "dirichlet", "periodic", "multipoint"` | `["dirichlet"]` |  |
-| `max_cells` | `int` | `0` | Largest block the module accepts; 0 = no limit |
+| `max_cells` | `int` | `0` | Most boundary points in one call of values; 0 = no limit |
 | `time_dependent` | `bool` | `false` |  |
 
 ## What the kernel checks

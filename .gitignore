@@ -6,3 +6,6 @@ __pycache__/
 
 # Run folders of the examples.
 runs/
+# A run writes one next to the problem file; those of the examples say nothing
+# that the kernel version does not.
+/examples/**/modules.lock

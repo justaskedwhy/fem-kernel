@@ -141,6 +141,7 @@ pub fn plan(
     });
     resolve::check_forms(
         &problem.doc,
+        host,
         ucx,
         &pipe,
         &forms,
@@ -171,15 +172,7 @@ pub fn plan(
         .iter()
         .map(|u| u.short().to_string())
         .collect();
-    let expect = Expectations::read(
-        &problem.doc,
-        ucx,
-        &unknowns,
-        &modules,
-        times.as_ref(),
-        stepped,
-        d,
-    );
+    let expect = Expectations::read(&problem.doc, ucx, &unknowns, &modules, times.as_ref(), d);
 
     // Phase 5: the graph, with the core grants (D-091).
     let graph = graph::build(&graph::Inputs {

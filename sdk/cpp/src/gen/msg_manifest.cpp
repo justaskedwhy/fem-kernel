@@ -6,10 +6,13 @@ namespace fem::msg::manifest {
 using namespace detail;
 
 AuthorError AuthorError::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"category", "code", "meaning"}, true);
+    const Fields f(j, at, {"category", "causes", "code", "example", "fix", "meaning"}, true);
     AuthorError o;
     f.need("category", o.category, [](const json& j, const std::string& at) { return get_choice(j, at, {"invalid_params", "unsupported", "invalid_input", "invalid_output", "numerical", "timeout_cancelled", "crash", "internal"}); });
+    f.maybe("causes", o.causes, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.need("code", o.code, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("example", o.example, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("fix", o.fix, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("meaning", o.meaning, [](const json& j, const std::string& at) { return get_text(j, at); });
     return o;
 }
@@ -17,7 +20,10 @@ AuthorError AuthorError::parse(const json& j, const std::string& at) {
 json AuthorError::to_json() const {
     json o = json::object();
     put(o, "category", category);
+    put(o, "causes", causes);
     put(o, "code", code);
+    put(o, "example", example);
+    put(o, "fix", fix);
     put(o, "meaning", meaning);
     return o;
 }
@@ -125,7 +131,7 @@ json ManifestMemory::to_json() const {
 }
 
 ManifestModule ManifestModule::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"authors", "description", "id", "language", "license", "name", "type", "version"}, true);
+    const Fields f(j, at, {"authors", "description", "id", "language", "license", "name", "timeout", "type", "version"}, true);
     ManifestModule o;
     f.maybe("authors", o.authors, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.maybe("description", o.description, [](const json& j, const std::string& at) { return get_text(j, at); });
@@ -133,6 +139,7 @@ ManifestModule ManifestModule::parse(const json& j, const std::string& at) {
     f.maybe("language", o.language, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("license", o.license, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("name", o.name, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("timeout", o.timeout, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("type", o.type, [](const json& j, const std::string& at) { return get_choice(j, at, {"mesher", "mesh_transform", "element", "quadrature", "function_space", "formulation", "form_transform", "form_compiler", "bc", "linalg", "time_integrator", "postprocessor", "writer", "monolithic"}); });
     f.need("version", o.version, [](const json& j, const std::string& at) { return get_text(j, at, "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"); });
     return o;
@@ -146,6 +153,7 @@ json ManifestModule::to_json() const {
     put(o, "language", language);
     put(o, "license", license);
     put(o, "name", name);
+    put(o, "timeout", timeout);
     put(o, "type", type);
     put(o, "version", version);
     return o;

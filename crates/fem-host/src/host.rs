@@ -12,6 +12,7 @@ use fem_pxf::PxfObject;
 use fem_runtime::Runtime;
 use fem_schema::ErrorObject;
 use fem_shm::{Allocator, Backing, LeaseArbiter, LeaseMode, Segment, SegmentSpec};
+use fem_units::UnitTable;
 use serde_json::{Map, Value, json};
 
 use crate::abi::T2Handle;
@@ -149,6 +150,10 @@ pub struct Instance {
     handle: Box<dyn ModuleHandle>,
     busy: AtomicBool,
     requires: ServiceSet,
+    /// Longest time a call may take: of its slot, else of its manifest.
+    timeout: Option<Duration>,
+    /// The seeds among the params of its slot.
+    seeds: Map<String, Value>,
     /// The capabilities it took back in the handshake.
     narrowed: OnceLock<Map<String, Value>>,
 }
@@ -274,6 +279,17 @@ pub struct CallLog {
     pub parent: Option<CallId>,
     /// Inputs: port = content hash.
     pub inputs: Vec<(String, String)>,
+    /// Manifest of the module that ran.
+    pub manifest: String,
+    /// Params; long ones as hash and size.
+    pub params: Map<String, Value>,
+    /// The seeds of random numbers among the params of the call and of the
+    /// slot.
+    pub seeds: Map<String, Value>,
+    /// Size of the inputs and outputs.
+    pub bytes: (u64, u64),
+    /// Most memory the module's process held so far.
+    pub peak_memory: Option<u64>,
     /// Seconds.
     pub duration_s: f64,
     /// What the module measured itself (`metrics` of its result).
@@ -298,6 +314,8 @@ pub struct Host {
     log: Mutex<Vec<CallLog>>,
     warnings: Mutex<Vec<ErrorObject>>,
     unverified: Mutex<BTreeSet<String>>,
+    /// Timeouts of the problem file, by slot.
+    timeouts: Mutex<BTreeMap<String, Duration>>,
 }
 
 impl std::fmt::Debug for Host {
@@ -318,6 +336,78 @@ fn cap_secs(rec: &ModuleRecord, key: &str) -> Option<Duration> {
         .and_then(Value::as_f64)
         .filter(|s| *s >= 0.0)
         .map(Duration::from_secs_f64)
+}
+
+/// Params for the run record: a long value, such as a list of numbers, is its
+/// hash and its size.
+fn brief(params: &Map<String, Value>) -> Map<String, Value> {
+    const LONG: usize = 1024;
+    let one = |v: &Value| {
+        let text = match v {
+            Value::Array(_) | Value::Object(_) | Value::String(_) => v.to_string(),
+            _ => return v.clone(),
+        };
+        match text.len() > LONG {
+            true => {
+                json!({"blake3": blake3::hash(text.as_bytes()).to_hex().as_str(), "bytes": text.len()})
+            }
+            false => v.clone(),
+        }
+    };
+    params.iter().map(|(k, v)| (k.clone(), one(v))).collect()
+}
+
+/// The params that seed random numbers, by their names.
+fn seeds(params: &Map<String, Value>) -> Map<String, Value> {
+    let seed = |k: &str| k == "seed" || k.ends_with("_seed");
+    let all = params.iter().filter(|(k, _)| seed(k));
+    all.map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
+/// A program that would not start: says which line of the manifest names it.
+fn with_line(rec: &ModuleRecord, mut e: ErrorObject) -> ErrorObject {
+    if e.code.as_str() != codes::TRANSPORT_SPAWN.as_str() || e.details.contains_key("manifest") {
+        return e;
+    }
+    let path = rec.root.join(crate::registry::MANIFEST_FILE);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let file = path.display().to_string();
+    // The first command of its tier is the one that was tried.
+    let started = |t: &fem_schema::generated::manifest::DriverTier| t.to_string() != "T2";
+    let k = rec
+        .drivers()
+        .iter()
+        .position(|d| started(&d.tier) && !d.command.is_empty());
+    let at = k.and_then(|k| {
+        fem_schema::diag::locate(&file, &text, &format!("entry.driver[{k}].command"), true)
+    });
+    let at = at.map_or(file.clone(), |s| format!("{file}:{}", s.line));
+    e.message = format!("{} (command at {at})", e.message);
+    if e.hint.is_none() {
+        e.hint = Some("check that the program is installed and that the command in the manifest finds it; a path starts at the module's folder".into());
+    }
+    e.with_detail("manifest", at)
+}
+
+/// Adds what the module's manifest says about its own error code (D-107).
+fn own_words(rec: &ModuleRecord, mut e: ErrorObject) -> ErrorObject {
+    let mut inner = &e;
+    let own = loop {
+        let hit = rec
+            .manifest
+            .error
+            .iter()
+            .find(|x| x.code == inner.code.as_str());
+        match (&hit, &inner.cause) {
+            (None, Some(c)) => inner = c,
+            _ => break hit,
+        }
+    };
+    if let (Some(own), None) = (own, &e.hint) {
+        let words = own.fix.clone().or_else(|| own.meaning.clone());
+        e.hint = words.map(|w| format!("{w} ({})", own.code.as_str()));
+    }
+    e
 }
 
 /// The nested-call context passed down a call tree.
@@ -357,7 +447,24 @@ impl Host {
             log: Mutex::new(Vec::new()),
             warnings: Mutex::new(Vec::new()),
             unverified: Mutex::new(BTreeSet::new()),
+            timeouts: Mutex::default(),
         }
+    }
+
+    /// The longest time a call of the module in `slot` may take, from the
+    /// problem file (D-081). For instances started later.
+    pub fn set_timeout(&self, slot: &str, t: Duration) {
+        let mut all = self.timeouts.lock().unwrap_or_else(|e| e.into_inner());
+        all.insert(slot.to_string(), t);
+    }
+
+    fn timeout_of(&self, rec: &ModuleRecord, slot: &str) -> Option<Duration> {
+        let all = self.timeouts.lock().unwrap_or_else(|e| e.into_inner());
+        let own = || {
+            let t = rec.manifest.module.timeout.as_ref()?;
+            crate::negotiate::seconds(t, &UnitTable::builtin()).ok()
+        };
+        all.get(slot).copied().or_else(own)
     }
 
     /// Settings.
@@ -548,7 +655,9 @@ impl Host {
         let rec = Arc::new(self.registry.resolve(module_ref)?.clone());
         self.admit(&rec)?;
         let id = InstanceId(self.read_instances().len() as u32);
-        let handle = self.open_handle(&rec, name, tier)?;
+        let handle = self
+            .open_handle(&rec, name, tier)
+            .map_err(|e| with_line(&rec, e))?;
         let inst = Arc::new(Instance {
             id,
             requires: requires_of(&rec),
@@ -556,6 +665,8 @@ impl Host {
             name: name.to_string(),
             handle,
             busy: AtomicBool::new(false),
+            timeout: self.timeout_of(&rec, name),
+            seeds: config.as_object().map(seeds).unwrap_or_default(),
             narrowed: OnceLock::new(),
         });
         self.instances
@@ -996,7 +1107,7 @@ impl Host {
             params,
             inputs: &spec.inputs,
             outputs: &spec.outputs,
-            deadline: spec.deadline,
+            deadline: spec.deadline.or(inst.timeout),
         };
         let r = inst.handle.request(req, &mut cb);
         let undeclared = std::mem::take(&mut cb.undeclared);
@@ -1071,12 +1182,15 @@ impl Host {
             } else {
                 e
             };
+            let e = with_line(&inst.record, own_words(&inst.record, e));
             match &spec.stage {
                 Some(s) if e.stage.is_none() => e.with_stage(s.as_str()),
                 _ => e,
             }
         });
         let seconds = t0.elapsed().as_secs_f64();
+        let size = |l: &[(String, Arc<PxfObject>)]| l.iter().map(|(_, o)| o.nbytes() as u64).sum();
+        let bytes_out = out.as_ref().map_or(0, |o| size(&o.outputs));
         if let Some(o) = &self.cfg.observer {
             o.0(&Called {
                 call,
@@ -1104,6 +1218,16 @@ impl Host {
                     .iter()
                     .map(|(p, o)| (p.clone(), o.content_hash().to_hex()))
                     .collect(),
+                manifest: inst.record.manifest_hash.to_hex(),
+                params: brief(&spec.params),
+                seeds: inst
+                    .seeds
+                    .clone()
+                    .into_iter()
+                    .chain(seeds(&spec.params))
+                    .collect(),
+                bytes: (size(&spec.inputs), bytes_out),
+                peak_memory: inst.handle.peak_memory(),
                 duration_s: seconds,
                 metrics,
                 ok: out.is_ok(),
@@ -1755,6 +1879,7 @@ impl HostCallbacks<'_> {
             objects: self.tree.objects.clone(),
         };
         let t0 = Instant::now();
+        let asked = params.as_object().map(brief).unwrap_or_default();
         let r = p.and_then(|p| p.call(&cx, params));
         self.host
             .log
@@ -1767,6 +1892,11 @@ impl HostCallbacks<'_> {
                 stage: self.stage.as_ref().map(|s| s.as_str().to_string()),
                 parent: Some(self.call),
                 inputs: vec![],
+                manifest: self.inst.record.manifest_hash.to_hex(),
+                params: asked,
+                seeds: Map::new(),
+                bytes: (0, 0),
+                peak_memory: None,
                 duration_s: t0.elapsed().as_secs_f64(),
                 metrics: Map::new(),
                 ok: r.is_ok(),

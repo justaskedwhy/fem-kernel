@@ -183,6 +183,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     if dry {
         return run.finish(Status::Planned, true);
     }
+    run.pin_modules();
     // Phase 7: execute, then phase 8: report, whatever happened.
     let mut sched = Scheduler::new(run.eng.rt.clone());
     run.status = match run.execute(&mut sched) {
@@ -702,6 +703,41 @@ impl Run {
         Status::ExpectFailed
     }
 
+    /// Writes the modules of this run that modules.lock does not have yet
+    /// into it, so that a later run knows what this one used (D-105). Not
+    /// those that only run in dev mode: they are still being written.
+    fn pin_modules(&self) {
+        if self.opts.isolated {
+            return;
+        }
+        let path = self.opts.project().join("modules.lock");
+        let pin = || -> Res<()> {
+            // Read again: another run may have written it since.
+            let mut lock = ModulesLock::load(&path)?;
+            let dev = self.host.unverified();
+            let given = |id| self.opts.given.iter().any(|g| g.record.id == *id);
+            let mut new = 0;
+            for u in self.pipe.uses() {
+                let r = &u.record;
+                if lock.get(&r.id).is_none() && !dev.contains(&r.label()) && !given(&r.id) {
+                    lock.pin(r);
+                    new += 1;
+                }
+            }
+            if new > 0 {
+                lock.save(&path)?;
+                if let Ok(b) = std::fs::read(&path) {
+                    let _ = self.folder.write("modules.lock", &b);
+                }
+                tracing::info!(target: "plan", "{new} module(s) added to {}", path.display());
+            }
+            Ok(())
+        };
+        if let Err(e) = pin() {
+            self.host.warn(e);
+        }
+    }
+
     /// A quantity of the output written at time `t`.
     fn quantity_at(&self, q: &Quantity, t: f64) -> Res<f64> {
         let sys = self.eng.system()?;
@@ -868,7 +904,15 @@ impl Run {
                     "call": c.call.0, "module": c.module, "method": c.method,
                     "inputs": c.inputs.iter().cloned().collect::<BTreeMap<_, _>>(),
                     "duration_s": c.duration_s, "ok": c.ok,
+                    "manifest_hash": c.manifest, "params": c.params,
+                    "bytes_in": c.bytes.0, "bytes_out": c.bytes.1,
                 });
+                if !c.seeds.is_empty() {
+                    v["seeds"] = json!(c.seeds);
+                }
+                if let Some(p) = c.peak_memory {
+                    v["peak_memory"] = json!(p);
+                }
                 if let Some(s) = &c.stage {
                     v["stage"] = json!(s);
                 }

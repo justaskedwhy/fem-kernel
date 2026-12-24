@@ -159,6 +159,7 @@ A code without a category takes the one of the error that caused it.
 
 | Code | Category | Meaning |
 |---|---|---|
+| `problem.empty` | `invalid_params` | The file has no table that says what to solve |
 | `problem.include_conflict` | `invalid_params` | Same key set in two included files |
 | `problem.include_missing` | `invalid_params` | Included file not found |
 | `problem.override_invalid` | `invalid_params` | --set path or value does not fit the schema |

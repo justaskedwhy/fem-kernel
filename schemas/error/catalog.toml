@@ -37,10 +37,11 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "schema.unknown_key"          = { category = "invalid_params", from = "D-070", meaning = "Key not in the schema (with did-you-mean)" }
 "schema.invalid"              = { category = "invalid_params", from = "D-070", meaning = "Wrong type, missing required key, value out of range" }
 "schema.unsupported_version"  = { category = "unsupported", from = "D-070", meaning = "File or message uses a newer major schema version" }
+"problem.empty"               = { category = "invalid_params", from = "D-139", meaning = "The file has no table that says what to solve" }
 "problem.include_conflict"    = { category = "invalid_params", from = "D-104", meaning = "Same key set in two included files" }
 "problem.include_missing"     = { category = "invalid_params", from = "D-104", meaning = "Included file not found" }
 "problem.override_invalid"    = { category = "invalid_params", from = "D-104", meaning = "--set path or value does not fit the schema" }
-"problem.scale_unrelated"     = { planned = "fix-up 4", category = "invalid_input", from = "D-104", meaning = "Two time values in units with no exact scale between them" }
+"problem.scale_unrelated"     = { category = "invalid_input", from = "D-104", meaning = "Two time values in units with no exact scale between them" }
 
 # ---------- Units ----------
 "units.syntax"                = { category = "invalid_params", from = "D-067", meaning = "Unit string does not parse" }

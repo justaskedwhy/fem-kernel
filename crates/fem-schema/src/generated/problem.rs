@@ -11,6 +11,12 @@ pub struct Bc {
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub params: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout: ::std::option::Option<Timeout>,
+    #[serde(
         rename = "use",
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -340,6 +346,12 @@ pub struct Equations {
     #[doc = "Module parameters; checked against the module's own schema at plan time"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub params: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout: ::std::option::Option<Timeout>,
     #[serde(
         rename = "use",
         default,
@@ -2102,6 +2114,12 @@ pub struct Slot {
     #[doc = "Module parameters; checked against the module's own schema at plan time"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub params: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout: ::std::option::Option<Timeout>,
     #[serde(rename = "use")]
     pub use_: ModuleRef,
 }
@@ -2118,6 +2136,12 @@ pub struct SlotOptional {
     #[doc = "Module parameters"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub params: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout: ::std::option::Option<Timeout>,
     #[serde(
         rename = "use",
         default,
@@ -2322,6 +2346,12 @@ pub struct Span {
     #[doc = "Contiguous stage ids (D-014)"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub replaces: ::std::vec::Vec<::std::string::String>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout: ::std::option::Option<Timeout>,
     #[serde(rename = "use")]
     pub use_: ModuleRef,
 }
@@ -2356,6 +2386,48 @@ pub struct Time {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub start: ::std::option::Option<Quantity>,
+}
+#[doc = "Longest time one call of the module may take, such as \"90 s\" or \"2 h\"; then the run ends with transport.timeout. Default: the timeout of its manifest, else no limit (D-081)"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(transparent)]
+pub struct Timeout(pub ::std::string::String);
+impl ::std::ops::Deref for Timeout {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<Timeout> for ::std::string::String {
+    fn from(value: Timeout) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<::std::string::String> for Timeout {
+    fn from(value: ::std::string::String) -> Self {
+        Self(value)
+    }
+}
+impl ::std::fmt::Display for Timeout {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for Timeout {
+    type Err = ::std::convert::Infallible;
+    fn from_str(value: &str) -> ::std::result::Result<Self, Self::Err> {
+        Ok(Self(value.to_string()))
+    }
 }
 #[doc = "Units settings"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, PartialEq)]

@@ -70,6 +70,10 @@
         "description": {
           "type": "string"
         },
+        "timeout": {
+          "type": "string",
+          "description": "Longest time one call may take unless the problem file says otherwise, such as \"10 min\"; no limit without it (D-081)"
+        },
         "language": {
           "type": "string",
           "description": "Informational only"
@@ -502,7 +506,21 @@
           ]
         },
         "meaning": {
-          "type": "string"
+          "type": "string",
+          "description": "What went wrong, in one line"
+        },
+        "causes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "What usually leads to it, for `fem explain`"
+        },
+        "fix": {
+          "type": "string",
+          "description": "What the user can do about it, for `fem explain` and the help line of the error"
+        },
+        "example": {
+          "type": "string",
+          "description": "Lines of a problem file before and after the fix"
         }
       },
       "additionalProperties": false
