@@ -1,0 +1,33 @@
+[package]
+name = "fem-fixtures"
+description = "The fixture pack: meshes, weak forms, manufactured solutions and systems with known answers."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+fem-ids.workspace = true
+fem-units.workspace = true
+fem-shm.workspace = true
+fem-pxf.workspace = true
+fem-mesh.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+fem-quadrature.workspace = true
+fem-runtime.workspace = true
+fem-space.workspace = true
+fem-form.workspace = true
+
+# Writes crates/fem-fixtures/data: `cargo run -p fem-fixtures --example fixtures`.
+[[example]]
+name = "fixtures"
+path = "../../tools/fixtures/main.rs"
+
+[lints]
+workspace = true

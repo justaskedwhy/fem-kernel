@@ -1,15 +1,20 @@
-"""Small time-dependent systems with known solutions.
+"""Small systems with known solutions.
 
-A system is ``M u'' + C u' + K u + rhs(t, u) = 0``, or with a first derivative
+`linear` and `eigen` give the linear systems and eigenproblems of the kernel's
+fixture pack, which the conformance suites use too. The other functions give
+time-dependent systems. Such a system is ``M u'' + C u' + K u + rhs(t, u) = 0``, or with a first derivative
 only ``M u' + K u + rhs(t, u) = 0``: ``M`` always belongs to the highest order
 (D-033), and ``rhs`` stands on the same side as the matrices, as in the kernel.
 """
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from functools import cache
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -70,6 +75,65 @@ class System:
             name = "K" if o == 0 else "M" if o == top else "C"
             out[name if self.classical else f"atom{i}"] = self.matrices[o]
         return out
+
+
+@dataclass
+class LinearSystem:
+    """``matrix x = rhs``; ``solution`` is None when no x solves it."""
+
+    matrix: np.ndarray
+    rhs: np.ndarray
+    solution: np.ndarray | None
+    symmetric: bool
+    positive_definite: bool
+
+
+@dataclass
+class EigenProblem:
+    """``k x = l m x``; ``values`` are all l, smallest first, as real numbers when
+    the problem is symmetric and complex ones otherwise."""
+
+    k: np.ndarray
+    m: np.ndarray
+    values: np.ndarray
+    symmetric: bool
+
+
+@cache
+def _pack() -> Any:
+    return json.loads(Path(__file__).with_name("_systems.json").read_text(encoding="utf-8"))
+
+
+def _find(kind: str, name: str) -> Any:
+    every = {s["name"]: s for s in _pack()[kind]}
+    if name not in every:
+        raise ValueError(f"no system {name!r}; there are {', '.join(every)}")
+    return every[name]
+
+
+def linear(name: str) -> LinearSystem:
+    """A linear system by name: ``laplace_2d``, ``convection_diffusion``,
+    ``saddle_point`` or ``pure_neumann``, which has no solution."""
+    s = _find("linear", name)
+    x = s["solution"]
+    return LinearSystem(
+        np.array(s["matrix"], dtype=float),
+        np.array(s["rhs"], dtype=float),
+        None if x is None else np.array(x, dtype=float),
+        s["symmetric"],
+        s["positive_definite"],
+    )
+
+
+def eigen(name: str) -> EigenProblem:
+    """An eigenproblem by name: ``diagonal``, ``laplace_1d``, ``laplace_2d``,
+    ``string`` or ``ring``, which is not symmetric."""
+    s = _find("eigen", name)
+    k = np.array(s["k"], dtype=float)
+    m = np.eye(len(k)) if s["m"] is None else np.array(s["m"], dtype=float)
+    pairs = np.array(s["values"], dtype=float)
+    values = pairs[:, 0] if s["symmetric"] else pairs[:, 0] + 1j * pairs[:, 1]
+    return EigenProblem(k, m, values, s["symmetric"])
 
 
 def scalar_decay(rate: float = 1.0) -> System:
@@ -137,9 +201,13 @@ def fractional_relaxation(alpha: float = 0.5, rate: float = 1.0) -> System:
 
 
 __all__ = [
+    "EigenProblem",
+    "LinearSystem",
     "System",
+    "eigen",
     "fractional_relaxation",
     "harmonic_oscillator",
     "heat_1d",
+    "linear",
     "scalar_decay",
 ]

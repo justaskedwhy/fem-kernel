@@ -158,19 +158,46 @@ fn header_len(start: &[u8], body: usize) -> std::result::Result<usize, String> {
 /// returns the object. The arrays point straight into the mapping; the OS
 /// reads pages only when they are touched (after the hash check, all are).
 pub fn map(path: &Path, alloc: &Allocator) -> Result<PxfObject> {
-    let corrupt = |m: &str| PxfError::BinCorrupt {
-        path: path.display().to_string(),
-        message: m.to_string(),
-    };
     let len = std::fs::metadata(path)
         .map_err(|e| PxfError::io(path, e))?
         .len() as usize;
     if len < PREAMBLE + TRAILER {
-        return Err(corrupt("file is too short"));
+        return Err(corrupt(path, "file is too short"));
     }
-    let seg = alloc.map_file(path, false)?;
+    object(path, alloc.map_file(path, false)?, len)
+}
+
+/// The object in the bytes of a bin file, copied into new memory. `name`
+/// stands for the path in errors.
+pub fn read(name: &str, bytes: &[u8], alloc: &Allocator) -> Result<PxfObject> {
+    let path = Path::new(name);
+    if bytes.len() < PREAMBLE + TRAILER {
+        return Err(corrupt(path, "file is too short"));
+    }
+    let seg = alloc.alloc(fem_shm::SegmentSpec {
+        bytes: bytes.len(),
+        backing: fem_shm::Backing::Shared,
+    })?;
+    let mut w = seg
+        .try_write()
+        .ok_or_else(|| corrupt(path, "new memory is busy"))?;
+    w.bytes_mut()[..bytes.len()].copy_from_slice(bytes);
+    drop(w);
+    object(path, seg, bytes.len())
+}
+
+fn corrupt(path: &Path, m: &str) -> PxfError {
+    PxfError::BinCorrupt {
+        path: path.display().to_string(),
+        message: m.to_string(),
+    }
+}
+
+/// The object in the first `len` bytes of `seg`.
+fn object(path: &Path, seg: fem_shm::Segment, len: usize) -> Result<PxfObject> {
+    let corrupt = |m: &str| corrupt(path, m);
     let r = seg.try_read().ok_or_else(|| corrupt("mapping is busy"))?;
-    let bytes = r.bytes();
+    let bytes = &r.bytes()[..len];
     let body = len - TRAILER;
     let hlen = header_len(bytes, body).map_err(|m| corrupt(&m))?;
     let hash = blake3::hash(&bytes[..body]);

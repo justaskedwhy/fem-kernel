@@ -7,6 +7,33 @@
 
 namespace fem::testing {
 
+extern const char* const fixture_systems;
+
+namespace {
+
+const nlohmann::json& pack() {
+    static const nlohmann::json all = nlohmann::json::parse(fixture_systems);
+    return all;
+}
+
+const nlohmann::json& find(const char* kind, const std::string& name) {
+    std::string known;
+    for (const auto& s : pack().at(kind)) {
+        if (s.at("name") == name) return s;
+        known += (known.empty() ? "" : ", ") + s.at("name").get<std::string>();
+    }
+    throw std::invalid_argument("no system '" + name + "'; there are " + known);
+}
+
+Matrix dense(const nlohmann::json& rows) {
+    Matrix m(rows.size());
+    for (std::size_t i = 0; i < m.n; ++i)
+        for (std::size_t j = 0; j < m.n; ++j) m(i, j) = rows.at(i).at(j).get<double>();
+    return m;
+}
+
+}  // namespace
+
 Matrix::Matrix(std::initializer_list<std::initializer_list<double>> rows) : Matrix(rows.size()) {
     std::size_t i = 0;
     for (const auto& r : rows) {
@@ -110,6 +137,21 @@ std::map<std::string, Matrix> System::operators() const {
         const std::string name = !classical() ? "atom" + std::to_string(i) : all[i] == 0.0 ? "K" : i == 0 ? "M" : "C";
         out.emplace(name, matrices.at(all[i]));
     }
+    return out;
+}
+
+LinearSystem systems::linear(const std::string& name) {
+    const auto& s = find("linear", name);
+    LinearSystem out{dense(s.at("matrix")), s.at("rhs").get<std::vector<double>>(), {}, s.at("symmetric"), s.at("positive_definite")};
+    if (!s.at("solution").is_null()) out.solution = s.at("solution").get<std::vector<double>>();
+    return out;
+}
+
+EigenProblem systems::eigen(const std::string& name) {
+    const auto& s = find("eigen", name);
+    EigenProblem out{dense(s.at("k")), {}, {}, s.at("symmetric")};
+    out.m = s.at("m").is_null() ? Matrix::identity(out.k.n) : dense(s.at("m"));
+    for (const auto& v : s.at("values")) out.values.emplace_back(v.at(0).get<double>(), v.at(1).get<double>());
     return out;
 }
 
