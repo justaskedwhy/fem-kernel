@@ -415,7 +415,9 @@ fn codes_page(s: &Schemas) -> String {
     let mut out = format!(
         "{NOTE}# Error codes\n\nEvery error has a code, `<area>.<name>`, and a category. \
          A module can add codes that start with its own id. `fem run --log json` prints them \
-         for scripts.\n\n## Categories\n\n| Category | Number in JSON-RPC |\n|---|---|\n"
+         for scripts.\n\n`fem explain <code>` prints more about each one: what usually leads to \
+         it, an example, and codes worth reading too. For the code of a module it needs that \
+         module installed.\n\n## Categories\n\n| Category | Number in JSON-RPC |\n|---|---|\n"
     );
     for (c, n) in &s.categories {
         writeln!(out, "| `{c}` | {n} |").unwrap();
@@ -427,17 +429,19 @@ fn codes_page(s: &Schemas) -> String {
         if a != area {
             write!(
                 out,
-                "\n## `{a}`\n\n| Code | Category | Meaning |\n|---|---|---|\n"
+                "\n## `{a}`\n\n| Code | Category | Meaning | What to do |\n|---|---|---|---|\n"
             )
             .unwrap();
             area = a;
         }
         let of = c.category.as_deref().map(code).unwrap_or_default();
-        writeln!(out, "| `{}` | {of} | {} |", c.code, cell(&c.meaning)).unwrap();
+        let (meaning, fix) = (cell(&c.meaning), cell(&c.fix));
+        writeln!(out, "| `{}` | {of} | {meaning} | {fix} |", c.code).unwrap();
     }
-    out.push_str("\n## Warnings\n\n| Code | Meaning |\n|---|---|\n");
+    out.push_str("\n## Warnings\n\n| Code | Meaning | What to do |\n|---|---|---|\n");
     for c in &s.warnings {
-        writeln!(out, "| `{}` | {} |", c.code, cell(&c.meaning)).unwrap();
+        let (meaning, fix) = (cell(&c.meaning), cell(&c.fix));
+        writeln!(out, "| `{}` | {meaning} | {fix} |", c.code).unwrap();
     }
     out
 }

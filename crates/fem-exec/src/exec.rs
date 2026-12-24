@@ -715,7 +715,7 @@ impl Run {
             // Read again: another run may have written it since.
             let mut lock = ModulesLock::load(&path)?;
             let dev = self.host.unverified();
-            let given = |id| self.opts.given.iter().any(|g| g.record.id == *id);
+            let given = |id: &fem_ids::ModuleId| self.opts.given.iter().any(|g| g.record.id == *id);
             let mut new = 0;
             for u in self.pipe.uses() {
                 let r = &u.record;

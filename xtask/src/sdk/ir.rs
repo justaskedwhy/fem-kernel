@@ -193,6 +193,8 @@ pub struct Code {
     /// cause.
     pub category: Option<String>,
     pub meaning: String,
+    /// What to do about it, from `[explain]`.
+    pub fix: String,
 }
 
 /// Everything read from `schemas/`.
@@ -480,8 +482,8 @@ impl Schemas {
             pxf,
             interfaces,
             categories,
-            errors: codes(&catalog["errors"]),
-            warnings: codes(&catalog["warnings"]),
+            errors: codes(&catalog["errors"], &catalog["explain"]),
+            warnings: codes(&catalog["warnings"], &catalog["explain"]),
         })
     }
 }
@@ -498,7 +500,7 @@ fn folders(root: &Path, area: &str) -> Result<Vec<String>, String> {
     Ok(v)
 }
 
-fn codes(v: &Value) -> Vec<Code> {
+fn codes(v: &Value, explain: &Value) -> Vec<Code> {
     let mut out: Vec<Code> = v
         .as_object()
         .into_iter()
@@ -511,6 +513,7 @@ fn codes(v: &Value) -> Vec<Code> {
                 .filter(|c| *c != "inherit")
                 .map(str::to_string),
             meaning: text(e, "meaning"),
+            fix: text(&explain[k], "fix").trim_end().to_string(),
         })
         .collect();
     out.sort_by(|a, b| a.code.cmp(&b.code));
