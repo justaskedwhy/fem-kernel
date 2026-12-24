@@ -193,6 +193,8 @@ fn a_call_that_takes_too_long_ends_the_run() {
     .unwrap();
 
     let slot = "use = \"fem.ref.direct@^1\"";
+    // The first test to run builds the modules; that is not to be timed.
+    support::modules();
     let start = std::time::Instant::now();
     let said = p.refused("t0", &with(HEAT, slot, "use = \"test.slow@^0.1\""));
     has(
