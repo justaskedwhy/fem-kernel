@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import inspect
 import json
+import math
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -87,11 +89,19 @@ class Run:
 
 
 @dataclass
+class _Entry:
+    values: dict[str, np.ndarray]
+    step: int | None = None
+    t: float | None = None
+
+
+@dataclass
 class _History:
     name: str
     size: int
     capacity: int | None
-    entries: list[np.ndarray] = field(default_factory=list)
+    #: the newest is the last
+    entries: list[_Entry] = field(default_factory=list)
 
 
 class FakeKernel:
@@ -264,6 +274,10 @@ class FakeKernel:
             self._wire = Wire(_Own(self), self._session.ctx.log)
             hello = {
                 "kernel_api": KERNEL_API,
+                "pxf": ["1.0"],
+                "interfaces": {self.module.type: ["1.0"]},
+                "transports": ["shm", "file"],
+                "host": {"os": sys.platform, "threads": self.threads, "run_id": "fake"},
                 "module": self.module.id,
                 "instance": self.module.type,
                 "threads": self.threads,
@@ -349,7 +363,8 @@ class FakeKernel:
             raise Cancelled()
         params = _json(params, method)
         if method == "core.memory.alloc":
-            return self.allocate(params["bytes"])
+            size = np.dtype(params.get("dtype", "f8")).itemsize * math.prod(params.get("shape", [0]))
+            return self.allocate(params["bytes"] or size)
         if method == "batch":
             return self._batch(params)
         try:
@@ -491,6 +506,8 @@ class FakeKernel:
         if svc.answer == "maybe_object":
             return {"hit": False} if r is None else {"hit": True, "ref": self._keep(r)}
         if svc.answer == "object":
+            if isinstance(r, dict):
+                return r
             kind = "Vector" if isinstance(r, np.ndarray) and r.ndim == 1 else "CsrMatrix"
             return {"ref": self._keep(self._object(r, kind)), **extra}
         if svc.answer == "scalar":
@@ -510,6 +527,8 @@ class FakeKernel:
 
     def _expose(self, r: Any) -> Any:
         """Adds the header to every object of a result."""
+        if isinstance(r, list):
+            return [self._expose(v) for v in r]
         if not isinstance(r, dict):
             return r
         r = {k: self._expose(v) for k, v in r.items()}
@@ -616,7 +635,14 @@ class FakeKernel:
         return float(x[free] @ y[free])
 
     def _core_vector_norm(
-        self, x: Any, kind: str = "l2", rtol: float = 0.0, atol: float = 0.0, ref: Any = None
+        self,
+        x: Any,
+        kind: str = "l2",
+        rtol: float = 0.0,
+        atol: float = 0.0,
+        ref: Any = None,
+        atol_dofs: Any = None,
+        rtol_dofs: Any = None,
     ) -> float:
         free = self._free(len(x))
         v = x[free]
@@ -624,7 +650,8 @@ class FakeKernel:
             return float(np.abs(v).max(initial=0.0))
         if kind == "wrms":
             r = np.zeros(len(x)) if ref is None else ref
-            w = atol + rtol * np.abs(r[free])
+            a = atol if atol_dofs is None else atol_dofs[free]
+            w = a + (rtol if rtol_dofs is None else rtol_dofs[free]) * np.abs(r[free])
             q = np.divide(v, w, out=v.copy(), where=w > 0)
             return float(np.sqrt((q @ q) / max(len(q), 1)))
         return float(np.sqrt(v @ v))
@@ -726,22 +753,55 @@ class FakeKernel:
         return self._histories[handle]
 
     def _core_history_append(
-        self, handle: str, x: Any, step: int | None = None, t: float | None = None
+        self,
+        handle: str,
+        x: Any = None,
+        step: int | None = None,
+        t: float | None = None,
+        values: Mapping[str, Any] | None = None,
     ) -> None:
         h = self._history(handle)
-        if len(x) != h.size:
-            raise FemError(codes.store.history_shape, f"{len(x)} values, the history has {h.size}")
+        entry = {"x": x} if values is None else dict(values)
+        if (x is None) == (values is None) or not entry:
+            raise FemError(codes.schema_.invalid, "an entry is x or values, one of them")
+        if h.entries and list(h.entries[-1].values) != list(entry):
+            names = ", ".join(h.entries[-1].values)
+            raise FemError(codes.store.history_shape, f"the entries of {h.name} hold {names}")
+        for v in entry.values():
+            if len(v) != h.size:
+                raise FemError(
+                    codes.store.history_shape, f"{len(v)} values, the history has {h.size}"
+                )
         if h.capacity is not None and len(h.entries) >= h.capacity:
             raise FemError(codes.store.history_full, f"{h.name} holds {h.capacity} entries")
-        h.entries.append(np.array(x))
+        h.entries.append(_Entry({k: np.array(v) for k, v in entry.items()}, step, t))
 
-    def _core_history_read(self, handle: str, k: int) -> Any:
+    def _core_history_read(
+        self, handle: str, k: int, count: int = 1, names: Any = None
+    ) -> dict[str, Any]:
         h = self._history(handle)
-        if k >= len(h.entries):
-            raise FemError(codes.store.history_range, f"entry {k} of {len(h.entries)}")
-        return h.entries[k]
+        if k + count > len(h.entries):
+            raise FemError(
+                codes.store.history_range, f"entry {k + count - 1} of {len(h.entries)}"
+            )
+        out = []
+        for i in range(k, k + count):  # 0 is the newest
+            e = h.entries[-1 - i]
+            given = list(e.values) if names is None else names
+            one: dict[str, Any] = {"k": i, "values": {n: self._part(e, n) for n in given}}
+            one.update({n: v for n, v in (("step", e.step), ("t", e.t)) if v is not None})
+            out.append(one)
+        first = next(iter(out[0]["values"].values()))
+        return {"ref": first["ref"], "entries": out}
 
-    def _core_history_combine(self, handle: str, weights: Any, first: int = 0) -> Any:
+    def _part(self, e: _Entry, name: str) -> dict[str, Any]:
+        if name not in e.values:
+            raise FemError(codes.store.history_unknown, f"the entries hold no {name!r}")
+        return {"ref": self._keep(pxf.coerce("Vector", e.values[name]))}
+
+    def _core_history_combine(
+        self, handle: str, weights: Any, first: int = 0, name: str | None = None
+    ) -> Any:
         h = self._history(handle)
         if first + len(weights) > len(h.entries):
             raise FemError(
@@ -749,8 +809,9 @@ class FakeKernel:
                 f"{len(weights)} weights from entry {first}, {len(h.entries)} entries",
             )
         y = np.zeros(h.size)
-        for w, x in zip(weights, h.entries[first:]):
-            y += w * x
+        for i, w in enumerate(weights, first):
+            e = h.entries[-1 - i]
+            y += w * e.values[name or next(iter(e.values))]
         return y
 
     def _core_history_drop_oldest(self, handle: str, n: int) -> None:
@@ -769,7 +830,7 @@ class FakeKernel:
         self._history(handle)
         del self._histories[handle]
 
-    def _roll_back(self, before: dict[str, list[np.ndarray]]) -> None:
+    def _roll_back(self, before: dict[str, list[_Entry]]) -> None:
         """A rejected step leaves no trace in the histories (D-099)."""
         for name, h in self._histories.items():
             h.entries = before.get(name, [])

@@ -316,6 +316,21 @@ fn is_reserved(id: &ModuleId, origin: Origin) -> bool {
     s.starts_with("ext.") || (s.starts_with("fem.") && origin != Origin::Builtin)
 }
 
+/// The source of a reference module, as `modules/` of the kernel's own
+/// repository has them: a Rust crate whose library is not built there. It
+/// cannot be meant to run from there, so whoever works in a clone of the
+/// repository has no use for an error about its id.
+fn is_reference_source(dir: &Path) -> bool {
+    let text = std::fs::read_to_string(dir.join(MANIFEST_FILE)).unwrap_or_default();
+    let Ok(m) = fem_schema::from_toml::<Manifest>(&text) else {
+        return false;
+    };
+    let mut libraries = m.entry.driver.iter().filter_map(|d| d.library.as_deref());
+    m.module.id.as_str().starts_with("fem.")
+        && dir.join("Cargo.toml").is_file()
+        && !libraries.any(|l| dir.join(l).exists())
+}
+
 /// Whether a module that is not shipped with the kernel may have this id
 /// (D-105).
 pub fn check_module_id(id: &ModuleId) -> Result<(), ErrorObject> {
@@ -352,6 +367,7 @@ impl Registry {
                 .filter_map(|e| e.ok().map(|e| e.path()))
                 .chain([dir.clone()])
                 .filter(|p| p.join(MANIFEST_FILE).is_file())
+                .filter(|p| *origin == Origin::Builtin || !is_reference_source(p))
                 .collect();
             subs.sort();
             for sub in subs {

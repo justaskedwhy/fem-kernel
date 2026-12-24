@@ -24,6 +24,7 @@ accepts = { max_order = 2 }
 "core.history.combine" = "^1"
 "core.history.info" = "^1"
 "core.history.open" = "^1"
+"core.history.read" = "^1"
 "core.linalg.factorize" = "^1"
 "core.linalg.solve" = "^1"
 "core.vector.combine" = "^1"

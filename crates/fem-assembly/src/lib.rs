@@ -68,13 +68,20 @@ pub enum AssemblyError {
         /// Global cell id.
         cell: i32,
     },
-    /// A block does not fit its scratch reservation.
-    #[error("block needs {need} bytes of scratch, {have} reserved")]
-    Scratch {
-        /// Needed.
-        need: usize,
-        /// Reserved.
-        have: usize,
+    /// The geometry map turns a cell inside out at a quadrature point: a
+    /// curved cell can do that with all its corners in order.
+    #[error(
+        "block {block}, cell {cell} is inverted at a quadrature point (Jacobian determinant {det:.3e} near {at:?}); move its nodes, or refine the mesh there"
+    )]
+    Inverted {
+        /// Cell block.
+        block: u16,
+        /// Cell number in the block.
+        cell: i32,
+        /// The determinant.
+        det: f64,
+        /// The point.
+        at: [f64; 3],
     },
     /// Operator, spaces and plan disagree.
     #[error("{0}")]
@@ -97,7 +104,7 @@ impl AssemblyError {
             AssemblyError::PatternMiss { .. } => codes::ASSEMBLY_PATTERN_MISS,
             AssemblyError::Kernel { .. } => codes::ASSEMBLY_KERNEL,
             AssemblyError::NonFinite { .. } => codes::ASSEMBLY_NONFINITE,
-            AssemblyError::Scratch { .. } => codes::ASSEMBLY_SCRATCH,
+            AssemblyError::Inverted { .. } => codes::MESH_INVERTED_CELL,
             AssemblyError::SpaceMismatch(_) => codes::ASSEMBLY_SPACE_MISMATCH,
             AssemblyError::Space(e) => e.code(),
             AssemblyError::Mesh(e) => e.code(),

@@ -183,21 +183,40 @@ impl VtkHdf {
         }
         place(&g, "Points", mesh, "points", linked(mesh_port, "points"))?;
         let data = g.create_group("PointData").map_err(h5)?;
+        let cells = g.create_group("CellData").map_err(h5)?;
+        let mut left_out = Vec::new();
         for (port, f) in fields {
             cx.stop().check()?;
             let name = f.meta()["name"].as_str().unwrap_or(port);
-            if f.meta()["location"] != "node" {
+            let (to, rows) = match f.meta()["location"].as_str() {
+                None | Some("node") => (&data, count[0]),
+                Some("cell") => (&cells, count[1]),
+                // VTK has no values at dofs or quadrature points.
+                Some(at) => {
+                    left_out.push(format!("{name} (at \"{at}\")"));
+                    continue;
+                }
+            };
+            if f.shape("values")?[0] != rows {
                 return Err(fail(
                     codes::HOST_PORT_TYPE,
-                    format!("field {name} is not given at the nodes"),
+                    format!("field {name} has not one value for each of {rows} places"),
                 ));
             }
-            place(&data, name, f, "values", linked(port, "values"))?;
+            place(to, name, f, "values", linked(port, "values"))?;
         }
         let time = g.create_group("FieldData").map_err(h5)?;
         array(&time, "TimeValue", &[cx.param("t").as_f64().unwrap_or(0.0)])?;
         file.close().map_err(h5)?;
-        Ok(Reply::new().value("files", json!([name])))
+        let mut reply = Reply::new().value("files", json!([name]));
+        if !left_out.is_empty() {
+            let m = format!(
+                "VTK files hold values at nodes and cells; left out: {}",
+                left_out.join(", ")
+            );
+            reply = reply.warning(codes::MODULE_NOT_IMPLEMENTED, m);
+        }
+        Ok(reply)
     }
 }
 

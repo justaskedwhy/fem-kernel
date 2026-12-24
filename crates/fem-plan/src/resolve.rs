@@ -8,6 +8,7 @@ use std::sync::Arc;
 use fem_host::{Host, ModuleRecord};
 use fem_ids::{codes, warnings};
 use fem_mesh::{RefCell, RefCellRegistry};
+use fem_schema::ErrorObject;
 use fem_schema::generated::problem::{
     ConstraintKind, ConvergenceVary, Eigen, OutputTimes, ProblemFile, Slot,
 };
@@ -410,12 +411,9 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             quadrature: one(&def.space.quadrature, "quadrature"),
             function_space: one(&def.space.function_space, "function_space"),
         };
-        if let Some(m) = s.element.as_ref().and_then(vector_element) {
-            d.error(
-                codes::PLAN_NOT_SUPPORTED,
-                &format!("fields.{f}.space.element"),
-                m,
-            );
+        if let Some(e) = s.element.as_ref().and_then(vector_element) {
+            let at = format!("fields.{f}.space.element");
+            d.error(crate::diag::static_code(e.code.as_str()), &at, e.message);
         }
         spaces.insert(f.clone(), s);
     }
@@ -445,10 +443,13 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             }
             ConstraintKind::Periodic => {}
             kind => {
-                let msg = format!(
-                    "[[constraint]] tables of kind {kind} are not supported yet: a bc module can give such rows"
+                d.error(
+                    codes::PLAN_NOT_SUPPORTED,
+                    &format!("{name}.kind"),
+                    format!(
+                        "[[constraint]] tables of kind {kind} are not supported yet: a bc module can give such rows"
+                    ),
                 );
-                d.error(codes::PLAN_NOT_SUPPORTED, &format!("{name}.kind"), msg);
             }
         }
     }
@@ -832,7 +833,7 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
 }
 
 /// Why the assembly cannot use the elements of a module, by its manifest.
-fn vector_element(u: &SlotUse) -> Option<String> {
+fn vector_element(u: &SlotUse) -> Option<ErrorObject> {
     let map = u.record.capability("mapping").and_then(Json::as_str);
     let map = map.unwrap_or("identity");
     let shapes = u.record.capability("value_shapes").and_then(Json::as_array);
@@ -842,9 +843,12 @@ fn vector_element(u: &SlotUse) -> Option<String> {
 
 /// Assembly takes values as they are on the reference cell and has no signs
 /// for the dofs of shared edges and faces.
-pub fn unsupported_element(family: &str, map: &str) -> String {
-    format!(
-        "{family} elements with vector values or the {map} map are not supported yet by the assembly"
+pub fn unsupported_element(family: &str, map: &str) -> ErrorObject {
+    ErrorObject::new(
+        codes::PLAN_NOT_SUPPORTED,
+        format!(
+            "{family} elements with vector values or the {map} map are not supported yet by the assembly"
+        ),
     )
 }
 

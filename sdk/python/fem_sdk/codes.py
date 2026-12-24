@@ -23,8 +23,6 @@ class assembly:
     nonfinite = Code("assembly.nonfinite", "numerical")
     #: Entry outside the sparsity pattern
     pattern_miss = Code("assembly.pattern_miss", "internal")
-    #: Scratch buffer too small
-    scratch = Code("assembly.scratch", "internal")
     #: Operator and space disagree
     space_mismatch = Code("assembly.space_mismatch", "internal")
 
@@ -128,14 +126,10 @@ class linalg:
 class mesh:
     #: Mesh array invalid
     array = Code("mesh.array", "invalid_input")
-    #: Mesh index out of range
-    bad_index = Code("mesh.bad_index", "invalid_input")
     #: Refining or coarsening transform returned no CellMap
     cellmap_missing = Code("mesh.cellmap_missing", "invalid_output")
     #: Mesh fails stage-2 checks
     check = Code("mesh.check", "invalid_input")
-    #: Mesh content hash mismatch
-    content_hash = Code("mesh.content_hash", "invalid_input")
     #: Duplicate points
     duplicate_vertex = Code("mesh.duplicate_vertex", "invalid_input")
     #: Tagged facet not in the mesh
@@ -176,14 +170,10 @@ class nonlinear:
 class plan:
     #: Plan-time buffers do not fit the budget
     budget = Code("plan.budget", "invalid_input")
-    #: Task graph has a cycle
-    cycle = Code("plan.cycle", "internal")
     #: Initial data missing for the time order, or not matching constraints
     initial_conditions = Code("plan.initial_conditions", "invalid_input")
     #: Writing plan.json failed
     json_ = Code("plan.json", "internal")
-    #: Malformed loop node
-    loop_control = Code("plan.loop_control", "internal")
     #: use does not resolve to an installed module
     module_missing = Code("plan.module_missing", "invalid_params")
     #: Something the design has and this kernel does not do yet; docs/deferred.md lists each case
@@ -351,15 +341,6 @@ class store:
     spill_io = Code("store.spill_io", "internal")
 
 
-class topo:
-    #: Topology connectivity build failed
-    connectivity = Code("topo.connectivity", "internal")
-    #: Facet map build failed
-    facet_map = Code("topo.facet_map", "internal")
-    #: Topology orientation build failed
-    orientations = Code("topo.orientations", "internal")
-
-
 class transport:
     #: Frame is not JSON or has the wrong shape
     bad_message = Code("transport.bad_message", "invalid_params")
@@ -476,7 +457,6 @@ ALL = {
     "assembly.kernel": assembly.kernel,
     "assembly.nonfinite": assembly.nonfinite,
     "assembly.pattern_miss": assembly.pattern_miss,
-    "assembly.scratch": assembly.scratch,
     "assembly.space_mismatch": assembly.space_mismatch,
     "batch.bad_ref": batch.bad_ref,
     "batch.duplicate_id": batch.duplicate_id,
@@ -515,10 +495,8 @@ ALL = {
     "linalg.not_converged": linalg.not_converged,
     "linalg.singular": linalg.singular,
     "mesh.array": mesh.array,
-    "mesh.bad_index": mesh.bad_index,
     "mesh.cellmap_missing": mesh.cellmap_missing,
     "mesh.check": mesh.check,
-    "mesh.content_hash": mesh.content_hash,
     "mesh.duplicate_vertex": mesh.duplicate_vertex,
     "mesh.facet_not_found": mesh.facet_not_found,
     "mesh.inverted_cell": mesh.inverted_cell,
@@ -533,10 +511,8 @@ ALL = {
     "nonlinear.diverged": nonlinear.diverged,
     "nonlinear.not_converged": nonlinear.not_converged,
     "plan.budget": plan.budget,
-    "plan.cycle": plan.cycle,
     "plan.initial_conditions": plan.initial_conditions,
     "plan.json": plan.json_,
-    "plan.loop_control": plan.loop_control,
     "plan.module_missing": plan.module_missing,
     "plan.not_supported": plan.not_supported,
     "plan.port_mismatch": plan.port_mismatch,
@@ -606,9 +582,6 @@ ALL = {
     "store.reserve_impossible": store.reserve_impossible,
     "store.restore": store.restore,
     "store.spill_io": store.spill_io,
-    "topo.connectivity": topo.connectivity,
-    "topo.facet_map": topo.facet_map,
-    "topo.orientations": topo.orientations,
     "transport.bad_message": transport.bad_message,
     "transport.closed": transport.closed,
     "transport.fd_pass": transport.fd_pass,

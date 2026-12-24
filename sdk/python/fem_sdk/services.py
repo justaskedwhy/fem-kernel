@@ -173,6 +173,7 @@ class HistoryServices(_Group):
     def combine(self, handle: str, weights: Sequence[float], *, first: int | None = None, name: str | None = None) -> Vector:
         """sum c_j u_j over stored entries, streamed from RAM or disk, Kahan summation in fixed order (D-080).
 
+        weights: One per entry, the newest first
         name: Which vector of an entry with named vectors
         """
         return self._call("core.history.combine", {"handle": handle, "weights": weights, "first": first, "name": name})
@@ -194,9 +195,9 @@ class HistoryServices(_Group):
         return self._call("core.history.open", {"name": name, "capacity": capacity, "len": len})
 
     def read(self, handle: str, k: int, *, count: int | None = None, names: Sequence[str] | None = None) -> Vector:
-        """Read entry k (0 = oldest), or count entries from k on; never changes anything.
+        """Read entry k (0 = newest), or count entries from k on; never changes anything.
 
-        k: The entry, or the first of a range; 0 = oldest
+        k: The entry, or the first of a range; 0 = newest, 1 = the one before it
         count: Entries to read, default 1; the result lists them under entries
         names: Of an entry with named vectors, the ones to read; default all
         """

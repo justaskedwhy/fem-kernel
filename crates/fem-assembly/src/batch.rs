@@ -501,6 +501,26 @@ pub(crate) fn new_points(
     Ok(out)
 }
 
+/// The Jacobian determinant must be positive at every point (spec
+/// "Validation levels"). Of cells with fewer dimensions than the space,
+/// `detj` is a length or an area, which must not be zero.
+fn check_map(g: &GeomTable, side: &Side) -> Result<()> {
+    let nq = side.pts.len();
+    match g.detj.iter().position(|d| d.is_nan() || *d <= 0.0) {
+        None => Ok(()),
+        Some(p) => {
+            let mut at = [0.0; 3];
+            at[..g.gdim].copy_from_slice(&g.x[p * g.gdim..(p + 1) * g.gdim]);
+            Err(AssemblyError::Inverted {
+                block: side.block,
+                cell: side.cells[p / nq],
+                det: g.detj[p],
+                at,
+            })
+        }
+    }
+}
+
 type NewPoints<'a> = (Points<'a>, &'a mut Vec<(usize, Vec<f64>)>);
 
 fn eval_with(
@@ -584,7 +604,11 @@ fn eval_with(
     let g = geom(test, &plus)?;
     let gm = minus.as_ref().map(|m| geom(test, m)).transpose()?;
     let (gd, dim) = (g.gdim, g.dim);
-    let mut measure = g.detj.iter().map(|d| d.abs()).collect::<Vec<_>>();
+    check_map(&g, &plus)?;
+    if let (Some(g), Some(m)) = (&gm, &minus) {
+        check_map(g, m)?;
+    }
+    let mut measure = g.detj.clone();
     let mut normal = Vec::new();
     if let Some(f) = &fref {
         let fd = dim.saturating_sub(1);

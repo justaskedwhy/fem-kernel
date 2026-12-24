@@ -9,7 +9,7 @@ use serde::Deserialize;
 use smallvec::SmallVec;
 
 use crate::refcell::{CellTypeId, RefCell, RefCellRegistry};
-use crate::{MeshError, Result};
+use crate::{InvertedCell, MeshError, Result};
 
 /// One block of cells of the same type.
 #[derive(Clone, Debug)]
@@ -537,7 +537,7 @@ impl Mesh {
             }
         }
         // Inverted cells: only where the cell fills its space (dim == gdim).
-        let mut err = None;
+        let (mut err, mut cells, mut count) = (None, Vec::new(), 0);
         self.for_each_cell(|b, c, v| {
             if err.is_some() || self.dim != self.gdim || self.dim < 2 {
                 return;
@@ -569,28 +569,34 @@ impl Mesh {
                 },
             };
             if let Some((vertex, det)) = worst {
-                if det <= 0.0 {
-                    let n = p.len() as f64;
-                    let mut at = [0.0; 3];
-                    for q in &p {
-                        for k in 0..3 {
-                            at[k] += q[k] / n;
-                        }
+                if det <= 0.0 || det.is_nan() {
+                    count += 1;
+                    if cells.len() < InvertedCell::MAX_LISTED {
+                        let n = p.len() as f64;
+                        cells.push(InvertedCell {
+                            block: b,
+                            cell: c,
+                            cell_type: block.cell_name().to_string(),
+                            vertices: v.to_vec(),
+                            volume: match (block.poly_faces(), block.refcell()) {
+                                (Some(_), _) => det,
+                                (None, Some(r)) => crate::geometry::signed_volume(r, &p),
+                                // Twice the area of a polygon.
+                                (None, None) => det / 2.0,
+                            },
+                            vertex,
+                            det,
+                            at: [0, 1, 2].map(|k| p.iter().map(|q| q[k]).sum::<f64>() / n),
+                        });
                     }
-                    err = Some(MeshError::InvertedCell {
-                        block: b,
-                        cell: c,
-                        vertex,
-                        det,
-                        at,
-                    });
                 }
             }
         })?;
-        if let Some(e) = err {
-            return Err(e);
+        match err {
+            Some(e) => Err(e),
+            None if count > 0 => Err(MeshError::InvertedCells { cells, count }),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     fn for_each_block_poly(&self, b: usize, mut f: impl FnMut(&[i32])) -> Result<()> {

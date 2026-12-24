@@ -837,12 +837,13 @@ impl RefCellRegistry {
             digits.parse().map_err(|_| unknown(None))?
         };
         let order = cell.order_with_nodes(nodes).ok_or_else(|| {
-            let serendipity = matches!(name, "quad8" | "hex20");
-            unknown(Some(if serendipity {
-                "serendipity cells are not supported yet; use quad9 or hex27".to_string()
-            } else {
-                format!("no pxf-1 layout of `{}` has {nodes} nodes", cell.name)
-            }))
+            if matches!(name, "quad8" | "hex20") {
+                return MeshError::NotSupported(
+                    "serendipity cells are not supported yet; use quad9 or hex27".into(),
+                );
+            }
+            let m = format!("no pxf-1 layout of `{}` has {nodes} nodes", cell.name);
+            unknown(Some(m))
         })?;
         Ok((id, order, nodes))
     }

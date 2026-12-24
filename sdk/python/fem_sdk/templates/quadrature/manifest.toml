@@ -1,6 +1,6 @@
 [capabilities]
 cell_types = ["line", "tri", "quad", "tet", "hex"]
-max_degree = 1
+max_degree = 20
 
 [parameters]
 type = "object"

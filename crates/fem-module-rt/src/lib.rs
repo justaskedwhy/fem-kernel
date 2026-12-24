@@ -230,6 +230,7 @@ enum Port {
 pub struct Reply {
     result: Map<String, Value>,
     outputs: Vec<(String, Port)>,
+    warnings: Vec<Value>,
 }
 
 impl Reply {
@@ -256,6 +257,13 @@ impl Reply {
         self
     }
 
+    /// Adds a warning, which the run's report shows.
+    pub fn warning(mut self, code: fem_ids::ErrorCode, message: impl Into<String>) -> Reply {
+        self.warnings
+            .push(json!({"code": code.as_str(), "message": message.into()}));
+        self
+    }
+
     pub(crate) fn write(self, host: &dyn HostCalls) -> Res<Value> {
         let mut m = self.result;
         let mut outs = Map::new();
@@ -271,6 +279,9 @@ impl Reply {
         }
         if !outs.is_empty() {
             m.insert("outputs".into(), Value::Object(outs));
+        }
+        if !self.warnings.is_empty() {
+            m.insert("warnings".into(), Value::Array(self.warnings));
         }
         Ok(Value::Object(m))
     }

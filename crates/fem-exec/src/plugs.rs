@@ -171,8 +171,8 @@ pub fn elements(host: &Arc<Host>, u: &SlotUse, def: &FieldDef, mesh: &Mesh) -> R
         let s = e.spec();
         // The plan refused what the manifest says; this is what the module does.
         if s.mapping != MapKind::Identity || !s.value_shape.is_empty() {
-            let m = fem_plan::resolve::unsupported_element(&s.family, s.mapping.as_str());
-            return Err(ErrorObject::new(codes::PLAN_NOT_SUPPORTED, m).with_module(&u.module_ref));
+            let e = fem_plan::resolve::unsupported_element(&s.family, s.mapping.as_str());
+            return Err(e.with_module(&u.module_ref));
         }
         Ok(Arc::new(e.blocked(def.ncomp)) as Arc<dyn Element>)
     };

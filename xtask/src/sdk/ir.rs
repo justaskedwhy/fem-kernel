@@ -503,6 +503,7 @@ fn codes(v: &Value) -> Vec<Code> {
         .as_object()
         .into_iter()
         .flatten()
+        .filter(|(_, e)| e["retired"] != true)
         .map(|(k, e)| Code {
             code: k.clone(),
             category: e["category"]

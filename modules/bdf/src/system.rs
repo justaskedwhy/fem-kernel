@@ -195,10 +195,15 @@ impl Step {
         )
     }
 
-    pub fn reject(&self, next: f64, why: &str) -> Reply {
-        Reply::new().value(
-            "result",
-            json!({"status": "rejected", "dt_next": next, "reason": why}),
-        )
+    /// Asks for a step of `next` instead, unless that is so small that the
+    /// time would not change.
+    pub fn reject(&self, next: f64, why: &str) -> Res<Reply> {
+        if self.t + next <= self.t {
+            let (t, dt) = (self.t, self.dt);
+            let m = format!("no step from t = {t} works, down to dt = {dt:e}: {why}");
+            return Err(fail(codes::INTEGRATOR_STEP_FAILED, m));
+        }
+        let r = json!({"status": "rejected", "dt_next": next, "reason": why});
+        Ok(Reply::new().value("result", r))
     }
 }

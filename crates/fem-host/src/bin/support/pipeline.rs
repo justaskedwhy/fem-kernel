@@ -11,6 +11,9 @@ use fem_shm::Allocator;
 use fem_units::Unit;
 use serde_json::{Value, json};
 
+use fem_ids::codes;
+use fem_schema::ErrorObject;
+
 use super::{Res, fail, formulation};
 
 pub type Outs = Vec<(String, PxfObject)>;
@@ -149,6 +152,18 @@ impl<'a> Make<'a> {
 pub fn run(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Option<Res<(Value, Outs)>> {
     let one = |port: &str, o: Res<PxfObject>| Some(o.map(|o| (json!({}), vec![(port.into(), o)])));
     match c.op {
+        // For the fallbacks: it starts and answers nothing.
+        _ if c.module.starts_with("test.broken") => Some(Err(fail("broken on purpose"))),
+        "step" if c.params["dt"].as_f64() > c.params["config"]["fail_above"].as_f64().or(Some(f64::MAX)) => {
+            let dt = &c.params["dt"];
+            let e = ErrorObject::new(codes::LINALG_NOT_CONVERGED, format!("dt = {dt} is too much"));
+            Some(Err(super::RpcError {
+                data: serde_json::to_value(e).ok(),
+                ..fail("the step failed")
+            }))
+        }
+        "rule" if c.module == "test.light" => one("rule", Ok(light_rule(a, c))),
+        "apply" if c.module == "test.lossy" => one("mesh", Ok(super::square_mesh(a, 3, 3))),
         "build" => one("parts", space(a, m, c)),
         "interpolate" => one("values", interpolate(a, c)),
         "geometry" => one("geometry", geometry(a, m, c)),
@@ -309,6 +324,14 @@ fn flux(a: &Allocator, c: &Call<'_>) -> PxfObject {
 }
 
 /// The bilinear element and a Gauss rule on the square with side 2.
+/// One point in the middle with a weight that is too small.
+fn light_rule(a: &Allocator, c: &Call<'_>) -> PxfObject {
+    let meta = json!({"cell_type": c.params["cell_type"], "degree": c.params["degree"]});
+    let o = Make::new::<types::QuadratureRule>(a, meta);
+    let o = o.f64("points", &[1, 2], Unit::ONE, &[0.25, 0.25]);
+    o.f64("weights", &[1], Unit::ONE, &[0.4]).done()
+}
+
 fn big(a: &Allocator, c: &Call<'_>) -> Option<Res<(Value, Outs)>> {
     let one = |port: &str, o: PxfObject| Some(Ok((json!({}), vec![(port.to_string(), o)])));
     let cell = &c.params["cell_type"];

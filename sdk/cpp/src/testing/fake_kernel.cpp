@@ -142,11 +142,26 @@ private:
     }
 };
 
+struct Entry {
+    /// Name = vector; one given as `x` has the name x.
+    std::map<std::string, Values> values;
+    json step = nullptr, t = nullptr;
+};
+
 struct History {
     std::string name;
     std::size_t size;
     std::optional<std::size_t> capacity;
-    std::vector<Values> entries{};
+    /// The newest is the last.
+    std::vector<Entry> entries{};
+
+    /// Entry 0 is the newest.
+    const Values& at(std::size_t k, const std::string& part) const {
+        const auto& v = entries[entries.size() - 1 - k].values;
+        const auto i = part.empty() ? v.begin() : v.find(part);
+        if (i == v.end()) throw Error(codes::store::history_unknown, "the entries hold no " + part);
+        return i->second;
+    }
 };
 
 /// The module's error as a test wants it: a failed service call shows its reason.
@@ -360,6 +375,8 @@ struct FakeKernel::Impl {
 
     /// Adds the header to the object of a result.
     json expose(json r) {
+        if (r.is_structured())
+            for (auto& v : r) v = expose(std::move(v));
         if (!r.is_object() || !r.contains("ref") || !r["ref"].is_string()) return r;
         const auto i = objects.find(r["ref"].get<std::string>());
         if (i == objects.end()) return r;
@@ -590,11 +607,15 @@ struct FakeKernel::Impl {
             for (auto i : free) sum = std::max(sum, std::abs(x[i]));
             return sum;
         }
-        const Values ref = p.contains("ref") ? arg(p, "ref") : Values(x.size(), 0.0);
+        const auto per_dof = [&](const char* name, double all) {
+            return p.contains(name) ? arg(p, name) : Values(x.size(), all);
+        };
+        const Values ref = per_dof("ref", 0.0);
+        const Values atol = per_dof("atol_dofs", p.value("atol", 0.0)), rtol = per_dof("rtol_dofs", p.value("rtol", 0.0));
         for (auto i : free) {
             double v = x[i];
             if (kind == "wrms") {
-                const double w = p.value("atol", 0.0) + p.value("rtol", 0.0) * std::abs(ref.at(i));
+                const double w = atol.at(i) + rtol.at(i) * std::abs(ref.at(i));
                 if (w > 0) v /= w;
             }
             sum += v * v;
@@ -615,12 +636,20 @@ struct FakeKernel::Impl {
         }
         History& h = history(p);
         if (verb == "append") {
-            Values x = arg(p, "x");
-            if (x.size() != h.size)
-                throw Error(codes::store::history_shape, std::to_string(x.size()) + " values, the history has " + std::to_string(h.size));
+            Entry e;
+            if (p.contains("x") == p.contains("values"))
+                throw Error(codes::schema::invalid, "an entry is x or values, one of them");
+            if (p.contains("x")) e.values["x"] = arg(p, "x");
+            for (const auto& [n, v] : p.value("values", json::object()).items()) e.values[n] = values_of(known(v));
+            for (const auto& [n, x] : e.values)
+                if (x.size() != h.size)
+                    throw Error(codes::store::history_shape, std::to_string(x.size()) + " values, the history has " +
+                                                                 std::to_string(h.size));
             if (h.capacity && h.entries.size() >= *h.capacity)
                 throw Error(codes::store::history_full, h.name + " holds " + std::to_string(*h.capacity) + " entries");
-            h.entries.push_back(std::move(x));
+            e.step = p.value("step", json());
+            e.t = p.value("t", json());
+            h.entries.push_back(std::move(e));
             return json::object();
         }
         const std::size_t have = h.entries.size();
@@ -628,9 +657,21 @@ struct FakeKernel::Impl {
             throw Error(codes::store::history_range, "entry " + std::to_string(n) + " of " + std::to_string(have));
         };
         if (verb == "read") {
-            const auto k = p.at("k").get<std::size_t>();
-            if (k >= have) out_of_range(k);
-            return vector(h.entries[k]);
+            const auto k = p.at("k").get<std::size_t>(), count = p.value("count", std::size_t{1});
+            if (k + count > have) out_of_range(k + count - 1);
+            json entries = json::array();
+            for (std::size_t i = k; i < k + count; ++i) {
+                const Entry& e = h.entries[have - 1 - i];
+                json one = {{"k", i}, {"values", json::object()}};
+                std::vector<std::string> names;
+                for (const auto& [n, _] : e.values) names.push_back(n);
+                for (const auto& n : p.value("names", names)) one["values"][n] = vector(h.at(i, n));
+                if (!e.step.is_null()) one["step"] = e.step;
+                if (!e.t.is_null()) one["t"] = e.t;
+                entries.push_back(std::move(one));
+            }
+            const json first = entries[0]["values"].begin().value();
+            return {{"ref", first["ref"]}, {"entries", std::move(entries)}};
         }
         if (verb == "combine") {
             const auto w = p.at("weights").get<Values>();
@@ -638,7 +679,7 @@ struct FakeKernel::Impl {
             if (first + w.size() > have) out_of_range(first + w.size());
             Values y(h.size, 0.0);
             for (std::size_t i = 0; i < w.size(); ++i)
-                for (std::size_t j = 0; j < y.size(); ++j) y[j] += w[i] * h.entries[first + i][j];
+                for (std::size_t j = 0; j < y.size(); ++j) y[j] += w[i] * h.at(first + i, p.value("name", ""))[j];
             return vector(std::move(y));
         }
         if (verb == "drop_oldest" || verb == "drop_newest") {
@@ -915,6 +956,9 @@ FakeKernel::FakeKernel(std::string file, json params, Options o) : impl_(std::ma
     if (impl_->shared) impl_->driver = std::make_unique<Impl::Program>(*impl_, file);
     else impl_->driver = std::make_unique<Impl::Library>(*impl_, file);
     impl_->hello = impl_->request("initialize", {{"kernel_api", kernel_api},
+                                                 {"pxf", {"1.0"}},
+                                                 {"transports", {"shm", "file"}},
+                                                 {"host", {{"threads", o.threads}, {"run_id", "fake"}}},
                                                  {"module", "test"},
                                                  {"instance", "test"},
                                                  {"threads", o.threads},

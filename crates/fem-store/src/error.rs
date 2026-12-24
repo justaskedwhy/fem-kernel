@@ -10,6 +10,7 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 
 /// Everything fem-store can refuse.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum StoreError {
     /// Nothing more can be spilled and the request still does not fit.
     #[error(

@@ -15,8 +15,6 @@ inline constexpr Code kernel{"assembly.kernel", Category::invalid_output};
 inline constexpr Code nonfinite{"assembly.nonfinite", Category::numerical};
 /// Entry outside the sparsity pattern
 inline constexpr Code pattern_miss{"assembly.pattern_miss", Category::internal};
-/// Scratch buffer too small
-inline constexpr Code scratch{"assembly.scratch", Category::internal};
 /// Operator and space disagree
 inline constexpr Code space_mismatch{"assembly.space_mismatch", Category::internal};
 }  // namespace assembly
@@ -120,14 +118,10 @@ inline constexpr Code singular{"linalg.singular", Category::numerical};
 namespace mesh {
 /// Mesh array invalid
 inline constexpr Code array{"mesh.array", Category::invalid_input};
-/// Mesh index out of range
-inline constexpr Code bad_index{"mesh.bad_index", Category::invalid_input};
 /// Refining or coarsening transform returned no CellMap
 inline constexpr Code cellmap_missing{"mesh.cellmap_missing", Category::invalid_output};
 /// Mesh fails stage-2 checks
 inline constexpr Code check{"mesh.check", Category::invalid_input};
-/// Mesh content hash mismatch
-inline constexpr Code content_hash{"mesh.content_hash", Category::invalid_input};
 /// Duplicate points
 inline constexpr Code duplicate_vertex{"mesh.duplicate_vertex", Category::invalid_input};
 /// Tagged facet not in the mesh
@@ -168,14 +162,10 @@ inline constexpr Code not_converged{"nonlinear.not_converged", Category::numeric
 namespace plan {
 /// Plan-time buffers do not fit the budget
 inline constexpr Code budget{"plan.budget", Category::invalid_input};
-/// Task graph has a cycle
-inline constexpr Code cycle{"plan.cycle", Category::internal};
 /// Initial data missing for the time order, or not matching constraints
 inline constexpr Code initial_conditions{"plan.initial_conditions", Category::invalid_input};
 /// Writing plan.json failed
 inline constexpr Code json{"plan.json", Category::internal};
-/// Malformed loop node
-inline constexpr Code loop_control{"plan.loop_control", Category::internal};
 /// use does not resolve to an installed module
 inline constexpr Code module_missing{"plan.module_missing", Category::invalid_params};
 /// Something the design has and this kernel does not do yet; docs/deferred.md lists each case
@@ -342,15 +332,6 @@ inline constexpr Code restore{"store.restore", Category::internal};
 /// Spill write failed
 inline constexpr Code spill_io{"store.spill_io", Category::internal};
 }  // namespace store
-
-namespace topo {
-/// Topology connectivity build failed
-inline constexpr Code connectivity{"topo.connectivity", Category::internal};
-/// Facet map build failed
-inline constexpr Code facet_map{"topo.facet_map", Category::internal};
-/// Topology orientation build failed
-inline constexpr Code orientations{"topo.orientations", Category::internal};
-}  // namespace topo
 
 namespace transport {
 /// Frame is not JSON or has the wrong shape

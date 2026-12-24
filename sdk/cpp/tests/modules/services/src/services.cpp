@@ -48,6 +48,15 @@ public:
             history.append(h, u);
             if (dt > 0.3) return fem::reject(0.25);
             const auto n = static_cast<std::size_t>(history.info(h).entries);
+            // Entry 0 is the newest; the one before it is the previous state.
+            const fem::Vector newest = history.read(h, 0, {.count = std::min<std::int64_t>(2, n)});
+            if (newest.values()[0] != u.values()[0]) throw fem::Error(fem::codes::store::history_range, "not the newest");
+            const auto& entries = newest.info()["entries"];
+            if (n > 1) {
+                const fem::Vector before(ctx.wire().object(entries[1]["values"]["x"]["header"]));
+                if (before.values()[0] != last_) throw fem::Error(fem::codes::store::history_range, "not the one before");
+            }
+            last_ = u.values()[0];
             const fem::Vector sum = history.combine(h, std::vector<double>(n, 1.0));
             std::ranges::copy(sum.values(), out.u_new().begin());
             return fem::accept();
@@ -62,6 +71,7 @@ public:
 
 private:
     std::string mode_;
+    double last_ = 0;
 };
 
 FEM_MODULE(Services)

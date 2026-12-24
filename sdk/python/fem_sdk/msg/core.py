@@ -117,7 +117,7 @@ class HistoryCombineParams(Closed):
     first: Annotated[int, _F(ge=0)] | None = None
     handle: Handle
     name: str | None = _F(default=None, description="Which vector of an entry with named vectors")
-    weights: list[float]
+    weights: list[float] = _F(description="One per entry, the newest first")
 
 
 class HistoryDropNewestParams(Closed):
@@ -161,14 +161,14 @@ class HistoryOpenResult(Closed):
 class HistoryReadParams(Closed):
     count: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Entries to read, default 1; the result lists them under entries")
     handle: Handle
-    k: Annotated[int, _F(ge=0)] = _F(description="The entry, or the first of a range; 0 = oldest")
+    k: Annotated[int, _F(ge=0)] = _F(description="The entry, or the first of a range; 0 = newest, 1 = the one before it")
     names: list[str] | None = _F(default=None, description="Of an entry with named vectors, the ones to read; default all")
 
 
 class HistoryReadResult(Closed):
     """ref is the first vector of the first entry"""
 
-    entries: list[HistoryEntry] = _F(description="Every entry of the range, oldest first")
+    entries: list[HistoryEntry] = _F(description="Every entry of the range, newest first")
     ref: ObjId
 
 

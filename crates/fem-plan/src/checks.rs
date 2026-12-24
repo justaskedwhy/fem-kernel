@@ -33,9 +33,7 @@ pub fn params(doc: &ProblemFile, pipe: &Pipeline, d: &mut Diags) {
     }
     if let Some(m) = &pipe.mesher {
         let own = &m.record.manifest.geometry;
-        if !own.is_empty() {
-            against(own, &doc.geometry, &m.record, "geometry", d);
-        }
+        against(own, &doc.geometry, &m.record, "geometry", d);
     }
 }
 
@@ -50,8 +48,12 @@ fn against(
     let who = rec.label();
     if schema.is_empty() {
         if !given.is_empty() {
+            let (table, what) = match at {
+                "geometry" => ("geometry", "this table is"),
+                _ => ("parameters", "these params are"),
+            };
             let m = format!(
-                "{who} declares no [parameters] in its manifest, so these params are not checked; the module may ignore them"
+                "{who} declares no [{table}] in its manifest, so {what} not checked; the module may ignore keys of it"
             );
             d.warn(codes::PLAN_PROBLEM, at, m);
         }
@@ -224,6 +226,58 @@ impl Tags {
             true => "it makes no tags".into(),
             false => format!("its tags are {}", known.join(", ")),
         });
+    }
+}
+
+/// Settings that ask for something the chosen modules or the problem do not
+/// have: they would be accepted and do nothing.
+pub fn settings(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
+    let asked = doc.output.as_ref().and_then(|o| o.node_ordering);
+    for w in pipe.writers.iter().filter(|_| asked.is_some()) {
+        let own = w.record.capability("node_ordering").and_then(Json::as_str);
+        let asked = asked.map(|o| o.to_string()).unwrap_or_default();
+        if let Some(own) = own.filter(|o| *o != asked) {
+            let m = format!(
+                "{} takes meshes in the {own} node ordering (capability node_ordering), not {asked}",
+                w.record.label()
+            );
+            let x = d.error(codes::PLAN_PORT_MISMATCH, "output.node_ordering", m);
+            x.help = Some("leave the key out: every writer then gets the ordering it takes".into());
+        }
+    }
+    if let Some(u) = &pipe.formulation {
+        if u.record.capability("assembles_global") == Some(&Json::Bool(true)) {
+            d.error(
+                codes::PLAN_NOT_SUPPORTED,
+                "equations.use",
+                format!(
+                    "{} assembles the global system itself (capability assembles_global), which is not supported yet: formulation/1 has no operation for it",
+                    u.record.label()
+                ),
+            );
+        }
+    }
+    let on = doc.failure.as_ref().and_then(|f| f.on_numerical);
+    let retry = on.is_some_and(|o| o.to_string() == "retry_smaller_dt");
+    if retry && pipe.integrator.is_none() {
+        let m = "retry_smaller_dt needs a [time_integrator], whose steps can be repeated with a smaller dt";
+        d.error(codes::PLAN_PROBLEM, "failure.on_numerical", m);
+    }
+    // Slots by name: which others a module asks for shows only in the run.
+    let idle = [
+        ("linalg.eigen", !forms.eigen),
+        ("linalg.default", forms.eigen),
+        ("time_integrator", !forms.transient()),
+    ];
+    for u in pipe.uses() {
+        let never = idle.iter().any(|(s, idle)| *idle && u.slot == *s);
+        if never && !u.params.is_empty() {
+            let m = format!(
+                "this problem never runs {}, so its params do nothing",
+                u.record.label()
+            );
+            d.warn(codes::PLAN_PROBLEM, &format!("{}.params", u.slot), m);
+        }
     }
 }
 

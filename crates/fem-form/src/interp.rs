@@ -633,7 +633,7 @@ impl RefKernel {
             return Err(unsupported("a kernel needs at least one term".into()));
         }
         if out == OutKind::Scalar {
-            return Err(unsupported(
+            return Err(FormError::NotSupported(
                 "functionals (scalar output) are not supported yet by the reference evaluator"
                     .into(),
             ));

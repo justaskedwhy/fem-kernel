@@ -182,7 +182,7 @@
     },
     "core.history.read": {
       "version": "1.0",
-      "summary": "Read entry k (0 = oldest), or count entries from k on; never changes anything",
+      "summary": "Read entry k (0 = newest), or count entries from k on; never changes anything",
       "params": "#/$defs/HistoryReadParams",
       "result": "#/$defs/HistoryReadResult",
       "returns": "Vector",
@@ -1095,7 +1095,7 @@
         "k": {
           "type": "integer",
           "minimum": 0,
-          "description": "The entry, or the first of a range; 0 = oldest"
+          "description": "The entry, or the first of a range; 0 = newest, 1 = the one before it"
         },
         "count": {
           "type": "integer",
@@ -1127,7 +1127,7 @@
           "items": {
             "$ref": "#/$defs/HistoryEntry"
           },
-          "description": "Every entry of the range, oldest first"
+          "description": "Every entry of the range, newest first"
         }
       },
       "additionalProperties": false,
@@ -1178,6 +1178,7 @@
         },
         "weights": {
           "type": "array",
+          "description": "One per entry, the newest first",
           "items": {
             "type": "number"
           }

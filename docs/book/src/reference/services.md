@@ -47,7 +47,7 @@ What a module can ask of the kernel while one of its operations runs. The manife
 | `core.history.drop_oldest` | `handle`, `n` | Drop the n oldest entries |
 | `core.history.info` | `handle` | Stored entry count, bytes in RAM and on disk |
 | `core.history.open` | `name`, `capacity?`, `len?` | Open a history series, optionally reserving capacity in steps |
-| `core.history.read` | `handle`, `k`, `count?`, `names?` | Read entry k (0 = oldest), or count entries from k on; never changes anything |
+| `core.history.read` | `handle`, `k`, `count?`, `names?` | Read entry k (0 = newest), or count entries from k on; never changes anything |
 
 ## `core.linalg`
 

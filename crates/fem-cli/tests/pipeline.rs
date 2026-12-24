@@ -8,75 +8,8 @@ use std::process::{Command, Output};
 use serde_json::Value;
 
 mod support;
-use support::{modules, root, text};
-
-const TEST: &str = env!("CARGO_BIN_EXE_fem-cli-test-module");
-
-/// A project folder with test modules.
-struct Project(tempfile::TempDir);
-
-impl Project {
-    fn new() -> Project {
-        Project(tempfile::tempdir().expect("a folder"))
-    }
-
-    /// Adds the test module under an id; `extra` ends its manifest.
-    fn module(self, id: &str, ty: &str, extra: &str) -> Project {
-        let dir = self.0.path().join("modules").join(id);
-        std::fs::create_dir_all(&dir).unwrap();
-        let t = format!(
-            "manifest_version = 1\n[module]\nid = \"{id}\"\nversion = \"0.1.0\"\ntype = \"{ty}\"\n\
-             license = \"Apache-2.0\"\n[interface]\nimplements = [\"{ty}/1\"]\n\
-             [[entry.driver]]\ntier = \"T1\"\ncommand = [\"{TEST}\", \"t1\"]\n{extra}"
-        );
-        std::fs::write(dir.join("fem-module.toml"), t).unwrap();
-        self
-    }
-
-    fn path(&self) -> &Path {
-        self.0.path()
-    }
-
-    fn fem(&self, name: &str, problem: &str, args: &[&str]) -> Output {
-        let file = self.path().join(format!("{name}.toml"));
-        std::fs::write(&file, problem).unwrap();
-        Command::new(env!("CARGO_BIN_EXE_fem"))
-            .env("FEM_BUILTIN_MODULES", modules())
-            .args(["run", "--dev", "--out", name, "--project"])
-            .arg(self.path())
-            .arg(&file)
-            .args(args)
-            .output()
-            .expect("fem runs")
-    }
-
-    /// Runs a problem that must succeed; gives its report.
-    fn run(&self, name: &str, problem: &str) -> Value {
-        let o = self.fem(name, problem, &[]);
-        assert!(o.status.success(), "{name}:\n{}", text(&o));
-        let r = self.path().join("runs").join(name).join("report.json");
-        serde_json::from_slice(&std::fs::read(r).unwrap()).unwrap()
-    }
-
-    /// Runs a problem that must fail; gives what it said.
-    fn refused(&self, name: &str, problem: &str) -> String {
-        let o = self.fem(name, problem, &[]);
-        // Its folder, so that a test can refuse several problems.
-        let _ = std::fs::remove_dir_all(self.path().join("runs").join(name));
-        assert!(!o.status.success(), "{name} ran:\n{}", text(&o));
-        text(&o)
-    }
-}
-
-fn example(file: &str) -> String {
-    std::fs::read_to_string(root().join("examples").join(file)).unwrap()
-}
-
-/// `text` with one part replaced, which must be there.
-fn with(text: &str, old: &str, new: &str) -> String {
-    assert!(text.contains(old), "no {old:?} in the problem");
-    text.replace(old, new)
-}
+use support::project::{Project, example, with};
+use support::{root, text};
 
 /// Both runs measured the same on every level of their study.
 fn same_errors(a: &Value, b: &Value, tol: f64) {

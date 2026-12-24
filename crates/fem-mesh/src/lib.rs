@@ -28,7 +28,7 @@ mod poly;
 mod refcell;
 mod topology;
 
-pub use error::{MeshError, Result};
+pub use error::{InvertedCell, MeshError, Result};
 pub use mesh::{CellBlock, FacetBlock, LocalList, Mesh, PolyFaces, is_mesh};
 pub use ordering::{OrderingTable, Orderings, Rename, rename_cells};
 pub use orient::{Orientations, face_code};

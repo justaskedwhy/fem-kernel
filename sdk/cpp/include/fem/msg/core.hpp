@@ -126,6 +126,7 @@ struct HistoryCombineParams {
     Handle handle{};
     /// Which vector of an entry with named vectors
     std::optional<std::string> name{};
+    /// One per entry, the newest first
     std::vector<double> weights{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -192,7 +193,7 @@ struct HistoryReadParams {
     /// Entries to read, default 1; the result lists them under entries
     std::optional<std::int64_t> count{};
     Handle handle{};
-    /// The entry, or the first of a range; 0 = oldest
+    /// The entry, or the first of a range; 0 = newest, 1 = the one before it
     std::int64_t k{};
     /// Of an entry with named vectors, the ones to read; default all
     std::optional<std::vector<std::string>> names{};
@@ -518,7 +519,7 @@ struct HistoryEntry {
 
 /// ref is the first vector of the first entry
 struct HistoryReadResult {
-    /// Every entry of the range, oldest first
+    /// Every entry of the range, newest first
     std::vector<HistoryEntry> entries{};
     ObjId ref{};
 

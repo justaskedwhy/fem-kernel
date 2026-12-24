@@ -305,6 +305,7 @@ public:
     }
 
     /// sum c_j u_j over stored entries, streamed from RAM or disk, Kahan summation in fixed order (D-080).
+    ///   weights: One per entry, the newest first
     typename C::template result<Vector> combine(const std::string& handle, const std::vector<double>& weights, const HistoryCombineOptions& o = {}) const {
         Request r("core.history.combine");
         r.add("handle", handle).add("weights", weights).add("first", o.first).add("name", o.name);
@@ -339,8 +340,8 @@ public:
         return c_->template call<std::string>(r);
     }
 
-    /// Read entry k (0 = oldest), or count entries from k on; never changes anything.
-    ///   k: The entry, or the first of a range; 0 = oldest
+    /// Read entry k (0 = newest), or count entries from k on; never changes anything.
+    ///   k: The entry, or the first of a range; 0 = newest, 1 = the one before it
     typename C::template result<Vector> read(const std::string& handle, std::int64_t k, const HistoryReadOptions& o = {}) const {
         Request r("core.history.read");
         r.add("handle", handle).add("k", k).add("count", o.count).add("names", o.names);
