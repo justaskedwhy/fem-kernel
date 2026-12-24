@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use fem_shm::{Allocator, NoopHook};
 
+mod tables;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
     let alloc = Allocator::new(Arc::new(NoopHook));
@@ -17,5 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let systems = serde_json::to_string(&fem_fixtures::systems::generate())?;
     std::fs::write(data.join("systems.json"), systems + "\n")?;
+    let meshes = serde_json::to_string(&tables::generate(&alloc)?)?;
+    std::fs::write(data.join("meshes.json"), meshes + "\n")?;
     Ok(())
 }

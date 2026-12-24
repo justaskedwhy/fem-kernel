@@ -101,6 +101,9 @@ public:
         const json& v = value(name);
         return v.is_null() ? std::move(fallback) : v.get<T>();
     }
+    /// The unit of `t`, `dt` and the other times of the call, such as "s"; "1" in a
+    /// problem without units.
+    std::string time_unit() const { return param<std::string>("time_unit", "1"); }
     template <class T>
     std::optional<T> maybe(const std::string& port) const {
         auto o = find(port);

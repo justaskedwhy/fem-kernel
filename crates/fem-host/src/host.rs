@@ -81,6 +81,8 @@ pub struct HostConfig {
     pub hash_check: bool,
     /// D-015.
     pub units_check: UnitsCheck,
+    /// The unit of the times in calls. A module gets it as `time_unit`.
+    pub time_unit: String,
     /// Threads offered to each module in `initialize`.
     pub threads: u32,
     /// Modules that are code of the calling program; their records are in
@@ -138,6 +140,7 @@ impl HostConfig {
             shutdown_grace: Duration::from_secs(5),
             hash_check: true,
             units_check: UnitsCheck::Error,
+            time_unit: "1".into(),
             threads: 1,
             given: Vec::new(),
             observer: None,
@@ -1161,6 +1164,13 @@ impl Host {
             self.check_cells(&inst, &spec)?;
         }
         let mut spec = spec;
+        if ["t", "t0", "dt"]
+            .iter()
+            .any(|k| spec.params.contains_key(*k))
+        {
+            let unit = json!(self.cfg.time_unit);
+            spec.params.entry("time_unit").or_insert(unit);
+        }
         if inst.tier() == Tier::T0 && spec.method == "run" && spec.outputs.is_empty() {
             // A T0 module answers in files: the host reads back the output
             // ports its interface (or [[provides.service]]) declares.

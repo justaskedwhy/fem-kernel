@@ -10,9 +10,12 @@ from __future__ import annotations
 import inspect
 import json
 import math
+import os
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -28,11 +31,18 @@ from ..msg.error import Document as ErrorDocument
 from ..services import SERVICES
 from ..shm import Segment, SegmentTable
 from ..transport import error_object
+from ._expr import evaluate
+from ._load import load
 from .systems import System
 
 #: [runtime] batch_max_entries and [time] max_rejects of the kernel
 BATCH_MAX = 256
 MAX_REJECTS = 20
+
+#: A residual this much larger than the smallest one ends the kernel's Newton loop.
+DIVERGED = 1e10
+#: How often its line search halves a step.
+HALVINGS = 10
 
 
 class ProtocolError(AssertionError):
@@ -89,6 +99,22 @@ class Run:
 
 
 @dataclass
+class Replayed:
+    """One call that :meth:`FakeKernel.replay` made again."""
+
+    #: its folder
+    folder: Path
+    #: the operation, or ``configure`` and the like
+    name: str
+    #: what the module returns now, or None after an error
+    result: Outcome | None
+    error: Exception | None
+    #: what it returned then
+    kept: Outcome | None
+    kept_error: dict[str, Any] | None
+
+
+@dataclass
 class _Entry:
     values: dict[str, np.ndarray]
     step: int | None = None
@@ -107,19 +133,22 @@ class _History:
 class FakeKernel:
     """Runs a module's functions and answers their service calls.
 
+    module: the module object, or the folder with its manifest.
     params: the slot's params, as in the problem file.
     system: what ``core.assemble.*`` assembles; see :mod:`fem_sdk.testing.systems`.
     """
 
     def __init__(
         self,
-        module: Module,
+        module: Module | str | os.PathLike[str],
         params: Mapping[str, Any] | None = None,
         system: System | None = None,
         *,
         dev: bool = True,
         threads: int = 1,
     ) -> None:
+        if not isinstance(module, Module):
+            module = load(module)
         module.check()
         self.module = module
         self.params = dict(params or {})
@@ -178,20 +207,15 @@ class FakeKernel:
                 for i, x in enumerate(items):
                     key = f"{port.name}[{i}]" if i else port.name
                     params["inputs"][key] = self._input(port, x)
+        times = ("t", "t0", "dt")
+        if any(name in params for name in times):
+            params["time_unit"] = "1" if self.system is None else self.system.time_units
+        return self._run(op, params)
+
+    def _run(self, op: Any, params: dict[str, Any]) -> Outcome:
         result = self._request("run", params)
-        out: dict[str, Any] = {}
-        for p in op.outputs:
-            if not p.object:
-                if p.name in result:
-                    out[p.name] = result[p.name]
-            elif p.list:
-                names = [k for k in result["outputs"] if k.partition("[")[0] == p.name]
-                out[p.name] = [self._output(result["outputs"][k]) for k in names]
-            elif p.name in result["outputs"]:
-                out[p.name] = self._output(result["outputs"][p.name])
-        o = Outcome(out)
-        o.metrics = result.get("metrics", {})
-        return o
+        objects = {k: self._output(r) for k, r in result["outputs"].items()}
+        return self._outcome(op, result, objects)
 
     def integrate(
         self,
@@ -259,6 +283,70 @@ class FakeKernel:
             if not (np.isfinite(dt) and dt > 0):
                 raise FemError(codes.step.bad_status, f"dt_next = {dt} is not a positive number")
         return run
+
+    def replay(self, folder: str | os.PathLike[str]) -> list[Replayed]:
+        """Makes the calls of a failed conformance test again, which
+        ``fem conform --keep`` left in ``.fem/conformance/failures/``.
+
+        folder: that of the test, or of one of its calls. The calls before that one are
+            made too, because the module may remember something of them.
+
+        An error of the module does not end the replay, it is in the result. The
+        services answer as usual, so ``system`` and ``answer`` have to be set as the
+        test needs them. Reads HDF5 files with h5py.
+        """
+        given = Path(folder)
+        single = (given / "call.json").is_file()
+        test = given.resolve().parent if single else given
+        calls = sorted(f.parent for f in test.glob("*/call.json"))
+        if not calls:
+            raise FileNotFoundError(f"no kept calls in {given}")
+        if single:
+            calls = calls[: [c.name for c in calls].index(given.resolve().name) + 1]
+        made = [self._again(c) for c in calls]
+        return made[-1:] if single else made
+
+    def _again(self, folder: Path) -> Replayed:
+        from ..t0 import read_object
+
+        call = json.loads((folder / "call.json").read_text(encoding="utf-8"))
+        method, operation = call["method"], call.get("operation")
+        objects: dict[str, dict[str, Any]] = {"inputs": {}, "outputs": {}}
+        for side, of in objects.items():
+            for file in sorted((folder / side).glob("*.h5")):
+                # state_1_.h5 is the port state[1].
+                of[re.sub(r"_(\d+)_$", r"[\1]", file.stem)] = read_object(file)
+        then = dict(call.get("result") or {})
+        kept_error = then.get("error") if set(then) == {"error"} else None
+        r = Replayed(folder, operation or method, None, None, None, kept_error)
+        try:
+            if method == "configure":
+                self.params = dict(call["params"])
+                if self._session is None:
+                    self._start()
+                else:
+                    self._request("configure", self.params)
+                r.result = r.kept = Outcome({})
+                return r
+            if method == "shutdown":
+                self.shutdown()
+                return r
+            self._start()
+            self._forget()
+            if operation is None:
+                if method != "initialize":
+                    r.result = Outcome(self._request(method, dict(call["params"])))
+                    r.kept = None if kept_error else Outcome(then)
+                return r
+            op = self._operation(operation)
+            if kept_error is None:
+                r.kept = self._outcome(op, then, objects["outputs"])
+            assert self._wire is not None
+            inputs = {k: self._wire.put(o) for k, o in objects["inputs"].items()}
+            r.result = self._run(op, {**call["params"], "operation": operation, "inputs": inputs})
+        except Exception as e:  # noqa: BLE001 (the result has it)
+            r.error = e
+        return r
 
     def shutdown(self) -> None:
         """Ends the module, as the kernel does after a run."""
@@ -344,6 +432,22 @@ class FakeKernel:
         for path, a in o.arrays.items():  # the test may keep it
             o.arrays[path] = a.copy()
         o.header = o.ref = None
+        return o
+
+    @staticmethod
+    def _outcome(op: Any, result: Mapping[str, Any], objects: Mapping[str, Any]) -> Outcome:
+        """The plain results and the objects of an operation by output."""
+        out: dict[str, Any] = {}
+        for p in op.outputs:
+            if not p.object:
+                if p.name in result:
+                    out[p.name] = result[p.name]
+            elif p.list:
+                out[p.name] = [o for k, o in objects.items() if k.partition("[")[0] == p.name]
+            elif p.name in objects:
+                out[p.name] = objects[p.name]
+        o = Outcome(out)
+        o.metrics = result.get("metrics", {})
         return o
 
     # What the module's side calls (`ctx.Link`).
@@ -620,6 +724,128 @@ class FakeKernel:
             d = np.diag(a)
             return d * (a.sum() / d.sum())
         return self._fold(a).sum(axis=1)
+
+    def _core_assemble_term(
+        self, term: str, coefficients: Mapping[str, Any] | None = None, out: str = "matrix"
+    ) -> Any:
+        known = {re.sub(r"\s", "", k): v for k, v in self._system().terms.items()}
+        a = known.get(re.sub(r"\s", "", term))
+        if a is None:
+            raise FemError(
+                codes.form.parse,
+                f"System.terms has no {term!r}; it has: {', '.join(known) or 'none'}",
+            )
+        if callable(a):
+            a = a(**(coefficients or {}))
+        a = np.asarray(a, dtype=float)
+        if a.ndim != (2 if out == "matrix" else 1):
+            raise FemError(codes.batch.type_mismatch, f"{term!r} is not a {out}")
+        return self._fold(a)
+
+    def _core_form_eval(
+        self,
+        expr: str,
+        at: Any = None,
+        of: str | None = None,
+        t: float | None = None,
+        vars: Mapping[str, Any] | None = None,
+    ) -> Any:
+        given = {} if of is None else {of: np.asarray(at, dtype=float)}
+        given.update({k: np.asarray(v, dtype=float) for k, v in (vars or {}).items()})
+        n = max((len(v) for v in given.values()), default=1)
+        for name, v in given.items():
+            if len(v) not in (1, n):
+                raise FemError(
+                    codes.batch.type_mismatch, f"{name} has {len(v)} values, others have {n}"
+                )
+
+        def missing(name: str) -> Any:
+            def fail() -> Any:
+                what = "the time: give t" if name == "t" else f"{name}: give its values in vars"
+                raise FemError(codes.batch.type_mismatch, f'"{expr}" depends on {what}')
+
+            return fail
+
+        names: dict[str, Any] = {x: missing(x) for x in ("x", "y", "z", "t")}
+        if t is not None:
+            names["t"] = np.float64(t)
+        names.update({k: given[k] for k in ("x", "y", "z") if k in given})
+        known = {} if self.system is None else self.system.coefficients
+        for name, c in known.items():
+            if isinstance(c, str):
+                at_ = dict(names)
+                names[name] = lambda c=c, at_=at_: evaluate(c, at_)
+            else:
+                names[name] = np.float64(c)
+        names.update(given)
+        return np.broadcast_to(evaluate(expr, names), (n,))
+
+    def _core_nonlinear_solve(
+        self,
+        u: Any,
+        t: float = 0.0,
+        atol: float = 0.0,
+        rtol: float = 1e-10,
+        terms: Any = None,
+        b: Any = None,
+        max_iters: int = 25,
+        line_search: bool = False,
+        jacobian_every: int = 1,
+        out: Any = None,
+        slot: str = "default",
+    ) -> Any:
+        s = self._system()
+        transient = s.orders[0] > 0
+        if transient and terms is None and b is None:
+            raise FemError(
+                codes.batch.type_mismatch,
+                "with time derivatives core.nonlinear.solve needs terms and b",
+            )
+        if not transient and not (terms is None and b is None):
+            raise FemError(
+                codes.batch.type_mismatch, "terms and b are for problems with time derivatives"
+            )
+        terms = ([] if terms is None else terms) if transient else [(1.0, "K")]
+        linear = sum((c * self._matrix(op) for c, op in terms), np.zeros((s.size, s.size)))
+        known = np.zeros(s.size) if b is None else b
+        free = self._free(s.size)
+
+        def residual(x: np.ndarray) -> tuple[np.ndarray, float]:
+            r = linear @ x + known + self._core_assemble_rhs(t, x, "none")
+            return r, float(np.linalg.norm(r[free]))
+
+        x = self._core_constraints_apply(u, t)
+        r, norm = residual(x)
+        norms, j = [norm], None
+        while not (norm <= atol + rtol * norms[0] or (len(norms) > 1 and norm == 0.0)):
+            k = len(norms) - 1
+            if k == max_iters:
+                return x, {"converged": False, "iterations": k, "residuals": norms}
+            if j is None or k % jacobian_every == 0:
+                j = linear if s.jacobian is None else linear + np.atleast_2d(s.jacobian(t, x))
+            step = self._core_linalg_solve(np.where(free, -r, 0.0), _csr(self._fold(j)))[0]
+            old, w = x, 1.0
+            x = self._core_constraints_apply(old + step, t)
+            r, norm = residual(x)
+            # Smaller by a little, for the length of the step (Armijo).
+            for _ in range(HALVINGS if line_search else 0):
+                good = norm <= (1.0 - 1e-4 * w) * norms[-1]
+                if good or norm <= atol + rtol * norms[0]:
+                    break
+                w *= 0.5
+                x2 = self._core_constraints_apply(old + w * step, t)
+                r2, norm2 = residual(x2)
+                if not norm <= norm2:
+                    x, r, norm = x2, r2, norm2
+            least = min(norms)
+            norms.append(norm)
+            if not np.isfinite(norm) or (norm > DIVERGED * least and norm > atol and least > 0):
+                raise FemError(
+                    codes.nonlinear.diverged,
+                    f"Newton diverged in iteration {k + 1}: the residual went from "
+                    f"{least:.1e} to {norm:.1e}",
+                )
+        return x, {"converged": True, "iterations": len(norms) - 1, "residuals": norms}
 
     def _core_vector_combine(self, terms: Any, out: Any = None) -> Any:
         if len({len(x) for _, x in terms}) != 1:

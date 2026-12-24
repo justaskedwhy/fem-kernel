@@ -143,6 +143,7 @@ class RunParams(Open):
     t: float | None = None
     t_end: float | None = None
     t_next_output: float | None = None
+    time_unit: str | None = _F(default=None, description="The unit of t, dt, t0, t_end and t_next_output")
 
 
 class RunResult(Open):

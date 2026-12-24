@@ -112,6 +112,41 @@ fn every_mesh_is_sound_in_every_orientation() {
     }
 }
 
+#[path = "../../../tools/fixtures/tables.rs"]
+mod tables;
+
+#[test]
+fn the_sdks_have_the_same_meshes() {
+    let old: serde_json::Value = serde_json::from_str(include_str!("../data/meshes.json")).unwrap();
+    let new = tables::generate(&alloc()).unwrap();
+    same_json(&old, &new, "meshes.json");
+}
+
+/// Equal but for the last places of numbers, which differ between platforms.
+fn same_json(a: &serde_json::Value, b: &serde_json::Value, at: &str) {
+    use serde_json::Value;
+    let hint = "run `cargo run -p fem-fixtures --example fixtures`";
+    match (a, b) {
+        (Value::Array(x), Value::Array(y)) => {
+            assert_eq!(x.len(), y.len(), "{at}: {hint}");
+            for (i, (x, y)) in x.iter().zip(y).enumerate() {
+                same_json(x, y, &format!("{at}/{i}"));
+            }
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            assert!(x.keys().eq(y.keys()), "{at}: {hint}");
+            for (k, x) in x {
+                same_json(x, &y[k], &format!("{at}/{k}"));
+            }
+        }
+        (Value::Number(x), Value::Number(y)) if x.is_f64() && y.is_f64() => {
+            let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
+            assert!((x - y).abs() <= 1e-12 * y.abs().max(1.0), "{at}: {hint}");
+        }
+        _ => assert_eq!(a, b, "{at}: {hint}"),
+    }
+}
+
 /// Neighbours share whole faces: a crack would show as faces without a
 /// partner that carry no tag.
 #[test]

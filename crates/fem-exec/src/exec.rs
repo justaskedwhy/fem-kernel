@@ -367,6 +367,7 @@ fn begin(
         fem_plan::units::Check::Warn => UnitsCheck::Warn,
         fem_plan::units::Check::Off => UnitsCheck::Off,
     };
+    hc.time_unit = ucx.time_unit().to_string();
     // Rates and times in the run's time unit.
     eng.time_unit = ucx.time_unit();
     eng.validate = s.validate;
