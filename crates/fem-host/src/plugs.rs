@@ -653,6 +653,7 @@ impl fem_form::LocalKernel for CompiledKernel {
 /// argument after the other; the reply's `ref` is a Vector of
 /// `n * result size` values.
 pub struct ModuleOperator {
+    alloc: fem_shm::Allocator,
     host: Arc<Host>,
     service: String,
 }
@@ -670,13 +671,19 @@ impl ModuleOperator {
     /// `[[provides.operator]]`. `form.unsupported` when it has no
     /// `eval_service`.
     pub fn new(host: Arc<Host>, name: &str) -> Result<ModuleOperator, ErrorObject> {
-        let service = eval_service(&host, name)?;
-        Ok(ModuleOperator { host, service })
+        let (service, shared) = eval_service(&host, name)?;
+        let alloc = host.allocator().placed(shared);
+        Ok(ModuleOperator {
+            host,
+            service,
+            alloc,
+        })
     }
 }
 
-/// The service that evaluates the operator `name` (its full name).
-fn eval_service(host: &Host, name: &str) -> Result<String, ErrorObject> {
+/// The service that evaluates the operator `name` (its full name), and
+/// whether a process serves it, which needs its input in shared memory.
+fn eval_service(host: &Host, name: &str) -> Result<(String, bool), ErrorObject> {
     for m in host.registry().modules() {
         let Some(op) = m.operators().find(|o| o.name == name) else {
             continue;
@@ -688,7 +695,8 @@ fn eval_service(host: &Host, name: &str) -> Result<String, ErrorObject> {
             )
             .with_module(m.id.as_str()));
         };
-        return Ok(svc.to_string());
+        let process = host.planned_tier(m) == Some(crate::Tier::T1);
+        return Ok((svc.to_string(), process));
     }
     Err(ErrorObject::new(
         codes::FORM_UNSUPPORTED,
@@ -720,7 +728,7 @@ pub fn time_value(
     args: &[f64],
 ) -> Result<TimeValue, ErrorObject> {
     let params = json!({"t": t, "history": history, "n": n, "args": args});
-    let service = eval_service(host, name)?;
+    let (service, _) = eval_service(host, name)?;
     let bad = |m: String| ErrorObject::new(codes::HOST_PORT_TYPE, format!("{service} {m}"));
     let (v, outs) = host.call_service(&service, params)?;
     let weight = v.get("weight").and_then(Value::as_f64);
@@ -786,8 +794,20 @@ impl fem_form::OpEval for ModuleOperator {
             .iter()
             .map(|a| a.len().checked_div(n).unwrap_or(0))
             .collect();
-        let flat: Vec<f64> = args.iter().flat_map(|a| a.iter().copied()).collect();
-        let obj = Arc::new(vector(self.host.allocator(), &flat).map_err(form_err)?);
+        // Written once, where the module reads it.
+        let err = |e: fem_pxf::PxfError| fem_form::FormError::Unsupported(e.to_string());
+        let mut b = PxfBuilder::of::<fem_pxf::types::Vector>(&self.alloc, json!({}));
+        let all = args.iter().map(|a| a.len()).sum();
+        let slot = b.array("values", DType::F64, &[all], Some(fem_units::Unit::ONE));
+        let fill = |mut to: &mut [f64]| {
+            for a in args {
+                let (own, rest) = to.split_at_mut(a.len());
+                own.copy_from_slice(a);
+                to = rest;
+            }
+        };
+        b.fill(slot.map_err(err)?, fill).map_err(err)?;
+        let obj = Arc::new(b.finish().map_err(err)?);
         let (v, outs) = self
             .host
             .call_service_with(
@@ -804,10 +824,8 @@ impl fem_form::OpEval for ModuleOperator {
             .ok_or_else(|| {
                 fem_form::FormError::Unsupported(format!("{} returned no Vector", self.service))
             })?;
-        let vals: Vec<f64> = obj
-            .array("values")
-            .and_then(|a| a.to_vec())
-            .map_err(|e| fem_form::FormError::Unsupported(e.to_string()))?;
+        let vals = obj.array("values").and_then(|a| a.read()).map_err(err)?;
+        let vals: &[f64] = vals.as_slice().map_err(err)?;
         if vals.len() != out.len() {
             return Err(fem_form::FormError::Unsupported(format!(
                 "{} returned {} values, expected {}",
@@ -816,7 +834,7 @@ impl fem_form::OpEval for ModuleOperator {
                 out.len()
             )));
         }
-        out.copy_from_slice(&vals);
+        out.copy_from_slice(vals);
         Ok(())
     }
 }

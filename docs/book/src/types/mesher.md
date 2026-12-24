@@ -20,6 +20,13 @@ geometry is the [geometry] table as JSON; file paths are absolute and checked at
 - Inputs: `files: Params?`, `geometry: Params`
 - Outputs: `mesh: Mesh`, `refcells: RefCell[]?`
 
+### `count` (optional)
+
+The size of the mesh without making it, for the memory estimate of fem check: { cells = { tri6 = 1200 }, nodes = 2500 }. Asked for while planning, with the capability counts.
+
+- Inputs: `files: Params?`, `geometry: Params`
+- Outputs: `count: Params`
+
 A `?` marks what may be missing, `[]` a list, and `|` a choice. Next to these, every module answers `configure` with the params of its slot; the SDKs do that.
 
 ## Capabilities
@@ -29,6 +36,7 @@ What `[capabilities]` in the manifest can say:
 | Key | Value | Default | |
 |---|---|---|---|
 | `cell_types` | `string[]` | `[]` |  |
+| `counts` | `bool` | `false` | Has the operation count |
 | `deterministic` | `bool` | `true` | Same inputs give bit-identical outputs |
 | `dims` | `int[]` | `[]` | Topological dimensions it can mesh |
 | `max_cells` | `int` | `0` | Largest block the module accepts; 0 = no limit |

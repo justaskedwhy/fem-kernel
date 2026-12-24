@@ -1187,3 +1187,24 @@ fn elements_evaluate_fields_themselves() {
     let said = conform("test.nodal_wrong");
     assert!(said.contains("fail conform.element.009"), "{said}");
 }
+
+#[test]
+fn a_mesh_file_is_counted_before_the_run() {
+    let p = Project::new();
+    let e3 = support::root().join("examples/E03_cooks_membrane/problem.toml");
+    let e3 = e3.to_str().unwrap();
+    let said = p.cli(&["check", e3]);
+    assert!(said.contains("for 701 cells and"), "{said}");
+    // As many unknowns as the run then has, but for the holes in Euler's
+    // formula.
+    let run = p.cli(&["run", e3]);
+    let number = |text: &str, before: &str| -> f64 {
+        let at = text
+            .find(before)
+            .unwrap_or_else(|| panic!("no {before:?} in {text}"));
+        let n = text[..at].split_whitespace().last().unwrap();
+        n.parse().unwrap()
+    };
+    let (guess, real) = (number(&said, " unknowns"), number(&run, " unknowns"));
+    assert!((guess / real - 1.0).abs() < 0.05, "{guess} and {real}");
+}

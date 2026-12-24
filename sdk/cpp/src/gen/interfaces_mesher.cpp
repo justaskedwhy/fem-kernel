@@ -11,11 +11,14 @@ const InterfaceSpec& spec() {
         "mesher/1.0",
         {
             {"generate", true, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"mesh", "Mesh", false, false, true}, {"refcells", "RefCell", true, true, true}}, {}},
+            {"count", false, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"count", "Params", false, false, false}}, {}},
         }};
     return s;
 }
 
 }  // namespace mesher
+
+void Mesher::count(Ctx&, const mesher::CountIn&, mesher::CountOut&) { not_implemented("count"); }
 
 const InterfaceSpec& Mesher::interface() const { return mesher::spec(); }
 
@@ -24,6 +27,12 @@ json Mesher::dispatch(Ctx& ctx, const std::string& operation, const json& params
         const mesher::GenerateIn in(ctx, params);
         mesher::GenerateOut out(ctx, in, *mesher::spec().find("generate"));
         generate(ctx, in, out);
+        return out.finish();
+    }
+    if (operation == "count") {
+        const mesher::CountIn in(ctx, params);
+        mesher::CountOut out(ctx, in, *mesher::spec().find("count"));
+        count(ctx, in, out);
         return out.finish();
     }
     return Module::dispatch(ctx, operation, params);

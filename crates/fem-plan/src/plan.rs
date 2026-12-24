@@ -1,6 +1,7 @@
 //! Phases 2 to 6 in order: resolve, check, lower, graph, reserve. Runs no
 //! module (D-091) but the form_transform ones, whose result the rest
-//! follows from: `fem check` is this and nothing more.
+//! follows from, and a mesher that counts its cells for the memory
+//! estimate: `fem check` is this and nothing more.
 
 use std::sync::Arc;
 
@@ -207,7 +208,7 @@ pub fn plan(
     json["memory"]["shared"] = json!(shared);
     // How far [adapt] gets shows only in the run: the first mesh counts.
     let study = expect.study.as_ref().filter(|_| adapt.is_none());
-    let estimate = estimate(&pipe, &forms, study, dims[0]);
+    let estimate = estimate(host, &problem.doc.geometry, &pipe, &forms, study, dims[0]);
     if let Some(e) = &estimate {
         json["memory"]["estimate"] = e.json();
     }

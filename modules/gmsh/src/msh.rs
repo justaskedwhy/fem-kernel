@@ -12,6 +12,8 @@ pub struct Msh {
     pub groups: BTreeMap<(i32, i32), Vec<i32>>,
     /// Node numbers and coordinates, in file order.
     pub nodes: Vec<(u64, [f64; 3])>,
+    /// Their number.
+    pub num_nodes: usize,
     /// Elements, block by block.
     pub blocks: Vec<Elements>,
 }
@@ -23,6 +25,8 @@ pub struct Elements {
     pub entity: i32,
     /// Gmsh's element type.
     pub ty: i32,
+    /// How many there are.
+    pub count: usize,
     /// Nodes of all elements, one after the other.
     pub nodes: Vec<u64>,
 }
@@ -90,6 +94,23 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Passes over `n` lines, or over `bytes` bytes of a binary file.
+    fn pass(&mut self, n: usize, bytes: usize) -> Res<()> {
+        if self.binary {
+            self.at = self.at.saturating_add(bytes);
+            return match self.at <= self.data.len() {
+                true => Ok(()),
+                false => Err("the file ends too early".into()),
+            };
+        }
+        // The rest of the line before.
+        (0..=n).try_for_each(|_| {
+            self.line()
+                .map(drop)
+                .ok_or("the file ends too early".into())
+        })
+    }
+
     /// `n` sizes nobody needs.
     fn skip(&mut self, n: usize) -> Res<()> {
         (0..n).try_for_each(|_| self.size().map(drop))
@@ -119,10 +140,12 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Reads a file. `nodes_of` gives the nodes per element of a type; `stop`
-/// is asked every few thousand nodes or elements whether to give up.
+/// Reads a file, or only how many nodes and elements it has. `nodes_of`
+/// gives the nodes per element of a type; `stop` is asked every few
+/// thousand nodes or elements whether to give up.
 pub fn parse(
     data: &[u8],
+    counts: bool,
     nodes_of: &dyn Fn(i32) -> Option<usize>,
     stop: &dyn Fn() -> bool,
 ) -> Res<Msh> {
@@ -204,12 +227,19 @@ pub fn parse(
                 let blocks = r.count(1)?;
                 let total = r.count(4)?;
                 r.skip(2)?;
-                out.nodes.reserve(total);
+                out.num_nodes = total;
+                if !counts {
+                    out.nodes.reserve(total);
+                }
                 for _ in 0..blocks {
                     let dim = r.int()?;
                     r.int()?;
                     let extra = if r.int()? != 0 { dim } else { 0 };
                     let n = r.count(4)?;
+                    if counts {
+                        r.pass(2 * n, 8 * n * (4 + extra as usize))?;
+                        continue;
+                    }
                     let tags = (0..n).map(|_| r.size()).collect::<Res<Vec<_>>>()?;
                     for (i, tag) in tags.into_iter().enumerate() {
                         go_on(i)?;
@@ -228,8 +258,12 @@ pub fn parse(
                     let (dim, entity, ty) = (r.int()?, r.int()?, r.int()?);
                     let k = nodes_of(ty).ok_or_else(|| format!("element type {ty} is not read"))?;
                     let n = r.count(2 * (k + 1))?;
-                    let mut nodes = Vec::with_capacity(n * k);
-                    for i in 0..n {
+                    let read = if counts { 0 } else { n };
+                    if counts {
+                        r.pass(n, 8 * n * (k + 1))?;
+                    }
+                    let mut nodes = Vec::with_capacity(read * k);
+                    for i in 0..read {
                         go_on(i)?;
                         r.size()?;
                         for _ in 0..k {
@@ -240,6 +274,7 @@ pub fn parse(
                         dim,
                         entity,
                         ty,
+                        count: n,
                         nodes,
                     });
                 }

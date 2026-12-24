@@ -23,6 +23,7 @@ library = "libfem_ref_gmsh.dylib"
 dims = [1, 2, 3]
 cell_types = ["line", "tri", "quad", "tet", "hex", "wedge", "pyramid"]
 max_order = 8
+counts = true
 node_ordering = "gmsh"
 
 [parameters]

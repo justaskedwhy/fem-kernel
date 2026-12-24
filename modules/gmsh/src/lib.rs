@@ -170,9 +170,20 @@ fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> R
     Ok(out)
 }
 
+/// `count`: the cells of the highest dimension by type, and the nodes.
+fn count(m: &Msh) -> Value {
+    let types = types();
+    let dim = m.blocks.iter().map(|b| b.dim).max().unwrap_or(0);
+    let mut cells: BTreeMap<&str, usize> = BTreeMap::new();
+    for b in m.blocks.iter().filter(|b| b.dim == dim) {
+        *cells.entry(&types[&b.ty].0).or_default() += b.count;
+    }
+    json!({"cells": cells, "nodes": m.num_nodes})
+}
+
 impl Module for Gmsh {
     fn run(&mut self, operation: &str, cx: &mut Cx<'_>) -> Res<Reply> {
-        if operation != "generate" {
+        if !["generate", "count"].contains(&operation) {
             return Err(fem_module_rt::no_operation(operation));
         }
         let g = cx.param("geometry");
@@ -197,9 +208,14 @@ impl Module for Gmsh {
         let types = types();
         let stop = cx.stop();
         let nodes_of = |t| types.get(&t).map(|t| t.2);
-        let m = msh::parse(&data, &nodes_of, &|| stop.check().is_err());
+        let m = msh::parse(&data, operation == "count", &nodes_of, &|| {
+            stop.check().is_err()
+        });
         stop.check()?;
         let m = m.map_err(wrong)?;
+        if operation == "count" {
+            return Ok(Reply::new().value("count", count(&m)));
+        }
         let out = build(&m, unit, &mut |w| cx.warn(&w), stop)?;
         Ok(Reply::new().output("mesh", out))
     }
@@ -305,9 +321,25 @@ $EndElements
         g["files"] = json!([file]);
         let mut m = Loaded::<Gmsh>::new(json!({})).unwrap();
         m.cancelled = cancelled;
-        let r = m.run("generate", json!({ "geometry": g }), vec![]);
+        let op = match g["count"].take() == true {
+            true => "count",
+            false => "generate",
+        };
+        g.as_object_mut().unwrap().remove("count");
+        let r = m.run(op, json!({ "geometry": g }), vec![]);
         std::fs::remove_file(&file).unwrap();
         r
+    }
+
+    #[test]
+    fn a_file_is_counted_without_reading_the_mesh() {
+        for data in [SQUARE.as_bytes().to_vec(), binary()] {
+            let r = read(&data, json!({"count": true})).unwrap();
+            let want = json!({"cells": {"tri": 2}, "nodes": 5});
+            assert_eq!(r.json["count"], want);
+        }
+        let cut = &SQUARE[..SQUARE.len() - 30];
+        assert!(read(cut.as_bytes(), json!({"count": true})).is_err());
     }
 
     #[test]
