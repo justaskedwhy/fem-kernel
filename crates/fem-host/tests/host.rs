@@ -200,6 +200,63 @@ fn the_same_module_on_t0_t1_and_t2_gives_identical_results() {
     host.shutdown_all();
 }
 
+/// A library runs on as many threads as call it, a process on one (D-111).
+#[test]
+fn threads_call_copies_of_a_library_and_take_turns_with_a_process() {
+    let env = Env::new();
+    let lib = t2_library(&env.root, "1.0");
+    let service = double_service("test.b").0;
+    let asks: &[&str] = &[&service];
+    for (id, tier, requires) in [
+        ("test.t1", "T1", &[][..]),
+        ("test.t2", "T2", &[][..]),
+        ("test.asks", "T2", asks),
+    ] {
+        let m = Mod {
+            id,
+            tier,
+            requires,
+            ..Mod::default()
+        };
+        write_module(&env.modules(), &m, Some(&lib));
+    }
+    let host = env.host(true, |_| {});
+    let start = |id: &str| host.start(&format!("{id}@0.1"), id, json!({"k": 1})).unwrap();
+    let both = |id, spec: &(dyn Fn() -> CallSpec + Sync)| {
+        let turns = fem_host::formulation::Turns::default();
+        std::thread::scope(|s| {
+            let calls = [0, 1].map(|_| s.spawn(|| turns.call(&host, id, spec()).unwrap()));
+            calls.map(|c| c.join().unwrap())
+        })
+    };
+    let t2 = start("test.t2");
+    let meet = || {
+        let mut c = CallSpec::run("meet");
+        c.deadline = Some(Duration::from_secs(20));
+        c
+    };
+    for r in both(t2, &meet) {
+        assert_eq!(r.result["met"], true, "the calls did not run at once");
+    }
+    // The copy got the same params.
+    assert_eq!(host.instances().len(), 2);
+    let log = host.call_log();
+    let told: Vec<_> = log.iter().filter(|c| c.method == "configure").collect();
+    assert_eq!(told.len(), 2);
+    assert_eq!(told[0].params, told[1].params);
+    // One process, or a library whose services take one call at a time.
+    assert!(host.takes_copies(t2) && !host.takes_copies(start("test.asks")));
+    let t1 = start("test.t1");
+    let before = host.instances().len();
+    let x = input(&host, &[1.0]);
+    let scale = || CallSpec::run("scale").input("x", x.clone()).output("y", "Vector");
+    for r in both(t1, &scale) {
+        assert_eq!(vals(r.output("y").unwrap()), [3.0]);
+    }
+    assert_eq!(host.instances().len(), before);
+    host.shutdown_all();
+}
+
 fn double_service(id: &str) -> (String, &'static str, &'static str) {
     (
         format!("ext.{id}.double"),

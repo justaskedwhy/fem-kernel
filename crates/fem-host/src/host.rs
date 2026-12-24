@@ -724,10 +724,40 @@ impl Host {
     ) -> Result<InstanceId, ErrorObject> {
         let rec = Arc::new(self.registry.resolve(module_ref)?.clone());
         self.admit(&rec)?;
-        let id = InstanceId(self.read_instances().len() as u32);
+        self.open(rec, name, config, tier)
+    }
+
+    /// Another instance of the module of `id`, configured the same way, so
+    /// that two threads can call it at once (D-087, D-111).
+    pub fn copy_of(&self, id: InstanceId) -> Result<InstanceId, ErrorObject> {
+        let of = self.known(id)?;
+        let config = Value::Object(of.config.clone());
+        self.open(of.record.clone(), &of.name, config, Some(of.tier()))
+    }
+
+    /// Calls of this module may run side by side, each on a copy of its
+    /// own: it is a library, and it asks nothing of the kernel or other
+    /// modules that would have to wait its turn.
+    pub fn takes_copies(&self, id: InstanceId) -> bool {
+        const FREE: [&str; 3] = ["core.memory.", "core.log.", "core.units."];
+        let free = |s: &String| FREE.iter().any(|f| s.starts_with(f));
+        self.instance(id)
+            .is_some_and(|i| i.tier() == Tier::T2 && i.requires.iter().all(free))
+    }
+
+    fn open(
+        &self,
+        rec: Arc<ModuleRecord>,
+        name: &str,
+        config: Value,
+        tier: Option<Tier>,
+    ) -> Result<InstanceId, ErrorObject> {
         let handle = self
             .open_handle(&rec, name, tier)
             .map_err(|e| with_line(&rec, e))?;
+        // Copies are opened by several threads: one number for each.
+        let mut all = self.instances.write().unwrap_or_else(|e| e.into_inner());
+        let id = InstanceId(all.len() as u32);
         let inst = Arc::new(Instance {
             id,
             requires: requires_of(&rec),
@@ -740,10 +770,8 @@ impl Host {
             seeds: config.as_object().map(seeds).unwrap_or_default(),
             narrowed: OnceLock::new(),
         });
-        self.instances
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(inst.clone());
+        all.push(inst.clone());
+        drop(all);
         let run = self.cfg.run_dir.file_name().unwrap_or_default();
         let run = run.to_string_lossy();
         let mut offer = crate::negotiate::offer(&rec, &run, self.cfg.threads);
