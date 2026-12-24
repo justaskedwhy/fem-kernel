@@ -676,7 +676,7 @@ fn eval_with(
             .collect()
     };
     let tp = tables(&plus)?;
-    let tm = minus.as_ref().map(&tables).transpose()?;
+    let tm = minus.as_ref().map(tables).transpose()?;
     let bp = views(&tp);
     let bm = tm.as_deref().map(views);
 
