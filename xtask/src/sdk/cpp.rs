@@ -626,15 +626,18 @@ fn arg_type(a: &Arg) -> (String, bool) {
     match f.name.as_str() {
         _ if object => ("const Arg&".into(), true),
         "terms" => ("const std::vector<Term>&".into(), true),
-        "coefficients" => ("const std::map<std::string, Arg>&".into(), true),
+        "coefficients" | "values" => ("const std::map<std::string, Arg>&".into(), true),
         _ => {
             let t = match &f.ty {
                 Ty::Int { .. } => "std::int64_t",
                 Ty::Num { .. } => "double",
                 Ty::Bool => "bool",
                 Ty::List { item, .. } if matches!(**item, Ty::Num { .. }) => "std::vector<double>",
+                Ty::List { item, .. } if matches!(**item, Ty::Str { .. }) => {
+                    "std::vector<std::string>"
+                }
                 Ty::List { .. } => "std::vector<std::int64_t>",
-                Ty::Any => "json",
+                Ty::Any | Ty::Map { .. } => "json",
                 _ => "std::string",
             };
             (t.into(), false)

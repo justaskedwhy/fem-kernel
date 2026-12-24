@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "fem://manifest/1.0",
+  "$id": "fem://manifest/1.1",
   "title": "Manifest",
   "description": "fem-module.toml: what a module is, how to start it and what it can do.",
   "type": "object",
@@ -126,6 +126,24 @@
     "parameters": {
       "type": "object",
       "description": "JSON Schema (as TOML) for the module's params table"
+    },
+    "geometry": {
+      "type": "object",
+      "description": "Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097)"
+    },
+    "memory": {
+      "type": "object",
+      "description": "What the module expects to use; nothing is reserved for it (D-066)",
+      "properties": {
+        "hint": {
+          "description": "Bytes, or a size such as \"2 GiB\". The run warns when the module holds more than twice as much",
+          "oneOf": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "string", "pattern": "^[0-9.]+ ?(B|KiB|MiB|GiB|TiB)$" }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "tests": {
       "type": "object",

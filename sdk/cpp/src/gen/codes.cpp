@@ -70,6 +70,7 @@ const Code* find(std::string_view text) noexcept {
         &plan::json,
         &plan::loop_control,
         &plan::module_missing,
+        &plan::not_supported,
         &plan::port_mismatch,
         &plan::problem,
         &plan::service_missing,

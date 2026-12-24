@@ -178,6 +178,8 @@ inline constexpr Code json{"plan.json", Category::internal};
 inline constexpr Code loop_control{"plan.loop_control", Category::internal};
 /// use does not resolve to an installed module
 inline constexpr Code module_missing{"plan.module_missing", Category::invalid_params};
+/// Something the design has and this kernel does not do yet; docs/deferred.md lists each case
+inline constexpr Code not_supported{"plan.not_supported", Category::unsupported};
 /// Ports cannot be wired
 inline constexpr Code port_mismatch{"plan.port_mismatch", Category::invalid_input};
 /// Problem file fails a plan-time rule
@@ -399,8 +401,12 @@ inline constexpr Code finite_difference{"form.finite_difference"};
 }  // namespace form
 
 namespace host {
+/// A module failed and the fallback of its slot took over
+inline constexpr Code fallback{"host.fallback"};
 /// Leases still held at call end were ended by the kernel
 inline constexpr Code lease_leak{"host.lease_leak"};
+/// A warning a module gave with its result
+inline constexpr Code module_warning{"host.module_warning"};
 /// Service nesting reached three quarters of the limit
 inline constexpr Code nesting_deep{"host.nesting_deep"};
 }  // namespace host

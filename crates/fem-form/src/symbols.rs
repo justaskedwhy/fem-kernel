@@ -105,6 +105,24 @@ impl Symbols {
         self
     }
 
+    /// The same symbols, all of them dimensionless: a form with them passes
+    /// every unit check. For `[units] check = "warn"` and `"off"` (D-015).
+    pub fn without_units(&self) -> Symbols {
+        let mut s = self.clone();
+        (s.length_unit, s.time_unit) = (Unit::ONE, Unit::ONE);
+        let fields = s.trial.iter_mut().map(|(_, f)| f);
+        let ops = s.ops.values_mut();
+        let ops = ops.flat_map(|o| o.args.iter_mut().chain([&mut o.result]));
+        for f in fields
+            .chain(s.coefficients.values_mut())
+            .chain(s.knowns.values_mut())
+            .chain(ops)
+        {
+            f.unit = Unit::ONE;
+        }
+        s
+    }
+
     /// Adds a trial field with `ncomp` components (1 = scalar).
     pub fn trial(&mut self, name: &str, ncomp: usize, unit: Unit) -> &mut Self {
         self.trial.push((

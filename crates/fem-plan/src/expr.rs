@@ -319,6 +319,11 @@ impl Expr {
         self.depends_on(Var::T)
     }
 
+    /// True when the value changes with component `i` of the position.
+    pub fn depends_on_x(&self, i: usize) -> bool {
+        self.depends_on(Var::X(i))
+    }
+
     /// True when the value changes with `v`.
     fn depends_on(&self, v: Var) -> bool {
         match self {

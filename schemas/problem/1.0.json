@@ -57,6 +57,9 @@
     "mesh": {
       "$ref": "#/$defs/Mesh"
     },
+    "space": {
+      "$ref": "#/$defs/SpaceSettings"
+    },
     "fields": {
       "type": "object",
       "additionalProperties": {
@@ -779,6 +782,11 @@
           "type": "integer",
           "description": "default 256 (D-100)",
           "minimum": 1
+        },
+        "max_service_depth": {
+          "type": "integer",
+          "description": "How deep service calls may nest, module to module; default 8 (D-098)",
+          "minimum": 1
         }
       },
       "additionalProperties": false
@@ -936,6 +944,15 @@
           "type": "integer",
           "minimum": 1,
           "description": "Default 25"
+        },
+        "line_search": {
+          "type": "boolean",
+          "description": "Halve a step that does not make the residual smaller; default false (D-101)"
+        },
+        "jacobian_every": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Assemble the Jacobian in every k-th iteration only and reuse it in between; default 1 (D-101)"
         }
       },
       "additionalProperties": false
@@ -1067,9 +1084,21 @@
         "topology": {
           "type": "string",
           "enum": [
-            "declared"
+            "declared",
+            "on_demand"
           ],
-          "description": "D-077"
+          "description": "When edges, faces and their neighbours are found. declared (default): before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SpaceSettings": {
+      "type": "object",
+      "description": "Settings of the function spaces of all fields",
+      "properties": {
+        "renumber": {
+          "type": "boolean",
+          "description": "Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use; default true. The numbering of a function_space module is never changed (D-083)"
         }
       },
       "additionalProperties": false
@@ -1081,9 +1110,10 @@
         "on_numerical": {
           "type": "string",
           "enum": [
-            "stop"
+            "stop",
+            "retry_smaller_dt"
           ],
-          "description": "default stop"
+          "description": "What a numerical failure in a time step does. stop (default): the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row"
         }
       },
       "additionalProperties": false

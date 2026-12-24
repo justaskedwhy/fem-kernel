@@ -173,7 +173,7 @@ fn nodal(ctx: &TaskCtx, topo: &Arc<Topology>, size: usize) -> Res<FunctionSpace>
         Ok(Arc::new(l.blocked(size)) as Arc<dyn Element>)
     });
     let elements = elements.collect::<Res<Vec<_>>>()?;
-    FunctionSpace::build(ctx, topo.clone(), elements, Arc::new(builder()), Unit::ONE)
+    FunctionSpace::build(ctx, topo.clone(), elements, Arc::new(builder(false)), Unit::ONE)
         .map_err(frm_space)
 }
 

@@ -21,6 +21,7 @@ class ErrorObject(Closed):
     location: SourceSpan | None = None
     message: str = _F(description="Human-readable message")
     module: str | None = _F(default=None, description="Module id and version that raised it; absent for kernel errors")
+    recoverable: bool | None = _F(default=None, description="Whether a smaller time step may help ([failure] on_numerical = \"retry_smaller_dt\"); without it, errors of the category numerical may")
     stage: str | None = _F(default=None, description="Pipeline stage, e.g. assemble")
 
 

@@ -57,6 +57,17 @@ fn no_loop() -> ErrorObject {
     ErrorObject::new(codes::PLAN_PROBLEM, "a step outside of the time loop")
 }
 
+/// Whether a smaller time step may cure an error: what the error says
+/// itself (`recoverable`), else numerical ones. The kernel's wrappers carry
+/// the module's own error.
+fn may_retry(e: &ErrorObject) -> bool {
+    match (e.recoverable, e.cause.as_deref()) {
+        (Some(r), _) => r,
+        (None, Some(c)) => may_retry(c),
+        (None, None) => e.category == fem_schema::generated::error::Category::Numerical,
+    }
+}
+
 fn blame(e: ErrorObject, m: &SlotUse) -> ErrorObject {
     e.with_module(m.record.id.as_str())
 }
@@ -181,7 +192,8 @@ impl Run {
     pub(super) fn guess(&mut self) -> Res<Flow> {
         let sys = self.eng.system()?;
         let start = self.problem.doc.time.as_ref().and_then(|x| x.start.clone());
-        let t = start.and_then(|q| self.ucx.time(&q).ok());
+        // Its unit was checked by the plan.
+        let t = start.and_then(|q| self.ucx.time(&q, "time.start", &mut Diags::default()));
         self.t = t.map_or(0.0, |x| x.0);
         self.u = self.initial_state(&sys, 0, self.t, false)?;
         self.start_points(&sys, self.t)?;
@@ -214,9 +226,13 @@ impl Run {
             let t = r.t;
             let n = r.newton()?;
             match n.check(v) {
-                NewtonStep::Converged => return Ok(Flow::EndLoop),
-                NewtonStep::GoesOn => return Ok(Flow::Next),
-                NewtonStep::GivesUp => {}
+                Ok(NewtonStep::Converged) => return Ok(Flow::EndLoop),
+                Ok(NewtonStep::GoesOn) => return Ok(Flow::Next),
+                Ok(NewtonStep::GivesUp) => {}
+                Err(e) => {
+                    r.end_newton();
+                    return Err(e);
+                }
             }
             let (it, norms) = (n.iterations(), n.norms.clone());
             r.end_newton();
@@ -227,15 +243,18 @@ impl Run {
                 ),
             )
             .with_stage("solve")
-            .with_hint("raise [nonlinear] max_iterations, loosen its rtol or atol, or start closer with [initial] or load steps"))
+            .with_hint("raise [nonlinear] max_iterations, loosen its rtol or atol, set its line_search = true, or start closer with [initial] or load steps"))
         }))
     }
 
     pub(super) fn jacobian(&mut self) -> Res<Work<Run>> {
         let alloc = self.eng.alloc.clone();
-        let job = self.newton()?.jacobian(&alloc);
-        Ok(Work::pool(job, |r: &mut Run, a| {
-            r.jac = Some(a);
+        let n = self.newton()?;
+        if !n.wants_jacobian() {
+            return Ok(Work::here(|_| Ok(Flow::Next)));
+        }
+        Ok(Work::pool(n.jacobian(&alloc), |r: &mut Run, a| {
+            r.newton()?.set_jacobian(a);
             Ok(Flow::Next)
         }))
     }
@@ -243,9 +262,7 @@ impl Run {
     pub(super) fn newton_update(&mut self, u: &SlotUse) -> Res<Flow> {
         let slot = u.slot.strip_prefix("linalg.").unwrap_or(&u.slot);
         let (eng, host) = (self.eng.clone(), self.host.clone());
-        let none = || ErrorObject::new(codes::PLAN_PROBLEM, "no Jacobian to solve with");
-        let a = self.jac.take().ok_or_else(none)?;
-        self.newton()?.update(&eng, &host, None, slot, a)?;
+        self.newton()?.update(&eng, &host, None, slot)?;
         Ok(Flow::Next)
     }
 
@@ -258,6 +275,11 @@ impl Run {
         let most = most.unwrap_or(0).max(u64::from(n.iterations()));
         self.stats.insert("newton_iterations", json!(most));
         self.stats.insert("newton_residuals", json!(n.norms));
+        if n.halvings > 0 {
+            let all = self.stats.get("newton_halvings").and_then(Value::as_u64);
+            let all = all.unwrap_or(0) + u64::from(n.halvings);
+            self.stats.insert("newton_halvings", json!(all));
+        }
         self.u = Arc::unwrap_or_clone(n.u);
     }
 
@@ -560,10 +582,46 @@ impl Run {
             }
             Err(e) => {
                 self.discard(stage);
+                if self.problem.settings.retry_smaller_dt && may_retry(&e) {
+                    let retry = self.retry_step(m, &e);
+                    if retry.is_ok() {
+                        return retry;
+                    }
+                    let _ = self.checkpoint();
+                    return retry;
+                }
                 let _ = self.checkpoint();
                 Err(e)
             }
         }
+    }
+
+    /// `on_numerical = "retry_smaller_dt"`: the step counts as rejected and
+    /// half of its dt is tried next.
+    fn retry_step(&mut self, m: &SlotUse, why: &ErrorObject) -> Res<Flow> {
+        let max = self.times.as_ref().expect("transient").max_rejects;
+        let l = self.time.as_mut().ok_or_else(no_loop)?;
+        l.rejects += 1;
+        let (n, t, dt) = (l.rejects, l.t, l.dt);
+        if n > max {
+            let e = format!(
+                "{n} steps in a row failed at t = {t}, the last one with dt = {dt} ([time] max_rejects = {max}); the last failure was {}: {}",
+                why.code.as_str(),
+                why.message
+            );
+            let mut e = blame(ErrorObject::new(codes::STEP_REJECTED_TOO_OFTEN, e), m);
+            e.cause = Some(Box::new(why.clone()));
+            return Err(e);
+        }
+        l.dt = 0.5 * dt;
+        tracing::warn!(
+            target: "step", t, dt, code = why.code.as_str(),
+            "the step failed ({}); trying again with half of dt", why.message
+        );
+        let tried = self.stats.get("retried_steps").and_then(Value::as_u64);
+        self.stats
+            .insert("retried_steps", json!(tried.unwrap_or(0) + 1));
+        Ok(Flow::EndIteration)
     }
 
     fn discard(&self, stage: StepStage) {
@@ -695,6 +753,7 @@ impl Run {
         l.rejects = 0;
         l.t = t_new;
         self.steps += 1;
+        self.eng.store().end_iteration();
         for (te, ue) in self.eng.take_emitted() {
             self.due.push(Due::now(ue, te, self.steps));
         }

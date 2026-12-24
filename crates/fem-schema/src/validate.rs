@@ -37,9 +37,44 @@ impl Problem {
 }
 
 pub(crate) fn problems<T: Schema>(value: &Value) -> Vec<Problem> {
-    let schema = T::schema_value();
+    collect(T::validator(), T::schema_value(), value, T::STRICTNESS)
+}
+
+/// Checks `value` against a JSON Schema known only at run time: the
+/// `[parameters]` and `[geometry]` of a module's manifest. `at` is the path
+/// of `value` in the file it comes from. A schema that lists `properties` and
+/// does not mention `additionalProperties` takes no other keys, so that a
+/// typing mistake is found. `Err`: the schema itself is wrong.
+pub fn check_value(schema: &Value, value: &Value, at: &str) -> Result<Vec<Problem>, String> {
+    let mut schema = schema.clone();
+    if let Some(m) = schema.as_object_mut() {
+        if m.contains_key("properties") && !m.contains_key("additionalProperties") {
+            m.insert("additionalProperties".into(), Value::Bool(false));
+        }
+    }
+    let v = jsonschema::validator_for(&schema).map_err(|e| e.to_string())?;
+    let mut list = collect(&v, &schema, value, Strictness::Strict);
+    for p in &mut list {
+        if at.is_empty() {
+            continue;
+        }
+        p.path = match p.path.as_str() {
+            "" => at.to_string(),
+            rest => format!("{at}.{rest}"),
+        };
+        p.message = p.message.replace("in the document", &format!("in [{at}]"));
+    }
+    Ok(list)
+}
+
+fn collect(
+    validator: &jsonschema::Validator,
+    schema: &Value,
+    value: &Value,
+    strictness: Strictness,
+) -> Vec<Problem> {
     let mut out: Vec<Problem> = Vec::new();
-    for err in T::validator().iter_errors(value) {
+    for err in validator.iter_errors(value) {
         let segments: Vec<String> = err.instance_path().iter().map(|s| s.to_string()).collect();
         let path = dotted(value, &segments);
         match err.kind() {
@@ -51,7 +86,7 @@ pub(crate) fn problems<T: Schema>(value: &Value) -> Vec<Problem> {
                     } else {
                         format!("{path}.{key}")
                     };
-                    let code = match T::STRICTNESS {
+                    let code = match strictness {
                         Strictness::Strict => codes::SCHEMA_UNKNOWN_KEY,
                         Strictness::Lenient => continue,
                     };
@@ -134,7 +169,7 @@ fn description_at(schema: &Value, schema_path: &str) -> Option<String> {
 }
 
 /// The closest allowed key within edit distance 2, if any.
-pub(crate) fn suggest(key: &str, allowed: &[String]) -> Option<String> {
+pub fn suggest(key: &str, allowed: &[String]) -> Option<String> {
     allowed
         .iter()
         .map(|a| (edit_distance(key, a), a))

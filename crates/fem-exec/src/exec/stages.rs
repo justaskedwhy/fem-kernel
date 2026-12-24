@@ -86,6 +86,27 @@ impl Stages for Run {
         })
     }
 
+    /// The next module of the slot's `fallback` takes the node over. The
+    /// linalg slots do that themselves (`Engine`), and an integrator that
+    /// has begun to step has a state only it knows.
+    fn failed(&mut self, node: &Node, why: ErrorObject) -> Res<()> {
+        let slot = match &node.kind {
+            NodeKind::Call { slot, method } if method != "step" => slot,
+            NodeKind::Span { slot } => slot,
+            _ => return Err(why),
+        };
+        if slot.starts_with("linalg.") || self.cancelled() > 0 {
+            return Err(why);
+        }
+        let Some(u) = self.pipe.slot_mut(slot) else {
+            return Err(why);
+        };
+        let old = u.record.label();
+        crate::engine::next_module(&self.host, u, &old, why)?;
+        self.started_slots.remove(slot);
+        Ok(())
+    }
+
     fn holds(&self, guard: &Guard) -> bool {
         match guard {
             Guard::OutputTimes => !self.due.is_empty() || !self.written.is_empty(),

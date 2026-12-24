@@ -232,7 +232,7 @@ pub fn schema_files() -> Vec<(String, &'static str)> {
     };
     let mut v: Vec<(String, &'static str)> = vec![
         ("problem/1.0.json".into(), ProblemFile::SOURCE),
-        ("manifest/1.0.json".into(), Manifest::SOURCE),
+        ("manifest/1.1.json".into(), Manifest::SOURCE),
         ("lock/1.0.json".into(), Lock::SOURCE),
         ("error/1.0.json".into(), E::SOURCE),
         ("iface/1.0.json".into(), Interface::SOURCE),

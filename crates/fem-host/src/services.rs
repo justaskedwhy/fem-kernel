@@ -113,6 +113,37 @@ impl ServiceCtx<'_> {
             .put(obj)
     }
 
+    /// Registers a result under the id `out` names, so that the id stands
+    /// for the new object from now on (objects never change, D-045), or
+    /// under a new id when `out` is null. The two must have the same type
+    /// and the same arrays.
+    pub fn put_as(&self, out: &Value, obj: Arc<PxfObject>) -> Result<String, ErrorObject> {
+        if out.is_null() {
+            return Ok(self.put(obj));
+        }
+        let old = self.object(out)?;
+        let shape = |o: &PxfObject| -> Vec<(String, Vec<usize>)> {
+            let all = o.arrays().iter();
+            all.map(|(k, a)| (k.to_string(), a.shape().to_vec())).collect()
+        };
+        if old.object_type() != obj.object_type() || shape(&old) != shape(&obj) {
+            return Err(ErrorObject::new(
+                codes::BATCH_TYPE_MISMATCH,
+                format!(
+                    "out names a {} with arrays {:?}, the result is a {} with {:?}",
+                    old.object_type(),
+                    shape(&old),
+                    obj.object_type(),
+                    shape(&obj)
+                ),
+            ));
+        }
+        let id = out.as_str().unwrap_or_default().to_string();
+        let mut g = self.objects.lock().unwrap_or_else(|e| e.into_inner());
+        g.replace(&id, obj);
+        Ok(id)
+    }
+
     /// The object named by an argument (`"obj:<n>"`), or `invalid_params`.
     pub fn object(&self, arg: &Value) -> Result<Arc<PxfObject>, ErrorObject> {
         let id = arg.as_str().unwrap_or_default();

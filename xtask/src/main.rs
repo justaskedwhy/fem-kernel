@@ -50,7 +50,7 @@ const SCHEMAS: &[SchemaSpec] = &[
         module: "problem",
     },
     SchemaSpec {
-        file: "manifest/1.0.json",
+        file: "manifest/1.1.json",
         module: "manifest",
     },
     SchemaSpec {

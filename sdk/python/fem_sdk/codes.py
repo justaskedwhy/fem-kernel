@@ -186,6 +186,8 @@ class plan:
     loop_control = Code("plan.loop_control", "internal")
     #: use does not resolve to an installed module
     module_missing = Code("plan.module_missing", "invalid_params")
+    #: Something the design has and this kernel does not do yet; docs/deferred.md lists each case
+    not_supported = Code("plan.not_supported", "unsupported")
     #: Ports cannot be wired
     port_mismatch = Code("plan.port_mismatch", "invalid_input")
     #: Problem file fails a plan-time rule
@@ -407,8 +409,12 @@ class warnings:
 
 
     class host:
+        #: A module failed and the fallback of its slot took over
+        fallback = Code("host.fallback", None)
         #: Leases still held at call end were ended by the kernel
         lease_leak = Code("host.lease_leak", None)
+        #: A warning a module gave with its result
+        module_warning = Code("host.module_warning", None)
         #: Service nesting reached three quarters of the limit
         nesting_deep = Code("host.nesting_deep", None)
 
@@ -532,6 +538,7 @@ ALL = {
     "plan.json": plan.json_,
     "plan.loop_control": plan.loop_control,
     "plan.module_missing": plan.module_missing,
+    "plan.not_supported": plan.not_supported,
     "plan.port_mismatch": plan.port_mismatch,
     "plan.problem": plan.problem,
     "plan.service_missing": plan.service_missing,

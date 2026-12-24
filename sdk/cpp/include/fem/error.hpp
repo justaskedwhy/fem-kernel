@@ -58,6 +58,13 @@ public:
         return *this;
     }
 
+    /// Says whether a smaller time step may help; left out, errors of the
+    /// category numerical may.
+    Error& recoverable(bool yes) {
+        object_["recoverable"] = yes;
+        return *this;
+    }
+
     const char* what() const noexcept override { return text_.c_str(); }
     const std::string& code() const noexcept { return code_; }
     Category category() const noexcept { return category_; }

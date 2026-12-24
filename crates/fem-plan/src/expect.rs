@@ -37,7 +37,7 @@ use fem_units::Unit;
 
 use crate::diag::Diags;
 use crate::resolve::Times;
-use crate::units::{Check, UnitCtx, Val};
+use crate::units::{UnitCtx, Val};
 
 /// Key of the exact eigenvalues in `[expect.exact]`.
 pub const EIGEN: &str = "eigen";
@@ -191,13 +191,14 @@ pub struct Expectations {
 impl Expectations {
     /// Reads and checks the table; `fields` are the unknowns with their
     /// units and component counts, `modules` the names of the
-    /// postprocessors.
+    /// postprocessors; `transient`: the times are those of the weak form.
     pub fn read(
         doc: &ProblemFile,
         ucx: &UnitCtx,
         fields: &[(String, Unit, usize)],
         modules: &[String],
         times: Option<&Times>,
+        transient: bool,
         d: &mut Diags,
     ) -> Expectations {
         let mut out = Expectations::default();
@@ -233,18 +234,7 @@ impl Expectations {
             };
             match ucx.values(v, *ncomp) {
                 Ok(v) => {
-                    let u = v[0].unit();
-                    if u != *unit && ucx.check == Check::Error {
-                        d.error(
-                            codes::UNITS_MISMATCH,
-                            &p,
-                            format!(
-                                "the exact solution has unit {}, the field has {}",
-                                u.canonical(),
-                                unit.canonical()
-                            ),
-                        );
-                    }
+                    ucx.same("the exact solution", v[0].unit(), *unit, &p, d);
                     out.exact.insert(f.clone(), v);
                 }
                 Err(e) => {
@@ -288,19 +278,20 @@ impl Expectations {
             let Some(q) = quantity(e.quantity.as_deref().unwrap_or(key), &p, &out.exact, d) else {
                 continue;
             };
-            let at = match (&e.at, late) {
-                (Some(t), _) => Some(ucx.time(t)),
-                (None, Some(t)) => Some(ucx.time(
-                    &fem_schema::generated::problem::Quantity::String(t.to_string()),
-                )),
-                _ => None,
-            };
-            let at = match at.transpose() {
-                Ok(t) => t.map(|t| t.0),
-                Err(m) => {
-                    d.error(codes::PLAN_PROBLEM, &p, m);
-                    continue;
-                }
+            let late =
+                late.map(|t| fem_schema::generated::problem::Quantity::String(t.to_string()));
+            let at = match e.at.as_ref().or(late.as_ref()) {
+                None => None,
+                Some(q) => match ucx.time(q, &p, d) {
+                    Some((t, u)) => {
+                        // Load stepping has times of its own.
+                        if transient {
+                            ucx.same("the time", u, ucx.time_unit(), &p, d);
+                        }
+                        Some(t)
+                    }
+                    None => continue,
+                },
             };
             if let (Some(t), Some(ts)) = (at, times) {
                 let tol = 1e-9 * (ts.end - ts.start);
@@ -320,7 +311,10 @@ impl Expectations {
                 }
             };
             let atol = match e.atol.as_ref().map(|a| ucx.quantity(a)).transpose() {
-                Ok(a) => a.map(|a| a.0),
+                Ok(a) => a.map(|(a, u)| {
+                    ucx.same("atol", u, unit, &p, d);
+                    a
+                }),
                 Err(m) => {
                     d.error(codes::PLAN_PROBLEM, &p, m);
                     continue;
@@ -330,13 +324,8 @@ impl Expectations {
             // the length, which the grammar cannot write: only point values
             // are compared.
             if let Quantity::Max(f) | Quantity::Min(f) = &q {
-                let want = names.iter().find(|n| n.0 == *f).map(|n| n.1);
-                if want != Some(unit) && ucx.check == Check::Error {
-                    d.error(
-                        codes::UNITS_MISMATCH,
-                        &p,
-                        format!("value has unit {}, unlike the field {f}", unit.canonical()),
-                    );
+                if let Some((_, want)) = names.iter().find(|n| n.0 == *f) {
+                    ucx.same("the expected value", unit, *want, &p, d);
                 }
             }
             if e.rtol.is_none() && atol.is_none() {

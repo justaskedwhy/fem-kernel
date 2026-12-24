@@ -342,9 +342,10 @@ pub fn join_spaces(
     out
 }
 
-/// The kernel's own space builder.
-pub(crate) fn builder() -> DefaultSpace {
-    DefaultSpace { renumber: false }
+/// The kernel's own space builder; `renumber`: for a small bandwidth
+/// (D-083).
+pub(crate) fn builder(renumber: bool) -> DefaultSpace {
+    DefaultSpace { renumber }
 }
 
 /// The topology the spaces, the boundary conditions and the integrals over
@@ -357,7 +358,7 @@ pub fn topology_needs(
 ) -> TopologyNeeds {
     let mut needs = TopologyNeeds::default();
     for e in elements {
-        needs.merge(builder().needs(mesh, e));
+        needs.merge(builder(false).needs(mesh, e));
     }
     for m in forms.measures().filter(|m| m.kind != MeasureKind::Dx) {
         needs.merge(facet_needs(mesh.dim, !m.tags.is_empty()));
@@ -373,11 +374,10 @@ pub fn space(
     ctx: &TaskCtx,
     topo: &Arc<Topology>,
     elements: Elements,
-    own: Option<Arc<dyn SpaceBuilder>>,
+    builder: Arc<dyn SpaceBuilder>,
     def: &FieldDef,
     d: &mut Diags,
 ) -> Option<Arc<FunctionSpace>> {
-    let builder = own.unwrap_or_else(|| Arc::new(builder()));
     match FunctionSpace::build(ctx, topo.clone(), elements, builder, def.unit) {
         Ok(s) => Some(Arc::new(s)),
         Err(e) => {
@@ -1076,13 +1076,18 @@ impl System {
 
     /// A vector form at (t, u), folded (constrained entries 0).
     pub fn vector(&self, ctx: &TaskCtx, op: &Op, at: At<'_>) -> Res<Vec<f64>> {
-        let y = self.with_integrals(&self.plans, &[(1.0, op)], at, |ints| {
+        let y = self.raw_vector(ctx, op, at)?;
+        fold_vector(&self.constraints(at.t, 0)?, &y).map_err(asm)
+    }
+
+    /// The same as it is assembled, the constraints not folded in.
+    pub fn raw_vector(&self, ctx: &TaskCtx, op: &Op, at: At<'_>) -> Res<Vec<f64>> {
+        self.with_integrals(&self.plans, &[(1.0, op)], at, |ints| {
             if ints.is_empty() {
                 return Ok(vec![0.0; self.n()]);
             }
             assemble_vector(ctx, ints, None).map_err(asm)
-        })?;
-        fold_vector(&self.constraints(at.t, 0)?, &y).map_err(asm)
+        })
     }
 
     /// `x` with the constraint values at t written in (or zeros when

@@ -257,6 +257,10 @@ pub fn load_module(root: &Path, origin: Origin) -> Result<ModuleRecord, ErrorObj
             ),
         ));
     }
+    check_contents(&manifest).map_err(|(code, m)| {
+        ErrorObject::new(code, format!("{}: {m}", mpath.display()))
+            .with_detail("path", mpath.display().to_string())
+    })?;
     Ok(ModuleRecord {
         license: manifest.module.license.clone().unwrap_or_default(),
         hash: tree_hash(root)?,
@@ -267,6 +271,27 @@ pub fn load_module(root: &Path, origin: Origin) -> Result<ModuleRecord, ErrorObj
         root: root.to_path_buf(),
         origin,
     })
+}
+
+/// What the manifest's schema cannot say: the unit aliases and the units of
+/// the ports parse, and `[parameters]` and `[geometry]` are JSON Schemas.
+fn check_contents(m: &Manifest) -> Result<(), (fem_ids::ErrorCode, String)> {
+    let table = crate::negotiate::unit_table(m)
+        .map_err(|e| (e.code(), format!("[units] aliases: {e}")))?;
+    let sides = m.ports.iter().flat_map(|p| [&p.inputs, &p.outputs]);
+    for (port, p) in sides.flatten() {
+        for (path, u) in &p.units {
+            table
+                .parse(u)
+                .map_err(|e| (e.code(), format!("unit of {port}/{path}, {u:?}: {e}")))?;
+        }
+    }
+    for (name, s) in [("parameters", &m.parameters), ("geometry", &m.geometry)] {
+        let s = serde_json::Value::Object(s.clone());
+        fem_schema::check_value(&s, &serde_json::json!({}), name)
+            .map_err(|e| (codes::HOST_MANIFEST, format!("[{name}] is not a JSON Schema: {e}")))?;
+    }
+    Ok(())
 }
 
 /// D-105: `fem.*` is reserved for kernel-shipped modules and `ext.*` for

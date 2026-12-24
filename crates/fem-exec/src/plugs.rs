@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use fem_assembly::RuleSource;
 use fem_assembly::quadrature::Rule;
 use fem_host::plugs::ModuleElement;
-use fem_host::{CallSpec, Host, InstanceId};
+use fem_host::{CallSpec, Host, Instance, InstanceId};
 use fem_ids::codes;
 use fem_mesh::Mesh;
 use fem_schema::ErrorObject;
@@ -19,32 +19,73 @@ use crate::system::Elements;
 use fem_plan::lower::FieldDef;
 use fem_plan::resolve::SlotUse;
 
-/// Quadrature rules from a quadrature/1 module, each asked for once.
+/// Quadrature rules from a quadrature/1 module, each asked for once. When
+/// the module fails, the fallbacks of its slot take over.
 struct ModuleRules {
     host: Arc<Host>,
-    id: InstanceId,
+    now: Mutex<(InstanceId, SlotUse)>,
     known: Mutex<HashMap<(String, u8), Rule>>,
 }
 
+/// How far the weights may sum up to something else than the size of the
+/// reference cell (spec stage 4).
+const WEIGHT_SUM: f64 = 1e-12;
+
 impl ModuleRules {
-    fn ask(&self, cell: &str, degree: u8) -> Result<Rule, String> {
+    fn ask(&self, cell: &str, degree: u8) -> Res<Rule> {
+        let mut now = self.now.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let why = match self.ask_one(now.0, cell, degree) {
+                Ok(r) => return Ok(r),
+                Err(e) => e,
+            };
+            now.0 = fall_back(&self.host, &mut now.1, why)?;
+            self.known.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+    }
+
+    fn ask_one(&self, id: InstanceId, cell: &str, degree: u8) -> Res<Rule> {
+        let inst = self.host.instance(id);
+        let who = inst.as_ref().map_or(String::new(), |i| i.record.label());
+        let wrong = |code, m: String| ErrorObject::new(code, format!("{who}: {m}"));
+        if let Some(i) = &inst {
+            takes_cell(i, cell)?;
+            let max = i.capability("max_degree").and_then(Value::as_u64);
+            if u64::from(degree) > max.unwrap_or(1) {
+                let m = format!(
+                    "a rule of degree {degree} is needed, its highest is {} (capability max_degree)",
+                    max.unwrap_or(1)
+                );
+                return Err(wrong(codes::PLAN_PORT_MISMATCH, m));
+            }
+        }
         let spec = CallSpec::run("rule")
             .param("cell_type", json!(cell))
             .param("degree", json!(degree))
             .output("rule", "QuadratureRule");
-        let out = self
-            .host
-            .call(self.id, spec)
-            .map_err(|e| format!("{}: {}", e.code.as_str(), e.message))?;
-        let r = out.output("rule").ok_or("the module returned no rule")?;
-        let read = |path: &str| -> Result<Vec<f64>, String> {
+        let out = self.host.call(id, spec)?;
+        let none = || wrong(codes::HOST_PORT_TYPE, "it returned no rule".into());
+        let r = out.output("rule").ok_or_else(none)?;
+        let read = |path: &str| -> Res<Vec<f64>> {
             r.array(path)
                 .and_then(|a| a.to_vec())
-                .map_err(|e| e.to_string())
+                .map_err(|e| ErrorObject::new(e.code(), e.to_string()))
         };
         let (points, weights) = (read("points")?, read("weights")?);
         if weights.is_empty() || points.len() % weights.len() != 0 {
-            return Err("points and weights do not match".into());
+            let m = "points and weights do not match".to_string();
+            return Err(wrong(codes::HOST_PORT_TYPE, m));
+        }
+        // The kernel's own rule knows the size of a built-in cell.
+        let size = fem_assembly::quadrature::rule(cell, 1).map(|r| r.weights.iter().sum::<f64>());
+        let sum: f64 = weights.iter().sum();
+        if let Some(size) = size.filter(|s| (sum - s).abs() > WEIGHT_SUM * s.max(1.0) || sum.is_nan())
+        {
+            let e = wrong(
+                codes::HOST_PORT_TYPE,
+                format!("the weights sum up to {sum}, the reference {cell} has the size {size}"),
+            );
+            return Err(self.host.save_bad("rule", r, e));
         }
         let dim = points.len() / weights.len();
         let points = (0..weights.len())
@@ -58,17 +99,55 @@ impl ModuleRules {
     }
 }
 
+/// Starts the next module of the slot's `fallback`, or gives back why the
+/// one before failed.
+fn fall_back(host: &Host, u: &mut SlotUse, why: ErrorObject) -> Res<InstanceId> {
+    let old = u.record.label();
+    crate::engine::next_module(host, u, &old, why)?;
+    start(host, u)
+}
+
+/// `cell_types` of a module that is asked for something on `cell`. Two
+/// names of one cell, such as tri and triangle, are the same.
+fn takes_cell(i: &Instance, cell: &str) -> Res<()> {
+    let own = i.capability("cell_types").and_then(Value::as_array);
+    let Some(own) = own.filter(|l| !l.is_empty()) else {
+        return Ok(());
+    };
+    let known = fem_mesh::RefCellRegistry::builtin();
+    let shape = |n: &str| match known.resolve(n) {
+        Ok((id, ..)) => known.get(id).shape().to_string(),
+        Err(_) => n.to_string(),
+    };
+    let names: Vec<&str> = own.iter().filter_map(Value::as_str).collect();
+    if names.iter().any(|n| shape(n) == shape(cell)) {
+        return Ok(());
+    }
+    Err(ErrorObject::new(
+        codes::PLAN_PORT_MISMATCH,
+        format!(
+            "{} works on {} cells (capability cell_types), the mesh has {cell}",
+            i.record.label(),
+            names.join(", ")
+        ),
+    )
+    .with_module(i.record.id.as_str()))
+}
+
 impl RuleSource for ModuleRules {
     fn rule(&self, cell: &str, degree: u8) -> Result<Rule, String> {
         let key = (cell.to_string(), degree);
-        let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(r) = known.get(&key) {
+        let known = || self.known.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(r) = known().get(&key) {
             return Ok(r.clone());
         }
         let r = self
             .ask(cell, degree)
-            .map_err(|e| format!("quadrature of degree {degree} on {cell}: {e}"))?;
-        known.insert(key, r.clone());
+            .map_err(|e| {
+                let (code, m) = (e.code.as_str(), &e.message);
+                format!("quadrature of degree {degree} on {cell}: {code}: {m}")
+            })?;
+        known().insert(key, r.clone());
         Ok(r)
     }
 }
@@ -85,12 +164,15 @@ pub fn elements(host: &Arc<Host>, u: &SlotUse, def: &FieldDef, mesh: &Mesh) -> R
             let m = format!("{} is for fixed cells, not for {}s", u.slot, b.cell_name());
             ErrorObject::new(codes::PLAN_PROBLEM, m)
         })?;
+        if let Some(i) = host.instance(id) {
+            takes_cell(&i, cell.shape())?;
+        }
         let e = ModuleElement::new(host.clone(), id, cell, def.degree)?;
         let s = e.spec();
         // The plan refused what the manifest says; this is what the module does.
         if s.mapping != MapKind::Identity || !s.value_shape.is_empty() {
             let m = fem_plan::resolve::unsupported_element(&s.family, s.mapping.as_str());
-            return Err(ErrorObject::new(codes::FORM_UNSUPPORTED, m).with_module(&u.module_ref));
+            return Err(ErrorObject::new(codes::PLAN_NOT_SUPPORTED, m).with_module(&u.module_ref));
         }
         Ok(Arc::new(e.blocked(def.ncomp)) as Arc<dyn Element>)
     };
@@ -124,7 +206,7 @@ impl RuleSource for CellRules {
 pub fn rules(host: &Arc<Host>, u: &SlotUse) -> Res<Arc<dyn RuleSource>> {
     Ok(Arc::new(ModuleRules {
         host: host.clone(),
-        id: start(host, u)?,
+        now: Mutex::new((start(host, u)?, u.clone())),
         known: Mutex::default(),
     }))
 }

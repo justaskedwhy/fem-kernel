@@ -5,8 +5,10 @@
 
 use fem_form::Shape;
 use fem_schema::generated::problem::{ExprText, Quantity, Units, UnitsSystem, Value};
+use fem_ids::{ErrorCode, codes, warnings};
 use fem_units::{Unit, UnitTable};
 
+use crate::diag::Diags;
 use crate::expr::Expr;
 use crate::files::{FileSource, FileValues};
 
@@ -101,6 +103,17 @@ fn entries(v: &Value) -> Option<Vec<Vec<Entry<'_>>>> {
     })
 }
 
+/// Why the `[units]` table cannot be used.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnitsProblem {
+    /// Catalog code.
+    pub code: ErrorCode,
+    /// Path in the problem file.
+    pub path: &'static str,
+    /// What is wrong.
+    pub message: String,
+}
+
 /// The units context of one problem: alias table, system, time scale.
 #[derive(Debug)]
 pub struct UnitCtx {
@@ -118,7 +131,12 @@ pub struct UnitCtx {
 
 impl UnitCtx {
     /// From the `[units]` table.
-    pub fn new(units: Option<&Units>) -> Result<UnitCtx, String> {
+    pub fn new(units: Option<&Units>) -> Result<UnitCtx, UnitsProblem> {
+        let problem = |code, path, message| UnitsProblem {
+            code,
+            path,
+            message,
+        };
         let mut aliases: Vec<(String, String)> = units
             .map(|u| {
                 u.aliases
@@ -130,7 +148,7 @@ impl UnitCtx {
         aliases.sort();
         let table = UnitTable::builtin()
             .with_aliases(&aliases)
-            .map_err(|e| format!("[units] aliases: {e}"))?;
+            .map_err(|e| problem(e.code(), "units.aliases", format!("[units] aliases: {e}")))?;
         let check = match units.and_then(|u| u.check) {
             Some(fem_schema::generated::problem::UnitsCheck::Warn) => Check::Warn,
             Some(fem_schema::generated::problem::UnitsCheck::Off) => Check::Off,
@@ -144,17 +162,46 @@ impl UnitCtx {
             files: None,
         };
         if let Some(ts) = units.and_then(|u| u.time_scale.as_ref()) {
-            let (v, u) = cx.quantity(ts)?;
-            let s = Unit::parse("s").expect("s");
-            if u.dim != s.dim {
-                return Err(format!(
-                    "[units] time_scale must be a time, not {}",
-                    u.canonical()
-                ));
+            let at = "units.time_scale";
+            let (v, u) = cx
+                .quantity(ts)
+                .map_err(|e| problem(codes::UNITS_SYNTAX, at, e))?;
+            // Only its dimension is asked for here: the scale is `v` times `u`.
+            if let Err(e) = fem_units::nondimensionalize_time(Unit::ONE, u) {
+                return Err(problem(e.code(), at, format!("[units] time_scale: {e}")));
             }
             cx.time_scale = Some((v, u));
         }
         Ok(cx)
+    }
+
+    /// Compares the unit of a value with the one wanted, as `[units] check`
+    /// says (D-015): an error or a warning `units.mismatch` at `path`, or
+    /// nothing. `what` starts the sentence: "the value", "the target". False
+    /// when it was an error.
+    pub fn same(&self, what: &str, have: Unit, want: Unit, path: &str, d: &mut Diags) -> bool {
+        let Some(hint) = fem_units::check(want, have).hint() else {
+            return true;
+        };
+        let m = format!(
+            "{what} is in {}, but {} is needed here",
+            have.canonical(),
+            want.canonical()
+        );
+        match self.check {
+            Check::Off => {}
+            Check::Error => d.error(codes::UNITS_MISMATCH, path, m).help = Some(hint),
+            Check::Warn => d.warn(warnings::UNITS_MISMATCH, path, m).help = Some(hint),
+        }
+        self.check != Check::Error
+    }
+
+    /// The unit of the `k`-th time derivative of something in `u`, with the
+    /// run's time in `time`.
+    pub fn rate(&self, u: Unit, time: Unit, k: usize) -> Unit {
+        (0..k)
+            .try_fold(u, |u, _| u.div(time))
+            .unwrap_or(Unit::ONE)
     }
 
     /// A unit expression.
@@ -326,27 +373,34 @@ impl UnitCtx {
         Ok((shape, vals))
     }
 
-    /// A time quantity as the number the run uses: divided by the time
-    /// scale when there is one (then both must have the same unit, since
+    /// The run's unit of time: seconds, or 1 with a time scale or in a
+    /// nondimensional problem (D-037).
+    pub fn time_unit(&self) -> Unit {
+        if self.nondimensional || self.time_scale.is_some() {
+            Unit::ONE
+        } else {
+            Unit::parse("s").expect("s")
+        }
+    }
+
+    /// A time quantity at `path` as the number the run uses: divided by the
+    /// time scale when there is one (then both must have the same unit, since
     /// the kernel converts nothing), else as given. Returns the number and
-    /// the run's time unit.
-    pub fn time(&self, q: &Quantity) -> Result<(f64, Unit), String> {
-        let (v, u) = self.quantity(q)?;
-        match self.time_scale {
-            Some((ts, tu)) => {
-                if u == Unit::ONE {
-                    return Ok((v, Unit::ONE));
-                }
-                if u != tu {
-                    return Err(format!(
-                        "time {v} {} and time_scale {ts} {} must use the same unit (the kernel converts no values, D-015)",
-                        u.canonical(),
-                        tu.canonical()
-                    ));
-                }
-                Ok((v / ts, Unit::ONE))
+    /// its unit; `None` after an error.
+    pub fn time(&self, q: &Quantity, path: &str, d: &mut Diags) -> Option<(f64, Unit)> {
+        let (v, u) = match self.quantity(q) {
+            Ok(q) => q,
+            Err(e) => {
+                d.error(codes::PLAN_PROBLEM, path, e);
+                return None;
             }
-            None => Ok((v, u)),
+        };
+        match self.time_scale {
+            Some((ts, tu)) if u != Unit::ONE => {
+                let ok = self.same("the time", u, tu, path, d);
+                ok.then_some((v / ts, Unit::ONE))
+            }
+            _ => Some((v, u)),
         }
     }
 }

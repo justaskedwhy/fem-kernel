@@ -135,6 +135,10 @@ pub struct Store {
     growth: HashMap<Owner, (u64, u32, bool)>,
 }
 
+/// Iterations in a row that must grow before [`Store::end_iteration`] warns:
+/// more than a multistep method needs to fill its window.
+pub const GROWING: u32 = 10;
+
 impl Store {
     /// Builds a store with its own allocator, whose release hook counts
     /// into the budget.
@@ -628,15 +632,21 @@ impl Store {
     }
 
     /// Called by fem-plan at the end of each loop iteration (time step or
-    /// nonlinear iteration). An owner whose bytes grew three iterations in a
-    /// row gets one "growing like a leak" warning.
+    /// nonlinear iteration). A module whose bytes grew [`GROWING`]
+    /// iterations in a row gets one "growing like a leak" warning. What it
+    /// reserved up front (a history with a capacity) does not count, nor
+    /// what the kernel keeps itself.
     pub fn end_iteration(&mut self) {
         let mut owners: Vec<Owner> = self.table.values().map(|e| e.owner.clone()).collect();
         owners.extend(self.histories.values().map(|h| h.owner.clone()));
+        owners.retain(|o| matches!(o, Owner::Module(_)));
         owners.sort();
         owners.dedup();
         for o in owners {
-            let now = self.owner_bytes(&o);
+            let reserved = self.histories.values();
+            let reserved = reserved.filter(|h| h.owner == o && h.cap.is_some());
+            let reserved: u64 = reserved.map(|h| h.ram_bytes()).sum();
+            let now = self.owner_bytes(&o).saturating_sub(reserved);
             let slot = self.growth.entry(o.clone()).or_insert((now, 0, false));
             if now > slot.0 {
                 slot.1 += 1;
@@ -644,15 +654,15 @@ impl Store {
                 slot.1 = 0;
             }
             slot.0 = now;
-            if slot.1 >= 3 && !slot.2 {
+            if slot.1 >= GROWING && !slot.2 {
                 slot.2 = true;
                 self.warnings.push(StoreWarning {
                     code: warnings::STORE_HIGH_USAGE,
                     owner: Some(o.clone()),
                     message: format!(
-                        "{o} grew in each of the last 3 iterations and now holds {now} bytes"
+                        "{o} grew in each of the last {GROWING} iterations and now holds {now} bytes"
                     ),
-                    hint: "this looks like a leak: release objects or history entries no longer needed".into(),
+                    hint: "this looks like a leak: release objects or history entries no longer needed, or open the history with a capacity".into(),
                 });
             }
         }

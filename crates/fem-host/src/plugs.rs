@@ -104,7 +104,7 @@ impl ModuleElement {
         let known = host.instance(instance);
         let known = known
             .as_ref()
-            .and_then(|i| i.record.capability("cell_types"));
+            .and_then(|i| i.capability("cell_types"));
         let known = known.and_then(Value::as_array).cloned().unwrap_or_default();
         let lists = |name: &str| known.iter().any(|k| k == name);
         let mut order_kept = refcell

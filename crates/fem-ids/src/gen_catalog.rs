@@ -139,6 +139,8 @@ pub mod codes {
     pub const PLAN_LOOP_CONTROL: ErrorCode = ErrorCode("plan.loop_control");
     /// use does not resolve to an installed module
     pub const PLAN_MODULE_MISSING: ErrorCode = ErrorCode("plan.module_missing");
+    /// Something the design has and this kernel does not do yet; docs/deferred.md lists each case
+    pub const PLAN_NOT_SUPPORTED: ErrorCode = ErrorCode("plan.not_supported");
     /// Ports cannot be wired
     pub const PLAN_PORT_MISMATCH: ErrorCode = ErrorCode("plan.port_mismatch");
     /// Problem file fails a plan-time rule
@@ -706,6 +708,12 @@ pub const ERRORS: &[CatalogEntry] = &[
         from: "D-087",
     },
     CatalogEntry {
+        code: codes::PLAN_NOT_SUPPORTED,
+        category: Some(Category::Unsupported),
+        meaning: "Something the design has and this kernel does not do yet; docs/deferred.md lists each case",
+        from: "D-136",
+    },
+    CatalogEntry {
         code: codes::PLAN_PORT_MISMATCH,
         category: Some(Category::InvalidInput),
         meaning: "Ports cannot be wired",
@@ -1231,8 +1239,12 @@ pub mod warnings {
     pub const FORM_COMPILER_FALLBACK: ErrorCode = ErrorCode("form.compiler_fallback");
     /// An opaque operator's derivative uses finite differences
     pub const FORM_FINITE_DIFFERENCE: ErrorCode = ErrorCode("form.finite_difference");
+    /// A module failed and the fallback of its slot took over
+    pub const HOST_FALLBACK: ErrorCode = ErrorCode("host.fallback");
     /// Leases still held at call end were ended by the kernel
     pub const HOST_LEASE_LEAK: ErrorCode = ErrorCode("host.lease_leak");
+    /// A warning a module gave with its result
+    pub const HOST_MODULE_WARNING: ErrorCode = ErrorCode("host.module_warning");
     /// Service nesting reached three quarters of the limit
     pub const HOST_NESTING_DEEP: ErrorCode = ErrorCode("host.nesting_deep");
     /// A linalg module failed and its fallback took over
@@ -1280,10 +1292,22 @@ pub const WARNINGS: &[CatalogEntry] = &[
         from: "D-086",
     },
     CatalogEntry {
+        code: warnings::HOST_FALLBACK,
+        category: None,
+        meaning: "A module failed and the fallback of its slot took over",
+        from: "D-104",
+    },
+    CatalogEntry {
         code: warnings::HOST_LEASE_LEAK,
         category: None,
         meaning: "Leases still held at call end were ended by the kernel",
         from: "D-107",
+    },
+    CatalogEntry {
+        code: warnings::HOST_MODULE_WARNING,
+        category: None,
+        meaning: "A warning a module gave with its result",
+        from: "D-096",
     },
     CatalogEntry {
         code: warnings::HOST_NESTING_DEEP,

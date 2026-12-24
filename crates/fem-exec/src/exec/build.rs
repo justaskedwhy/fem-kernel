@@ -36,6 +36,62 @@ pub(super) fn not_yet(what: &str) -> ErrorObject {
     )
 }
 
+/// What a mesh transform's manifest promises about its mesh (D-097).
+fn check_transform(
+    m: &SlotUse,
+    old: &PxfObject,
+    new: &PxfObject,
+    parent: Option<&Arc<PxfObject>>,
+) -> Res<()> {
+    let who = m.record.label();
+    let wrong = |code, msg: String| {
+        ErrorObject::new(code, msg)
+            .with_module(m.record.id.as_str())
+            .with_stage("mesh_transform")
+    };
+    let cells = fem_host::negotiate::cells;
+    let kinds = m.record.capability("kinds").and_then(Value::as_array);
+    let sizes = kinds.into_iter().flatten();
+    let sizes = sizes.filter(|k| *k == "refine" || *k == "coarsen").count() > 0;
+    match parent {
+        None if sizes && cells(new) != cells(old) => {
+            return Err(wrong(
+                codes::MESH_CELLMAP_MISSING,
+                format!(
+                    "{who} made {} cells of {} and returned no parent map (D-097)",
+                    cells(new),
+                    cells(old)
+                ),
+            ));
+        }
+        Some(p) => {
+            let rows = p.array("parent").map_err(pxf_err)?.shape()[0] as u64;
+            if rows != cells(new) {
+                let m = format!(
+                    "{who}: the parent map has {rows} entries for {} cells",
+                    cells(new)
+                );
+                return Err(wrong(codes::HOST_PORT_TYPE, m));
+            }
+        }
+        None => {}
+    }
+    let is = |k: &str| m.record.capability(k) == Some(&Value::Bool(true));
+    let tags = |o: &PxfObject| -> Vec<String> {
+        let names = o.meta()["tag_names"].as_object().cloned().unwrap_or_default();
+        let names = names.values().filter_map(Value::as_str);
+        names.map(str::to_string).collect()
+    };
+    if is("keeps_tags") {
+        let now = tags(new);
+        if let Some(lost) = tags(old).iter().find(|t| !now.contains(t)) {
+            let m = format!("{who} says it keeps the tags (keeps_tags), but the tag \"{lost}\" is gone");
+            return Err(wrong(codes::HOST_PORT_TYPE, m));
+        }
+    }
+    Ok(())
+}
+
 /// The `mesh` output of a mesher or a mesh transform.
 pub(super) fn mesh_output(
     out: &fem_host::CallOutput,
@@ -118,7 +174,8 @@ impl Run {
 
     /// Stage mesh_transform: one module over the mesh (D-097).
     pub(super) fn transform(&mut self, m: &SlotUse) -> Res<Flow> {
-        let mesh = self.mesh.take().ok_or_else(|| not_yet("the mesh"))?;
+        // It stays in place until there is a new one: a fallback may need it.
+        let mesh = self.mesh.clone().ok_or_else(|| not_yet("the mesh"))?;
         let id = self
             .host
             .start(&m.module_ref, &m.slot, Value::Object(m.params.clone()))?;
@@ -127,6 +184,8 @@ impl Run {
         spec.stage = Some(fem_ids::StageId::new("mesh_transform"));
         let out = self.host.call(id, spec)?;
         let new = mesh_output(&out, m, "mesh_transform")?;
+        check_transform(m, &mesh, &new, out.output("parent"))
+            .map_err(|e| self.host.save_bad("mesh", &new, e))?;
         let own = rename_cells(
             &new,
             Rename::LikeIn(&mesh),
@@ -149,6 +208,7 @@ impl Run {
         )
         .map_err(|e| {
             let e = ErrorObject::new(e.code(), e.to_string()).with_stage("mesh");
+            let e = self.host.save_bad("mesh", obj, e);
             let span = self.pipe.spans.first().map(|s| &s.slot);
             match self.pipe.mesher.as_ref().or(span) {
                 Some(m) => e.with_module(m.record.id.as_str()),
@@ -221,6 +281,19 @@ impl Run {
         match self.d.has_errors() {
             true => Flow::Stop(Status::PlanFailed),
             false => Flow::Next,
+        }
+    }
+
+    /// The messages of a pool task that called the module `u`. Errors are
+    /// the node's own as long as another module can take over.
+    fn note_of(&mut self, u: &SlotUse, d: Diags) -> Res<Flow> {
+        let first = d.notes(fem_schema::Severity::Error).into_iter().next();
+        match first {
+            Some((code, m)) if !u.fallback.is_empty() => {
+                let e = ErrorObject::new(fem_plan::diag::static_code(&code), m);
+                Err(e.with_module(u.record.id.as_str()).with_stage(u.stage))
+            }
+            _ => Ok(self.note(d)),
         }
     }
 
@@ -302,7 +375,11 @@ impl Run {
         }
         let modules = self.build.modules.iter();
         let elements: Vec<_> = modules.filter_map(|m| m.elements.clone()).collect();
-        let needs = system::topology_needs(&mesh, &elements, &self.forms, &self.problem.doc);
+        let needs = match self.problem.settings.topology_declared {
+            true => system::topology_needs(&mesh, &elements, &self.forms, &self.problem.doc),
+            // Built where it is first used (`[mesh] topology`).
+            false => fem_mesh::TopologyNeeds::default(),
+        };
         let failed = |e: fem_mesh::MeshError| ErrorObject::new(e.code(), e.to_string());
         let bytes = needs.bytes(&mesh).map_err(failed)?;
         let over = move |e: fem_store::StoreError| {
@@ -339,15 +416,20 @@ impl Run {
             .host
             .start(&u.module_ref, &u.slot, Value::Object(u.params.clone()))?;
         let b = fem_host::space::ModuleSpace::new(self.host.clone(), id, def.ncomp, def.unit);
-        self.space(&def.name, Some(Arc::new(b)))
+        self.space(&def.name, Some((u.clone(), Arc::new(b))))
     }
 
     /// The space of one field, by the kernel's own builder or another.
     pub(super) fn space(
         &mut self,
         field: &str,
-        builder: Option<Arc<dyn fem_space::SpaceBuilder>>,
+        module: Option<(SlotUse, Arc<dyn fem_space::SpaceBuilder>)>,
     ) -> Res<Work<Run>> {
+        let (own, builder) = module.unzip();
+        let builder = builder.unwrap_or_else(|| {
+            let renumber = self.problem.settings.renumber;
+            Arc::new(system::builder(renumber))
+        });
         let fields = &self.forms.fields;
         let i = fields.iter().position(|f| f.name == field);
         let i = i.ok_or_else(|| not_yet(field))?;
@@ -363,8 +445,12 @@ impl Run {
                 Ok((s, d))
             },
             move |r: &mut Run, (s, d)| {
+                let flow = match &own {
+                    Some(u) => r.note_of(u, d)?,
+                    None => r.note(d),
+                };
                 r.build.spaces[i] = s;
-                Ok(r.note(d))
+                Ok(flow)
             },
         ))
     }
@@ -394,6 +480,7 @@ impl Run {
             .start(&u.module_ref, &u.slot, Value::Object(u.params.clone()))?;
         let mesh = self.build.mesh.clone().ok_or_else(|| not_yet("the mesh"))?;
         let (fields, bc, u) = (self.field_spaces(), doc.bc[k].clone(), u.clone());
+        let own = u.clone();
         let (who, clock) = ((self.host.clone(), id), self.clock());
         Ok(Work::pool(
             move |ctx| {
@@ -402,8 +489,9 @@ impl Run {
                 Ok((c, d))
             },
             move |r: &mut Run, (c, d)| {
+                let flow = r.note_of(&own, d)?;
                 r.build.bcs.extend(c.map(|c| (k, c)));
-                Ok(r.note(d))
+                Ok(flow)
             },
         ))
     }

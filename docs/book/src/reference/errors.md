@@ -153,6 +153,7 @@ A code without a category takes the one of the error that caused it.
 | `plan.json` | `internal` | Writing plan.json failed |
 | `plan.loop_control` | `internal` | Malformed loop node |
 | `plan.module_missing` | `invalid_params` | use does not resolve to an installed module |
+| `plan.not_supported` | `unsupported` | Something the design has and this kernel does not do yet; docs/deferred.md lists each case |
 | `plan.port_mismatch` | `invalid_input` | Ports cannot be wired |
 | `plan.problem` | `invalid_params` | Problem file fails a plan-time rule |
 | `plan.service_missing` | `unsupported` | A [requires.services] entry has no provider |
@@ -306,7 +307,9 @@ A code without a category takes the one of the error that caused it.
 |---|---|
 | `form.compiler_fallback` | Compiled kernel rejected; reference evaluator used |
 | `form.finite_difference` | An opaque operator's derivative uses finite differences |
+| `host.fallback` | A module failed and the fallback of its slot took over |
 | `host.lease_leak` | Leases still held at call end were ended by the kernel |
+| `host.module_warning` | A warning a module gave with its result |
 | `host.nesting_deep` | Service nesting reached three quarters of the limit |
 | `linalg.fallback` | A linalg module failed and its fallback took over |
 | `mesh.topology_jit` | Topology not declared, built during the run |

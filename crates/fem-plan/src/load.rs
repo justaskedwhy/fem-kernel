@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use fem_ids::{Hash256, codes};
 use fem_schema::generated::problem::ProblemFile;
-use fem_schema::{Diagnostic, Diagnostics, Severity, check_toml};
+use fem_schema::diag::locate;
+use fem_schema::{Diagnostic, Diagnostics, Schema, Severity, check_toml, check_value};
 use serde_json::{Value as Json, json};
 use toml::{Table, Value as Toml};
 
@@ -90,6 +91,15 @@ pub struct Settings {
     pub update: String,
     /// Largest batch (D-101).
     pub batch_max_entries: usize,
+    /// Nesting limit of service calls (D-098).
+    pub max_service_depth: u32,
+    /// Number the dofs for a small bandwidth (D-083).
+    pub renumber: bool,
+    /// Build the topology the modules declare up front (D-077), not only
+    /// when something asks for it.
+    pub topology_declared: bool,
+    /// Go on with half the time step after a numerical failure.
+    pub retry_smaller_dt: bool,
     /// Extra module folders from `[modules] search_path` and `[dev]
     /// modules`.
     pub search_path: Vec<PathBuf>,
@@ -418,7 +428,10 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
     if let Some(p) = &opts.config {
         let text = std::fs::read_to_string(p).map_err(|e| e.to_string());
         match text.and_then(|s| s.parse().map_err(|e| format!("{e}"))) {
-            Ok(t) => config = t,
+            Ok(t) => {
+                check_config(p, &t, d);
+                config = t;
+            }
             Err(e) => {
                 let e = format!("cannot read {}: {e}", p.display());
                 d.error(codes::PLAN_PROBLEM, "", e);
@@ -489,8 +502,16 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
         false,
         json!(false),
     );
-    let check = pick("units.check", None, false, json!("error"));
-    let _ = check;
+    let _ = pick("units.check", None, false, json!("error"));
+    let depth = pick(
+        "runtime.max_service_depth",
+        None,
+        true,
+        json!(fem_host::host::DEFAULT_MAX_DEPTH),
+    );
+    let renumber = pick("space.renumber", None, false, json!(true));
+    let topology = pick("mesh.topology", None, false, json!("declared"));
+    let on_numerical = pick("failure.on_numerical", None, false, json!("stop"));
     let threads = match &threads {
         Json::String(s) if s == "auto" => None,
         v => v.as_u64().map(|n| n.max(1) as usize),
@@ -506,7 +527,6 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
         bad("memory.huge_pages_min", e);
         0
     });
-    // The config file has no schema, so these are checked here as well.
     let huge_pages = huge.as_str().unwrap_or_default().to_string();
     if !["off", "transparent", "reserved"].contains(&huge_pages.as_str()) {
         let e = format!("{huge}: expected \"off\", \"transparent\" or \"reserved\"");
@@ -554,7 +574,42 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
         batch_max_entries: batch
             .as_u64()
             .map_or(fem_host::batch::DEFAULT_MAX_ENTRIES, |n| n.max(1) as usize),
+        max_service_depth: depth
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(u32::MAX),
+        renumber: renumber.as_bool().unwrap_or(true),
+        topology_declared: topology != "on_demand",
+        retry_smaller_dt: on_numerical == "retry_smaller_dt",
         search_path,
+    }
+}
+
+/// The tables of `~/.fem/config.toml`: settings of the machine (D-104).
+const CONFIG: [&str; 3] = ["runtime", "memory", "modules"];
+
+/// Checks the config file against the schema these tables have in a problem
+/// file. The place is in the message: the diagnostics point into the
+/// problem file.
+fn check_config(path: &Path, config: &Table, d: &mut Diags) {
+    let mut schema = ProblemFile::schema_value().clone();
+    schema["properties"]
+        .as_object_mut()
+        .expect("the problem schema has properties")
+        .retain(|k, _| CONFIG.contains(&k.as_str()));
+    schema["required"] = json!([]);
+    let value = to_json(&Toml::Table(config.clone()));
+    // The schema is the kernel's own, so it compiles.
+    let list = check_value(&schema, &value, "").unwrap_or_default();
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let file = path.display().to_string();
+    for p in list {
+        let span = locate(&file, &text, &p.path, p.key.is_some());
+        let place = span.map_or(file.clone(), |s| format!("{file}:{}:{}", s.line, s.column));
+        let m = format!("{place}: {}", p.message);
+        let x = d.error(p.code, "", m);
+        x.suggestion = p.suggestion;
+        x.help = p.help;
     }
 }
 

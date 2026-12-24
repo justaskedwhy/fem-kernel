@@ -239,7 +239,7 @@ fn warnings_for_big_allocations_hints_and_growth() {
             .unwrap();
         let w = s.take_warnings();
         assert!(w.iter().any(|w| w.message.contains("25%")), "{w:?}");
-        for i in 0..4 {
+        for i in 0..12 {
             let v = vector(&s, &vec![i as f64; 200]);
             s.put(v, m.clone()).unwrap();
             s.end_iteration();
@@ -248,7 +248,7 @@ fn warnings_for_big_allocations_hints_and_growth() {
         assert!(w.iter().all(|w| w.code == warnings::STORE_HIGH_USAGE));
         assert!(w.iter().any(|w| w.message.contains("memory hint")), "{w:?}");
         assert!(
-            w.iter().any(|w| w.message.contains("last 3 iterations")),
+            w.iter().any(|w| w.message.contains("last 10 iterations")),
             "{w:?}"
         );
     });

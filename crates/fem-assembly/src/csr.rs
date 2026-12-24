@@ -80,10 +80,26 @@ impl CsrMatrix {
         self.pattern.find(r, c as i32).map_or(0.0, |k| self.data[k])
     }
 
+    /// The diagonal entries; 0 for one that is not stored.
+    pub fn diagonal(&self) -> Vec<f64> {
+        let p = &self.pattern;
+        let one = |r: usize| {
+            let mut row = p.indptr[r] as usize..p.indptr[r + 1] as usize;
+            let k = row.find(|&k| p.indices[k] as usize == r);
+            k.map_or(0.0, |k| self.data[k])
+        };
+        (0..p.rows.min(p.cols)).map(one).collect()
+    }
+
     /// Whether every entry equals its mirror image, up to the rounding of
     /// assembly: 1e-13 of the largest entry of both rows. One pass over the
     /// entries that ends at the first difference.
     pub fn is_symmetric(&self) -> bool {
+        self.is_symmetric_to(1e-13)
+    }
+
+    /// The same with another share of the largest entry than 1e-13.
+    pub fn is_symmetric_to(&self, tol: f64) -> bool {
         let p = &self.pattern;
         if p.rows != p.cols {
             return false;
@@ -98,7 +114,7 @@ impl CsrMatrix {
         for i in 0..p.rows {
             for k in row(i) {
                 let j = p.indices[k] as usize;
-                let small = 1e-13 * largest[i].min(largest[j]);
+                let small = tol * largest[i].min(largest[j]);
                 while next[j] < row(j).end && (p.indices[next[j]] as usize) < i {
                     next[j] += 1;
                 }

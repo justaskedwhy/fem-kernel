@@ -38,11 +38,13 @@ json ConstraintsValuesParams::to_json() const {
 }
 
 FormEvalParams FormEvalParams::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"at", "expr", "of"}, true);
+    const Fields f(j, at, {"at", "expr", "of", "t", "vars"}, true);
     FormEvalParams o;
     f.maybe("at", o.at, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); }); });
     f.need("expr", o.expr, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("of", o.of, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("t", o.t, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("vars", o.vars, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); }); }); });
     return o;
 }
 
@@ -51,6 +53,8 @@ json FormEvalParams::to_json() const {
     put(o, "at", at);
     put(o, "expr", expr);
     put(o, "of", of);
+    put(o, "t", t);
+    put(o, "vars", vars);
     return o;
 }
 
@@ -98,10 +102,11 @@ json HistoryCloseParams::to_json() const {
 }
 
 HistoryCombineParams HistoryCombineParams::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"first", "handle", "weights"}, true);
+    const Fields f(j, at, {"first", "handle", "name", "weights"}, true);
     HistoryCombineParams o;
     f.maybe("first", o.first, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.need("handle", o.handle, [](const json& j, const std::string& at) { return parse_Handle(j, at); });
+    f.maybe("name", o.name, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("weights", o.weights, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); }); });
     return o;
 }
@@ -110,6 +115,7 @@ json HistoryCombineParams::to_json() const {
     json o = json::object();
     put(o, "first", first);
     put(o, "handle", handle);
+    put(o, "name", name);
     put(o, "weights", weights);
     return o;
 }
@@ -207,17 +213,21 @@ json HistoryOpenResult::to_json() const {
 }
 
 HistoryReadParams HistoryReadParams::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"handle", "k"}, true);
+    const Fields f(j, at, {"count", "handle", "k", "names"}, true);
     HistoryReadParams o;
+    f.maybe("count", o.count, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
     f.need("handle", o.handle, [](const json& j, const std::string& at) { return parse_Handle(j, at); });
     f.need("k", o.k, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.maybe("names", o.names, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     return o;
 }
 
 json HistoryReadParams::to_json() const {
     json o = json::object();
+    put(o, "count", count);
     put(o, "handle", handle);
     put(o, "k", k);
+    put(o, "names", names);
     return o;
 }
 
@@ -448,12 +458,13 @@ json ConstraintsValuesResult::to_json() const {
 }
 
 HistoryAppendParams HistoryAppendParams::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"handle", "step", "t", "x"}, true);
+    const Fields f(j, at, {"handle", "step", "t", "values", "x"}, true);
     HistoryAppendParams o;
     f.need("handle", o.handle, [](const json& j, const std::string& at) { return parse_Handle(j, at); });
     f.maybe("step", o.step, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("t", o.t, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
-    f.need("x", o.x, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
+    f.maybe("values", o.values, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return parse_ObjId(j, at); }); });
+    f.maybe("x", o.x, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
     return o;
 }
 
@@ -462,6 +473,7 @@ json HistoryAppendParams::to_json() const {
     put(o, "handle", handle);
     put(o, "step", step);
     put(o, "t", t);
+    put(o, "values", values);
     put(o, "x", x);
     return o;
 }
@@ -703,6 +715,40 @@ json Ref::to_json() const {
     return o;
 }
 
+HistoryEntry HistoryEntry::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"k", "step", "t", "values"}, true);
+    HistoryEntry o;
+    f.need("k", o.k, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.maybe("step", o.step, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.maybe("t", o.t, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.need("values", o.values, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return Ref::parse(j, at); }); });
+    return o;
+}
+
+json HistoryEntry::to_json() const {
+    json o = json::object();
+    put(o, "k", k);
+    put(o, "step", step);
+    put(o, "t", t);
+    put(o, "values", values);
+    return o;
+}
+
+HistoryReadResult HistoryReadResult::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"entries", "ref"}, true);
+    HistoryReadResult o;
+    f.need("entries", o.entries, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return HistoryEntry::parse(j, at); }); });
+    f.need("ref", o.ref, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
+    return o;
+}
+
+json HistoryReadResult::to_json() const {
+    json o = json::object();
+    put(o, "entries", entries);
+    put(o, "ref", ref);
+    return o;
+}
+
 Term parse_Term(const json& j, const std::string& at) {
     return get_tuple(j, at, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); }, [](const json& j, const std::string& at) { return parse_Operator(j, at); });
 }
@@ -772,12 +818,14 @@ json VectorDotResult::to_json() const {
 }
 
 VectorNormParams VectorNormParams::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"atol", "kind", "ref", "rtol", "x"}, true);
+    const Fields f(j, at, {"atol", "atol_dofs", "kind", "ref", "rtol", "rtol_dofs", "x"}, true);
     VectorNormParams o;
     f.maybe("atol", o.atol, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("atol_dofs", o.atol_dofs, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
     f.maybe("kind", o.kind, [](const json& j, const std::string& at) { return get_choice(j, at, {"l2", "max", "wrms"}); });
     f.maybe("ref", o.ref, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
     f.maybe("rtol", o.rtol, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("rtol_dofs", o.rtol_dofs, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
     f.need("x", o.x, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
     return o;
 }
@@ -785,9 +833,11 @@ VectorNormParams VectorNormParams::parse(const json& j, const std::string& at) {
 json VectorNormParams::to_json() const {
     json o = json::object();
     put(o, "atol", atol);
+    put(o, "atol_dofs", atol_dofs);
     put(o, "kind", kind);
     put(o, "ref", ref);
     put(o, "rtol", rtol);
+    put(o, "rtol_dofs", rtol_dofs);
     put(o, "x", x);
     return o;
 }

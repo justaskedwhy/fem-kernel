@@ -14,6 +14,8 @@
 | `entry` (required) | `{ driver }` |  |
 | `capabilities` | table | Keys defined per interface; unknown keys are kept and ignored |
 | `parameters` | table | JSON Schema (as TOML) for the module's params table |
+| `geometry` | table | Meshers: JSON Schema (as TOML) for the problem file's [geometry] table |
+| `memory` | `{ hint }` | What the module expects to use; nothing is reserved for it |
 | `tests` | `{ conformance, extra }` |  |
 | `conformance` | `{ cases, not_for, tolerances }` | What `fem conform` needs to know about this module |
 | `ports` | `{ inputs, outputs }` |  |
@@ -51,6 +53,14 @@
 | Key | Value | |
 |---|---|---|
 | `driver` (required) | list of [Driver](#driver) |  |
+
+## `[memory]`
+
+What the module expects to use; nothing is reserved for it.
+
+| Key | Value | |
+|---|---|---|
+| `hint` | whole number or text | Bytes, or a size such as "2 GiB". The run warns when the module holds more than twice as much |
 
 ## `[tests]`
 

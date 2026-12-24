@@ -358,7 +358,7 @@ fn arg_hint(a: &Arg) -> String {
         (None, "terms") => "Sequence[tuple[float, Any]]".into(),
         (None, "handle") => "str".into(),
         (None, "x") => "Any".into(),
-        (None, "coefficients") => "Mapping[str, VectorLike]".into(),
+        (None, "coefficients" | "values") => "Mapping[str, VectorLike]".into(),
         _ => hint(&a.field.ty),
     }
 }

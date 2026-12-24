@@ -88,7 +88,9 @@ class ConstraintsValuesResult(Closed):
 class FormEvalParams(Closed):
     at: list[float] | None = None
     expr: str
-    of: str | None = None
+    of: str | None = _F(default=None, description="The variable that at gives values for")
+    t: float | None = _F(default=None, description="The time, for coefficients that depend on t")
+    vars: dict[str, list[float]] | None = _F(default=None, description="Values of several variables, name = list; every list has the same length, or length 1")
 
 
 class FormEvalResult(Closed):
@@ -103,7 +105,8 @@ class HistoryAppendParams(Closed):
     handle: Handle
     step: Annotated[int, _F(ge=0)] | None = None
     t: float | None = None
-    x: ObjId
+    values: dict[str, ObjId] | None = _F(default=None, description="Several named vectors in one entry, instead of x; every entry of a history has the same names")
+    x: ObjId | None = None
 
 
 class HistoryCloseParams(Closed):
@@ -113,6 +116,7 @@ class HistoryCloseParams(Closed):
 class HistoryCombineParams(Closed):
     first: Annotated[int, _F(ge=0)] | None = None
     handle: Handle
+    name: str | None = _F(default=None, description="Which vector of an entry with named vectors")
     weights: list[float]
 
 
@@ -124,6 +128,13 @@ class HistoryDropNewestParams(Closed):
 class HistoryDropOldestParams(Closed):
     handle: Handle
     n: Annotated[int, _F(ge=0)]
+
+
+class HistoryEntry(Closed):
+    k: Annotated[int, _F(ge=0)]
+    step: Annotated[int, _F(ge=0)] | None = None
+    t: float | None = None
+    values: dict[str, Ref] = _F(description="name = {ref}; an entry given as x has the name x")
 
 
 class HistoryInfoParams(Closed):
@@ -148,8 +159,17 @@ class HistoryOpenResult(Closed):
 
 
 class HistoryReadParams(Closed):
+    count: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Entries to read, default 1; the result lists them under entries")
     handle: Handle
-    k: Annotated[int, _F(ge=0)]
+    k: Annotated[int, _F(ge=0)] = _F(description="The entry, or the first of a range; 0 = oldest")
+    names: list[str] | None = _F(default=None, description="Of an entry with named vectors, the ones to read; default all")
+
+
+class HistoryReadResult(Closed):
+    """ref is the first vector of the first entry"""
+
+    entries: list[HistoryEntry] = _F(description="Every entry of the range, oldest first")
+    ref: ObjId
 
 
 class LinalgEigenParams(Closed):
@@ -205,10 +225,10 @@ class LogProgressParams(Closed):
 
 
 class MemoryAllocParams(Closed):
-    bytes: Annotated[int, _F(ge=0)]
+    bytes: Annotated[int, _F(ge=0)] = _F(description="Size; 0 takes it from shape and dtype")
     dtype: Literal["f64", "f32", "i64", "i32", "u8", "c64", "c128"] | None = None
-    shape: list[Annotated[int, _F(ge=0)]] | None = None
-    tag: str | None = None
+    shape: list[Annotated[int, _F(ge=0)]] | None = _F(default=None, description="With dtype (default f64), the array the buffer must hold; bytes may not be less")
+    tag: str | None = _F(default=None, description="What the buffer is for, shown in messages about memory")
 
 
 class MemoryAllocResult(Closed):
@@ -272,9 +292,11 @@ class VectorDotResult(Closed):
 
 class VectorNormParams(Closed):
     atol: float | None = None
+    atol_dofs: ObjId | None = _F(default=None, description="wrms: one absolute tolerance per dof, instead of atol")
     kind: Literal["l2", "max", "wrms"] | None = None
     ref: ObjId | None = None
     rtol: float | None = None
+    rtol_dofs: ObjId | None = _F(default=None, description="wrms: one relative tolerance per dof, instead of rtol")
     x: ObjId
 
 

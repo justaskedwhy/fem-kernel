@@ -159,6 +159,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 
 # ---------- Planning, runtime and time stepping ----------
 "plan.problem"                = { category = "invalid_params", from = "D-091", meaning = "Problem file fails a plan-time rule" }
+"plan.not_supported"          = { category = "unsupported", from = "D-136", meaning = "Something the design has and this kernel does not do yet; docs/deferred.md lists each case" }
 "plan.module_missing"         = { category = "invalid_params", from = "D-087", meaning = "use does not resolve to an installed module" }
 "plan.port_mismatch"          = { category = "invalid_input", from = "D-014", meaning = "Ports cannot be wired" }
 "plan.span"                   = { category = "invalid_input", from = "D-014", meaning = "Span overlaps or is not contiguous" }
@@ -211,6 +212,8 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "store.spilling"              = { from = "D-079", meaning = "Objects are being spilled to disk" }
 "store.resume_outputs"        = { from = "D-102", meaning = "The run resumed from has no results.h5; its earlier outputs are missing in the new run" }
 "host.lease_leak"             = { from = "D-107", meaning = "Leases still held at call end were ended by the kernel" }
+"host.module_warning"         = { from = "D-096", meaning = "A warning a module gave with its result" }
+"host.fallback"               = { from = "D-104", meaning = "A module failed and the fallback of its slot took over" }
 "form.compiler_fallback"      = { from = "D-030", meaning = "Compiled kernel rejected; reference evaluator used" }
 "form.finite_difference"      = { from = "D-086", meaning = "An opaque operator's derivative uses finite differences" }
 "mesh.topology_jit"           = { from = "D-077", meaning = "Topology not declared, built during the run" }

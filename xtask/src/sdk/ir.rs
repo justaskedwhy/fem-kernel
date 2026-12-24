@@ -430,7 +430,7 @@ const FILES: &[(&str, &str)] = &[
     ("envelope", "msg/envelope/1.0.json"),
     ("core", "msg/services/core/1.0.json"),
     ("error", "error/1.0.json"),
-    ("manifest", "manifest/1.0.json"),
+    ("manifest", "manifest/1.1.json"),
     ("lock", "lock/1.0.json"),
     ("problem", "problem/1.0.json"),
     ("run", "run/1.0.json"),
