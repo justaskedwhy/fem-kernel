@@ -33,7 +33,16 @@ const TYPES: [(&str, &str); 14] = [
 
 /// Decision ids mean something to the developers only.
 fn plain(text: &str) -> String {
-    without_ids(text).replace('<', "&lt;")
+    let text = without_ids(text);
+    // Between backticks it is code and stays as it is.
+    let parts = text.split('`').enumerate();
+    let parts: Vec<String> = parts
+        .map(|(k, p)| match k % 2 {
+            0 => p.replace('<', "&lt;"),
+            _ => p.to_string(),
+        })
+        .collect();
+    parts.join("`")
 }
 
 fn without_ids(text: &str) -> String {

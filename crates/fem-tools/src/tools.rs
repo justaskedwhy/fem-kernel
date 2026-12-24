@@ -31,6 +31,15 @@ impl ModulesScope {
         ))
     }
 
+    /// The good modules, and what is wrong with the others.
+    pub(crate) fn registry_with_errors(&self) -> (Registry, Vec<ErrorObject>) {
+        Registry::scan_all(&SearchPath::of_project(
+            &self.project,
+            &self.extra,
+            self.isolated,
+        ))
+    }
+
     pub(crate) fn lock_path(&self) -> PathBuf {
         self.project.join(fem_host::LOCK_FILE)
     }
@@ -458,7 +467,7 @@ pub fn key_results(run: &Path) -> String {
         let at = t.map(|t| format!(" at t = {t}")).unwrap_or_default();
         let all = last["values"].as_object().into_iter().flatten();
         lines(
-            all.filter_map(|(k, v)| Some(format!("{k} = {:.6}{at}", v.as_f64()?)))
+            all.filter_map(|(k, v)| Some(format!("{k} = {}{at}", number(v.as_f64()?))))
                 .collect(),
         );
     }
@@ -467,7 +476,7 @@ pub fn key_results(run: &Path) -> String {
         eigen
             .enumerate()
             .map(|(k, v)| match v.as_f64() {
-                Some(v) => format!("eigen[{k}] = {v:.6}"),
+                Some(v) => format!("eigen[{k}] = {}", number(v)),
                 None => format!("eigen[{k}] = {v}"),
             })
             .collect(),
@@ -498,6 +507,15 @@ pub fn key_results(run: &Path) -> String {
         s.push_str(&format!("size: {c} cells, {d} unknowns\n"));
     }
     s
+}
+
+/// Seven digits, with a power of ten for the very small and the very large.
+fn number(v: f64) -> String {
+    match v.abs() {
+        0.0 => "0".into(),
+        a if (1e-3..1e6).contains(&a) => format!("{v:.6}"),
+        _ => format!("{v:.6e}"),
+    }
 }
 
 fn plural(n: u64, what: &str) -> String {

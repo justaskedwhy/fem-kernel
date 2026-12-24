@@ -30,7 +30,7 @@ fem run problem.toml --dev --module-dir <the folder that holds the module's fold
 ```
 
 `--dev` lets a module run that has not passed rung 3. The results are then marked as
-unverified.
+unverified. A relative `--module-dir` counts from the current folder.
 
 ## How a module talks to the kernel
 
@@ -39,7 +39,9 @@ hands over arrays in shared memory, so nothing is copied. The module may call ba
 works: [services](../reference/services.md) assemble matrices, solve systems, evaluate
 expressions and keep the history of a run.
 
-There are three ways to connect, and the same code works in all of them:
+There are three ways to connect. A Python module can use T0 and T1, a C++ module all three. The
+code of an operation is the same in T1 and T2; in T0 there are no services, so a module that
+calls back needs one of the others:
 
 | Tier | | For |
 |---|---|---|

@@ -115,26 +115,22 @@ fn starts(m: &ModuleRecord) -> bool {
 fn modules(scope: &ModulesScope) -> Vec<Finding> {
     const BUILD: &str = "build the reference modules next to fem: \
                          cargo xtask modules --release (in the kernel's repository)";
-    let reg = match scope.registry() {
-        Ok(r) => r,
-        Err(all) => {
-            let one = |e: fem_schema::ErrorObject| {
-                let fix = e.hint.unwrap_or_else(|| {
-                    format!("correct or remove it; see fem explain {}", e.code.as_str())
-                });
-                Finding::not("modules", Health::Bad, e.message, &fix)
-            };
-            return all.into_iter().map(one).collect();
-        }
-    };
+    let (reg, errors) = scope.registry_with_errors();
+    let mut out: Vec<Finding> = errors
+        .into_iter()
+        .map(|e| {
+            let see = format!("correct or remove it; see fem explain {}", e.code.as_str());
+            let fix = e.hint.unwrap_or(see);
+            Finding::not("modules", Health::Bad, e.message, &fix)
+        })
+        .collect();
     let all: Vec<&ModuleRecord> = reg.modules().collect();
     if all.is_empty() {
-        return vec![Finding::not("modules", Health::Bad, "none", BUILD)];
+        out.push(Finding::not("modules", Health::Bad, "none", BUILD));
+        return out;
     }
-    let mut out = vec![Finding::ok(
-        "modules",
-        format!("{} installed (fem modules list)", all.len()),
-    )];
+    let found = format!("{} installed (fem modules list)", all.len());
+    out.push(Finding::ok("modules", found));
     for ty in ["mesher", "linalg"] {
         let fits = |m: &&&ModuleRecord| m.module_type() == ty && starts(m);
         if all.iter().find(fits).is_none() {

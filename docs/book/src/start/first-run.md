@@ -15,11 +15,15 @@ It ends with something like
 ```text
 expect pass convergence: 1.970821 (expected 2 within 1.00e-1)
 expect pass convergence.h1: 0.987276 (expected 1 within 1.00e-1)
+solver default: fem.ref.direct@1.0.0 (sparse Cholesky (faer)), 5 solves, 9 iterations
+size: 8192 cells, 4225 unknowns
+errors 0, warnings 0
 run ok: 0 steps, 1 outputs: examples/E01_poisson/runs/20261224T061248Z_c4cc216e
 ```
 
 The kernel solved the problem on five meshes, each twice as fine as the one before, and
-measured how fast the error falls. It should fall with order 2, and does.
+measured how fast the error falls. It should fall with order 2, and does. The next lines say
+which solver it used and how big the finest problem was, and the last one where the results are.
 
 ## The problem file
 
@@ -64,7 +68,11 @@ error[schema.unknown_key]: unknown key `degre` in [fields.u.space]
    │           ^^^^^ did you mean `degree`?
    │
    = help: keys allowed here: components, degree, element, function_space, mixed, quadrature
+   = see: fem explain schema.unknown_key
 ```
+
+`fem explain` with the code between the brackets says more: what usually leads to it, how to
+fix it, and an example. [Error codes](../reference/errors.md) lists them all.
 
 ## Looking at the result
 

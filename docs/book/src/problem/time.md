@@ -29,7 +29,9 @@ every = 0.1
 `off_grid = "interpolate"` allows values in between.
 
 The times in a problem file carry units when the problem has them (`end = "2 s"`), and
-they must be times: `fem check` refuses `dt0 = "1 m"`.
+they must be times: `fem check` refuses `dt0 = "1 m"`. Other units of time than the one of the
+equation are fine here, `end = "2 h"` next to seconds, as long as the factor between them is
+exact. This is the only place where the kernel converts a value.
 
 When a step fails in the numbers, for example because the linear solver does not converge,
 the run ends with the last accepted step saved. It can try again with half the step

@@ -231,8 +231,16 @@ pub fn load_module(root: &Path, origin: Origin) -> Result<ModuleRecord, ErrorObj
     let mpath = root.join(MANIFEST_FILE);
     let text = std::fs::read_to_string(&mpath).map_err(|e| io_err(&mpath, e))?;
     let manifest: Manifest = fem_schema::from_toml(&text).map_err(|e| {
-        ErrorObject::new(codes::HOST_MANIFEST, format!("{}: {e}", mpath.display()))
-            .with_detail("path", mpath.display().to_string())
+        let o = ErrorObject::new(codes::HOST_MANIFEST, format!("{}: {e}", mpath.display()))
+            .with_detail("path", mpath.display().to_string());
+        let first = match &e {
+            fem_schema::SchemaError::Invalid { problems, .. } => problems.first(),
+            _ => None,
+        };
+        match first.and_then(|p| p.suggestion.clone().or_else(|| p.help.clone())) {
+            Some(h) => o.with_hint(h),
+            None => o,
+        }
     })?;
     let id = ModuleId::new(manifest.module.id.as_str());
     check_id(&id, origin, root)?;
@@ -364,6 +372,15 @@ impl Registry {
     /// Scans the search path. A folder that is not there is skipped; a bad
     /// manifest or a duplicate id is an error (all of them are collected).
     pub fn scan(path: &SearchPath) -> Result<Registry, Vec<ErrorObject>> {
+        match Registry::scan_all(path) {
+            (reg, errors) if errors.is_empty() => Ok(reg),
+            (_, errors) => Err(errors),
+        }
+    }
+
+    /// The same with the good modules next to the errors, so that one bad
+    /// module does not hide the others.
+    pub fn scan_all(path: &SearchPath) -> (Registry, Vec<ErrorObject>) {
         let mut modules: BTreeMap<ModuleId, ModuleRecord> = BTreeMap::new();
         let mut errors = Vec::new();
         for (dir, origin) in &path.dirs {
@@ -402,11 +419,7 @@ impl Registry {
                 }
             }
         }
-        if errors.is_empty() {
-            Ok(Registry { modules })
-        } else {
-            Err(errors)
-        }
+        (Registry { modules }, errors)
     }
 
     /// Adds a module, or puts it in the place of the one with its id.

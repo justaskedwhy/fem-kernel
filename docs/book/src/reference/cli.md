@@ -22,8 +22,16 @@ plans and runs a problem file, and checks its `[expect]`.
 | `--deterministic` | the same bits for any number of threads |
 | `--dev` | allows modules that are not in `modules.lock` or have not passed `fem conform` |
 | `--deny-warnings` | warnings of the plan are errors |
-| `--module-dir <DIR>` | searches this folder for modules first |
+| `--all` | shows every error of the problem file, not just the first 20 |
+| `--module-dir <DIR>` | searches this folder for modules first; a relative one counts from the current folder |
 | `--project <DIR>` | the folder with `runs/`, `modules/` and `modules.lock`; the one of the problem file otherwise |
+
+At the end it prints the checks of `[expect]`, the values of the postprocessors, the solvers
+used and how many errors and warnings there were. The last line names the run folder, for
+scripts. Warnings of the same kind are shown once, with their number.
+
+The first run writes `modules.lock` with every module it used. With `--dev`, modules that are
+not pinned and tested stay out of it.
 
 [Settings](settings.md) says what wins when a value is also in a file.
 
@@ -53,14 +61,61 @@ fem report runs/20261224T061248Z_c4cc216e
 
 prints the timings, the solver calls and the warnings of a run.
 
+## fem explain
+
+```sh
+fem explain plan.module_missing
+fem explain
+```
+
+says what a code means, what usually leads to it and how to fix it, with an example. It knows
+the codes of installed modules too. Without a code it lists those of the kernel, as
+[Error codes](errors.md) does.
+
+## fem keys
+
+```sh
+fem keys
+fem keys time
+fem keys fields.space
+```
+
+lists the tables of a problem file, or the keys of one table: type, meaning and default.
+
+## fem doctor
+
+```sh
+fem doctor
+```
+
+checks the installation: this program, the modules, HDF5, the SDKs and ParaView. It says what to
+do about each thing that is missing, and ends with exit code 1 when no problem could run.
+
 ## fem new
+
+```sh
+fem new problem beam --kind static
+fem new problem membrane --from E03
+```
+
+`fem new problem` makes a folder with a problem file that runs as it is; see
+[Your first problem](../start/first-problem.md).
+
+| Option | |
+|---|---|
+| `--kind <KIND>` | `static`, `transient`, `eigen`, `nonlinear` or `mixed` |
+| `--dim <DIM>` | 2 or 3 dimensions; 2 otherwise |
+| `--components <N>` | components of the unknown; 1 otherwise |
+| `--from <EXAMPLE>` | a copy of a standard example instead |
+
+Without any of them it asks, when it runs in a terminal.
 
 ```sh
 fem new --lang python linalg mylab.my_solver
 fem new --lang cpp bc mylab.my_bc --out my_bc
 ```
 
-makes a [module](../writing/ladder.md) that works. `--lang` is `python` or `cpp`, `--out` the
+make a [module](../writing/ladder.md) that works. `--lang` is `python` or `cpp`, `--out` the
 folder to make, and `--templates` a template folder in place of the one of the installed SDK.
 
 ## fem conform
@@ -97,7 +152,8 @@ and `--module-dir` are as above.
 
 | Command | |
 |---|---|
-| `fem modules list` | installed modules and their state in the lock |
+| `fem modules list` | installed modules and their state in the lock; `--type <TYPE>` shows those of one type and what they do |
+| `fem modules show <ID>` | what a module does: its geometry keys and params with types and defaults, an example, its ports and its own errors |
 | `fem modules add <PATH>` | copies a folder or `git+https://host/repo@tag` to `modules/`, tests it and pins it |
 | `fem modules lock` | pins what is installed |
 | `fem modules verify` | compares what is installed with the lock |
@@ -110,11 +166,14 @@ and `--module-dir` are as above.
 ```sh
 fem schema problem
 fem schema --out schemas
+fem schema --project
 fem version
 ```
 
 `fem schema` prints the JSON Schema of a file format, for editors that complete and check
-TOML, or writes all of them with `--out`. `fem version` prints the version of everything that
+TOML, or writes all of them with `--out`. `--project` writes one for the problem files of a
+project, with the installed modules in it; see [Completion in your editor](../start/editor.md).
+`fem version` prints the version of everything that
 has one.
 
 ## For every command

@@ -320,15 +320,10 @@ fn begin(
     let mut extra = opts.module_dirs.clone();
     extra.extend(s.search_path.iter().cloned());
     let sp = SearchPath::of_project(&project, &extra, opts.isolated);
-    let registry = match Registry::scan(&sp) {
-        Ok(r) => r,
-        Err(errs) => {
-            for e in errs {
-                d.object(&e, "modules");
-            }
-            Registry::from_records(Vec::new())
-        }
-    };
+    let (registry, errs) = Registry::scan_all(&sp);
+    for e in errs {
+        d.object(&e, "modules");
+    }
     let lock_path = project.join("modules.lock");
     let lock = match ModulesLock::load(&lock_path) {
         Ok(l) => Some(l),
@@ -1044,7 +1039,11 @@ mod tests {
     fn load(problem: &str, config: &str, mem: Option<u64>) -> Settings {
         let dir = tempfile::tempdir().unwrap();
         let (p, c) = (dir.path().join("p.toml"), dir.path().join("config.toml"));
-        std::fs::write(&p, format!("schema = \"fem.problem/1.0\"\n{problem}")).unwrap();
+        std::fs::write(
+            &p,
+            format!("schema = \"fem.problem/1.0\"\n[geometry]\n{problem}"),
+        )
+        .unwrap();
         std::fs::write(&c, config).unwrap();
         let mut o = PlanOptions::new(&p);
         o.config = Some(c);

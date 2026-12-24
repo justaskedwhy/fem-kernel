@@ -462,7 +462,11 @@ eval_service = "ext.test.op.square.eval"
         &p,
         &own,
         "host.manifest",
-        &["class", "\"time\" is not one of"],
+        &[
+            "class",
+            "\"time\" is not a value of this key",
+            "one of space",
+        ],
     );
 }
 

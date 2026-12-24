@@ -19,6 +19,12 @@ before the first release.
 | `{} assembles the global system itself (capability assembles_global), which is not supported yet: formulation/1 has no operation for it` | formulations that assemble the global system themselves; `formulation/1` gets the optional operation `assemble` | D-138 | v1.0 (fix-up 5) |
 | `matrix-free solves are not supported yet: the kernel always sends the matrix` | an `Operator` instead of the matrix for modules with `accepts_operator` | D-089 | v1.1 (D-135) |
 
+Without a message, because nothing asks for them yet:
+
+| Feature | Decision | Release |
+|---|---|---|
+| The manifest capability `dtypes`, for modules that compute in `f32` or on a GPU; every array of values is `f64` until then | D-007, D-139 | v2 |
+
 Also for v1.1 (D-135), a clean-up without a message: fem-exec still reads some tables
 of the problem document itself (`bc`, `constraint`, `eigen`, `geometry`, `initial`,
 `output`, `time`, `units`); the plan should hand them over.

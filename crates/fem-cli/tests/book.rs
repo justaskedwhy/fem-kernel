@@ -316,6 +316,8 @@ fn python_and_cpp_parse() {
 struct Help {
     commands: BTreeSet<String>,
     options: BTreeSet<String>,
+    /// It takes something that is no command, such as a file.
+    arguments: bool,
 }
 
 fn help(path: &[String]) -> Help {
@@ -329,9 +331,11 @@ fn help(path: &[String]) -> Help {
     let mut h = Help {
         commands: BTreeSet::new(),
         options: BTreeSet::new(),
+        arguments: text.lines().any(|l| l == "Arguments:"),
     };
     let mut part = "";
-    for line in text.lines() {
+    // A long help has empty lines between the options.
+    for line in text.lines().filter(|l| !l.is_empty()) {
         if !line.starts_with(' ') {
             part = line;
             continue;
@@ -368,6 +372,9 @@ fn command_line(line: &str) -> Option<String> {
                 return Some(format!("`{line}`: there is no option {name}"));
             }
         } else if !h.commands.is_empty() {
+            if !h.commands.contains(w) && h.arguments {
+                break;
+            }
             if !h.commands.contains(w) {
                 return Some(format!("`{line}`: there is no command {w}"));
             }

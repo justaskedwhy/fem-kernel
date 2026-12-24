@@ -43,8 +43,8 @@ A code without a category takes the one of the error that caused it.
 
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
-| `conformance.accuracy` | `invalid_output` | A module's numbers are further from the known answer than the test allows | `fem conform --explain &lt;test id>` says what the test measures. A method that cannot do better sets its own tolerance in [conformance] of the manifest. |
-| `conformance.contract` | `invalid_output` | A module does not do what its interface or its manifest says | `fem conform --explain &lt;test id>` says what the test does and why it usually fails. |
+| `conformance.accuracy` | `invalid_output` | A module's numbers are further from the known answer than the test allows | `fem conform --explain <test id>` says what the test measures. A method that cannot do better sets its own tolerance in [conformance] of the manifest. |
+| `conformance.contract` | `invalid_output` | A module does not do what its interface or its manifest says | `fem conform --explain <test id>` says what the test does and why it usually fails. |
 
 ## `element`
 
@@ -84,7 +84,7 @@ A code without a category takes the one of the error that caused it.
 | `host.module_error` |  | Module replied with an error; category from the module | Read the last error of the chain and explain that one. The output of the module is in the log of the run folder. |
 | `host.nesting_depth` | `invalid_params` | Service nesting over the limit, with the call chain | Flatten the calls, or raise max_service_depth in [runtime] if they are meant to be this deep. |
 | `host.no_tier` | `unsupported` | No usable tier | Build the module as its README says, then look again with `fem modules list`. |
-| `host.not_conformant` | `invalid_input` | Module has no passing conformance record in modules.lock; allowed only in dev mode | Run `fem conform &lt;folder or id>`; it records the result in modules.lock. While you write the module, use --dev: the results are then marked as unverified. |
+| `host.not_conformant` | `invalid_input` | Module has no passing conformance record in modules.lock; allowed only in dev mode | Run `fem conform <folder or id>`; it records the result in modules.lock. While you write the module, use --dev: the results are then marked as unverified. |
 | `host.port_type` | `invalid_input` | Port connection type mismatch | In the module: compare its outputs with the page of its type in the guide. `fem conform` tests this. |
 | `host.port_units` | `invalid_input` | Port connection units mismatch | In the module: convert the values, or name the unit they are in. |
 | `host.service_cycle` | `invalid_params` | Service calls form a cycle | Compute the inner part in the module, or take it from a third one. |
@@ -125,13 +125,13 @@ A code without a category takes the one of the error that caused it.
 
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
-| `mesher.geometry_invalid` | `invalid_input` | [geometry] cannot be meshed | `fem modules show &lt;id>` lists the [geometry] keys of the mesher, with an example. |
+| `mesher.geometry_invalid` | `invalid_input` | [geometry] cannot be meshed | `fem modules show <id>` lists the [geometry] keys of the mesher, with an example. |
 
 ## `module`
 
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
-| `module.not_implemented` | `unsupported` | Optional operation not implemented | Choose another module of the same type; `fem modules show &lt;id>` lists what each one can do. |
+| `module.not_implemented` | `unsupported` | Optional operation not implemented | Choose another module of the same type; `fem modules show <id>` lists what each one can do. |
 | `module.out_of_memory` | `crash` | Module ran out of its own memory | Use a coarser mesh or an iterative solver, or lower --mem to leave more for modules. |
 | `module.unhandled_exception` | `crash` | Uncaught exception inside a module (SDK safety net) | The traceback is in the log of the run folder. Report it to the author of the module, or run `fem conform` on it if it is yours. |
 
@@ -149,9 +149,9 @@ A code without a category takes the one of the error that caused it.
 | `plan.budget` | `invalid_input` | Plan-time buffers do not fit the budget | Raise --mem or [memory] budget. |
 | `plan.initial_conditions` | `invalid_input` | Initial data missing for the time order, or not matching constraints | Add [initial.&lt;field>], and make it agree with the [[bc]] tables at the start time. |
 | `plan.json` | `internal` | Writing plan.json failed | Check the folder runs/ in the project. |
-| `plan.module_missing` | `invalid_params` | use does not resolve to an installed module | Name one of the installed modules that the message lists. `fem modules list --type &lt;type>` shows them, `fem modules add &lt;folder>` installs one, --module-dir adds a folder to search. |
+| `plan.module_missing` | `invalid_params` | use does not resolve to an installed module | Name one of the installed modules that the message lists. `fem modules list --type <type>` shows them, `fem modules add <folder>` installs one, --module-dir adds a folder to search. |
 | `plan.not_supported` | `unsupported` | Something the design has and this kernel does not do yet; docs/deferred.md lists each case | Use the other way that the message names, if there is one. docs/deferred.md in the repository says which release brings the feature. |
-| `plan.port_mismatch` | `invalid_input` | Ports cannot be wired | Choose a module that fits: `fem modules show &lt;id>` lists what each one can do. |
+| `plan.port_mismatch` | `invalid_input` | Ports cannot be wired | Choose a module that fits: `fem modules show <id>` lists what each one can do. |
 | `plan.problem` | `invalid_params` | Problem file fails a plan-time rule | Do what the help line says. `fem check` finds all of these without running anything. |
 | `plan.service_missing` | `unsupported` | A [requires.services] entry has no provider | Add the module that has it as a [[service_provider]]. |
 | `plan.span` | `invalid_input` | Span overlaps or is not contiguous | Correct `replaces`: stages follow each other, and each one is replaced once at most. |
@@ -190,7 +190,7 @@ A code without a category takes the one of the error that caused it.
 |---|---|---|---|
 | `registry.id_duplicate` | `invalid_params` | Two installed modules with one id | Remove one of the two folders the message names. |
 | `registry.id_reserved` | `invalid_params` | Id uses fem. or ext. without permission | Choose an id of the form &lt;publisher>.&lt;name>, such as mylab.my_solver. |
-| `registry.update_blocked` | `invalid_params` | Update not allowed by [modules] update | Run `fem modules lock &lt;id>` to accept the new version, or allow such steps with update = "patch", "minor" or "major" in [modules]. |
+| `registry.update_blocked` | `invalid_params` | Update not allowed by [modules] update | Run `fem modules lock <id>` to accept the new version, or allow such steps with update = "patch", "minor" or "major" in [modules]. |
 | `registry.version_reused` | `invalid_input` | Same id@version, different content hash | In the module: raise the version when you publish a change. |
 
 ## `runtime`
@@ -207,9 +207,9 @@ A code without a category takes the one of the error that caused it.
 
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
-| `schema.invalid` | `invalid_params` | Wrong type, missing required key, value out of range | The help line says what the key takes. `fem keys &lt;table>` and `fem modules show &lt;id>` say it for every key. |
+| `schema.invalid` | `invalid_params` | Wrong type, missing required key, value out of range | The help line says what the key takes. `fem keys <table>` and `fem modules show <id>` say it for every key. |
 | `schema.syntax` | `invalid_params` | TOML or JSON does not parse | Look at the marked line and the one before it; an open quote or bracket is often reported a line late. |
-| `schema.unknown_key` | `invalid_params` | Key not in the schema (with did-you-mean) | Use the key the message suggests. `fem keys &lt;table>` lists the keys of a table, `fem modules show &lt;id>` the params of a module. |
+| `schema.unknown_key` | `invalid_params` | Key not in the schema (with did-you-mean) | Use the key the message suggests. `fem keys <table>` lists the keys of a table, `fem modules show <id>` the params of a module. |
 | `schema.unsupported_version` | `unsupported` | File or message uses a newer major schema version | Upgrade the kernel, or write the version it knows: `fem version` lists them. |
 
 ## `shm`
@@ -232,7 +232,7 @@ A code without a category takes the one of the error that caused it.
 | `space.constraint_cycle` | `invalid_input` | Constraints depend on each other in a loop | Give every unknown one master: leave a corner out of one of the pairs. |
 | `space.dof_range` | `invalid_output` | DofMap out of range | In the module: numbers go from 0 to num_dofs - 1. |
 | `space.dof_unused` | `invalid_output` | Dofs nobody uses | In the module: leave out the ones without a cell. |
-| `space.element_cell` | `invalid_input` | Element does not support the cell | Mesh with cells the element supports, or choose another element: `fem modules show &lt;id>` lists its cell_types. |
+| `space.element_cell` | `invalid_input` | Element does not support the cell | Mesh with cells the element supports, or choose another element: `fem modules show <id>` lists its cell_types. |
 | `space.extraction_shape` | `invalid_output` | Extraction matrix has the wrong shape | In the module: rows are the unknowns of the cell, columns the functions of the element. |
 | `space.no_functionals` | `invalid_output` | Element gives no functionals for interpolation | Use method = "project" in [initial], or give the element its functionals. |
 | `space.share_mismatch` | `invalid_output` | Inconsistent dof sharing | In the module: use the orientation of the facet when numbering its unknowns. |
@@ -299,7 +299,7 @@ A code without a category takes the one of the error that caused it.
 | `form.finite_difference` | An opaque operator's derivative uses finite differences | Nothing, if Newton converges well. Otherwise the module needs a `derivative` for the operator. |
 | `host.fallback` | A module failed and the fallback of its slot took over | Look at why the first one failed: the message has its error. |
 | `host.lease_leak` | Leases still held at call end were ended by the kernel | In the module: release what you acquire. The kernel cleaned up, so the results are not affected. |
-| `host.module_warning` | A warning a module gave with its result | Read the message. `fem modules show &lt;id>` describes the module. |
+| `host.module_warning` | A warning a module gave with its result | Read the message. `fem modules show <id>` describes the module. |
 | `host.nesting_deep` | Service nesting reached three quarters of the limit | Nothing yet. At the limit the run stops with host.nesting_depth; max_service_depth in [runtime] raises it. |
 | `linalg.fallback` | A linalg module failed and its fallback took over | The result is good. If it happens at every step, put the fallback into `use` and save the failed tries. |
 | `mesh.topology_jit` | Topology not declared, built during the run | Nothing: the results are the same. In the module, declare what it needs in the manifest. |

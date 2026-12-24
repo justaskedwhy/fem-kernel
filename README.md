@@ -11,6 +11,7 @@ the run, calls the modules, checks what they return, and assembles, steps and st
 ```sh
 cargo build --release -p fem-cli && cargo xtask modules --release
 target/release/fem run examples/E01_poisson/problem.toml
+target/release/fem new problem mine      # a file of your own that runs as it is
 ```
 
 **[The user guide](docs/book/src/index.md)** covers installing, problem files, writing
@@ -43,7 +44,7 @@ refuses for now.
 
 ```sh
 cargo build                 # compile every crate in the workspace
-cargo test                  # run all tests
+FEM_SKIP_LARGE_TESTS=1 cargo test   # run the tests, but for one with an array of 4 GiB
 cargo run -p fem-cli        # run the `fem` command line tool
 cargo fmt --all             # format the code (rules in rustfmt.toml)
 cargo clippy --all-targets  # Rust's linter: catches common mistakes

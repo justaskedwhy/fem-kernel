@@ -27,7 +27,8 @@ result has the unit in `units`.
 
 ## Units
 
-Every number has a unit. The kernel compares units and never converts a value: adding
+Every number has a unit. The kernel compares units and never converts a value, except for the
+[times](time.md#time-steps): adding
 `"1 mm"` to `"1 m"` is an error, not 1.001 m. This finds wrong formulas, not only wrong
 numbers, since the weak form is checked too. Here the density is missing in the first term:
 
