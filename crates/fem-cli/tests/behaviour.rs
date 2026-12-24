@@ -274,6 +274,51 @@ fn boundary_points_come_in_blocks() {
     assert_eq!(u, same);
 }
 
+/// The defaults in the schema are the ones the kernel takes: they are what
+/// run.json records, and a file that spells them out gives the same run.
+#[test]
+fn the_schema_has_the_defaults_of_the_kernel() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../schemas/problem/1.0.json"
+    );
+    let schema: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    // The definition of a table of the file, such as `runtime`.
+    let table = |name: &str| {
+        let to = schema["properties"][name]["$ref"].as_str().unwrap();
+        &schema["$defs"][to.rsplit('/').next().unwrap()]["properties"]
+    };
+    let p = Project::new();
+    p.run("plain", HEAT);
+    let mut checked = 0;
+    for s in run_json(&p, "plain")["settings"].as_array().unwrap() {
+        if s["source"] != "default" || s["value"].is_null() {
+            continue;
+        }
+        let key = s["key"].as_str().unwrap();
+        let (t, k) = key.split_once('.').unwrap();
+        assert_eq!(table(t)[k]["default"], s["value"], "{key}");
+        checked += 1;
+    }
+    assert!(checked >= 15, "{checked} settings");
+
+    // Every default of a table, as lines of a problem file. JSON strings,
+    // numbers and lists of nothing are TOML as well.
+    let lines = |name: &str| {
+        let all = table(name).as_object().unwrap().iter();
+        let all = all.filter_map(|(k, v)| Some(format!("{k} = {}\n", v.get("default")?)));
+        all.collect::<String>()
+    };
+    // `start` is a time, and this problem has units.
+    let time = lines("time").replace("start = 0\n", "start = \"0 s\"\n");
+    let spelled = with(HEAT, "[time]\n", &format!("[time]\n{time}"))
+        + &["output", "checkpoint", "space", "mesh", "failure"]
+            .map(|t| format!("[{t}]\n{}", lines(t)))
+            .concat();
+    p.run("spelled", &spelled);
+    assert_eq!(p.field("plain", "u"), p.field("spelled", "u"));
+}
+
 /// run.json tells of each call which module ran, with what.
 #[test]
 fn every_call_is_on_record() {

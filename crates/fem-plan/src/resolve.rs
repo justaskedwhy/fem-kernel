@@ -1438,3 +1438,25 @@ fn check_eigen(
         (None, false) => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `fem keys nonlinear` shows the defaults that Newton takes.
+    #[test]
+    fn newton_defaults_are_those_of_the_schema() {
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../schemas/problem/1.0.json"
+        );
+        let schema: Json = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        let d = |k: &str| &schema["$defs"]["Nonlinear"]["properties"][k]["default"];
+        let s = NewtonSettings::default();
+        assert_eq!(d("rtol").as_f64(), Some(s.rtol));
+        assert_eq!(d("atol").as_f64(), Some(s.atol));
+        assert_eq!(d("max_iterations"), s.max_iterations);
+        assert_eq!(d("line_search"), s.line_search);
+        assert_eq!(d("jacobian_every"), s.jacobian_every);
+    }
+}

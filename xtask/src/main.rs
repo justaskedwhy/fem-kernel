@@ -454,6 +454,11 @@ fn gen_schema(root: &Path, spec: &SchemaSpec) -> Result<String, String> {
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     // typify reads the draft-07 layout: `definitions` instead of `$defs`.
     to_draft07(&mut value);
+    // With a default typify fills in the value, and what the file does not
+    // say would no longer show. The code has the defaults of a problem.
+    if spec.file.starts_with("problem/") {
+        without_defaults(&mut value);
+    }
     let root_schema: schemars::schema::RootSchema =
         serde_json::from_value(value).map_err(|e| format!("{}: {e}", spec.file))?;
     let mut space = typify::TypeSpace::new(&typify::TypeSpaceSettings::default());
@@ -465,6 +470,22 @@ fn gen_schema(root: &Path, spec: &SchemaSpec) -> Result<String, String> {
         .map_err(|e| format!("{}: typify: {e}", spec.file))?;
     let src = format!("{HEADER}// Source: schemas/{}\n\n{}", spec.file, tokens);
     rustfmt(root, &src)
+}
+
+/// Takes the `default` of every property out.
+fn without_defaults(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Object(map) => {
+            if let Some(serde_json::Value::Object(props)) = map.get_mut("properties") {
+                for p in props.values_mut().filter_map(|p| p.as_object_mut()) {
+                    p.remove("default");
+                }
+            }
+            map.values_mut().for_each(without_defaults);
+        }
+        serde_json::Value::Array(list) => list.iter_mut().for_each(without_defaults),
+        _ => {}
+    }
 }
 
 fn to_draft07(v: &mut serde_json::Value) {

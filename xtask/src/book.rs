@@ -166,7 +166,11 @@ fn properties(out: &mut String, text: &str, v: &Value) {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    out.push_str("| Key | Value | |\n|---|---|---|\n");
+    let defaults = props.values().any(|p| p.get("default").is_some());
+    out.push_str(match defaults {
+        true => "| Key | Value | Default | |\n|---|---|---|---|\n",
+        false => "| Key | Value | |\n|---|---|---|\n",
+    });
     for k in in_order(text, props) {
         let p = &props[k];
         let must = if required.contains(&k.as_str()) {
@@ -175,7 +179,12 @@ fn properties(out: &mut String, text: &str, v: &Value) {
             ""
         };
         let doc = cell(p["description"].as_str().unwrap_or_default());
-        writeln!(out, "| `{k}`{must} | {} | {doc} |", type_of(p)).unwrap();
+        let default = match p.get("default") {
+            _ if !defaults => String::new(),
+            Some(d) => format!(" {} |", code(&d.to_string())),
+            None => " |".into(),
+        };
+        writeln!(out, "| `{k}`{must} | {} |{default} {doc} |", type_of(p)).unwrap();
     }
     out.push('\n');
 }

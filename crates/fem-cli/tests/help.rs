@@ -319,7 +319,7 @@ fn keys_and_modules() {
     has(&go(&["keys"]), &["[[bc]]", "[time]", "schema"]);
     has(
         &go(&["keys", "time"]),
-        &["dt0", "end", "max_rejects  integer >= 0"],
+        &["value", "default", "max_rejects  integer >= 0  10 "],
     );
     has(
         &go(&["keys", "[fields.space]"]),
@@ -346,6 +346,31 @@ fn keys_and_modules() {
         "box_mesher.txt",
         &go(&["modules", "show", "fem.ref.box_mesher"]),
     );
+}
+
+/// The `default` of a key is a value it can have, and only there: the text
+/// about the key does not say it again.
+#[test]
+fn defaults_fit_their_keys() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/problem/1.0.json");
+    let schema: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let mut found = 0;
+    let tables = schema["$defs"].as_object().unwrap();
+    for (name, table) in tables.iter().chain([(&"the file".to_string(), &schema)]) {
+        for (k, key) in table["properties"].as_object().into_iter().flatten() {
+            let Some(d) = key.get("default") else {
+                continue;
+            };
+            found += 1;
+            let mut alone = key.clone();
+            alone["$defs"] = schema["$defs"].clone();
+            let wrong = fem_schema::check_value(&alone, d, "").unwrap();
+            assert!(wrong.is_empty(), "{name}.{k}: {wrong:?}");
+            let text = key["description"].as_str().unwrap_or_default();
+            assert!(!text.contains("default"), "{name}.{k}: {text}");
+        }
+    }
+    assert!(found > 35, "{found} defaults");
 }
 
 /// The tables of the example of every reference module are ones that `fem

@@ -80,7 +80,7 @@ fem keys time
 fem keys fields.space
 ```
 
-lists the tables of a problem file, or the keys of one table: type, meaning and default.
+lists the tables of a problem file, or the keys of one table: type, default and meaning.
 
 ## fem doctor
 

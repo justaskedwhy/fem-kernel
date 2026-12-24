@@ -17,7 +17,7 @@ class Bc(Closed):
     on: Union[str, list[str]] = _F(description="Names of boundary parts, as the mesh calls them")
     params: dict[str, Any] | None = _F(default=None, description="Parameters of the bc module")
     timeout: Timeout | None = None
-    use: ModuleRef | None = _F(default=None, description="The module that gives the values; default: the kernel's own, for `value`")
+    use: ModuleRef | None = _F(default=None, description="The module that gives the values; without one the kernel does it, for `value`")
     value: Value | None = _F(default=None, description="The prescribed value: a number, \"1 mm\", or { expr = \"...\" }")
 
 
@@ -25,7 +25,7 @@ class Checkpoint(Closed):
     """Checkpoints (D-035)"""
 
     every: Union[Quantity, CheckpointEvery2] | None = _F(default=None, description="How often: a time such as \"10 s\", or { every_steps = 100 }")
-    keep: Annotated[int, _F(ge=1)] | None = _F(default=None, description="How many to retain; default 2")
+    keep: Annotated[int, _F(ge=1)] | None = _F(default=None, description="How many to retain")
 
 
 class CheckpointEvery2(Closed):
@@ -43,7 +43,7 @@ class Convergence(Open):
     """Runs the problem at several levels and checks how fast an error falls (D-104, P-10)"""
 
     __pydantic_extra__: dict[str, RateCheck]
-    levels: Annotated[int, _F(ge=2)] | None = _F(default=None, description="How many levels to run, the problem as written first; default 4")
+    levels: Annotated[int, _F(ge=2)] | None = _F(default=None, description="How many levels to run, the problem as written first")
     quantity: str = _F(description="error.l2 or error.h1; .<field> picks a field")
     rate: Rate = _F(description="The order to find")
     vary: Literal["mesh.refine", "time.dt0"] = _F(description="What is halved from level to level: cells or the time step")
@@ -61,9 +61,9 @@ class Eigen(Closed):
 
     a: str = _F(description="Bilinear form of K, e.g. \"inner(grad(u), grad(v))*dx\"")
     b: str = _F(description="Bilinear form of M, e.g. \"u*v*dx\"")
-    nev: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Eigenvalues wanted; default 6")
+    nev: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Eigenvalues wanted")
     target: Quantity | None = _F(default=None, description="The value to look around, for which = \"target\"")
-    which: Literal["smallest", "largest", "target"] | None = _F(default=None, description="Which eigenvalues; default smallest. target: the ones closest to target")
+    which: Literal["smallest", "largest", "target"] | None = _F(default=None, description="Which eigenvalues; target: the ones closest to target")
 
 
 class Equations(Closed):
@@ -79,24 +79,24 @@ class Equations(Closed):
 class Expect(Closed):
     """One expected result (D-104, P-10)"""
 
-    at: Quantity | None = _F(default=None, description="The time to compare at; default: the end")
+    at: Quantity | None = _F(default=None, description="The time to compare at; without it the end")
     atol: Quantity | None = _F(default=None, description="How far off it may be, in the unit of the value")
     quantity: str | None = _F(default=None, description="What to check, e.g. probe.T[0]")
-    rtol: Annotated[float, _F(ge=0)] | None = _F(default=None, description="How far off it may be, relative to the value")
+    rtol: Annotated[float, _F(ge=0)] | None = _F(default=None, description="How far off it may be, relative to the value; give rtol, atol or both")
     value: Quantity = _F(description="The value it should have")
 
 
 class Failure(Closed):
     """Failure policy"""
 
-    on_numerical: Literal["stop", "retry_smaller_dt"] | None = _F(default=None, description="What a numerical failure in a time step does. stop (default): the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row")
+    on_numerical: Literal["stop", "retry_smaller_dt"] | None = _F(default=None, description="What a numerical failure in a time step does. stop: the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row")
 
 
 class Field(Closed):
     """A field: unknown, auxiliary or per-quadrature-point state"""
 
     components: Union[Annotated[int, _F(ge=1)], Literal["vector", "scalar"]] | None = _F(default=None, description="As `components` of the space")
-    kind: Literal["unknown", "aux", "qp_state"] | None = _F(default=None, description="D-041; default unknown")
+    kind: Literal["unknown", "aux", "qp_state"] | None = _F(default=None, description="unknown: solved for; aux: extra data in the system; qp_state: values at quadrature points (D-041)")
     space: Space = _F(description="The space of the field: degree, components, modules")
     units: str | None = _F(default=None, description="Unit of the field (D-015)")
 
@@ -105,21 +105,21 @@ class Initial(Open):
     """Initial data for one field: value, rate, d2, ... and method (D-036)"""
 
     __pydantic_extra__: dict[str, Value]
-    method: Literal["project", "interpolate"] | None = _F(default=None, description="default project")
+    method: Literal["project", "interpolate"] | None = _F(default=None, description="project: the closest function of the space (L2); interpolate: exact at its nodes (D-036)")
 
 
 class Memory(Closed):
     """Machine settings: memory"""
 
     budget: Union[Annotated[int, _F(ge=0)], Annotated[str, _F(pattern="^[0-9.]+ ?(%|B|KiB|MiB|GiB|TiB)$")]] | None = _F(default=None, description="\"60%\" or bytes (D-065)")
-    huge_pages: Literal["off", "transparent", "reserved"] | None = _F(default=None, description="D-074; default off")
-    huge_pages_min: str | None = _F(default=None, description="default \"32 MiB\" (D-074)")
+    huge_pages: Literal["off", "transparent", "reserved"] | None = _F(default=None, description="Large memory pages for large arrays, on Linux (D-074)")
+    huge_pages_min: str | None = _F(default=None, description="Smallest array that gets huge pages (D-074)")
 
 
 class Mesh(Closed):
     """Mesh settings"""
 
-    topology: Literal["declared", "on_demand"] | None = _F(default=None, description="When edges, faces and their neighbours are found. declared (default): before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)")
+    topology: Literal["declared", "on_demand"] | None = _F(default=None, description="When edges, faces and their neighbours are found. declared: before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)")
 
 
 class Meta(Closed):
@@ -134,38 +134,38 @@ class Meta(Closed):
 class MixedPart(Closed):
     """One part of a mixed space: the space and unit of one unknown (D-134)"""
 
-    components: Union[Annotated[int, _F(ge=1)], Literal["vector", "scalar"]] | None = _F(default=None, description="Number of components, or \"scalar\" or \"vector\" (one per axis); default scalar")
+    components: Union[Annotated[int, _F(ge=1)], Literal["vector", "scalar"]] | None = _F(default=None, description="Number of components, or \"scalar\" or \"vector\" (one per axis)")
     degree: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Degree of the polynomials")
-    element: ModuleRef | None = _F(default=None, description="The element module; default: Lagrange, built into the kernel")
-    function_space: ModuleRef | None = _F(default=None, description="The module that numbers the unknowns; default: built into the kernel")
-    quadrature: ModuleRef | None = _F(default=None, description="The module for the integration points; default: built into the kernel")
-    units: str | None = _F(default=None, description="Unit of this part; default: the field's `units`")
+    element: ModuleRef | None = _F(default=None, description="The element module; without one Lagrange, built into the kernel")
+    function_space: ModuleRef | None = _F(default=None, description="The module that numbers the unknowns; without one the kernel does it")
+    quadrature: ModuleRef | None = _F(default=None, description="The module for the integration points; without one the kernel does it")
+    units: str | None = _F(default=None, description="Unit of this part; without it the field's `units`")
 
 
 class Modules(Closed):
     """Module search and update policy"""
 
-    search_path: list[str] | None = _F(default=None, description="Extra folders before the default search path (D-087)")
+    search_path: list[str] | None = _F(default=None, description="Extra folders, searched before the usual ones (D-087)")
     update: Literal["locked", "patch", "minor", "major"] | None = _F(default=None, description="Update policy (D-105)")
 
 
 class Nonlinear(Closed):
     """When Newton stops, in stationary problems and core.nonlinear.solve: |R| <= atol + rtol |R_0| (D-128)"""
 
-    atol: Annotated[float, _F(ge=0)] | None = _F(default=None, description="Residual norm that is always small enough, in the unit of the weak form; default 0")
-    jacobian_every: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Assemble the Jacobian in every k-th iteration only and reuse it in between; default 1 (D-101)")
-    line_search: bool | None = _F(default=None, description="Halve a step that does not make the residual smaller; default false (D-101)")
-    max_iterations: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Default 25")
-    rtol: float | None = _F(default=None, description="Relative to the residual of the start; default 1e-10")
+    atol: Annotated[float, _F(ge=0)] | None = _F(default=None, description="Residual norm that is always small enough, in the unit of the weak form")
+    jacobian_every: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Assemble the Jacobian in every k-th iteration only and reuse it in between (D-101)")
+    line_search: bool | None = _F(default=None, description="Halve a step that does not make the residual smaller (D-101)")
+    max_iterations: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Iterations before the run fails")
+    rtol: float | None = _F(default=None, description="Relative to the residual of the start")
 
 
 class Output(Closed):
     """Output settings"""
 
-    fields: list[str] | None = _F(default=None, description="Fields to write; default all")
-    node_ordering: Literal["vtk", "gmsh"] | None = _F(default=None, description="D-017; default vtk")
-    off_grid: Literal["snap", "interpolate"] | None = _F(default=None, description="D-103; default snap")
-    times: Union[OutputTimes1, OutputTimes2, OutputTimes3] | None = _F(default=None, description="Output times; default start and end only (D-103)")
+    fields: list[str] | None = _F(default=None, description="Fields to write; without it all")
+    node_ordering: Literal["vtk", "gmsh"] | None = _F(default=None, description="Order of the nodes in a cell, in the files; without it the one the writer takes (D-017)")
+    off_grid: Literal["snap", "interpolate"] | None = _F(default=None, description="An output time between two steps: snap takes the nearest step, interpolate asks the time integrator (D-103)")
+    times: Union[OutputTimes1, OutputTimes2, OutputTimes3] | None = _F(default=None, description="Output times; without them the start and the end only (D-103)")
 
 
 class OutputTimes1(Closed):
@@ -219,7 +219,7 @@ class ProblemFile(Closed):
     time: Time | None = _F(default=None, description="Start, end and first step of a problem in time, or the load steps of a stationary one")
     time_integrator: Slot | None = _F(default=None, description="The module that steps through time")
     units: Units | None = _F(default=None, description="Unit system, and how strictly units are checked")
-    writer: list[Slot] | None = _F(default=None, description="Default writer: vtkhdf (D-084)")
+    writer: list[Slot] | None = _F(default=None, description="Modules that write the results; without one fem.ref.vtkhdf (D-084)")
 
 
 class ProblemFileCoefficientsValue2(Closed):
@@ -262,13 +262,13 @@ class Runtime(Closed):
     """Machine settings: cores (D-071, D-072, D-094)"""
 
     affinity: str | None = _F(default=None, description="off | compact | spread | a core list such as \"0-7\" (D-094)")
-    batch_max_entries: Annotated[int, _F(ge=1)] | None = _F(default=None, description="default 256 (D-100)")
+    batch_max_entries: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Most service calls in one batch (D-100)")
     chunk: Annotated[int, _F(ge=1)] | None = _F(default=None, description="chunk used with --deterministic (D-071)")
     deterministic: bool | None = _F(default=None, description="same result for any thread count (D-054)")
     deterministic_chunk: Annotated[int, _F(ge=1)] | None = _F(default=None, description="alias kept from the LLD: chunk used with --deterministic")
-    io_threads: Annotated[int, _F(ge=1)] | None = _F(default=None, description="default 2 (D-071)")
-    max_service_depth: Annotated[int, _F(ge=1)] | None = _F(default=None, description="How deep service calls may nest, module to module; default 8 (D-098)")
-    module_reserve: Annotated[int, _F(ge=0)] | None = _F(default=None, description="cores kept back for modules (D-094); default 0")
+    io_threads: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Threads that read, write and talk to modules (D-071)")
+    max_service_depth: Annotated[int, _F(ge=1)] | None = _F(default=None, description="How deep service calls may nest, module to module (D-098)")
+    module_reserve: Annotated[int, _F(ge=0)] | None = _F(default=None, description="cores kept back for modules (D-094)")
     threads: Union[Annotated[int, _F(ge=1)], Literal["auto"]] | None = _F(default=None, description="\"auto\" = physical cores minus one (D-072), or a number")
 
 
@@ -293,18 +293,18 @@ class SlotOptional(Closed):
 class Space(Closed):
     """Function space of a field (D-043, D-060)"""
 
-    components: Union[Annotated[int, _F(ge=1)], Literal["vector", "scalar"]] | None = _F(default=None, description="Number of components, or \"scalar\" or \"vector\" (one per axis); default scalar")
-    degree: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Degree of the polynomials")
-    element: ModuleRef | None = _F(default=None, description="The element module; default: Lagrange, built into the kernel")
-    function_space: ModuleRef | None = _F(default=None, description="The module that numbers the unknowns; default: built into the kernel")
+    components: Union[Annotated[int, _F(ge=1)], Literal["vector", "scalar"]] | None = _F(default=None, description="Number of components, or \"scalar\" or \"vector\" (one per axis)")
+    degree: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Degree of the polynomials; a qp_state field without one takes twice the highest degree of the unknowns")
+    element: ModuleRef | None = _F(default=None, description="The element module; without one Lagrange, built into the kernel")
+    function_space: ModuleRef | None = _F(default=None, description="The module that numbers the unknowns; without one the kernel does it")
     mixed: list[MixedPart] | None = _F(default=None, description="Sub-spaces of a mixed space, e.g. Taylor-Hood")
-    quadrature: ModuleRef | None = _F(default=None, description="The module for the integration points; default: built into the kernel")
+    quadrature: ModuleRef | None = _F(default=None, description="The module for the integration points; without one the kernel does it")
 
 
 class SpaceSettings(Closed):
     """Settings of the function spaces of all fields"""
 
-    renumber: bool | None = _F(default=None, description="Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use; default true. The numbering of a function_space module is never changed (D-083)")
+    renumber: bool | None = _F(default=None, description="Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use. The numbering of a function_space module is never changed (D-083)")
 
 
 class Span(Closed):
@@ -321,16 +321,16 @@ class Time(Closed):
 
     dt0: Quantity | None = _F(default=None, description="The first step; the time integrator may change it")
     end: Quantity | None = _F(default=None, description="When it ends")
-    max_rejects: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Rejected steps in a row before the run fails; default 10 (D-099)")
-    start: Quantity | None = _F(default=None, description="When it starts; default 0")
+    max_rejects: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Rejected steps in a row before the run fails (D-099)")
+    start: Quantity | None = _F(default=None, description="When it starts")
 
 
 class Units(Closed):
     """Units settings"""
 
     aliases: dict[str, str] | None = _F(default=None, description="name = unit expression (D-067)")
-    check: Literal["error", "warn", "off"] | None = _F(default=None, description="units_check (D-015); default error")
-    system: Literal["si", "nondimensional"] | None = _F(default=None, description="D-027; default si")
+    check: Literal["error", "warn", "off"] | None = _F(default=None, description="What a wrong or missing unit does (D-015)")
+    system: Literal["si", "nondimensional"] | None = _F(default=None, description="si: every value has its unit; nondimensional: plain numbers (D-027)")
     time_scale: Quantity | None = _F(default=None, description="The time that one unit of t stands for")
 
 
@@ -360,7 +360,7 @@ class Value5(Closed):
 ModuleRef = Annotated[str, _F(pattern="^[a-z0-9_-]+(\\.[a-z0-9_-]+)+@.+$")]
 #: A quantity: "600 s" or { value = 600, units = "s" }; a bare number only where dimensionless
 Quantity = Union[float, str, Quantity3]
-#: Longest time one call of the module may take, such as "90 s" or "2 h"; then the run ends with transport.timeout. Default: the timeout of its manifest, else no limit (D-081)
+#: Longest time one call of the module may take, such as "90 s" or "2 h"; then the run ends with transport.timeout. Without it the timeout of its manifest holds, else there is no limit (D-081)
 Timeout = str
 #: A value: bare number (dimensionless or nondimensional system), quantity, expression or file (D-104). Vectors are lists, matrices lists of rows (D-124)
 Value = Union[float, str, Value3, Value4, Value5, Annotated[list[Quantity], _F(min_length=1)], Annotated[list[Annotated[list[Quantity], _F(min_length=1)]], _F(min_length=1)]]

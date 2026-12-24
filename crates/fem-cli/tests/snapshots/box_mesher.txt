@@ -3,6 +3,7 @@ fem.ref.box_mesher 1.0.0   mesher   Apache-2.0
   of order 1 or 2.
 
 [geometry]
+  key     value
   origin  list of length            The corner with the smallest coordinates; default 0
   shape   square | rectangle | cube | box
                                     (required) What to mesh
@@ -10,6 +11,7 @@ fem.ref.box_mesher 1.0.0   mesher   Apache-2.0
   tags    table                     Name = side, such as "x = 0", or a list of sides
 
 params
+  key    value
   cell   tri | quad | tet | hex  Cell type; default quad in 2D and hex in 3D
   cells  integer >= 1 or list of integer >= 1
                                  (required) Cells per axis: one count for all axes, or one per axis

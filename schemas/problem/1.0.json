@@ -190,7 +190,7 @@
       "items": {
         "$ref": "#/$defs/Slot"
       },
-      "description": "Default writer: vtkhdf (D-084)"
+      "description": "Modules that write the results; without one fem.ref.vtkhdf (D-084)"
     },
     "output": {
       "$ref": "#/$defs/Output",
@@ -251,7 +251,7 @@
     },
     "Timeout": {
       "type": "string",
-      "description": "Longest time one call of the module may take, such as \"90 s\" or \"2 h\"; then the run ends with transport.timeout. Default: the timeout of its manifest, else no limit (D-081)"
+      "description": "Longest time one call of the module may take, such as \"90 s\" or \"2 h\"; then the run ends with transport.timeout. Without it the timeout of its manifest holds, else there is no limit (D-081)"
     },
     "Quantity": {
       "description": "A quantity: \"600 s\" or { value = 600, units = \"s\" }; a bare number only where dimensionless",
@@ -442,20 +442,21 @@
       "properties": {
         "element": {
           "$ref": "#/$defs/ModuleRef",
-          "description": "The element module; default: Lagrange, built into the kernel"
+          "description": "The element module; without one Lagrange, built into the kernel"
         },
         "degree": {
           "type": "integer",
           "minimum": 0,
-          "description": "Degree of the polynomials"
+          "description": "Degree of the polynomials; a qp_state field without one takes twice the highest degree of the unknowns",
+          "default": 1
         },
         "quadrature": {
           "$ref": "#/$defs/ModuleRef",
-          "description": "The module for the integration points; default: built into the kernel"
+          "description": "The module for the integration points; without one the kernel does it"
         },
         "function_space": {
           "$ref": "#/$defs/ModuleRef",
-          "description": "The module that numbers the unknowns; default: built into the kernel"
+          "description": "The module that numbers the unknowns; without one the kernel does it"
         },
         "components": {
           "oneOf": [
@@ -471,7 +472,8 @@
               ]
             }
           ],
-          "description": "Number of components, or \"scalar\" or \"vector\" (one per axis); default scalar"
+          "description": "Number of components, or \"scalar\" or \"vector\" (one per axis)",
+          "default": "scalar"
         },
         "mixed": {
           "type": "array",
@@ -489,20 +491,21 @@
       "properties": {
         "element": {
           "$ref": "#/$defs/ModuleRef",
-          "description": "The element module; default: Lagrange, built into the kernel"
+          "description": "The element module; without one Lagrange, built into the kernel"
         },
         "degree": {
           "type": "integer",
           "minimum": 0,
-          "description": "Degree of the polynomials"
+          "description": "Degree of the polynomials",
+          "default": 1
         },
         "quadrature": {
           "$ref": "#/$defs/ModuleRef",
-          "description": "The module for the integration points; default: built into the kernel"
+          "description": "The module for the integration points; without one the kernel does it"
         },
         "function_space": {
           "$ref": "#/$defs/ModuleRef",
-          "description": "The module that numbers the unknowns; default: built into the kernel"
+          "description": "The module that numbers the unknowns; without one the kernel does it"
         },
         "components": {
           "oneOf": [
@@ -518,11 +521,12 @@
               ]
             }
           ],
-          "description": "Number of components, or \"scalar\" or \"vector\" (one per axis); default scalar"
+          "description": "Number of components, or \"scalar\" or \"vector\" (one per axis)",
+          "default": "scalar"
         },
         "units": {
           "type": "string",
-          "description": "Unit of this part; default: the field's `units`"
+          "description": "Unit of this part; without it the field's `units`"
         }
       },
       "additionalProperties": false
@@ -565,7 +569,8 @@
             "aux",
             "qp_state"
           ],
-          "description": "D-041; default unknown"
+          "description": "unknown: solved for; aux: extra data in the system; qp_state: values at quadrature points (D-041)",
+          "default": "unknown"
         }
       },
       "additionalProperties": false
@@ -602,7 +607,7 @@
         },
         "use": {
           "$ref": "#/$defs/ModuleRef",
-          "description": "The module that gives the values; default: the kernel's own, for `value`"
+          "description": "The module that gives the values; without one the kernel does it, for `value`"
         },
         "timeout": {
           "$ref": "#/$defs/Timeout"
@@ -655,7 +660,8 @@
             "project",
             "interpolate"
           ],
-          "description": "default project"
+          "description": "project: the closest function of the space (L2); interpolate: exact at its nodes (D-036)",
+          "default": "project"
         }
       },
       "additionalProperties": {
@@ -668,7 +674,8 @@
       "properties": {
         "start": {
           "$ref": "#/$defs/Quantity",
-          "description": "When it starts; default 0"
+          "description": "When it starts",
+          "default": 0
         },
         "end": {
           "$ref": "#/$defs/Quantity",
@@ -680,8 +687,9 @@
         },
         "max_rejects": {
           "type": "integer",
-          "description": "Rejected steps in a row before the run fails; default 10 (D-099)",
-          "minimum": 0
+          "description": "Rejected steps in a row before the run fails (D-099)",
+          "minimum": 0,
+          "default": 10
         }
       },
       "additionalProperties": false
@@ -691,7 +699,7 @@
       "description": "Output settings",
       "properties": {
         "times": {
-          "description": "Output times; default start and end only (D-103)",
+          "description": "Output times; without them the start and the end only (D-103)",
           "oneOf": [
             {
               "type": "object",
@@ -741,7 +749,8 @@
             "snap",
             "interpolate"
           ],
-          "description": "D-103; default snap"
+          "description": "An output time between two steps: snap takes the nearest step, interpolate asks the time integrator (D-103)",
+          "default": "snap"
         },
         "node_ordering": {
           "type": "string",
@@ -749,14 +758,14 @@
             "vtk",
             "gmsh"
           ],
-          "description": "D-017; default vtk"
+          "description": "Order of the nodes in a cell, in the files; without it the one the writer takes (D-017)"
         },
         "fields": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Fields to write; default all"
+          "description": "Fields to write; without it all"
         }
       },
       "additionalProperties": false
@@ -788,8 +797,9 @@
         },
         "keep": {
           "type": "integer",
-          "description": "How many to retain; default 2",
-          "minimum": 1
+          "description": "How many to retain",
+          "minimum": 1,
+          "default": 2
         }
       },
       "additionalProperties": false
@@ -808,17 +818,20 @@
             {
               "const": "auto"
             }
-          ]
+          ],
+          "default": "auto"
         },
         "io_threads": {
           "type": "integer",
-          "description": "default 2 (D-071)",
-          "minimum": 1
+          "description": "Threads that read, write and talk to modules (D-071)",
+          "minimum": 1,
+          "default": 2
         },
         "chunk": {
           "type": "integer",
           "description": "chunk used with --deterministic (D-071)",
-          "minimum": 1
+          "minimum": 1,
+          "default": 1024
         },
         "deterministic_chunk": {
           "type": "integer",
@@ -827,26 +840,31 @@
         },
         "deterministic": {
           "type": "boolean",
-          "description": "same result for any thread count (D-054)"
+          "description": "same result for any thread count (D-054)",
+          "default": false
         },
         "affinity": {
           "type": "string",
-          "description": "off | compact | spread | a core list such as \"0-7\" (D-094)"
+          "description": "off | compact | spread | a core list such as \"0-7\" (D-094)",
+          "default": "off"
         },
         "module_reserve": {
           "type": "integer",
-          "description": "cores kept back for modules (D-094); default 0",
-          "minimum": 0
+          "description": "cores kept back for modules (D-094)",
+          "minimum": 0,
+          "default": 0
         },
         "batch_max_entries": {
           "type": "integer",
-          "description": "default 256 (D-100)",
-          "minimum": 1
+          "description": "Most service calls in one batch (D-100)",
+          "minimum": 1,
+          "default": 256
         },
         "max_service_depth": {
           "type": "integer",
-          "description": "How deep service calls may nest, module to module; default 8 (D-098)",
-          "minimum": 1
+          "description": "How deep service calls may nest, module to module (D-098)",
+          "minimum": 1,
+          "default": 8
         }
       },
       "additionalProperties": false
@@ -866,7 +884,8 @@
               "type": "string",
               "pattern": "^[0-9.]+ ?(%|B|KiB|MiB|GiB|TiB)$"
             }
-          ]
+          ],
+          "default": "60%"
         },
         "huge_pages": {
           "type": "string",
@@ -875,11 +894,13 @@
             "transparent",
             "reserved"
           ],
-          "description": "D-074; default off"
+          "description": "Large memory pages for large arrays, on Linux (D-074)",
+          "default": "off"
         },
         "huge_pages_min": {
           "type": "string",
-          "description": "default \"32 MiB\" (D-074)"
+          "description": "Smallest array that gets huge pages (D-074)",
+          "default": "32 MiB"
         }
       },
       "additionalProperties": false
@@ -893,7 +914,8 @@
           "items": {
             "type": "string"
           },
-          "description": "Extra folders before the default search path (D-087)"
+          "description": "Extra folders, searched before the usual ones (D-087)",
+          "default": []
         },
         "update": {
           "type": "string",
@@ -903,7 +925,8 @@
             "minor",
             "major"
           ],
-          "description": "Update policy (D-105)"
+          "description": "Update policy (D-105)",
+          "default": "locked"
         }
       },
       "additionalProperties": false
@@ -914,14 +937,16 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "Dev mode on, as with --dev"
+          "description": "Dev mode on, as with --dev",
+          "default": false
         },
         "modules": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Local module folders run unpinned"
+          "description": "Local module folders run unpinned",
+          "default": []
         }
       },
       "additionalProperties": false
@@ -939,7 +964,7 @@
         },
         "at": {
           "$ref": "#/$defs/Quantity",
-          "description": "The time to compare at; default: the end"
+          "description": "The time to compare at; without it the end"
         },
         "value": {
           "$ref": "#/$defs/Quantity",
@@ -948,11 +973,13 @@
         "rtol": {
           "type": "number",
           "minimum": 0,
-          "description": "How far off it may be, relative to the value"
+          "description": "How far off it may be, relative to the value; give rtol, atol or both",
+          "default": 0
         },
         "atol": {
           "$ref": "#/$defs/Quantity",
-          "description": "How far off it may be, in the unit of the value"
+          "description": "How far off it may be, in the unit of the value",
+          "default": 0
         }
       },
       "additionalProperties": false
@@ -967,7 +994,8 @@
             "si",
             "nondimensional"
           ],
-          "description": "D-027; default si"
+          "description": "si: every value has its unit; nondimensional: plain numbers (D-027)",
+          "default": "si"
         },
         "check": {
           "type": "string",
@@ -976,7 +1004,8 @@
             "warn",
             "off"
           ],
-          "description": "units_check (D-015); default error"
+          "description": "What a wrong or missing unit does (D-015)",
+          "default": "error"
         },
         "aliases": {
           "type": "object",
@@ -999,26 +1028,31 @@
         "rtol": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "description": "Relative to the residual of the start; default 1e-10"
+          "description": "Relative to the residual of the start",
+          "default": 1e-10
         },
         "atol": {
           "type": "number",
           "minimum": 0,
-          "description": "Residual norm that is always small enough, in the unit of the weak form; default 0"
+          "description": "Residual norm that is always small enough, in the unit of the weak form",
+          "default": 0
         },
         "max_iterations": {
           "type": "integer",
           "minimum": 1,
-          "description": "Default 25"
+          "description": "Iterations before the run fails",
+          "default": 25
         },
         "line_search": {
           "type": "boolean",
-          "description": "Halve a step that does not make the residual smaller; default false (D-101)"
+          "description": "Halve a step that does not make the residual smaller (D-101)",
+          "default": false
         },
         "jacobian_every": {
           "type": "integer",
           "minimum": 1,
-          "description": "Assemble the Jacobian in every k-th iteration only and reuse it in between; default 1 (D-101)"
+          "description": "Assemble the Jacobian in every k-th iteration only and reuse it in between (D-101)",
+          "default": 1
         }
       },
       "additionalProperties": false
@@ -1041,8 +1075,9 @@
         },
         "nev": {
           "type": "integer",
-          "description": "Eigenvalues wanted; default 6",
-          "minimum": 1
+          "description": "Eigenvalues wanted",
+          "minimum": 1,
+          "default": 6
         },
         "which": {
           "type": "string",
@@ -1051,7 +1086,8 @@
             "largest",
             "target"
           ],
-          "description": "Which eigenvalues; default smallest. target: the ones closest to target"
+          "description": "Which eigenvalues; target: the ones closest to target",
+          "default": "smallest"
         },
         "target": {
           "$ref": "#/$defs/Quantity",
@@ -1166,7 +1202,8 @@
             "declared",
             "on_demand"
           ],
-          "description": "When edges, faces and their neighbours are found. declared (default): before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)"
+          "description": "When edges, faces and their neighbours are found. declared: before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)",
+          "default": "declared"
         }
       },
       "additionalProperties": false
@@ -1177,7 +1214,8 @@
       "properties": {
         "renumber": {
           "type": "boolean",
-          "description": "Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use; default true. The numbering of a function_space module is never changed (D-083)"
+          "description": "Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use. The numbering of a function_space module is never changed (D-083)",
+          "default": true
         }
       },
       "additionalProperties": false
@@ -1192,7 +1230,8 @@
             "stop",
             "retry_smaller_dt"
           ],
-          "description": "What a numerical failure in a time step does. stop (default): the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row"
+          "description": "What a numerical failure in a time step does. stop: the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row",
+          "default": "stop"
         }
       },
       "additionalProperties": false
@@ -1260,7 +1299,8 @@
         "levels": {
           "type": "integer",
           "minimum": 2,
-          "description": "How many levels to run, the problem as written first; default 4"
+          "description": "How many levels to run, the problem as written first",
+          "default": 4
         },
         "rate": {
           "$ref": "#/$defs/Rate",

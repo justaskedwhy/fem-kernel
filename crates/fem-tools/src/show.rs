@@ -138,52 +138,55 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// One line per key of a table, with what it is; long texts go on below.
+/// One line per key of a table: type, default and what it is; long texts go
+/// on below.
 fn keys_text(table: &Value, root: &Value, indent: &str) -> String {
     let required = |k: &str| {
         let l = table["required"].as_array();
         l.is_some_and(|l| l.iter().any(|x| x == k))
     };
-    let mut rows: Vec<(String, String, String)> = table["properties"]
+    let mut rows: Vec<[String; 4]> = table["properties"]
         .as_object()
         .into_iter()
         .flatten()
         .map(|(k, s)| {
             let mut text = description(s, root);
-            if let Some(d) = s.get("default") {
-                let _ = write!(
-                    text,
-                    "{}default {d}",
-                    if text.is_empty() { "" } else { "; " }
-                );
-            }
             if required(k) {
                 text = format!("(required) {text}").trim_end().into();
             }
-            (k.clone(), type_text(s, root), text)
+            let default = s.get("default").map(toml_text).unwrap_or_default();
+            [k.clone(), type_text(s, root), default, text]
         })
         .collect();
     // Keys with names of one's own, next to fixed ones.
     let free = &table["additionalProperties"];
     if !rows.is_empty() && free.is_object() {
-        rows.push((
-            "<name>".into(),
-            type_text(free, root),
-            description(free, root),
-        ));
+        let (ty, text) = (type_text(free, root), description(free, root));
+        rows.push(["<name>".into(), ty, String::new(), text]);
     }
-    let wide = |f: fn(&(String, String, String)) -> usize, most: usize| {
-        let all = rows.iter().map(f).filter(|n| *n <= most);
-        all.max().unwrap_or(0)
+    if rows.is_empty() {
+        return String::new();
+    }
+    let with_defaults = rows.iter().any(|r| !r[2].is_empty());
+    rows.insert(0, ["key", "value", "default", ""].map(String::from));
+    // A cell that is much longer than the others does not count.
+    let wide = |i: usize, most: usize| {
+        let all = rows.iter().map(|r| r[i].chars().count());
+        all.filter(|n| *n <= most).max().unwrap_or(0)
     };
-    let (a, b) = (wide(|r| r.0.len(), 24), wide(|r| r.1.len(), 26));
+    let (a, b, c) = (wide(0, 24), wide(1, 26), wide(2, 16));
     let mut out = String::new();
-    for (k, t, text) in &rows {
+    for [k, t, d, text] in &rows {
         let mut lines = wrap(text, 72).into_iter();
-        let head = format!("{indent}{k:<a$}  {t:<b$}");
-        let gap = " ".repeat(indent.len() + a + b + 4);
-        // A long type has a line of its own.
-        let first = match head.len() > gap.len() {
+        let mut head = format!("{indent}{k:<a$}  {t:<b$}");
+        let mut width = indent.len() + a + b + 2;
+        if with_defaults {
+            head += &format!("  {d:<c$}");
+            width += c + 2;
+        }
+        let gap = " ".repeat(width + 2);
+        // A long type or default has a line of its own.
+        let first = match head.chars().count() > width {
             true => String::new(),
             false => lines.next().unwrap_or_default(),
         };

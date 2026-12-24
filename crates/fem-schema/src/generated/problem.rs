@@ -18,7 +18,7 @@ pub struct Bc {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub timeout: ::std::option::Option<Timeout>,
-    #[doc = "The module that gives the values; default: the kernel's own, for `value`"]
+    #[doc = "The module that gives the values; without one the kernel does it, for `value`"]
     #[serde(
         rename = "use",
         default,
@@ -69,7 +69,7 @@ pub struct Checkpoint {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub every: ::std::option::Option<CheckpointEvery>,
-    #[doc = "How many to retain; default 2"]
+    #[doc = "How many to retain"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -167,7 +167,7 @@ impl ::std::str::FromStr for ConstraintKind {
 #[doc = "Runs the problem at several levels and checks how fast an error falls (D-104, P-10)"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct Convergence {
-    #[doc = "How many levels to run, the problem as written first; default 4"]
+    #[doc = "How many levels to run, the problem as written first"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -268,7 +268,7 @@ pub struct Eigen {
     pub a: ::std::string::String,
     #[doc = "Bilinear form of M, e.g. \"u*v*dx\""]
     pub b: ::std::string::String,
-    #[doc = "Eigenvalues wanted; default 6"]
+    #[doc = "Eigenvalues wanted"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -282,7 +282,7 @@ pub struct Eigen {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub target: ::std::option::Option<Quantity>,
-    #[doc = "Which eigenvalues; default smallest. target: the ones closest to target"]
+    #[doc = "Which eigenvalues; target: the ones closest to target"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -290,7 +290,7 @@ pub struct Eigen {
     )]
     pub which: ::std::option::Option<EigenWhich>,
 }
-#[doc = "Which eigenvalues; default smallest. target: the ones closest to target"]
+#[doc = "Which eigenvalues; target: the ones closest to target"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -397,7 +397,7 @@ impl ::std::convert::From<::std::collections::HashMap<::std::string::String, ::s
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
 #[serde(deny_unknown_fields)]
 pub struct Expect {
-    #[doc = "The time to compare at; default: the end"]
+    #[doc = "The time to compare at; without it the end"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -418,7 +418,7 @@ pub struct Expect {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub quantity: ::std::option::Option<::std::string::String>,
-    #[doc = "How far off it may be, relative to the value"]
+    #[doc = "How far off it may be, relative to the value; give rtol, atol or both"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -488,7 +488,7 @@ impl ::std::convert::From<::std::vec::Vec<::std::vec::Vec<::std::string::String>
 )]
 #[serde(deny_unknown_fields)]
 pub struct Failure {
-    #[doc = "What a numerical failure in a time step does. stop (default): the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row"]
+    #[doc = "What a numerical failure in a time step does. stop: the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -496,7 +496,7 @@ pub struct Failure {
     )]
     pub on_numerical: ::std::option::Option<FailureOnNumerical>,
 }
-#[doc = "What a numerical failure in a time step does. stop (default): the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row"]
+#[doc = "What a numerical failure in a time step does. stop: the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -568,7 +568,7 @@ pub struct Field {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub components: ::std::option::Option<FieldComponents>,
-    #[doc = "D-041; default unknown"]
+    #[doc = "unknown: solved for; aux: extra data in the system; qp_state: values at quadrature points (D-041)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -698,7 +698,7 @@ impl ::std::str::FromStr for FieldComponentsString {
         }
     }
 }
-#[doc = "D-041; default unknown"]
+#[doc = "unknown: solved for; aux: extra data in the system; qp_state: values at quadrature points (D-041)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -756,7 +756,7 @@ impl ::std::str::FromStr for FieldKind {
 #[doc = "Initial data for one field: value, rate, d2, ... and method (D-036)"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct Initial {
-    #[doc = "default project"]
+    #[doc = "project: the closest function of the space (L2); interpolate: exact at its nodes (D-036)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -766,7 +766,7 @@ pub struct Initial {
     #[serde(flatten)]
     pub extra: ::std::collections::HashMap<::std::string::String, Value>,
 }
-#[doc = "default project"]
+#[doc = "project: the closest function of the space (L2); interpolate: exact at its nodes (D-036)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -839,14 +839,14 @@ pub struct Memory {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub budget: ::std::option::Option<MemoryBudget>,
-    #[doc = "D-074; default off"]
+    #[doc = "Large memory pages for large arrays, on Linux (D-074)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub huge_pages: ::std::option::Option<MemoryHugePages>,
-    #[doc = "default \"32 MiB\" (D-074)"]
+    #[doc = "Smallest array that gets huge pages (D-074)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -973,7 +973,7 @@ impl<'de> ::serde::Deserialize<'de> for MemoryBudgetString {
             })
     }
 }
-#[doc = "D-074; default off"]
+#[doc = "Large memory pages for large arrays, on Linux (D-074)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -1044,7 +1044,7 @@ impl ::std::str::FromStr for MemoryHugePages {
 )]
 #[serde(deny_unknown_fields)]
 pub struct Mesh {
-    #[doc = "When edges, faces and their neighbours are found. declared (default): before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)"]
+    #[doc = "When edges, faces and their neighbours are found. declared: before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1052,7 +1052,7 @@ pub struct Mesh {
     )]
     pub topology: ::std::option::Option<MeshTopology>,
 }
-#[doc = "When edges, faces and their neighbours are found. declared (default): before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)"]
+#[doc = "When edges, faces and their neighbours are found. declared: before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -1154,7 +1154,7 @@ pub struct Meta {
 )]
 #[serde(deny_unknown_fields)]
 pub struct MixedPart {
-    #[doc = "Number of components, or \"scalar\" or \"vector\" (one per axis); default scalar"]
+    #[doc = "Number of components, or \"scalar\" or \"vector\" (one per axis)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1168,28 +1168,28 @@ pub struct MixedPart {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub degree: ::std::option::Option<u64>,
-    #[doc = "The element module; default: Lagrange, built into the kernel"]
+    #[doc = "The element module; without one Lagrange, built into the kernel"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub element: ::std::option::Option<ModuleRef>,
-    #[doc = "The module that numbers the unknowns; default: built into the kernel"]
+    #[doc = "The module that numbers the unknowns; without one the kernel does it"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub function_space: ::std::option::Option<ModuleRef>,
-    #[doc = "The module for the integration points; default: built into the kernel"]
+    #[doc = "The module for the integration points; without one the kernel does it"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub quadrature: ::std::option::Option<ModuleRef>,
-    #[doc = "Unit of this part; default: the field's `units`"]
+    #[doc = "Unit of this part; without it the field's `units`"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1197,7 +1197,7 @@ pub struct MixedPart {
     )]
     pub units: ::std::option::Option<::std::string::String>,
 }
-#[doc = "Number of components, or \"scalar\" or \"vector\" (one per axis); default scalar"]
+#[doc = "Number of components, or \"scalar\" or \"vector\" (one per axis)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -1383,7 +1383,7 @@ impl<'de> ::serde::Deserialize<'de> for ModuleRef {
 )]
 #[serde(deny_unknown_fields)]
 pub struct Modules {
-    #[doc = "Extra folders before the default search path (D-087)"]
+    #[doc = "Extra folders, searched before the usual ones (D-087)"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub search_path: ::std::vec::Vec<::std::string::String>,
     #[doc = "Update policy (D-105)"]
@@ -1466,35 +1466,35 @@ impl ::std::str::FromStr for ModulesUpdate {
 )]
 #[serde(deny_unknown_fields)]
 pub struct Nonlinear {
-    #[doc = "Residual norm that is always small enough, in the unit of the weak form; default 0"]
+    #[doc = "Residual norm that is always small enough, in the unit of the weak form"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub atol: ::std::option::Option<f64>,
-    #[doc = "Assemble the Jacobian in every k-th iteration only and reuse it in between; default 1 (D-101)"]
+    #[doc = "Assemble the Jacobian in every k-th iteration only and reuse it in between (D-101)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub jacobian_every: ::std::option::Option<::std::num::NonZeroU64>,
-    #[doc = "Halve a step that does not make the residual smaller; default false (D-101)"]
+    #[doc = "Halve a step that does not make the residual smaller (D-101)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub line_search: ::std::option::Option<bool>,
-    #[doc = "Default 25"]
+    #[doc = "Iterations before the run fails"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub max_iterations: ::std::option::Option<::std::num::NonZeroU64>,
-    #[doc = "Relative to the residual of the start; default 1e-10"]
+    #[doc = "Relative to the residual of the start"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1508,24 +1508,24 @@ pub struct Nonlinear {
 )]
 #[serde(deny_unknown_fields)]
 pub struct Output {
-    #[doc = "Fields to write; default all"]
+    #[doc = "Fields to write; without it all"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub fields: ::std::vec::Vec<::std::string::String>,
-    #[doc = "D-017; default vtk"]
+    #[doc = "Order of the nodes in a cell, in the files; without it the one the writer takes (D-017)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub node_ordering: ::std::option::Option<OutputNodeOrdering>,
-    #[doc = "D-103; default snap"]
+    #[doc = "An output time between two steps: snap takes the nearest step, interpolate asks the time integrator (D-103)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub off_grid: ::std::option::Option<OutputOffGrid>,
-    #[doc = "Output times; default start and end only (D-103)"]
+    #[doc = "Output times; without them the start and the end only (D-103)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1533,7 +1533,7 @@ pub struct Output {
     )]
     pub times: ::std::option::Option<OutputTimes>,
 }
-#[doc = "D-017; default vtk"]
+#[doc = "Order of the nodes in a cell, in the files; without it the one the writer takes (D-017)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -1584,7 +1584,7 @@ impl ::std::str::FromStr for OutputNodeOrdering {
         }
     }
 }
-#[doc = "D-103; default snap"]
+#[doc = "An output time between two steps: snap takes the nearest step, interpolate asks the time integrator (D-103)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -1635,7 +1635,7 @@ impl ::std::str::FromStr for OutputOffGrid {
         }
     }
 }
-#[doc = "Output times; default start and end only (D-103)"]
+#[doc = "Output times; without them the start and the end only (D-103)"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
 pub enum OutputTimes {
     #[serde(rename = "every")]
@@ -1851,7 +1851,7 @@ pub struct ProblemFile {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub units: ::std::option::Option<Units>,
-    #[doc = "Default writer: vtkhdf (D-084)"]
+    #[doc = "Modules that write the results; without one fem.ref.vtkhdf (D-084)"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub writer: ::std::vec::Vec<Slot>,
 }
@@ -1987,7 +1987,7 @@ pub struct Runtime {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub affinity: ::std::option::Option<::std::string::String>,
-    #[doc = "default 256 (D-100)"]
+    #[doc = "Most service calls in one batch (D-100)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -2015,21 +2015,21 @@ pub struct Runtime {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub deterministic_chunk: ::std::option::Option<::std::num::NonZeroU64>,
-    #[doc = "default 2 (D-071)"]
+    #[doc = "Threads that read, write and talk to modules (D-071)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub io_threads: ::std::option::Option<::std::num::NonZeroU64>,
-    #[doc = "How deep service calls may nest, module to module; default 8 (D-098)"]
+    #[doc = "How deep service calls may nest, module to module (D-098)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub max_service_depth: ::std::option::Option<::std::num::NonZeroU64>,
-    #[doc = "cores kept back for modules (D-094); default 0"]
+    #[doc = "cores kept back for modules (D-094)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -2219,28 +2219,28 @@ pub struct SlotOptional {
 )]
 #[serde(deny_unknown_fields)]
 pub struct Space {
-    #[doc = "Number of components, or \"scalar\" or \"vector\" (one per axis); default scalar"]
+    #[doc = "Number of components, or \"scalar\" or \"vector\" (one per axis)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub components: ::std::option::Option<SpaceComponents>,
-    #[doc = "Degree of the polynomials"]
+    #[doc = "Degree of the polynomials; a qp_state field without one takes twice the highest degree of the unknowns"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub degree: ::std::option::Option<u64>,
-    #[doc = "The element module; default: Lagrange, built into the kernel"]
+    #[doc = "The element module; without one Lagrange, built into the kernel"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub element: ::std::option::Option<ModuleRef>,
-    #[doc = "The module that numbers the unknowns; default: built into the kernel"]
+    #[doc = "The module that numbers the unknowns; without one the kernel does it"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -2250,7 +2250,7 @@ pub struct Space {
     #[doc = "Sub-spaces of a mixed space, e.g. Taylor-Hood"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub mixed: ::std::vec::Vec<MixedPart>,
-    #[doc = "The module for the integration points; default: built into the kernel"]
+    #[doc = "The module for the integration points; without one the kernel does it"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -2258,7 +2258,7 @@ pub struct Space {
     )]
     pub quadrature: ::std::option::Option<ModuleRef>,
 }
-#[doc = "Number of components, or \"scalar\" or \"vector\" (one per axis); default scalar"]
+#[doc = "Number of components, or \"scalar\" or \"vector\" (one per axis)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -2387,7 +2387,7 @@ impl ::std::str::FromStr for SpaceComponentsString {
 )]
 #[serde(deny_unknown_fields)]
 pub struct SpaceSettings {
-    #[doc = "Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use; default true. The numbering of a function_space module is never changed (D-083)"]
+    #[doc = "Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use. The numbering of a function_space module is never changed (D-083)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -2435,14 +2435,14 @@ pub struct Time {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub end: ::std::option::Option<Quantity>,
-    #[doc = "Rejected steps in a row before the run fails; default 10 (D-099)"]
+    #[doc = "Rejected steps in a row before the run fails (D-099)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub max_rejects: ::std::option::Option<u64>,
-    #[doc = "When it starts; default 0"]
+    #[doc = "When it starts"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -2450,7 +2450,7 @@ pub struct Time {
     )]
     pub start: ::std::option::Option<Quantity>,
 }
-#[doc = "Longest time one call of the module may take, such as \"90 s\" or \"2 h\"; then the run ends with transport.timeout. Default: the timeout of its manifest, else no limit (D-081)"]
+#[doc = "Longest time one call of the module may take, such as \"90 s\" or \"2 h\"; then the run ends with transport.timeout. Without it the timeout of its manifest holds, else there is no limit (D-081)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -2499,14 +2499,14 @@ pub struct Units {
     #[doc = "name = unit expression (D-067)"]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub aliases: ::std::collections::HashMap<::std::string::String, ::std::string::String>,
-    #[doc = "units_check (D-015); default error"]
+    #[doc = "What a wrong or missing unit does (D-015)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub check: ::std::option::Option<UnitsCheck>,
-    #[doc = "D-027; default si"]
+    #[doc = "si: every value has its unit; nondimensional: plain numbers (D-027)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -2521,7 +2521,7 @@ pub struct Units {
     )]
     pub time_scale: ::std::option::Option<Quantity>,
 }
-#[doc = "units_check (D-015); default error"]
+#[doc = "What a wrong or missing unit does (D-015)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -2576,7 +2576,7 @@ impl ::std::str::FromStr for UnitsCheck {
         }
     }
 }
-#[doc = "D-027; default si"]
+#[doc = "si: every value has its unit; nondimensional: plain numbers (D-027)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
