@@ -25,7 +25,7 @@ mod deferred;
 mod modules;
 mod sdk;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -212,8 +212,9 @@ fn gen_catalog(root: &Path) -> Result<String, String> {
     let mut src = String::new();
     writeln!(src, "{HEADER}// Source: schemas/error/catalog.toml\n").unwrap();
     src.push_str("//! Error and warning codes from the catalog (D-106).\n\n");
-    src.push_str("use crate::{CatalogEntry, Category};\n\n");
+    src.push_str("use crate::{CatalogEntry, Category, Explain, Level};\n\n");
 
+    let explain = explanations(&doc)?;
     for (section, is_error) in [("errors", true), ("warnings", false)] {
         let table = doc
             .get(section)
@@ -269,9 +270,16 @@ fn gen_catalog(root: &Path) -> Result<String, String> {
                 .and_then(|m| m.as_str())
                 .unwrap_or_default();
             let from = v.get("from").and_then(|m| m.as_str()).unwrap_or_default();
+            let level = match (is_error, v.get("level").and_then(|l| l.as_str())) {
+                (true, None) => "Error",
+                (false, None | Some("warning")) => "Warning",
+                (false, Some("info")) => "Info",
+                (_, Some(l)) => return Err(format!("catalog: {code} has the level {l}")),
+            };
+            let explain = &explain[code.as_str()];
             writeln!(
                 src,
-                "    CatalogEntry {{ code: {module}::{}, category: {category}, meaning: {meaning:?}, from: {from:?} }},",
+                "    CatalogEntry {{ code: {module}::{}, category: {category}, meaning: {meaning:?}, from: {from:?}, level: Level::{level}, explain: {explain} }},",
                 const_name(code)
             )
             .unwrap();
@@ -279,6 +287,63 @@ fn gen_catalog(root: &Path) -> Result<String, String> {
         src.push_str("];\n\n");
     }
     rustfmt(root, &src)
+}
+
+/// The `[explain]` tables as Rust, by code: one for every code in use, and
+/// `related` names such codes.
+fn explanations(doc: &toml::Table) -> Result<BTreeMap<&str, String>, String> {
+    let live = |s: &str| doc[s].as_table().into_iter().flatten();
+    let all = live("errors").chain(live("warnings"));
+    let live: BTreeSet<&str> = all
+        .filter(|c| !retired(c.1))
+        .map(|c| c.0.as_str())
+        .collect();
+    let tables = doc.get("explain").and_then(|e| e.as_table());
+    let tables = tables.ok_or("catalog: no [explain]")?;
+    if let Some(c) = tables.keys().find(|c| !live.contains(c.as_str())) {
+        return Err(format!(
+            "catalog: [explain] has {c}, which is no code in use"
+        ));
+    }
+    let mut out = BTreeMap::new();
+    for code in live.iter().copied() {
+        let bad = |m: &str| format!("catalog: [explain.\"{code}\"] {m}");
+        let t = tables.get(code).and_then(|t| t.as_table());
+        let t = t.ok_or(bad("is missing"))?;
+        let known = ["causes", "fix", "before", "after", "related", "details"];
+        if let Some(k) = t.keys().find(|k| !known.contains(&k.as_str())) {
+            return Err(bad(&format!("has the key {k}")));
+        }
+        let text = |k: &str| {
+            t.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .trim_end()
+        };
+        let list = |k: &str| -> Vec<&str> {
+            let l = t.get(k).and_then(|v| v.as_array()).into_iter().flatten();
+            l.filter_map(|v| v.as_str()).collect()
+        };
+        if text("fix").is_empty() {
+            return Err(bad("has no fix"));
+        }
+        if let Some(r) = list("related").iter().find(|r| !live.contains(**r)) {
+            return Err(bad(&format!("names {r}, which is no code in use")));
+        }
+        out.insert(
+            code,
+            format!(
+                "Explain {{ causes: &{:?}, fix: {:?}, before: {:?}, after: {:?}, related: &{:?}, details: &{:?} }}",
+                list("causes"),
+                text("fix"),
+                text("before"),
+                text("after"),
+                list("related"),
+                list("details"),
+            ),
+        );
+    }
+    Ok(out)
 }
 
 /// The code stays in the catalog so that nobody uses it again, and nowhere
@@ -389,6 +454,11 @@ fn gen_schema(root: &Path, spec: &SchemaSpec) -> Result<String, String> {
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     // typify reads the draft-07 layout: `definitions` instead of `$defs`.
     to_draft07(&mut value);
+    // With a default typify fills in the value, and what the file does not
+    // say would no longer show. The code has the defaults of a problem.
+    if spec.file.starts_with("problem/") {
+        without_defaults(&mut value);
+    }
     let root_schema: schemars::schema::RootSchema =
         serde_json::from_value(value).map_err(|e| format!("{}: {e}", spec.file))?;
     let mut space = typify::TypeSpace::new(&typify::TypeSpaceSettings::default());
@@ -400,6 +470,22 @@ fn gen_schema(root: &Path, spec: &SchemaSpec) -> Result<String, String> {
         .map_err(|e| format!("{}: typify: {e}", spec.file))?;
     let src = format!("{HEADER}// Source: schemas/{}\n\n{}", spec.file, tokens);
     rustfmt(root, &src)
+}
+
+/// Takes the `default` of every property out.
+fn without_defaults(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Object(map) => {
+            if let Some(serde_json::Value::Object(props)) = map.get_mut("properties") {
+                for p in props.values_mut().filter_map(|p| p.as_object_mut()) {
+                    p.remove("default");
+                }
+            }
+            map.values_mut().for_each(without_defaults);
+        }
+        serde_json::Value::Array(list) => list.iter_mut().for_each(without_defaults),
+        _ => {}
+    }
 }
 
 fn to_draft07(v: &mut serde_json::Value) {

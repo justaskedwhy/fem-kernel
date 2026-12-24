@@ -122,8 +122,22 @@ pub trait ModuleHandle: Send + Sync + std::fmt::Debug {
     fn request(&self, req: Request<'_>, cb: &mut dyn Callbacks) -> Result<Response, ErrorObject>;
     /// Stops the module: polite `shutdown`, then kill after `grace`.
     fn shutdown(&self, grace: Duration);
+    /// The most memory its process held so far, in bytes. The kernel's own
+    /// for a library.
+    fn peak_memory(&self) -> Option<u64> {
+        None
+    }
     /// For downcasting (the compiled-kernel plug needs the T2 table).
     fn as_any(&self) -> &dyn std::any::Any;
+}
+
+/// The high-water mark of the resident memory of a process, where the
+/// system tells it (`/proc`).
+pub(crate) fn peak_of(pid: &str) -> Option<u64> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let line = text.lines().find_map(|l| l.strip_prefix("VmHWM:"))?;
+    let kib: u64 = line.trim().trim_end_matches("kB").trim().parse().ok()?;
+    Some(kib * 1024)
 }
 
 /// A transport failure as an ErrorObject.
@@ -467,6 +481,11 @@ impl ModuleHandle for T1Handle {
         }
     }
 
+    fn peak_memory(&self) -> Option<u64> {
+        let p = self.proc.try_lock().ok()?;
+        peak_of(&p.as_ref()?.pid()?.to_string())
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -603,6 +622,7 @@ impl ModuleHandle for T0Handle {
             }
         }
         let call = T0Call {
+            module: self.module.clone(),
             command: self.command.clone(),
             dir,
             params: Value::Object(params),
@@ -612,7 +632,20 @@ impl ModuleHandle for T0Handle {
             env,
         };
         // Dropping the call ends its process: there is no way to ask it.
-        let run = unless_interrupted(&self.ctrl_c, fem_transport::t0::run(&call, &self.alloc));
+        let run = async {
+            let run = fem_transport::t0::run(&call, &self.alloc);
+            match req.deadline {
+                None => run.await,
+                Some(d) => match tokio::time::timeout(d, run).await {
+                    Ok(r) => r,
+                    Err(_) => Err(TransportError::Timeout {
+                        module: self.module.clone(),
+                        after_s: d.as_secs_f64(),
+                    }),
+                },
+            }
+        };
+        let run = unless_interrupted(&self.ctrl_c, run);
         let out = block_on_io(self.rt.io(), run)
             .ok_or_else(|| interrupted_error(&self.module, req.method))?
             .map_err(|e| transport_error(&self.module, &e))?;

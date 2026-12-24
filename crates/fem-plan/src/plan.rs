@@ -110,7 +110,7 @@ pub fn plan(
     // the first dimension in which the forms make sense; if there is none,
     // the messages of the first one.
     let lower_in = |dim: u8| {
-        let mut d = Diags::new(&d.file, &d.text);
+        let mut d = Diags::new(d.sources.clone());
         let fields = lower::field_defs(&problem.doc, &pipe.uses(), ucx, dim, &mut d);
         let doc = &problem.doc;
         let forms = lower::lower(doc, ucx, &fields, &coeffs, &names, dim, dim, &mut d);
@@ -141,6 +141,7 @@ pub fn plan(
     });
     resolve::check_forms(
         &problem.doc,
+        host,
         ucx,
         &pipe,
         &forms,
@@ -171,15 +172,7 @@ pub fn plan(
         .iter()
         .map(|u| u.short().to_string())
         .collect();
-    let expect = Expectations::read(
-        &problem.doc,
-        ucx,
-        &unknowns,
-        &modules,
-        times.as_ref(),
-        stepped,
-        d,
-    );
+    let expect = Expectations::read(&problem.doc, ucx, &unknowns, &modules, times.as_ref(), d);
 
     // Phase 5: the graph, with the core grants (D-091).
     let graph = graph::build(&graph::Inputs {

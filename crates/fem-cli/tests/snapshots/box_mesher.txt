@@ -1,0 +1,31 @@
+fem.ref.box_mesher 1.0.0   mesher   Apache-2.0
+  Meshes squares, rectangles, cubes and boxes with tri, quad, tet or hex cells
+  of order 1 or 2.
+
+[geometry]
+  key     value
+  origin  list of length            The corner with the smallest coordinates; default 0
+  shape   square | rectangle | cube | box
+                                    (required) What to mesh
+  size    length or list of length  One length for a square or cube (default 1), else one per axis
+  tags    table                     Name = side, such as "x = 0", or a list of sides
+
+params
+  key    value
+  cell   tri | quad | tet | hex  Cell type; default quad in 2D and hex in 3D
+  cells  integer >= 1 or list of integer >= 1
+                                 (required) Cells per axis: one count for all axes, or one per axis
+  order  integer 1..2            Order of the geometry (nodes per cell); default 1
+
+example
+  [geometry]
+  shape = "square"
+
+  [mesher]
+  use = "fem.ref.box_mesher@^1"
+  params = { cells = 4 }
+
+ports (mesher/1; `?` marks what may be left out)
+  generate
+    takes  files: Params?, geometry: Params
+    gives  mesh: Mesh, refcells: RefCell[]?

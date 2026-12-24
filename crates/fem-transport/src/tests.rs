@@ -81,6 +81,7 @@ fn bad_messages_are_named() {
 #[test]
 fn t0_placeholders() {
     let call = T0Call {
+        module: fem_ids::ModuleId::new("test.echo"),
         command: vec![],
         dir: "/run/c1".into(),
         params: json!({}),

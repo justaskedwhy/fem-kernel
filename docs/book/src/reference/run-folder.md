@@ -17,6 +17,10 @@ given with `--out`. Nothing in it is changed later. It says what ran and what ca
 | `calls/` | the files that T0 modules get and give |
 | `spill/` | memory that did not fit; empty after the run |
 
+`calls` in `run.json` has one entry per call of a module: which one, its version and manifest,
+the params and seeds it got, the hashes of its inputs, how long it took, and how many bytes went
+in and out. `peak_memory` is the most its process has held so far.
+
 The checks of `[expect]` that need more than one mesh run their own problems, whose results
 are not kept.
 

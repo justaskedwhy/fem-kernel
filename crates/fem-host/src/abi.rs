@@ -469,6 +469,10 @@ impl ModuleHandle for T2Handle {
 
     fn shutdown(&self, _grace: std::time::Duration) {}
 
+    fn peak_memory(&self) -> Option<u64> {
+        crate::handle::peak_of("self")
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

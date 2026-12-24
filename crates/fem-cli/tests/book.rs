@@ -267,6 +267,40 @@ fn toml_has_only_keys_that_exist() {
     finish(&wrong);
 }
 
+/// The same for the examples in `fem explain`: what it says to write is
+/// right.
+#[test]
+fn examples_of_error_codes_have_only_keys_that_exist() {
+    let read = |name: &str| -> Value {
+        let p = root().join("schemas").join(format!("{name}.json"));
+        serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+    };
+    let schemas = [read("problem/1.0"), read("manifest/1.1")];
+    let mut wrong = Vec::new();
+    let mut seen = 0;
+    for e in fem_ids::ERRORS.iter().chain(fem_ids::WARNINGS) {
+        let text = e.explain.after;
+        // Some show a command or a line of a program.
+        if !text
+            .lines()
+            .any(|l| l.starts_with('[') || l.contains(" = "))
+        {
+            continue;
+        }
+        seen += 1;
+        match toml::from_str::<Value>(text) {
+            Ok(v) => {
+                let tries = schemas.iter().map(|s| unknown(&v, s, s, ""));
+                let least = tries.min_by_key(Vec::len).unwrap();
+                wrong.extend(least.iter().map(|w| format!("{}: {w}", e.code)));
+            }
+            Err(x) => wrong.push(format!("{}: {x}", e.code)),
+        }
+    }
+    assert!(seen > 20, "only {seen} examples");
+    finish(&wrong);
+}
+
 /// Feeds `text` to a program and gives what it complains about.
 fn feed(mut c: Command, text: &str) -> Option<String> {
     let mut p = c
@@ -316,6 +350,8 @@ fn python_and_cpp_parse() {
 struct Help {
     commands: BTreeSet<String>,
     options: BTreeSet<String>,
+    /// It takes something that is no command, such as a file.
+    arguments: bool,
 }
 
 fn help(path: &[String]) -> Help {
@@ -329,9 +365,11 @@ fn help(path: &[String]) -> Help {
     let mut h = Help {
         commands: BTreeSet::new(),
         options: BTreeSet::new(),
+        arguments: text.lines().any(|l| l == "Arguments:"),
     };
     let mut part = "";
-    for line in text.lines() {
+    // A long help has empty lines between the options.
+    for line in text.lines().filter(|l| !l.is_empty()) {
         if !line.starts_with(' ') {
             part = line;
             continue;
@@ -368,6 +406,9 @@ fn command_line(line: &str) -> Option<String> {
                 return Some(format!("`{line}`: there is no option {name}"));
             }
         } else if !h.commands.is_empty() {
+            if !h.commands.contains(w) && h.arguments {
+                break;
+            }
             if !h.commands.contains(w) {
                 return Some(format!("`{line}`: there is no command {w}"));
             }

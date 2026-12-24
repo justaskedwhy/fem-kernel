@@ -18,7 +18,17 @@ u = "2*nu*inner(eps, sym(grad(v)))*dx - p*div(v)*dx = dot(f, v)*dx"
 p = "q*div(u)*dx = 0"
 ```
 
-`define` gives names to parts of a form, in order. [Stokes flow](../examples/E04_stokes.md)
+`define` gives names to parts of a form, in order. A macro is a part with arguments:
+
+```toml
+[macros]
+"eps(u)" = "sym(grad(u))"
+"elastic(u, v, mu, lam)" = "2*mu*inner(eps(u), eps(v)) + lam*div(u)*div(v)"
+
+[equations]
+weak_form = "elastic(u, v, mu, lam)*dx = dot(f, v)*dx"
+```
+ [Stokes flow](../examples/E04_stokes.md)
 shows a complete problem with two fields.
 
 ## What a form can hold

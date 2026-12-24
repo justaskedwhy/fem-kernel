@@ -183,6 +183,8 @@ inline constexpr Code time_system{"plan.time_system", Category::unsupported};
 }  // namespace plan
 
 namespace problem {
+/// The file has no table that says what to solve
+inline constexpr Code empty{"problem.empty", Category::invalid_params};
 /// Same key set in two included files
 inline constexpr Code include_conflict{"problem.include_conflict", Category::invalid_params};
 /// Included file not found

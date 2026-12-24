@@ -21,6 +21,12 @@ use h5::types::{FloatSize, IntSize, TypeDescriptor, VarLenUnicode};
 
 use crate::{ArrayMeta, DType, Header, PxfBuilder, PxfError, PxfObject, Result};
 
+/// The version of the HDF5 library in use.
+pub fn library_version() -> String {
+    let (a, b, c) = h5::library_version();
+    format!("{a}.{b}.{c}")
+}
+
 /// How to write a file.
 #[derive(Clone, Debug)]
 pub struct H5Options {

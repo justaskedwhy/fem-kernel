@@ -8,10 +8,10 @@ use std::sync::Arc;
 use fem_host::{Host, ModuleRecord};
 use fem_ids::{codes, warnings};
 use fem_mesh::{RefCell, RefCellRegistry};
-use fem_schema::ErrorObject;
 use fem_schema::generated::problem::{
     ConstraintKind, ConvergenceVary, Eigen, OutputTimes, ProblemFile, Slot,
 };
+use fem_schema::{ErrorObject, suggest};
 use serde_json::{Map, Value as Json, json};
 
 use crate::diag::Diags;
@@ -45,6 +45,7 @@ fn module_slot(module: &str) -> Slot {
     Slot {
         fallback: None,
         params: Map::new(),
+        timeout: None,
         use_: module.parse().expect("a module reference"),
     }
 }
@@ -214,6 +215,8 @@ impl Pipeline {
 /// Times of the run, numbers in the run's time unit.
 #[derive(Clone, Debug)]
 pub struct Times {
+    /// The unit of these numbers.
+    pub unit: fem_units::Unit,
     /// Start.
     pub start: f64,
     /// End.
@@ -247,6 +250,15 @@ fn slot(
     ty: &str,
     d: &mut Diags,
 ) -> Option<SlotUse> {
+    if let Some(t) = &s.timeout {
+        // Seconds of the clock, whatever the units of the problem are.
+        match fem_host::negotiate::seconds(t, fem_units::UnitTable::builtin()) {
+            Ok(t) => host.set_timeout(name, t),
+            Err(e) => {
+                d.error(codes::PLAN_PROBLEM, &format!("{name}.timeout"), e);
+            }
+        }
+    }
     let mut tried = Vec::new();
     let all: Vec<_> = std::iter::once(&s.use_).chain(s.fallback.iter()).collect();
     for (k, r) in all.iter().enumerate() {
@@ -284,16 +296,74 @@ fn slot(
             Err(_) => continue,
         }
     }
-    d.error(
-        codes::PLAN_MODULE_MISSING,
-        &format!("{name}.use"),
-        format!(
-            "no installed module matches {} (search path: --module-dir, [modules] search_path, ./modules, ~/.fem/modules, FEM_MODULE_PATH)",
-            tried.join(" or ")
-        ),
-    )
-    .help = Some("`fem modules list` shows what is installed".into());
+    let why = host.registry().resolve(all[0].as_str()).err();
+    let m = match (&tried[..], why) {
+        ([_], Some(e)) => e.message,
+        _ => format!("no installed module matches {}", tried.join(" or ")),
+    };
+    let id = |r: &str| r.split('@').next().unwrap_or(r).to_string();
+    let near = tried.iter().find_map(|r| {
+        let near = host.registry().suggest(&id(r))?;
+        (near != id(r)).then_some(near)
+    });
+    let x = d.error(codes::PLAN_MODULE_MISSING, &format!("{name}.use"), m);
+    x.suggestion = near.map(|s| format!("did you mean {s}?"));
+    x.help = Some(
+        "name an installed module, or install one with `fem modules add`; `fem modules list` shows all"
+            .into(),
+    );
+    x.notes.push(installed(host, ty));
+    x.notes.push(
+        "searched: --module-dir, [modules] search_path, ./modules, ~/.fem/modules, FEM_MODULE_PATH"
+            .into(),
+    );
     None
+}
+
+/// "installed linalg modules: fem.ref.direct, fem.ref.cg_amg".
+fn installed(host: &Host, ty: &str) -> String {
+    let (what, all) = match ty {
+        ANY => {
+            let all = host.registry().modules();
+            ("", all.map(|m| m.id.to_string()).collect())
+        }
+        _ => (ty, host.registry().of_type(ty)),
+    };
+    let sep = if what.is_empty() { "" } else { " " };
+    let none = "none".to_string();
+    let all = Some(all.join(", "))
+        .filter(|l| !l.is_empty())
+        .unwrap_or(none);
+    format!("installed {what}{sep}modules: {all}")
+}
+
+/// The module to name in an example for the slot `table`: an installed one,
+/// of the reference modules if there is one, and for the linear solver one
+/// that takes every matrix and nothing else (iterative ones take aux ports).
+fn sample(host: &Host, table: &str, ty: &str) -> String {
+    let eigen = |m: &ModuleRecord| {
+        let ops = m.capability("ops").and_then(Json::as_array);
+        ops.is_some_and(|o| o.contains(&json!("eigen")))
+    };
+    let all = host.registry().modules().filter(|m| m.module_type() == ty);
+    let all = all.filter(|m| ty != "linalg" || eigen(m) == (table == "linalg.eigen"));
+    let first = all.min_by_key(|m| {
+        let own = !m.id.as_str().starts_with("fem.");
+        let aux = m.capability("aux_ports").is_some();
+        (own, !crate::checks::takes_general(m), aux, m.id.to_string())
+    });
+    first.map_or("<module id>@^1".into(), |m| {
+        format!("{}@^{}", m.id, m.version.major)
+    })
+}
+
+/// How to fill an empty slot: its table, with an installed module.
+fn fill(host: &Host, table: &str, ty: &str, x: &mut fem_schema::Diagnostic) {
+    let use_ = sample(host, table, ty);
+    x.help = Some(format!(
+        "add a [{table}] table, e.g.\n[{table}]\nuse = \"{use_}\""
+    ));
+    x.notes.push(installed(host, ty));
 }
 
 /// Phase 2 and the module checks of phase 3.
@@ -308,11 +378,8 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         _ if !kept("mesh") => None,
         Some(s) => slot(host, s, "mesher", "mesh", "mesher", d),
         None => {
-            d.error(
-                codes::PLAN_PROBLEM,
-                "mesher",
-                "the problem needs a [mesher] (fem.ref.gmsh reads mesh files)",
-            );
+            let x = d.error(codes::PLAN_MODULE_MISSING, "", "no mesher chosen");
+            fill(host, "mesher", "mesher", x);
             None
         }
     };
@@ -354,6 +421,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     let formulation = own.and_then(|e| {
         let s = Slot {
             params: e.params.clone(),
+            timeout: e.timeout.clone(),
             ..module_slot(e.use_.as_ref()?.as_str())
         };
         if doc.form_compiler.is_some() || !doc.form_transform.is_empty() {
@@ -383,11 +451,12 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         }
     }
     if kept("solve") && !linalg.contains_key("default") && !doc.linalg.contains_key("default") {
-        d.error(
+        let x = d.error(
             codes::PLAN_MODULE_MISSING,
             "linalg",
-            "the problem needs a [linalg.default] slot (the kernel has no built-in linear solver)",
+            "no linear solver chosen",
         );
+        fill(host, "linalg.default", "linalg", x);
     }
     let mut spaces = BTreeMap::new();
     for (f, def) in doc.fields.iter().filter(|_| kept("function_space")) {
@@ -429,6 +498,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         }
         let s = Slot {
             params: bc.params.clone(),
+            timeout: bc.timeout.clone(),
             ..module_slot(m.as_str())
         };
         bcs.extend(slot(host, &s, &name, "bc", "bc", d));
@@ -579,6 +649,7 @@ fn cell_types(
                         Ok(r) => Slot {
                             fallback: None,
                             params: Map::new(),
+                            timeout: s.timeout.clone(),
                             use_: r,
                         },
                         Err(_) => {
@@ -643,6 +714,7 @@ fn spans(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Vec<SpanUse> {
         let given = Slot {
             fallback: None,
             params: s.params.clone(),
+            timeout: s.timeout.clone(),
             use_: s.use_.clone(),
         };
         let Some(mut u) = slot(host, &given, &name, "mesh", "monolithic", d) else {
@@ -742,7 +814,7 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
             (false, None) => second,
         };
         t_unit = Some(want);
-        ucx.same("the time", u, want, path, d).then_some(v)
+        ucx.time_in(v, u, want, path, d)
     };
     let tt = doc.time.as_ref();
     let end = time(tt.and_then(|t| t.end.as_ref()), "time.end", d);
@@ -782,6 +854,11 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
         Some(OutputTimes::At(list)) => {
             for (k, q) in list.iter().enumerate() {
                 if let Some(v) = time(Some(q), &format!("output.times.at[{k}]"), d) {
+                    // `end` in another unit may differ in the last digit.
+                    let v = match (v - end).abs() < 1e-12 * end.abs() {
+                        true => end,
+                        false => v,
+                    };
                     if v < start || v > end {
                         d.error(
                             codes::PLAN_PROBLEM,
@@ -811,11 +888,13 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
             checkpoint_every = time(Some(&q), "checkpoint.every", d);
         }
     }
+    let unit = t_unit.unwrap_or(second);
     let interpolate = out
         .and_then(|o| o.off_grid.as_ref())
         .map(|g| serde_json::to_value(g).ok() == Some(json!("interpolate")))
         .unwrap_or(false);
     Some(Times {
+        unit,
         start,
         end,
         dt0,
@@ -895,8 +974,10 @@ fn accepts(rec: &ModuleRecord) -> Accepts {
 
 /// The checks on the equations, the time system, initial data and output
 /// (D-033, D-036, D-037, D-103).
+#[allow(clippy::too_many_arguments)] // everything planned so far
 pub fn check_forms(
     doc: &ProblemFile,
+    host: &Host,
     ucx: &UnitCtx,
     pipe: &Pipeline,
     forms: &Forms,
@@ -936,7 +1017,7 @@ pub fn check_forms(
         }
     }
     if let Some(e) = &doc.eigen {
-        check_eigen(doc, e, ucx, pipe, forms, d);
+        check_eigen(doc, e, host, ucx, pipe, forms, d);
     }
     if let Some(s) = pipe.solver() {
         let at = &s.slot.slot;
@@ -956,11 +1037,11 @@ pub fn check_forms(
         _ if pipe.solver().is_some() => {}
         (_, true) if forms.eigen => {}
         (None, true) => {
-            d.error(
-                codes::PLAN_TIME_SYSTEM,
-                "time_integrator",
-                "the weak form has time derivatives: add a [time_integrator], or write an eigenvalue problem with [eigen]",
-            );
+            let m = "the weak form has time derivatives, and no time integrator is chosen";
+            let x = d.error(codes::PLAN_TIME_SYSTEM, "time_integrator", m);
+            fill(host, "time_integrator", "time_integrator", x);
+            x.notes
+                .push("or write an eigenvalue problem with [eigen]".into());
         }
         (Some(_), false) => {
             d.error(
@@ -1059,7 +1140,10 @@ pub fn check_forms(
         } else {
             continue;
         };
-        d.error(codes::PLAN_PROBLEM, &format!("output.fields[{k}]"), msg);
+        let names: Vec<String> = forms.fields.iter().map(|x| x.name.clone()).collect();
+        let x = d.error(codes::PLAN_PROBLEM, &format!("output.fields[{k}]"), msg);
+        x.suggestion = suggest(f, &names).map(|s| format!("did you mean `{s}`?"));
+        x.help = Some(format!("the fields are {}", names.join(", ")));
     }
     // Initial conditions (D-036).
     let need = forms.max_order.ceil() as usize;
@@ -1082,10 +1166,14 @@ pub fn check_forms(
         forms.fields.iter().any(|f| f.name == *n) || forms.points.iter().any(|f| f.name == *n)
     };
     for n in doc.initial.keys().filter(|n| !known(n)) {
-        d.error(
+        let points = forms.points.iter().map(|f| f.name.clone());
+        let all = forms.fields.iter().map(|f| f.name.clone());
+        let all: Vec<String> = all.chain(points).collect();
+        d.no_field(
             codes::PLAN_INITIAL_CONDITIONS,
             &format!("initial.{n}"),
-            format!("{n} is not an unknown field"),
+            n,
+            &all,
         );
     }
     for f in &forms.fields {
@@ -1280,6 +1368,7 @@ fn check_aux_ports(u: &SlotUse, slot: &str, d: &mut Diags) {
 fn check_eigen(
     doc: &ProblemFile,
     e: &Eigen,
+    host: &Host,
     ucx: &UnitCtx,
     pipe: &Pipeline,
     forms: &Forms,
@@ -1325,11 +1414,9 @@ fn check_eigen(
         // A slot that is there but did not resolve has its own message.
         None if doc.linalg.contains_key("eigen") => {}
         None => {
-            d.error(
-                codes::PLAN_MODULE_MISSING,
-                "linalg",
-                "an eigenvalue problem needs a [linalg.eigen] slot, e.g. use = \"fem.ref.eigen@^1\"",
-            );
+            let m = "no eigenvalue solver chosen";
+            let x = d.error(codes::PLAN_MODULE_MISSING, "linalg", m);
+            fill(host, "linalg.eigen", "linalg", x);
         }
     }
     let mut bad = |at: &str, m: &str| {
@@ -1349,5 +1436,27 @@ fn check_eigen(
             _ => {}
         },
         (None, false) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `fem keys nonlinear` shows the defaults that Newton takes.
+    #[test]
+    fn newton_defaults_are_those_of_the_schema() {
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../schemas/problem/1.0.json"
+        );
+        let schema: Json = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        let d = |k: &str| &schema["$defs"]["Nonlinear"]["properties"][k]["default"];
+        let s = NewtonSettings::default();
+        assert_eq!(d("rtol").as_f64(), Some(s.rtol));
+        assert_eq!(d("atol").as_f64(), Some(s.atol));
+        assert_eq!(d("max_iterations"), s.max_iterations);
+        assert_eq!(d("line_search"), s.line_search);
+        assert_eq!(d("jacobian_every"), s.jacobian_every);
     }
 }

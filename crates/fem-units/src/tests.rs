@@ -6,6 +6,17 @@ fn u(s: &str) -> Unit {
 }
 
 #[test]
+fn a_scale_applies_without_extra_digits() {
+    let to_s = |v: f64, unit: &str| u(unit).scale.apply(v);
+    assert_eq!(to_s(0.1, "min"), 6.0);
+    assert_eq!(to_s(2000.0, "ms"), 2.0);
+    assert_eq!(to_s(0.5, "h"), 1800.0);
+    assert_eq!(to_s(3.0, "us"), 3e-6);
+    let deg = u("deg").scale.apply(180.0);
+    assert!((deg - std::f64::consts::PI).abs() < 1e-15);
+}
+
+#[test]
 fn known_equalities() {
     assert_eq!(u("Pa"), u("N/m^2"));
     assert_eq!(u("J"), u("N*m"));

@@ -11,7 +11,8 @@ use fem_schema::ErrorObject;
 use fem_tools as tools;
 use serde_json::json;
 
-use crate::{Console, ScopeArgs, fail, scope};
+use crate::console::Console;
+use crate::{ScopeArgs, fail, scope};
 
 #[derive(Args, Debug)]
 pub struct ConformArgs {

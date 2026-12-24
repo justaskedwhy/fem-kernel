@@ -77,8 +77,8 @@ import numpy as np
 from fem_sdk import pxf
 from fem_sdk.testing import FakeKernel, systems
 
-from dense import mod
-from my_scheme import mod as integrator
+from mylab_dense import mod          # the package of the module mylab.dense
+from mylab_my_scheme import mod as integrator
 
 
 def test_solve():

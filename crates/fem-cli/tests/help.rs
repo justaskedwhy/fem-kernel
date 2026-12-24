@@ -1,0 +1,539 @@
+//! What helps the user: messages with a way out, `fem explain`, `fem keys`,
+//! `fem modules show`, `fem new problem`, the schema for editors, `fem
+//! doctor`, and the words of every `--help`.
+//!
+//! The snapshots are in `tests/snapshots`; `FEM_BLESS=1 cargo test -p
+//! fem-cli --test help` writes them anew.
+
+mod support;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::Value;
+use support::project::{Project, example, with};
+use support::{modules, text};
+
+fn fem(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_fem"))
+        .env("FEM_BUILTIN_MODULES", modules())
+        .env("HOME", dir)
+        .env_remove("FEM_MODULE_PATH")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("fem runs")
+}
+
+fn ok(dir: &Path, args: &[&str]) -> String {
+    let o = fem(dir, args);
+    assert!(o.status.success(), "{args:?}:\n{}", text(&o));
+    String::from_utf8(o.stdout).unwrap()
+}
+
+/// What a failing command says.
+fn fails(dir: &Path, args: &[&str]) -> String {
+    let o = fem(dir, args);
+    assert_eq!(o.status.code(), Some(1), "{args:?}:\n{}", text(&o));
+    text(&o)
+}
+
+fn has(said: &str, all: &[&str]) {
+    for w in all {
+        assert!(said.contains(w), "no {w:?} in\n{said}");
+    }
+}
+
+/// `new` against the file in `tests/snapshots`.
+fn snapshot(name: &str, new: &str) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots");
+    let file = dir.join(name);
+    if std::env::var_os("FEM_BLESS").is_some() {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, new).unwrap();
+        return;
+    }
+    let old = std::fs::read_to_string(&file).unwrap_or_default();
+    let at = old.lines().zip(new.lines()).position(|(a, b)| a != b);
+    let at = at.unwrap_or(old.lines().count().min(new.lines().count()));
+    let line = |t: &str| t.lines().nth(at).unwrap_or("(the end)").to_string();
+    assert!(
+        old == new,
+        "{name}:{} is\n  {}\nand was\n  {}\nIf that is meant: FEM_BLESS=1 cargo test -p fem-cli --test help",
+        at + 1,
+        line(new),
+        line(&old)
+    );
+}
+
+#[test]
+fn the_help_of_every_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut all = String::new();
+    let mut open = vec![vec![]];
+    while let Some(path) = open.pop() {
+        let mut args: Vec<&str> = path.iter().map(String::as_str).collect();
+        args.push("--help");
+        let help = ok(dir.path(), &args);
+        let own = help.split("Commands:\n").nth(1).unwrap_or_default();
+        let names = own.lines().take_while(|l| l.starts_with("  "));
+        let names = names.filter_map(|l| l.split_whitespace().next());
+        let below: Vec<_> = names
+            .filter(|n| *n != "help")
+            .map(|n| [path.clone(), vec![n.to_string()]].concat())
+            .collect();
+        open.extend(below.into_iter().rev());
+        all += &format!("==== fem {}\n{}\n", args.join(" "), help.trim_end());
+    }
+    snapshot("help.txt", &all);
+}
+
+const POISSON: &str = r#"schema = "fem.problem/1.0"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 4 }
+
+[fields.u]
+space = { degree = 1 }
+
+[equations]
+weak_form = "inner(grad(u), grad(v))*dx = v*dx"
+
+[[bc]]
+field = "u"
+on = "left"
+value = 0
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+"#;
+
+/// Each mistake gets one message with its line, a way out and where to read
+/// on; what is installed comes from the registry.
+#[test]
+fn messages_of_a_problem_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut all = String::new();
+    let cases: [(&str, &str, &str); 11] = [
+        ("a key", "degree = 1", "degre = 1"),
+        ("a table", "[linalg.default]", "[linalgs.default]"),
+        ("a value of a module", "\"square\"", "\"sqare\""),
+        ("a param of a module", "cells = 4", "cels = 4"),
+        ("a tag", "\"left\"", "\"lfet\""),
+        ("a field", "field = \"u\"", "field = \"w\""),
+        ("a module", "box_mesher", "box_meshr"),
+        ("a module without its publisher", "fem.ref.direct", "direct"),
+        (
+            "no solver",
+            "[linalg.default]\nuse = \"fem.ref.direct@^1\"\n",
+            "",
+        ),
+        (
+            "no mesher",
+            "[mesher]\nuse = \"fem.ref.box_mesher@^1\"\nparams = { cells = 4 }\n",
+            "",
+        ),
+        ("a function", "grad(v)", "gard(v)"),
+    ];
+    for (what, old, new) in cases {
+        std::fs::write(dir.path().join("p.toml"), with(POISSON, old, new)).unwrap();
+        let o = fem(dir.path(), &["check", "p.toml", "--out", "x"]);
+        assert_eq!(o.status.code(), Some(1), "{what}:\n{}", text(&o));
+        std::fs::remove_dir_all(dir.path().join("runs")).ok();
+        let said = String::from_utf8(o.stderr).unwrap();
+        has(&said, &["see: fem explain "]);
+        all += &format!("==== {what}\n{said}\n");
+    }
+    std::fs::write(dir.path().join("p.toml"), "schema = \"fem.problem/1.0\"\n").unwrap();
+    all += "==== an empty file\n";
+    all += &fails(dir.path(), &["check", "p.toml"]).replace("plan_failed: \n", "");
+    snapshot("messages.txt", &all);
+}
+
+#[test]
+fn twenty_errors_unless_asked_for_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let bc = "[[bc]]\nfield = \"w\"\non = \"left\"\nvalue = 0\n";
+    let p = with(
+        POISSON,
+        "[linalg.default]",
+        &format!("{}[linalg.default]", bc.repeat(25)),
+    );
+    std::fs::write(dir.path().join("p.toml"), p).unwrap();
+    let few = fails(dir.path(), &["check", "p.toml"]);
+    assert_eq!(few.matches("error[").count(), 20, "{few}");
+    has(&few, &["5 more (fem check --all)", "25 errors, 0 warnings"]);
+    let all = fails(dir.path(), &["check", "p.toml", "--all"]);
+    assert_eq!(all.matches("error[").count(), 25, "{all}");
+    assert!(!all.contains("more (fem"), "{all}");
+}
+
+/// The end of a run: values, solver, counts, and the folder on the last line.
+#[test]
+fn a_run_ends_with_its_key_numbers() {
+    let p = Project::new();
+    let probe = "[[postprocessor]]\nuse = \"fem.ref.probe@^1\"\nparams = { points = [[1, 0.5]] }\n\
+                 [expect]\n\"probe.u[0]\" = { value = 0.5, atol = 1e-9 }\n";
+    std::fs::write(p.path().join("p.toml"), format!("{POISSON}{probe}")).unwrap();
+    let said = ok(p.path(), &["run", "p.toml", "--out", "a"]);
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(
+        lines[0],
+        "expect pass probe.u[0]: 0.500000 (expected 0.5 within 1.00e-9)"
+    );
+    assert_eq!(lines[1], "probe.u[0] = 0.500000");
+    has(
+        lines[2],
+        &["solver default: fem.ref.direct@", "Cholesky", "1 solve"],
+    );
+    assert_eq!(lines[3], "size: 16 cells, 25 unknowns");
+    assert_eq!(lines[4], "errors 0, warnings 0");
+    assert!(lines[5].starts_with("run ok: "), "{said}");
+    let whole = p.path().join("runs/a");
+    assert!(
+        lines[5].ends_with(&format!(": {}", whole.display())),
+        "{said}"
+    );
+    assert_eq!(lines.len(), 6);
+
+    let quiet = ok(p.path(), &["run", "p.toml", "--out", "b", "-q"]);
+    assert!(!quiet.contains("solver"), "{quiet}");
+    let line = ok(p.path(), &["run", "p.toml", "--out", "c", "--log", "json"]);
+    let v: Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(
+        (&v["errors"], &v["warnings"]),
+        (&0.into(), &serde_json::json!({}))
+    );
+}
+
+/// Warnings of one kind are shown once, with their number.
+#[test]
+fn warnings_are_grouped() {
+    let p = Project::new();
+    let e6 = example("E06_heat/problem.toml");
+    let e6 = &e6[..e6.find("[expect").unwrap()];
+    let off = with(e6, "every = 0.025", "at = [0.0126, 0.0276, 0.0426]");
+    // Its steps do not end on these times.
+    let off = with(&off, "order = 1", "order = 1, output = \"grid\"");
+    std::fs::write(p.path().join("p.toml"), off).unwrap();
+    let o = fem(p.path(), &["run", "p.toml"]);
+    let said = text(&o);
+    assert!(o.status.success(), "{said}");
+    has(
+        &said,
+        &[
+            "warning[output.snapped] x3: ",
+            "see: fem explain output.snapped",
+            "output.snapped x3",
+        ],
+    );
+    assert_eq!(said.matches("warning[output.snapped]").count(), 1, "{said}");
+    let quiet = text(&fem(p.path(), &["run", "p.toml", "-q"]));
+    assert!(!quiet.contains("warning["), "{quiet}");
+    let json =
+        String::from_utf8(fem(p.path(), &["run", "p.toml", "--log", "json"]).stderr).unwrap();
+    assert_eq!(json.matches("output.snapped").count(), 3, "{json}");
+}
+
+/// The error of a module: which module, what led to it, the words of its
+/// own `[[error]]`, and the code to look up.
+#[test]
+fn an_error_of_a_module_brings_its_own_words() {
+    let own = "[[error]]\ncode = \"test.solver.tired\"\ncategory = \"numerical\"\n\
+               meaning = \"The solver gave up\"\ncauses = [\"Too many zeros\"]\n\
+               fix = \"Give it a rest\"\nexample = \"[linalg.default]\"\n";
+    let p = Project::new().module("test.solver", "linalg", own);
+    let slot = "use = \"test.solver@^0.1\"\nparams = { fail_with = \"test.solver.tired\" }";
+    let bad = with(POISSON, "use = \"fem.ref.direct@^1\"", slot);
+    std::fs::write(p.path().join("p.toml"), &bad).unwrap();
+    let o = fem(p.path(), &["run", "p.toml", "--dev"]);
+    assert_eq!(o.status.code(), Some(3), "{}", text(&o));
+    has(
+        &text(&o),
+        &[
+            "test.solver",
+            "as asked",
+            "help: Give it a rest",
+            "see: fem explain test.solver.tired",
+            "errors 1, warnings ",
+        ],
+    );
+    let said = ok(p.path(), &["explain", "test.solver.tired"]);
+    has(
+        &said,
+        &[
+            "test.solver@0.1.0",
+            "The solver gave up",
+            "- Too many zeros",
+            "Give it a rest",
+        ],
+    );
+    let shown = ok(p.path(), &["modules", "show", "test.solver"]);
+    has(&shown, &["errors of its own", "test.solver.tired"]);
+}
+
+#[test]
+fn explain() {
+    let dir = tempfile::tempdir().unwrap();
+    let said = ok(dir.path(), &["explain", "schema.unknown_key"]);
+    has(
+        &said,
+        &[
+            "schema.unknown_key (error, invalid_params)",
+            "how to fix it",
+            "before",
+            "after",
+        ],
+    );
+    let v: Value = serde_json::from_str(&ok(
+        dir.path(),
+        &["explain", "output.snapped", "--log", "json"],
+    ))
+    .unwrap();
+    assert_eq!(v["level"], "warning");
+    let list = ok(dir.path(), &["explain"]);
+    for e in fem_ids::ERRORS.iter().chain(fem_ids::WARNINGS) {
+        assert!(list.contains(e.code.as_str()), "{} is not listed", e.code);
+        ok(dir.path(), &["explain", e.code.as_str()]);
+        if fem_ids::ERRORS.len() > 200 {
+            break;
+        }
+    }
+    has(
+        &fails(dir.path(), &["explain", "plan.modul"]),
+        &["there is no code plan.modul"],
+    );
+}
+
+#[test]
+fn keys_and_modules() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = |args: &[&str]| ok(dir.path(), args);
+    has(&go(&["keys"]), &["[[bc]]", "[time]", "schema"]);
+    has(
+        &go(&["keys", "time"]),
+        &["value", "default", "max_rejects  integer >= 0  10 "],
+    );
+    has(
+        &go(&["keys", "[fields.space]"]),
+        &["[fields.<name>.space]", "degree"],
+    );
+    has(&go(&["keys", "geometry"]), &["fem modules show <mesher>"]);
+    has(
+        &fails(dir.path(), &["keys", "tme"]),
+        &["did you mean `time`?"],
+    );
+
+    let all = go(&["modules", "list", "--type", "mesher"]);
+    assert_eq!(all.lines().count(), 2, "{all}");
+    has(&all, &["fem.ref.box_mesher", "Meshes squares"]);
+    has(
+        &fails(dir.path(), &["modules", "list", "--type", "meshr"]),
+        &["did you mean mesher?"],
+    );
+    has(
+        &fails(dir.path(), &["modules", "show", "box_meshr"]),
+        &["did you mean fem.ref.box_mesher?"],
+    );
+    snapshot(
+        "box_mesher.txt",
+        &go(&["modules", "show", "fem.ref.box_mesher"]),
+    );
+}
+
+/// The `default` of a key is a value it can have, and only there: the text
+/// about the key does not say it again.
+#[test]
+fn defaults_fit_their_keys() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/problem/1.0.json");
+    let schema: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let mut found = 0;
+    let tables = schema["$defs"].as_object().unwrap();
+    for (name, table) in tables.iter().chain([(&"the file".to_string(), &schema)]) {
+        for (k, key) in table["properties"].as_object().into_iter().flatten() {
+            let Some(d) = key.get("default") else {
+                continue;
+            };
+            found += 1;
+            let mut alone = key.clone();
+            alone["$defs"] = schema["$defs"].clone();
+            let wrong = fem_schema::check_value(&alone, d, "").unwrap();
+            assert!(wrong.is_empty(), "{name}.{k}: {wrong:?}");
+            let text = key["description"].as_str().unwrap_or_default();
+            assert!(!text.contains("default"), "{name}.{k}: {text}");
+        }
+    }
+    assert!(found > 35, "{found} defaults");
+}
+
+/// The tables of the example of every reference module are ones that `fem
+/// check` takes.
+#[test]
+fn the_examples_of_modules_are_right() {
+    let dir = tempfile::tempdir().unwrap();
+    ok(dir.path(), &["schema", "--project"]);
+    let schema = project_schema(dir.path());
+    let all = ok(dir.path(), &["modules", "list"]);
+    assert!(all.lines().count() >= 12, "{all}");
+    for id in all.lines().map(|l| l.split('@').next().unwrap()) {
+        let v: Value =
+            serde_json::from_str(&ok(dir.path(), &["modules", "show", id, "--log", "json"]))
+                .unwrap();
+        let text = format!(
+            "schema = \"fem.problem/1.0\"\n{}",
+            v["example"].as_str().unwrap()
+        );
+        let doc: Value = toml::from_str(&text).unwrap_or_else(|e| panic!("{id}: {e}\n{text}"));
+        let wrong = fem_schema::check_value(&schema, &doc, "").unwrap();
+        assert!(wrong.is_empty(), "{id}: {wrong:?}\n{text}");
+    }
+}
+
+fn project_schema(dir: &Path) -> Value {
+    let p = dir.join(".fem/problem.schema.json");
+    serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()
+}
+
+/// The schema for editors takes every example, and knows the params and the
+/// geometry of the module in use.
+#[test]
+fn the_schema_of_a_project() {
+    let dir = tempfile::tempdir().unwrap();
+    ok(dir.path(), &["schema", "--project"]);
+    let schema = project_schema(dir.path());
+    let wrong = |text: &str| {
+        let doc: Value = toml::from_str(text).unwrap();
+        fem_schema::check_value(&schema, &doc, "").unwrap()
+    };
+    let mut seen = 0;
+    for e in std::fs::read_dir(support::root().join("examples")).unwrap() {
+        let e = e.unwrap().path();
+        for f in std::fs::read_dir(&e).into_iter().flatten().flatten() {
+            let f: PathBuf = f.path();
+            if f.extension().is_some_and(|x| x == "toml") {
+                let text = std::fs::read_to_string(&f).unwrap();
+                // A file with an `include` is not whole by itself.
+                if text.contains("include = ") {
+                    continue;
+                }
+                let w = wrong(&text);
+                assert!(w.is_empty(), "{}: {w:?}", f.display());
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 15, "only {seen} files");
+    assert!(wrong(POISSON).is_empty());
+    for (old, new) in [
+        ("cells = 4", "cels = 4"),
+        ("\"square\"", "\"sqare\""),
+        ("^1\"\n", "^1\"\nparams = { method = \"chol\" }\n"),
+    ] {
+        let last = POISSON.rfind(old).unwrap();
+        let text = format!(
+            "{}{}",
+            &POISSON[..last],
+            POISSON[last..].replacen(old, new, 1)
+        );
+        assert!(!wrong(&text).is_empty(), "{new} passes");
+    }
+}
+
+/// Every starting point is a problem that runs, with its TODO marks, and
+/// that the schema for editors takes.
+#[test]
+fn new_problems_run_as_they_are() {
+    let p = Project::new();
+    for kind in ["static", "transient", "eigen", "nonlinear", "mixed"] {
+        for (dim, components) in [("2", "1"), ("2", "2"), ("3", "1"), ("3", "3"), ("2", "4")] {
+            if kind == "mixed" && components != "1" {
+                continue;
+            }
+            let name = format!("{kind}{dim}{components}");
+            let args = ["new", "problem", &name, "--kind", kind, "--dim", dim];
+            let args = [&args[..], &["--components", components]].concat();
+            has(&ok(p.path(), &args), &["next: fem run "]);
+            let file = p.path().join(&name).join("problem.toml");
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(
+                text.starts_with("#:schema ./.fem/problem.schema.json\n"),
+                "{text}"
+            );
+            assert!(text.matches("TODO").count() > 4, "{text}");
+            let doc: Value = toml::from_str(&text).unwrap();
+            let schema = project_schema(&p.path().join(&name));
+            let wrong = fem_schema::check_value(&schema, &doc, "").unwrap();
+            assert!(wrong.is_empty(), "{name}: {wrong:?}");
+            let said = ok(p.path(), &["run", file.to_str().unwrap()]);
+            has(&said, &["errors 0, warnings 0", "run ok"]);
+        }
+    }
+    let again = ["new", "problem", "static21", "--kind", "static"];
+    has(&fails(p.path(), &again), &["is already there"]);
+}
+
+#[test]
+fn new_problem_from_an_example_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    ok(dir.path(), &["new", "problem", "a", "--from", "E3"]);
+    for f in ["problem.toml", "nearly_incompressible.toml", "cook.msh"] {
+        assert!(dir.path().join("a").join(f).is_file(), "{f}");
+    }
+    has(
+        &ok(dir.path(), &["run", "a/problem.toml"]),
+        &["expect pass"],
+    );
+    let no = ["new", "problem", "b", "--from", "E99"];
+    has(&fails(dir.path(), &no), &["E03_cooks_membrane"]);
+    // Not in a terminal: nothing to ask.
+    has(
+        &fails(dir.path(), &["new", "problem", "b"]),
+        &["--kind", "--from"],
+    );
+    let no = ["new", "problem", "b", "--kind", "static", "--dim", "4"];
+    has(&fails(dir.path(), &no), &["--dim is 2 or 3"]);
+    assert!(!dir.path().join("b").exists());
+}
+
+#[test]
+fn doctor() {
+    let p = Project::new();
+    let said = ok(p.path(), &["doctor"]);
+    has(
+        &said,
+        &[
+            "ok      modules     12 installed",
+            "HDF5",
+            "Python SDK",
+            "C++ SDK",
+            "ParaView",
+        ],
+    );
+    has(&said, &["ready to run problems"]);
+    // One bad module does not hide the others.
+    let bad = p.path().join("modules/bad");
+    std::fs::create_dir_all(&bad).unwrap();
+    std::fs::write(bad.join("fem-module.toml"), "manifest_version = 1\n").unwrap();
+    let said = fails(p.path(), &["doctor"]);
+    has(
+        &said,
+        &["BAD     modules", "12 installed", "problems cannot run yet"],
+    );
+
+    let o = Command::new(env!("CARGO_BIN_EXE_fem"))
+        .env("FEM_BUILTIN_MODULES", p.path().join("none"))
+        .env("HOME", p.path())
+        .current_dir(std::env::temp_dir())
+        .args(["doctor", "--project", "/nowhere"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    has(&text(&o), &["cargo xtask modules --release"]);
+}

@@ -284,8 +284,8 @@ struct ModuleBc {
     derivatives: u8,
     /// Time difference for those it does not.
     h: f64,
-    points: Arc<PxfObject>,
-    tags: Arc<PxfObject>,
+    /// Points and tags, in blocks of at most `max_cells` points.
+    blocks: Vec<(Arc<PxfObject>, Arc<PxfObject>)>,
     space: Arc<PxfObject>,
     num_dofs: usize,
     known_values: Known<Vec<f64>>,
@@ -329,33 +329,47 @@ impl ModuleBc {
         Ok(v)
     }
 
+    /// `values` for some of the points.
+    fn block(
+        &self,
+        t: f64,
+        k: u8,
+        points: &Arc<PxfObject>,
+        tags: &Arc<PxfObject>,
+    ) -> Res<Vec<f64>> {
+        let mut s = self
+            .call("values", t, "values", "Array")
+            .input("points", points.clone())
+            .input("tags", tags.clone());
+        if k > 0 {
+            s = s.param("derivative", json!(k));
+        }
+        let out = self.host.call(self.id, s)?;
+        let o = out
+            .output("values")
+            .ok_or_else(|| self.wrong("values: the module returned none".into()))?;
+        let a = o.array("values").map_err(pxf)?;
+        let unit = a.unit().filter(|u| k == 0 && *u != Unit::ONE);
+        if let Some(hint) = unit.and_then(|u| fem_units::check(self.unit, u).hint()) {
+            let (have, want) = (unit.unwrap_or(Unit::ONE), self.unit);
+            let m = format!(
+                "values in {}, the field has {}",
+                have.canonical(),
+                want.canonical()
+            );
+            let e = ErrorObject::new(codes::UNITS_MISMATCH, m).with_hint(hint);
+            self.host.unit_mismatch(e.with_stage("bc"))?;
+        }
+        a.to_vec().map_err(pxf)
+    }
+
     /// The module's own answer for `values`.
     fn ask(&self, t: f64, k: u8) -> Res<Arc<Vec<f64>>> {
         self.once(&self.known_values, t, k, |t| {
-            let mut s = self
-                .call("values", t, "values", "Array")
-                .input("points", self.points.clone())
-                .input("tags", self.tags.clone());
-            if k > 0 {
-                s = s.param("derivative", json!(k));
+            let mut v = Vec::with_capacity(self.nodes * self.ncomp);
+            for (points, tags) in &self.blocks {
+                v.extend(self.block(t, k, points, tags)?);
             }
-            let out = self.host.call(self.id, s)?;
-            let o = out
-                .output("values")
-                .ok_or_else(|| self.wrong("values: the module returned none".into()))?;
-            let a = o.array("values").map_err(pxf)?;
-            let unit = a.unit().filter(|u| k == 0 && *u != Unit::ONE);
-            if let Some(hint) = unit.and_then(|u| fem_units::check(self.unit, u).hint()) {
-                let (have, want) = (unit.unwrap_or(Unit::ONE), self.unit);
-                let m = format!(
-                    "values in {}, the field has {}",
-                    have.canonical(),
-                    want.canonical()
-                );
-                let e = ErrorObject::new(codes::UNITS_MISMATCH, m).with_hint(hint);
-                self.host.unit_mismatch(e.with_stage("bc"))?;
-            }
-            let v: Vec<f64> = a.to_vec().map_err(pxf)?;
             if v.len() != self.nodes * self.ncomp {
                 return Err(self.wrong(format!(
                     "values: {} numbers for {} points and {} component(s)",
@@ -463,24 +477,32 @@ pub fn module(
     let make = || -> Res<Condition> {
         let b = Boundary::new(ctx, &f.space, &tags)?;
         let alloc = host.allocator();
-        let flat = b.points.as_flattened();
-        let mut x = PxfBuilder::of::<fem_pxf::types::Array>(alloc, json!({"name": "points"}));
-        let unit = Some(mesh.length_unit());
-        let s = x
-            .array("values", DType::F64, &[b.points.len(), 3], unit)
-            .map_err(pxf)?;
-        x.fill_from(s, flat).map_err(pxf)?;
         let names: BTreeMap<String, i32> = mesh
             .tag_names()
             .iter()
             .map(|(k, v)| (v.clone(), *k))
             .collect();
-        let mut g =
-            PxfBuilder::of::<fem_pxf::types::Array>(alloc, json!({"name": "tags", "ids": names}));
-        let s = g
-            .array("indices", DType::I32, &[b.tags.len()], None)
-            .map_err(pxf)?;
-        g.fill_from(s, &b.tags).map_err(pxf)?;
+        // A point is to a bc module what a cell is to the others.
+        let most = host.instance(id);
+        let most = most.and_then(|i| i.capability("max_cells")?.as_u64());
+        let most = most.filter(|n| *n > 0).map_or(usize::MAX, |n| n as usize);
+        let mut blocks = Vec::new();
+        for (points, tags) in b.points.chunks(most).zip(b.tags.chunks(most)) {
+            let mut x = PxfBuilder::of::<fem_pxf::types::Array>(alloc, json!({"name": "points"}));
+            let unit = Some(mesh.length_unit());
+            let s = x
+                .array("values", DType::F64, &[points.len(), 3], unit)
+                .map_err(pxf)?;
+            x.fill_from(s, points.as_flattened()).map_err(pxf)?;
+            let meta = json!({"name": "tags", "ids": names});
+            let mut g = PxfBuilder::of::<fem_pxf::types::Array>(alloc, meta);
+            let s = g
+                .array("indices", DType::I32, &[tags.len()], None)
+                .map_err(pxf)?;
+            g.fill_from(s, tags).map_err(pxf)?;
+            let (x, g) = (x.finish().map_err(pxf)?, g.finish().map_err(pxf)?);
+            blocks.push((Arc::new(x), Arc::new(g)));
+        }
         let cap = |k: &str| u.record.capability(k);
         let kinds = cap("kinds").and_then(Value::as_array).cloned();
         let kinds = kinds.unwrap_or_else(|| vec![json!("dirichlet")]);
@@ -494,8 +516,7 @@ pub fn module(
             varies: cap("time_dependent").and_then(Value::as_bool) == Some(true),
             derivatives: cap("derivatives").and_then(Value::as_u64).unwrap_or(0) as u8,
             h: 1e-3 * if clock.dt > 0.0 { clock.dt } else { 1.0 },
-            points: Arc::new(x.finish().map_err(pxf)?),
-            tags: Arc::new(g.finish().map_err(pxf)?),
+            blocks,
             space: Arc::new(space.map_err(|e| ErrorObject::new(e.code(), e.to_string()))?),
             num_dofs: f.space.num_dofs(),
             known_values: Mutex::default(),

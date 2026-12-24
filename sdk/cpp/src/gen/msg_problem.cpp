@@ -114,25 +114,6 @@ ModuleRef parse_ModuleRef(const json& j, const std::string& at) {
     return get_text(j, at, "^[a-z0-9_-]+(\\.[a-z0-9_-]+)+@.+$");
 }
 
-Equations Equations::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"define", "params", "use", "weak_form"}, true);
-    Equations o;
-    f.maybe("define", o.define, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
-    f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
-    f.maybe("use", o.use, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
-    f.maybe("weak_form", o.weak_form, [](const json& j, const std::string& at) { return get_union<std::variant<std::string, std::map<std::string, std::string>>>(j, at, [](const json& j, const std::string& at) { return get_text(j, at); }, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_text(j, at); }); }); });
-    return o;
-}
-
-json Equations::to_json() const {
-    json o = json::object();
-    put(o, "define", define);
-    put(o, "params", params);
-    put(o, "use", use);
-    put(o, "weak_form", weak_form);
-    return o;
-}
-
 MixedPart MixedPart::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"components", "degree", "element", "function_space", "quadrature", "units"}, true);
     MixedPart o;
@@ -420,40 +401,6 @@ json Runtime::to_json() const {
     return o;
 }
 
-Slot Slot::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"fallback", "params", "use"}, true);
-    Slot o;
-    f.maybe("fallback", o.fallback, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
-    f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
-    f.need("use", o.use, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
-    return o;
-}
-
-json Slot::to_json() const {
-    json o = json::object();
-    put(o, "fallback", fallback);
-    put(o, "params", params);
-    put(o, "use", use);
-    return o;
-}
-
-SlotOptional SlotOptional::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"fallback", "params", "use"}, true);
-    SlotOptional o;
-    f.maybe("fallback", o.fallback, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
-    f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
-    f.maybe("use", o.use, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
-    return o;
-}
-
-json SlotOptional::to_json() const {
-    json o = json::object();
-    put(o, "fallback", fallback);
-    put(o, "params", params);
-    put(o, "use", use);
-    return o;
-}
-
 Space Space::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"components", "degree", "element", "function_space", "mixed", "quadrature"}, true);
     Space o;
@@ -509,23 +456,6 @@ json SpaceSettings::to_json() const {
     return o;
 }
 
-Span Span::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"params", "replaces", "use"}, true);
-    Span o;
-    f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
-    f.maybe("replaces", o.replaces, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
-    f.need("use", o.use, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
-    return o;
-}
-
-json Span::to_json() const {
-    json o = json::object();
-    put(o, "params", params);
-    put(o, "replaces", replaces);
-    put(o, "use", use);
-    return o;
-}
-
 Time Time::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"dt0", "end", "max_rejects", "start"}, true);
     Time o;
@@ -542,6 +472,88 @@ json Time::to_json() const {
     put(o, "end", end);
     put(o, "max_rejects", max_rejects);
     put(o, "start", start);
+    return o;
+}
+
+Timeout parse_Timeout(const json& j, const std::string& at) {
+    return get_text(j, at);
+}
+
+Equations Equations::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"define", "params", "timeout", "use", "weak_form"}, true);
+    Equations o;
+    f.maybe("define", o.define, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
+    f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("timeout", o.timeout, [](const json& j, const std::string& at) { return parse_Timeout(j, at); });
+    f.maybe("use", o.use, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
+    f.maybe("weak_form", o.weak_form, [](const json& j, const std::string& at) { return get_union<std::variant<std::string, std::map<std::string, std::string>>>(j, at, [](const json& j, const std::string& at) { return get_text(j, at); }, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_text(j, at); }); }); });
+    return o;
+}
+
+json Equations::to_json() const {
+    json o = json::object();
+    put(o, "define", define);
+    put(o, "params", params);
+    put(o, "timeout", timeout);
+    put(o, "use", use);
+    put(o, "weak_form", weak_form);
+    return o;
+}
+
+Slot Slot::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"fallback", "params", "timeout", "use"}, true);
+    Slot o;
+    f.maybe("fallback", o.fallback, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
+    f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("timeout", o.timeout, [](const json& j, const std::string& at) { return parse_Timeout(j, at); });
+    f.need("use", o.use, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
+    return o;
+}
+
+json Slot::to_json() const {
+    json o = json::object();
+    put(o, "fallback", fallback);
+    put(o, "params", params);
+    put(o, "timeout", timeout);
+    put(o, "use", use);
+    return o;
+}
+
+SlotOptional SlotOptional::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"fallback", "params", "timeout", "use"}, true);
+    SlotOptional o;
+    f.maybe("fallback", o.fallback, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
+    f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("timeout", o.timeout, [](const json& j, const std::string& at) { return parse_Timeout(j, at); });
+    f.maybe("use", o.use, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
+    return o;
+}
+
+json SlotOptional::to_json() const {
+    json o = json::object();
+    put(o, "fallback", fallback);
+    put(o, "params", params);
+    put(o, "timeout", timeout);
+    put(o, "use", use);
+    return o;
+}
+
+Span Span::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"params", "replaces", "timeout", "use"}, true);
+    Span o;
+    f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("replaces", o.replaces, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
+    f.maybe("timeout", o.timeout, [](const json& j, const std::string& at) { return parse_Timeout(j, at); });
+    f.need("use", o.use, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
+    return o;
+}
+
+json Span::to_json() const {
+    json o = json::object();
+    put(o, "params", params);
+    put(o, "replaces", replaces);
+    put(o, "timeout", timeout);
+    put(o, "use", use);
     return o;
 }
 
@@ -616,11 +628,12 @@ Value parse_Value(const json& j, const std::string& at) {
 }
 
 Bc Bc::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"field", "on", "params", "use", "value"}, true);
+    const Fields f(j, at, {"field", "on", "params", "timeout", "use", "value"}, true);
     Bc o;
     f.need("field", o.field, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("on", o.on, [](const json& j, const std::string& at) { return get_union<std::variant<std::string, std::vector<std::string>>>(j, at, [](const json& j, const std::string& at) { return get_text(j, at); }, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); }); });
     f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("timeout", o.timeout, [](const json& j, const std::string& at) { return parse_Timeout(j, at); });
     f.maybe("use", o.use, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
     f.maybe("value", o.value, [](const json& j, const std::string& at) { return parse_Value(j, at); });
     return o;
@@ -631,6 +644,7 @@ json Bc::to_json() const {
     put(o, "field", field);
     put(o, "on", on);
     put(o, "params", params);
+    put(o, "timeout", timeout);
     put(o, "use", use);
     put(o, "value", value);
     return o;

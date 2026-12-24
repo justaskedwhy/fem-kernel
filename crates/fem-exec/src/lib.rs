@@ -215,7 +215,7 @@ impl Session {
             .unwrap_or_else(|| opts.project().join("runs"));
         let folder =
             RunFolder::create(&runs, opts.out_name.as_deref(), &problem.hash).map_err(|e| {
-                let mut d = Diags::new(&load::display_name(&opts.problem), &problem.text);
+                let mut d = Diags::new(problem.sources.clone());
                 d.object(&e, "");
                 Box::new(Outcome::failed(d))
             })?;

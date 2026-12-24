@@ -12,7 +12,6 @@ struct Failure;
 struct Memory;
 struct Mesh;
 struct Meta;
-struct Equations;
 struct MixedPart;
 struct Modules;
 struct Nonlinear;
@@ -29,13 +28,14 @@ struct Rate;
 struct RateCheck;
 struct Convergence;
 struct Runtime;
-struct Slot;
-struct SlotOptional;
 struct Space;
 struct Field;
 struct SpaceSettings;
-struct Span;
 struct Time;
+struct Equations;
+struct Slot;
+struct SlotOptional;
+struct Span;
 struct Units;
 struct Value3;
 struct Value4;
@@ -55,6 +55,7 @@ struct CheckpointEvery2 {
 
 /// Periodic, multipoint or general linear constraint (D-022)
 struct Constraint {
+    /// Only periodic so far
     std::string kind{};
     /// periodic: pairs of boundary tags; the unknowns on the second equal those on the first
     std::optional<std::vector<std::vector<std::string>>> pairs{};
@@ -66,6 +67,7 @@ struct Constraint {
 
 /// Dev mode (D-023)
 struct Dev {
+    /// Dev mode on, as with --dev
     std::optional<bool> enabled{};
     /// Local module folders run unpinned
     std::optional<std::vector<std::string>> modules{};
@@ -77,7 +79,7 @@ struct Dev {
 
 /// Failure policy
 struct Failure {
-    /// What a numerical failure in a time step does. stop (default): the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row
+    /// What a numerical failure in a time step does. stop: the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row
     std::optional<std::string> on_numerical{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -89,9 +91,9 @@ struct Failure {
 struct Memory {
     /// "60%" or bytes (D-065)
     std::optional<std::variant<std::int64_t, std::string>> budget{};
-    /// D-074; default off
+    /// Large memory pages for large arrays, on Linux (D-074)
     std::optional<std::string> huge_pages{};
-    /// default "32 MiB" (D-074)
+    /// Smallest array that gets huge pages (D-074)
     std::optional<std::string> huge_pages_min{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -101,7 +103,7 @@ struct Memory {
 
 /// Mesh settings
 struct Mesh {
-    /// When edges, faces and their neighbours are found. declared (default): before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)
+    /// When edges, faces and their neighbours are found. declared: before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)
     std::optional<std::string> topology{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -111,9 +113,13 @@ struct Mesh {
 
 /// About the problem
 struct Meta {
+    /// Who wrote it
     std::optional<std::vector<std::string>> authors{};
+    /// What it is about
     std::optional<std::string> description{};
+    /// Name of the problem
     std::optional<std::string> name{};
+    /// Words to find it by
     std::optional<std::vector<std::string>> tags{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -125,29 +131,19 @@ struct Meta {
 using ModuleRef = std::string;
 ModuleRef parse_ModuleRef(const json& j, const std::string& at = "ModuleRef");
 
-/// What is solved: a weak form, or a formulation module in its place (`use`, D-134)
-struct Equations {
-    /// "name = expression", evaluated in order (D-031)
-    std::optional<std::vector<std::string>> define{};
-    /// Module parameters; checked against the module's own schema at plan time
-    std::optional<std::map<std::string, json>> params{};
-    std::optional<ModuleRef> use{};
-    /// Weak form; one per field for mixed problems (D-028)
-    std::optional<std::variant<std::string, std::map<std::string, std::string>>> weak_form{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static Equations parse(const json& j, const std::string& at = "Equations");
-    json to_json() const;
-};
-
 /// One part of a mixed space: the space and unit of one unknown (D-134)
 struct MixedPart {
+    /// Number of components, or "scalar" or "vector" (one per axis)
     std::optional<std::variant<std::int64_t, std::string>> components{};
+    /// Degree of the polynomials
     std::optional<std::int64_t> degree{};
+    /// The element module; without one Lagrange, built into the kernel
     std::optional<ModuleRef> element{};
+    /// The module that numbers the unknowns; without one the kernel does it
     std::optional<ModuleRef> function_space{};
+    /// The module for the integration points; without one the kernel does it
     std::optional<ModuleRef> quadrature{};
-    /// Unit of this part; default: the field's `units`
+    /// Unit of this part; without it the field's `units`
     std::optional<std::string> units{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -157,7 +153,7 @@ struct MixedPart {
 
 /// Module search and update policy
 struct Modules {
-    /// Extra folders before the default search path (D-087)
+    /// Extra folders, searched before the usual ones (D-087)
     std::optional<std::vector<std::string>> search_path{};
     /// Update policy (D-105)
     std::optional<std::string> update{};
@@ -169,15 +165,15 @@ struct Modules {
 
 /// When Newton stops, in stationary problems and core.nonlinear.solve: |R| <= atol + rtol |R_0| (D-128)
 struct Nonlinear {
-    /// Residual norm that is always small enough, in the unit of the weak form; default 0
+    /// Residual norm that is always small enough, in the unit of the weak form
     std::optional<double> atol{};
-    /// Assemble the Jacobian in every k-th iteration only and reuse it in between; default 1 (D-101)
+    /// Assemble the Jacobian in every k-th iteration only and reuse it in between (D-101)
     std::optional<std::int64_t> jacobian_every{};
-    /// Halve a step that does not make the residual smaller; default false (D-101)
+    /// Halve a step that does not make the residual smaller (D-101)
     std::optional<bool> line_search{};
-    /// Default 25
+    /// Iterations before the run fails
     std::optional<std::int64_t> max_iterations{};
-    /// Relative to the residual of the start; default 1e-10
+    /// Relative to the residual of the start
     std::optional<double> rtol{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -220,8 +216,9 @@ Quantity parse_Quantity(const json& j, const std::string& at = "Quantity");
 
 /// Checkpoints (D-035)
 struct Checkpoint {
+    /// How often: a time such as "10 s", or { every_steps = 100 }
     std::optional<std::variant<Quantity, CheckpointEvery2>> every{};
-    /// How many to retain; default 2
+    /// How many to retain
     std::optional<std::int64_t> keep{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -235,10 +232,11 @@ struct Eigen {
     std::string a{};
     /// Bilinear form of M, e.g. "u*v*dx"
     std::string b{};
-    /// Eigenvalues wanted; default 6
+    /// Eigenvalues wanted
     std::optional<std::int64_t> nev{};
+    /// The value to look around, for which = "target"
     std::optional<Quantity> target{};
-    /// Which eigenvalues; default smallest. target: the ones closest to target
+    /// Which eigenvalues; target: the ones closest to target
     std::optional<std::string> which{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -248,11 +246,15 @@ struct Eigen {
 
 /// One expected result (D-104, P-10)
 struct Expect {
+    /// The time to compare at; without it the end
     std::optional<Quantity> at{};
+    /// How far off it may be, in the unit of the value
     std::optional<Quantity> atol{};
     /// What to check, e.g. probe.T[0]
     std::optional<std::string> quantity{};
+    /// How far off it may be, relative to the value; give rtol, atol or both
     std::optional<double> rtol{};
+    /// The value it should have
     Quantity value{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -278,13 +280,13 @@ struct OutputTimes2 {
 
 /// Output settings
 struct Output {
-    /// Fields to write; default all
+    /// Fields to write; without it all
     std::optional<std::vector<std::string>> fields{};
-    /// D-017; default vtk
+    /// Order of the nodes in a cell, in the files; without it the one the writer takes (D-017)
     std::optional<std::string> node_ordering{};
-    /// D-103; default snap
+    /// An output time between two steps: snap takes the nearest step, interpolate asks the time integrator (D-103)
     std::optional<std::string> off_grid{};
-    /// Output times; default start and end only (D-103)
+    /// Output times; without them the start and the end only (D-103)
     std::optional<std::variant<OutputTimes1, OutputTimes2, OutputTimes3>> times{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -294,7 +296,9 @@ struct Output {
 
 /// An observed order and how far it may be off
 struct Rate {
+    /// How far off it may be
     double tol{};
+    /// The order, such as 2
     double value{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -306,6 +310,7 @@ struct Rate {
 struct RateCheck {
     /// error.l2 or error.h1; .<field> picks a field
     std::string quantity{};
+    /// The order to find
     Rate rate{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -315,10 +320,11 @@ struct RateCheck {
 
 /// Runs the problem at several levels and checks how fast an error falls (D-104, P-10)
 struct Convergence {
-    /// How many levels to run, the problem as written first; default 4
+    /// How many levels to run, the problem as written first
     std::optional<std::int64_t> levels{};
     /// error.l2 or error.h1; .<field> picks a field
     std::string quantity{};
+    /// The order to find
     Rate rate{};
     /// What is halved from level to level: cells or the time step
     std::string vary{};
@@ -334,7 +340,7 @@ struct Convergence {
 struct Runtime {
     /// off | compact | spread | a core list such as "0-7" (D-094)
     std::optional<std::string> affinity{};
-    /// default 256 (D-100)
+    /// Most service calls in one batch (D-100)
     std::optional<std::int64_t> batch_max_entries{};
     /// chunk used with --deterministic (D-071)
     std::optional<std::int64_t> chunk{};
@@ -342,11 +348,11 @@ struct Runtime {
     std::optional<bool> deterministic{};
     /// alias kept from the LLD: chunk used with --deterministic
     std::optional<std::int64_t> deterministic_chunk{};
-    /// default 2 (D-071)
+    /// Threads that read, write and talk to modules (D-071)
     std::optional<std::int64_t> io_threads{};
-    /// How deep service calls may nest, module to module; default 8 (D-098)
+    /// How deep service calls may nest, module to module (D-098)
     std::optional<std::int64_t> max_service_depth{};
-    /// cores kept back for modules (D-094); default 0
+    /// cores kept back for modules (D-094)
     std::optional<std::int64_t> module_reserve{};
     /// "auto" = physical cores minus one (D-072), or a number
     std::optional<std::variant<std::int64_t, std::string>> threads{};
@@ -356,38 +362,19 @@ struct Runtime {
     json to_json() const;
 };
 
-/// A pipeline slot filled by one module
-struct Slot {
-    std::optional<ModuleRef> fallback{};
-    /// Module parameters; checked against the module's own schema at plan time
-    std::optional<std::map<std::string, json>> params{};
-    ModuleRef use{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static Slot parse(const json& j, const std::string& at = "Slot");
-    json to_json() const;
-};
-
-/// A slot whose module may be left to the kernel default
-struct SlotOptional {
-    std::optional<ModuleRef> fallback{};
-    /// Module parameters
-    std::optional<std::map<std::string, json>> params{};
-    std::optional<ModuleRef> use{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static SlotOptional parse(const json& j, const std::string& at = "SlotOptional");
-    json to_json() const;
-};
-
 /// Function space of a field (D-043, D-060)
 struct Space {
+    /// Number of components, or "scalar" or "vector" (one per axis)
     std::optional<std::variant<std::int64_t, std::string>> components{};
+    /// Degree of the polynomials; a qp_state field without one takes twice the highest degree of the unknowns
     std::optional<std::int64_t> degree{};
+    /// The element module; without one Lagrange, built into the kernel
     std::optional<ModuleRef> element{};
+    /// The module that numbers the unknowns; without one the kernel does it
     std::optional<ModuleRef> function_space{};
     /// Sub-spaces of a mixed space, e.g. Taylor-Hood
     std::optional<std::vector<MixedPart>> mixed{};
+    /// The module for the integration points; without one the kernel does it
     std::optional<ModuleRef> quadrature{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -397,9 +384,11 @@ struct Space {
 
 /// A field: unknown, auxiliary or per-quadrature-point state
 struct Field {
+    /// As `components` of the space
     std::optional<std::variant<std::int64_t, std::string>> components{};
-    /// D-041; default unknown
+    /// unknown: solved for; aux: extra data in the system; qp_state: values at quadrature points (D-041)
     std::optional<std::string> kind{};
+    /// The space of the field: degree, components, modules
     Space space{};
     /// Unit of the field (D-015)
     std::optional<std::string> units{};
@@ -411,11 +400,76 @@ struct Field {
 
 /// Settings of the function spaces of all fields
 struct SpaceSettings {
-    /// Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use; default true. The numbering of a function_space module is never changed (D-083)
+    /// Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use. The numbering of a function_space module is never changed (D-083)
     std::optional<bool> renumber{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static SpaceSettings parse(const json& j, const std::string& at = "SpaceSettings");
+    json to_json() const;
+};
+
+/// Time range (D-033)
+struct Time {
+    /// The first step; the time integrator may change it
+    std::optional<Quantity> dt0{};
+    /// When it ends
+    std::optional<Quantity> end{};
+    /// Rejected steps in a row before the run fails (D-099)
+    std::optional<std::int64_t> max_rejects{};
+    /// When it starts
+    std::optional<Quantity> start{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Time parse(const json& j, const std::string& at = "Time");
+    json to_json() const;
+};
+
+/// Longest time one call of the module may take, such as "90 s" or "2 h"; then the run ends with transport.timeout. Without it the timeout of its manifest holds, else there is no limit (D-081)
+using Timeout = std::string;
+Timeout parse_Timeout(const json& j, const std::string& at = "Timeout");
+
+/// What is solved: a weak form, or a formulation module in its place (`use`, D-134)
+struct Equations {
+    /// "name = expression", evaluated in order (D-031)
+    std::optional<std::vector<std::string>> define{};
+    /// Module parameters; checked against the module's own schema at plan time
+    std::optional<std::map<std::string, json>> params{};
+    std::optional<Timeout> timeout{};
+    /// A formulation module, in place of weak_form
+    std::optional<ModuleRef> use{};
+    /// Weak form; one per field for mixed problems (D-028)
+    std::optional<std::variant<std::string, std::map<std::string, std::string>>> weak_form{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Equations parse(const json& j, const std::string& at = "Equations");
+    json to_json() const;
+};
+
+/// A pipeline slot filled by one module
+struct Slot {
+    /// The module that takes over when this one fails
+    std::optional<ModuleRef> fallback{};
+    /// Module parameters; checked against the module's own schema at plan time
+    std::optional<std::map<std::string, json>> params{};
+    std::optional<Timeout> timeout{};
+    ModuleRef use{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Slot parse(const json& j, const std::string& at = "Slot");
+    json to_json() const;
+};
+
+/// A slot whose module may be left to the kernel default
+struct SlotOptional {
+    /// The module that takes over when this one fails
+    std::optional<ModuleRef> fallback{};
+    /// Module parameters
+    std::optional<std::map<std::string, json>> params{};
+    std::optional<Timeout> timeout{};
+    std::optional<ModuleRef> use{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static SlotOptional parse(const json& j, const std::string& at = "SlotOptional");
     json to_json() const;
 };
 
@@ -425,6 +479,8 @@ struct Span {
     std::optional<std::map<std::string, json>> params{};
     /// Contiguous stage ids (D-014)
     std::optional<std::vector<std::string>> replaces{};
+    std::optional<Timeout> timeout{};
+    /// The module
     ModuleRef use{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -432,27 +488,15 @@ struct Span {
     json to_json() const;
 };
 
-/// Time range (D-033)
-struct Time {
-    std::optional<Quantity> dt0{};
-    std::optional<Quantity> end{};
-    /// Rejected steps in a row before the run fails; default 10 (D-099)
-    std::optional<std::int64_t> max_rejects{};
-    std::optional<Quantity> start{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static Time parse(const json& j, const std::string& at = "Time");
-    json to_json() const;
-};
-
 /// Units settings
 struct Units {
     /// name = unit expression (D-067)
     std::optional<std::map<std::string, std::string>> aliases{};
-    /// units_check (D-015); default error
+    /// What a wrong or missing unit does (D-015)
     std::optional<std::string> check{};
-    /// D-027; default si
+    /// si: every value has its unit; nondimensional: plain numbers (D-027)
     std::optional<std::string> system{};
+    /// The time that one unit of t stands for
     std::optional<Quantity> time_scale{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -499,11 +543,16 @@ Value parse_Value(const json& j, const std::string& at = "Value");
 
 /// Boundary data; no use = the kernel's default bc module (D-097, D-104)
 struct Bc {
+    /// The unknown it is for
     std::string field{};
+    /// Names of boundary parts, as the mesh calls them
     std::variant<std::string, std::vector<std::string>> on{};
     /// Parameters of the bc module
     std::optional<std::map<std::string, json>> params{};
+    std::optional<Timeout> timeout{};
+    /// The module that gives the values; without one the kernel does it, for `value`
     std::optional<ModuleRef> use{};
+    /// The prescribed value: a number, "1 mm", or { expr = "..." }
     std::optional<Value> value{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -513,7 +562,7 @@ struct Bc {
 
 /// Initial data for one field: value, rate, d2, ... and method (D-036)
 struct Initial {
-    /// default project
+    /// project: the closest function of the space (L2); interpolate: exact at its nodes (D-036)
     std::optional<std::string> method{};
     /// The other fields, by name.
     std::map<std::string, Value> unknown{};
@@ -525,6 +574,7 @@ struct Initial {
 
 /// Checked after the run; for examples and tests (D-050)
 struct ProblemFileExpect {
+    /// Runs the problem at several levels and checks how fast an error falls
     std::optional<Convergence> convergence{};
     /// Exact solution per field, for error.l2 and error.h1
     std::optional<std::map<std::string, Value>> exact{};
@@ -538,21 +588,29 @@ struct ProblemFileExpect {
 
 /// problem.toml: what to solve, which module fills each slot, and how the run behaves.
 struct ProblemFile {
+    /// Prescribed values on parts of the boundary
     std::optional<std::vector<Bc>> bc{};
     /// Modules registering extra reference cells (D-042)
     std::optional<std::vector<Slot>> cell_type{};
+    /// When the state is saved, to go on with `fem run --resume`
     std::optional<Checkpoint> checkpoint{};
     /// name = value (D-031, D-033)
     std::optional<std::map<std::string, std::variant<Value, ProblemFileCoefficientsValue2>>> coefficients{};
+    /// Periodic boundaries
     std::optional<std::vector<Constraint>> constraint{};
+    /// Dev mode: run modules that are not pinned or tested
     std::optional<Dev> dev{};
+    /// An eigenvalue problem, in place of [equations]
     std::optional<Eigen> eigen{};
+    /// The weak form to solve, or a formulation module in its place
     std::optional<Equations> equations{};
     /// Checked after the run; for examples and tests (D-050)
     std::optional<ProblemFileExpect> expect{};
+    /// What a failed time step does
     std::optional<Failure> failure{};
     /// Fields by name
     std::optional<std::map<std::string, Field>> fields{};
+    /// The module that compiles the weak form; without one the kernel evaluates it itself
     std::optional<Slot> form_compiler{};
     /// Weak-form rewrites, run in order (D-028)
     std::optional<std::vector<Slot>> form_transform{};
@@ -566,28 +624,43 @@ struct ProblemFile {
     std::optional<std::map<std::string, Slot>> linalg{};
     /// name = expression (D-032)
     std::optional<std::map<std::string, std::string>> macros{};
+    /// Memory budget
     std::optional<Memory> memory{};
+    /// How the kernel prepares the mesh
     std::optional<Mesh> mesh{};
     /// Run in order (D-097)
     std::optional<std::vector<Slot>> mesh_transform{};
+    /// The module that makes or reads the mesh
     std::optional<Slot> mesher{};
+    /// Name and authors, for the reports
     std::optional<Meta> meta{};
+    /// Where modules are searched, and how they are updated
     std::optional<Modules> modules{};
+    /// One module that does the whole solve
     std::optional<Span> monolithic{};
+    /// When Newton's method stops
     std::optional<Nonlinear> nonlinear{};
+    /// When results are written, and which
     std::optional<Output> output{};
+    /// Modules that compute values and fields from the solution
     std::optional<std::vector<Slot>> postprocessor{};
+    /// Threads and other settings of the machine
     std::optional<Runtime> runtime{};
-    /// Which problem schema the file follows, e.g. "fem.problem/1.0"
+    /// Which problem schema the file follows: "fem.problem/1.0"
     std::string schema{};
     /// Modules providing ext.* services (D-029)
     std::optional<std::vector<Slot>> service_provider{};
+    /// How the unknowns are numbered
     std::optional<SpaceSettings> space{};
+    /// Modules that each take over several stages in a row
     std::optional<std::vector<Span>> span{};
+    /// Start, end and first step of a problem in time, or the load steps of a stationary one
     std::optional<Time> time{};
+    /// The module that steps through time
     std::optional<Slot> time_integrator{};
+    /// Unit system, and how strictly units are checked
     std::optional<Units> units{};
-    /// Default writer: vtkhdf (D-084)
+    /// Modules that write the results; without one fem.ref.vtkhdf (D-084)
     std::optional<std::vector<Slot>> writer{};
 
     /// Reads and checks it; throws `schema.invalid`.

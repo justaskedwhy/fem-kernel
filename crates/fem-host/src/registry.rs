@@ -231,8 +231,16 @@ pub fn load_module(root: &Path, origin: Origin) -> Result<ModuleRecord, ErrorObj
     let mpath = root.join(MANIFEST_FILE);
     let text = std::fs::read_to_string(&mpath).map_err(|e| io_err(&mpath, e))?;
     let manifest: Manifest = fem_schema::from_toml(&text).map_err(|e| {
-        ErrorObject::new(codes::HOST_MANIFEST, format!("{}: {e}", mpath.display()))
-            .with_detail("path", mpath.display().to_string())
+        let o = ErrorObject::new(codes::HOST_MANIFEST, format!("{}: {e}", mpath.display()))
+            .with_detail("path", mpath.display().to_string());
+        let first = match &e {
+            fem_schema::SchemaError::Invalid { problems, .. } => problems.first(),
+            _ => None,
+        };
+        match first.and_then(|p| p.suggestion.clone().or_else(|| p.help.clone())) {
+            Some(h) => o.with_hint(h),
+            None => o,
+        }
     })?;
     let id = ModuleId::new(manifest.module.id.as_str());
     check_id(&id, origin, root)?;
@@ -285,6 +293,10 @@ fn check_contents(m: &Manifest) -> Result<(), (fem_ids::ErrorCode, String)> {
                 .parse(u)
                 .map_err(|e| (e.code(), format!("unit of {port}/{path}, {u:?}: {e}")))?;
         }
+    }
+    if let Some(t) = &m.module.timeout {
+        let no = |e| (codes::HOST_MANIFEST, format!("[module] timeout: {e}"));
+        crate::negotiate::seconds(t, fem_units::UnitTable::builtin()).map_err(no)?;
     }
     for (name, s) in [("parameters", &m.parameters), ("geometry", &m.geometry)] {
         let s = serde_json::Value::Object(s.clone());
@@ -360,6 +372,15 @@ impl Registry {
     /// Scans the search path. A folder that is not there is skipped; a bad
     /// manifest or a duplicate id is an error (all of them are collected).
     pub fn scan(path: &SearchPath) -> Result<Registry, Vec<ErrorObject>> {
+        match Registry::scan_all(path) {
+            (reg, errors) if errors.is_empty() => Ok(reg),
+            (_, errors) => Err(errors),
+        }
+    }
+
+    /// The same with the good modules next to the errors, so that one bad
+    /// module does not hide the others.
+    pub fn scan_all(path: &SearchPath) -> (Registry, Vec<ErrorObject>) {
         let mut modules: BTreeMap<ModuleId, ModuleRecord> = BTreeMap::new();
         let mut errors = Vec::new();
         for (dir, origin) in &path.dirs {
@@ -398,11 +419,7 @@ impl Registry {
                 }
             }
         }
-        if errors.is_empty() {
-            Ok(Registry { modules })
-        } else {
-            Err(errors)
-        }
+        (Registry { modules }, errors)
     }
 
     /// Adds a module, or puts it in the place of the one with its id.
@@ -453,28 +470,24 @@ impl Registry {
         Ok(rec)
     }
 
-    fn suggest(&self, id: &str) -> Option<String> {
-        self.modules
-            .keys()
-            .map(|k| (edit_distance(k.as_str(), id), k))
-            .filter(|(d, _)| *d <= 3)
-            .min()
-            .map(|(_, k)| k.to_string())
+    /// The installed module whose id is closest to a misspelled one.
+    pub fn suggest(&self, id: &str) -> Option<String> {
+        let all: Vec<String> = self.modules.keys().map(ModuleId::to_string).collect();
+        // The publisher is often left out: `box_mesher`.
+        let last = |s: &str| s.rsplit('.').next().unwrap_or_default().to_string();
+        fem_schema::suggest(id, &all).or_else(|| {
+            let short: Vec<String> = all.iter().map(|k| last(k)).collect();
+            let hit = fem_schema::suggest(&last(id), &short)?;
+            let k = short.iter().position(|s| *s == hit)?;
+            Some(all[k].clone())
+        })
     }
-}
 
-fn edit_distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
-        let mut cur = vec![i + 1];
-        for (j, cb) in b.iter().enumerate() {
-            let sub = prev[j] + usize::from(ca != *cb);
-            cur.push(sub.min(prev[j + 1] + 1).min(cur[j] + 1));
-        }
-        prev = cur;
+    /// The ids of the installed modules of one type.
+    pub fn of_type(&self, ty: &str) -> Vec<String> {
+        let all = self.modules.values().filter(|m| m.module_type() == ty);
+        all.map(|m| m.id.to_string()).collect()
     }
-    prev[b.len()]
 }
 
 /// A module that a program hands to the host itself, next to the installed
@@ -608,7 +621,13 @@ impl ModulesLock {
             s.push('\n');
             s.push_str(&text);
         }
-        std::fs::write(path, s).map_err(|e| io_err(path, e))
+        // Whole or not at all, for a run that reads it at the same time.
+        let tmp = path.with_extension(format!("lock.{}", std::process::id()));
+        let done = std::fs::write(&tmp, s).and_then(|()| std::fs::rename(&tmp, path));
+        done.map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            io_err(path, e)
+        })
     }
 
     /// The entry for a module.

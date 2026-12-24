@@ -12,9 +12,11 @@ It works as it is, on something small. Replace the parts marked `TODO`, and keep
 tests passing on the way:
 
 ```sh
-pip install fem-sdk pytest
+pip install <fem-kernel>/sdk/python pytest
 pytest
 ```
+
+`<fem-kernel>` is a clone of the kernel: the SDK is not on PyPI yet.
 
 To use it, name it in a slot of a problem file, `use = "@id@@^0.1"`, and run
 

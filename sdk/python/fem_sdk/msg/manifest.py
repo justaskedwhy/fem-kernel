@@ -14,8 +14,11 @@ class AuthorError(Closed):
     """A module-defined error code (D-107)"""
 
     category: Literal["invalid_params", "unsupported", "invalid_input", "invalid_output", "numerical", "timeout_cancelled", "crash", "internal"]
+    causes: list[str] | None = _F(default=None, description="What usually leads to it, for `fem explain`")
     code: str = _F(description="<module id>.<name> (E-05)")
-    meaning: str | None = None
+    example: str | None = _F(default=None, description="Lines of a problem file before and after the fix")
+    fix: str | None = _F(default=None, description="What the user can do about it, for `fem explain` and the help line of the error")
+    meaning: str | None = _F(default=None, description="What went wrong, in one line")
 
 
 class ConformanceCase(Closed):
@@ -90,6 +93,7 @@ class ManifestModule(Closed):
     language: str | None = _F(default=None, description="Informational only")
     license: str | None = _F(default=None, description="SPDX id (D-018)")
     name: str | None = None
+    timeout: str | None = _F(default=None, description="Longest time one call may take unless the problem file says otherwise, such as \"10 min\"; no limit without it (D-081)")
     type: Literal["mesher", "mesh_transform", "element", "quadrature", "function_space", "formulation", "form_transform", "form_compiler", "bc", "linalg", "time_integrator", "postprocessor", "writer", "monolithic"] = _F(description="One of the fourteen module types (D-095, D-118)")
     version: Annotated[str, _F(pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$")] = _F(description="SemVer 2.0")
 

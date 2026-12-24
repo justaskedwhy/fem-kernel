@@ -6,30 +6,42 @@ namespace fem::msg::run {
 using namespace detail;
 
 CallRecord CallRecord::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"call", "duration_s", "inputs", "method", "metrics", "module", "ok", "parent", "stage"}, true);
+    const Fields f(j, at, {"bytes_in", "bytes_out", "call", "duration_s", "inputs", "manifest_hash", "method", "metrics", "module", "ok", "params", "parent", "peak_memory", "seeds", "stage"}, true);
     CallRecord o;
+    f.maybe("bytes_in", o.bytes_in, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.maybe("bytes_out", o.bytes_out, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.need("call", o.call, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("duration_s", o.duration_s, [](const json& j, const std::string& at) { return get_number(j, at, 0.0, {}); });
     f.maybe("inputs", o.inputs, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_text(j, at); }); });
+    f.maybe("manifest_hash", o.manifest_hash, [](const json& j, const std::string& at) { return get_text(j, at, "^[0-9a-f]{64}$"); });
     f.need("method", o.method, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("metrics", o.metrics, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
     f.need("module", o.module, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("ok", o.ok, [](const json& j, const std::string& at) { return get_bool(j, at); });
+    f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
     f.maybe("parent", o.parent, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.maybe("peak_memory", o.peak_memory, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.maybe("seeds", o.seeds, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
     f.maybe("stage", o.stage, [](const json& j, const std::string& at) { return get_text(j, at); });
     return o;
 }
 
 json CallRecord::to_json() const {
     json o = json::object();
+    put(o, "bytes_in", bytes_in);
+    put(o, "bytes_out", bytes_out);
     put(o, "call", call);
     put(o, "duration_s", duration_s);
     put(o, "inputs", inputs);
+    put(o, "manifest_hash", manifest_hash);
     put(o, "method", method);
     put(o, "metrics", metrics);
     put(o, "module", module);
     put(o, "ok", ok);
+    put(o, "params", params);
     put(o, "parent", parent);
+    put(o, "peak_memory", peak_memory);
+    put(o, "seeds", seeds);
     put(o, "stage", stage);
     return o;
 }

@@ -7,7 +7,7 @@
 //! What is in this crate, and nothing more:
 //!
 //! - Numeric ids ([`TaskId`], [`SegmentId`], [`LeaseId`], [`ObjectId`],
-//!   [`CallId`], [`RunId`], [`HistoryId`]). Each is a *newtype*: a struct that
+//!   [`CallId`], [`HistoryId`]). Each is a *newtype*: a struct that
 //!   wraps one integer, so the compiler stops you from passing a `TaskId` where
 //!   an `ObjectId` is expected.
 //! - Name ids ([`ModuleId`], [`StageId`], [`ServiceName`]): shared strings.
@@ -34,7 +34,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 mod category;
 mod gen_catalog;
 
-pub use category::{CatalogEntry, Category};
+pub use category::{CatalogEntry, Category, Explain, Level};
 pub use gen_catalog::{ERRORS, WARNINGS, codes, warnings};
 
 /// The category of a catalog error code. `None` for the two wrapper codes
@@ -45,6 +45,13 @@ pub fn category_of(code: &str) -> Option<Category> {
         .binary_search_by(|e| e.code.0.cmp(code))
         .ok()
         .and_then(|i| ERRORS[i].category)
+}
+
+/// The catalog entry of an error or a warning. A code that is both has two
+/// entries with one explanation; this is the error.
+pub fn catalog_entry(code: &str) -> Option<&'static CatalogEntry> {
+    let mut all = ERRORS.iter().chain(WARNINGS);
+    all.find(|e| e.code.0 == code)
 }
 
 /// Largest numeric id ever issued: 2^53 - 1. Languages that keep JSON
@@ -114,11 +121,6 @@ numeric_id!(
 numeric_id!(
     /// One call into a module, issued by fem-host.
     CallId,
-    u64
-);
-numeric_id!(
-    /// One run of the kernel; names the run folder and its checkpoints.
-    RunId,
     u64
 );
 numeric_id!(

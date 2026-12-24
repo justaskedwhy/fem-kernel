@@ -88,6 +88,28 @@ impl fmt::Display for Category {
     }
 }
 
+/// How much a code matters.
+#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Debug)]
+pub enum Level {
+    /// Worth knowing; nothing is wrong.
+    Info,
+    /// The results may not be what was asked for.
+    Warning,
+    /// The run stops.
+    Error,
+}
+
+impl Level {
+    /// As in the catalog.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Level::Info => "info",
+            Level::Warning => "warning",
+            Level::Error => "error",
+        }
+    }
+}
+
 /// One entry of the error catalog (`schemas/error/catalog.toml`).
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct CatalogEntry {
@@ -99,4 +121,25 @@ pub struct CatalogEntry {
     pub meaning: &'static str,
     /// The decision the code comes from, e.g. `"D-067"`.
     pub from: &'static str,
+    /// How much it matters.
+    pub level: Level,
+    /// The rest of what `fem explain` prints.
+    pub explain: Explain,
+}
+
+/// What to do about a code.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct Explain {
+    /// What usually leads to it, the most likely first.
+    pub causes: &'static [&'static str],
+    /// How to fix it.
+    pub fix: &'static str,
+    /// Lines of a file with the mistake; may be empty.
+    pub before: &'static str,
+    /// The same lines without it; may be empty.
+    pub after: &'static str,
+    /// Codes worth reading too.
+    pub related: &'static [&'static str],
+    /// Fields of the error object that go with it, as `name: meaning`.
+    pub details: &'static [&'static str],
 }

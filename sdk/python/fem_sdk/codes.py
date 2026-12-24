@@ -191,6 +191,8 @@ class plan:
 
 
 class problem:
+    #: The file has no table that says what to solve
+    empty = Code("problem.empty", "invalid_params")
     #: Same key set in two included files
     include_conflict = Code("problem.include_conflict", "invalid_params")
     #: Included file not found
@@ -520,6 +522,7 @@ ALL = {
     "plan.service_missing": plan.service_missing,
     "plan.span": plan.span,
     "plan.time_system": plan.time_system,
+    "problem.empty": problem.empty,
     "problem.include_conflict": problem.include_conflict,
     "problem.include_missing": problem.include_missing,
     "problem.override_invalid": problem.override_invalid,

@@ -76,7 +76,8 @@ use = "fem.ref.direct@^1"
 | `[runtime]`, `[memory]` | cores and memory; [settings](../reference/settings.md) |
 | `[expect]` | [the known answer](expect.md) |
 
-[All keys](reference.md) lists everything in them.
+`fem keys` prints this list, and `fem keys <table>` what is in one of them.
+[All keys](reference.md) has everything on one page.
 
 ## Slots
 
@@ -87,7 +88,12 @@ A table with `use` is a slot. It takes a module of one type:
 use = "fem.ref.cg_amg@^1"        # id @ versions
 params = { rtol = 1e-10 }        # checked against the module's own list
 fallback = "fem.ref.direct@^1"   # used when the first one fails
+timeout = "10 min"               # the longest time one call may take
 ```
+
+`fem modules show fem.ref.cg_amg` lists what a module takes. A call that takes longer than its
+`timeout` ends the run with the error `transport.timeout`. A module may bring a limit of its own
+in its manifest; without either there is none.
 
 The versions follow [Cargo's rules](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html):
 `^1` is 1.0 or newer below 2.0, `^0.1` is 0.1.0 or newer below 0.2, `=1.2.3` is only that
@@ -127,4 +133,5 @@ include = ["problem.toml"]
 space = { degree = 2 }
 ```
 
-Two included files may not set the same key. `runs/<name>/problem.toml` is the merged file.
+Two included files may not set the same key. An included file can have an `include` of its own;
+its paths count from the folder it is in. `runs/<name>/problem.toml` is the merged file.

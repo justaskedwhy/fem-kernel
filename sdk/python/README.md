@@ -163,7 +163,7 @@ tests, and a GitHub workflow that runs them.
 With `tier = "T0"` the kernel starts the module once per call and exchanges HDF5
 files. The code stays the same, but services are not available, and state is kept
 between calls by `@mod.checkpoint` and `@mod.restore`. It needs
-`pip install fem-sdk[t0]`.
+`pip install "./sdk/python[t0]"` from a clone.
 
 ## Installing
 

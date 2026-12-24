@@ -29,8 +29,15 @@ struct Manifest;
 /// A module-defined error code (D-107)
 struct AuthorError {
     std::string category{};
+    /// What usually leads to it, for `fem explain`
+    std::optional<std::vector<std::string>> causes{};
     /// <module id>.<name> (E-05)
     std::string code{};
+    /// Lines of a problem file before and after the fix
+    std::optional<std::string> example{};
+    /// What the user can do about it, for `fem explain` and the help line of the error
+    std::optional<std::string> fix{};
+    /// What went wrong, in one line
     std::optional<std::string> meaning{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -127,6 +134,8 @@ struct ManifestModule {
     /// SPDX id (D-018)
     std::optional<std::string> license{};
     std::optional<std::string> name{};
+    /// Longest time one call may take unless the problem file says otherwise, such as "10 min"; no limit without it (D-081)
+    std::optional<std::string> timeout{};
     /// One of the fourteen module types (D-095, D-118)
     std::string type{};
     /// SemVer 2.0

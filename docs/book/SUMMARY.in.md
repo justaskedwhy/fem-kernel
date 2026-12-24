@@ -8,6 +8,8 @@
 
 - [Installing](start/install.md)
 - [A first run](start/first-run.md)
+- [Your first problem](start/first-problem.md)
+- [Completion in your editor](start/editor.md)
 - [Problem files](problem/overview.md)
   - [Values and units](problem/values.md)
   - [Equations](problem/equations.md)

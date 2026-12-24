@@ -4,6 +4,8 @@
 
 Every error has a code, `<area>.<name>`, and a category. A module can add codes that start with its own id. `fem run --log json` prints them for scripts.
 
+`fem explain <code>` prints more about each one: what usually leads to it, an example, and codes worth reading too. For the code of a module it needs that module installed.
+
 ## Categories
 
 | Category | Number in JSON-RPC |
@@ -21,294 +23,295 @@ A code without a category takes the one of the error that caused it.
 
 ## `assembly`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `assembly.kernel` | `invalid_output` | Local kernel returned an error or wrong shape |
-| `assembly.nonfinite` | `numerical` | NaN or infinity in a local result, with cell id |
-| `assembly.pattern_miss` | `internal` | Entry outside the sparsity pattern |
-| `assembly.space_mismatch` | `internal` | Operator and space disagree |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `assembly.kernel` | `invalid_output` | Local kernel returned an error or wrong shape | Run `fem conform` on the module. |
+| `assembly.nonfinite` | `numerical` | NaN or infinity in a local result, with cell id | Look at the cell the message names. Try a better start in [initial], smaller steps, or line_search = true in [nonlinear]. |
+| `assembly.pattern_miss` | `internal` | Entry outside the sparsity pattern | This is a fault of the kernel, not of your problem. Please report it with the run folder. |
+| `assembly.space_mismatch` | `internal` | Operator and space disagree | This is a fault of the kernel, not of your problem. Please report it with the run folder. |
 
 ## `batch`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `batch.bad_ref` | `invalid_params` | $ref to a later or unknown entry |
-| `batch.duplicate_id` | `invalid_params` | Repeated local id in a batch |
-| `batch.too_many` | `invalid_params` | More entries than batch_max_entries |
-| `batch.type_mismatch` | `invalid_params` | A referenced result does not fit the parameter |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `batch.bad_ref` | `invalid_params` | $ref to a later or unknown entry | In the module: order the entries so that each one comes after what it uses. |
+| `batch.duplicate_id` | `invalid_params` | Repeated local id in a batch | In the module: give each entry an id of its own. |
+| `batch.too_many` | `invalid_params` | More entries than batch_max_entries | In the module: split the batch, or raise batch_max_entries in [runtime]. |
+| `batch.type_mismatch` | `invalid_params` | A referenced result does not fit the parameter | In the module: check the params the message names. |
 
 ## `conformance`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `conformance.accuracy` | `invalid_output` | A module's numbers are further from the known answer than the test allows |
-| `conformance.contract` | `invalid_output` | A module does not do what its interface or its manifest says |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `conformance.accuracy` | `invalid_output` | A module's numbers are further from the known answer than the test allows | `fem conform --explain <test id>` says what the test measures. A method that cannot do better sets its own tolerance in [conformance] of the manifest. |
+| `conformance.contract` | `invalid_output` | A module does not do what its interface or its manifest says | `fem conform --explain <test id>` says what the test does and why it usually fails. |
 
 ## `element`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `element.unsupported_degree` | `unsupported` | Degree not supported for this cell |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `element.unsupported_degree` | `unsupported` | Degree not supported for this cell | Lower the degree, or choose another element. |
 
 ## `expect`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `expect.failed` | `numerical` | An [expect] check of the problem file did not hold |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `expect.failed` | `numerical` | An [expect] check of the problem file did not hold | The message has both numbers. Refine the mesh and see whether the result moves towards the expected value; if it does not, look at the problem itself. |
 
 ## `form`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `form.kernel_mismatch` | `invalid_output` | Compiled kernel differs from the reference evaluator |
-| `form.no_derivative` | `unsupported` | Opaque operator has no derivative and allow_fd is off |
-| `form.not_linear_in_test` | `invalid_input` | A term is not linear in the test function |
-| `form.parse` | `invalid_params` | Weak form does not parse (with location) |
-| `form.shape` | `invalid_input` | Term shapes disagree |
-| `form.time_term` | `unsupported` | Time term outside the v1 limit |
-| `form.units` | `invalid_input` | Term units disagree |
-| `form.unknown_op` | `invalid_params` | Undefined operator (did-you-mean) |
-| `form.unknown_symbol` | `invalid_params` | Undefined name (did-you-mean) |
-| `form.unsupported` | `unsupported` | Construct the reference evaluator does not handle yet, named in the message (M2) |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `form.kernel_mismatch` | `invalid_output` | Compiled kernel differs from the reference evaluator | Report it to the author of the form compiler. Without [form_compiler] the kernel evaluates the form itself. |
+| `form.no_derivative` | `unsupported` | Opaque operator has no derivative and allow_fd is off | In the module: name a `derivative` for the operator, or set allow_fd = true. |
+| `form.not_linear_in_test` | `invalid_input` | A term is not linear in the test function | Multiply each term by the test function exactly once. |
+| `form.parse` | `invalid_params` | Weak form does not parse (with location) | Look at the marked place. Every term is a product and ends in *dx, *ds or *ds("tag"). |
+| `form.shape` | `invalid_input` | Term shapes disagree | Every term is a number at the end. Use inner for two tensors of one shape, dot for a product that takes one direction away. |
+| `form.time_term` | `unsupported` | Time term outside the v1 limit | Bring the equation into a form where time derivatives stand alone, times a coefficient that does not change in time. |
+| `form.units` | `invalid_input` | Term units disagree | Compare the units the message gives for each term and correct the coefficient that does not fit. |
+| `form.unknown_op` | `invalid_params` | Undefined operator (did-you-mean) | Correct the name, define it in [macros], or install the module that has it. |
+| `form.unknown_symbol` | `invalid_params` | Undefined name (did-you-mean) | Add the name to [coefficients], or correct it. With one field the test function is v; a problem with several fields has one weak form each. |
+| `form.unsupported` | `unsupported` | Construct the reference evaluator does not handle yet, named in the message (M2) | Write the term in another way, or compute it in a formulation module. |
 
 ## `host`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `host.abi_version` | `unsupported` | T2 ABI too old or new |
-| `host.input_modified` | `invalid_output` | A module changed a shared input; caught by the hash check where memory seals are not available |
-| `host.lock_mismatch` | `invalid_input` | Installed folder hash differs from modules.lock |
-| `host.manifest` | `invalid_params` | Module manifest invalid |
-| `host.module_error` |  | Module replied with an error; category from the module |
-| `host.nesting_depth` | `invalid_params` | Service nesting over the limit, with the call chain |
-| `host.no_tier` | `unsupported` | No usable tier |
-| `host.not_conformant` | `invalid_input` | Module has no passing conformance record in modules.lock; allowed only in dev mode |
-| `host.port_type` | `invalid_input` | Port connection type mismatch |
-| `host.port_units` | `invalid_input` | Port connection units mismatch |
-| `host.service_cycle` | `invalid_params` | Service calls form a cycle |
-| `host.service_failed` |  | A service call failed; category and cause come from the inner error |
-| `host.service_missing` | `unsupported` | Module asked for a service no one provides |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `host.abi_version` | `unsupported` | T2 ABI too old or new | Build the module again with the SDK of this kernel; `fem version` shows its ABI. |
+| `host.input_modified` | `invalid_output` | A module changed a shared input; caught by the hash check where memory seals are not available | In the module: copy the array before changing it. |
+| `host.lock_mismatch` | `invalid_input` | Installed folder hash differs from modules.lock | If the change is wanted, run `fem conform` on the module, or `fem modules lock` to pin it as it is; else install the pinned version again. `fem modules diff` shows what changed between two copies. |
+| `host.manifest` | `invalid_params` | Module manifest invalid | Correct the manifest at the place the message names; the guide has a page on the keys. |
+| `host.module_error` |  | Module replied with an error; category from the module | Read the last error of the chain and explain that one. The output of the module is in the log of the run folder. |
+| `host.nesting_depth` | `invalid_params` | Service nesting over the limit, with the call chain | Flatten the calls, or raise max_service_depth in [runtime] if they are meant to be this deep. |
+| `host.no_tier` | `unsupported` | No usable tier | Build the module as its README says, then look again with `fem modules list`. |
+| `host.not_conformant` | `invalid_input` | Module has no passing conformance record in modules.lock; allowed only in dev mode | Run `fem conform <folder or id>`; it records the result in modules.lock. While you write the module, use --dev: the results are then marked as unverified. |
+| `host.port_type` | `invalid_input` | Port connection type mismatch | In the module: compare its outputs with the page of its type in the guide. `fem conform` tests this. |
+| `host.port_units` | `invalid_input` | Port connection units mismatch | In the module: convert the values, or name the unit they are in. |
+| `host.service_cycle` | `invalid_params` | Service calls form a cycle | Compute the inner part in the module, or take it from a third one. |
+| `host.service_failed` |  | A service call failed; category and cause come from the inner error | Read the last error of the chain and explain that one. |
+| `host.service_missing` | `unsupported` | Module asked for a service no one provides | Add the module that has the service as a [[service_provider]]; in the module, list the services in [requires.services]. |
 
 ## `integrator`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `integrator.step_failed` | `numerical` | Integrator gives up on a step (it may still reject first) |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `integrator.step_failed` | `numerical` | Integrator gives up on a step (it may still reject first) | Start with a smaller dt0, or set on_numerical = "retry_smaller_dt" in [failure]. |
 
 ## `linalg`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `linalg.breakdown` | `numerical` | Krylov breakdown |
-| `linalg.eigen_not_converged` | `numerical` | Fewer eigenpairs converged than requested; details give how many |
-| `linalg.not_converged` | `numerical` | Iterative linear solve hit its limit |
-| `linalg.singular` | `numerical` | Matrix singular or factorization broke down |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `linalg.breakdown` | `numerical` | Krylov breakdown | Use a solver for general matrices, such as fem.ref.direct. |
+| `linalg.eigen_not_converged` | `numerical` | Fewer eigenpairs converged than requested; details give how many | Ask for fewer in `nev` of [eigen], or raise the iterations of the solver. |
+| `linalg.not_converged` | `numerical` | Iterative linear solve hit its limit | Raise max_iterations in the params of the solver, or use a direct solver such as fem.ref.direct. |
+| `linalg.singular` | `numerical` | Matrix singular or factorization broke down | Hold the field somewhere with a [[bc]], and check the coefficients for zeros. |
 
 ## `mesh`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `mesh.array` | `invalid_input` | Mesh array invalid |
-| `mesh.cellmap_missing` | `invalid_output` | Refining or coarsening transform returned no CellMap |
-| `mesh.check` | `invalid_input` | Mesh fails stage-2 checks |
-| `mesh.duplicate_vertex` | `invalid_input` | Duplicate points |
-| `mesh.facet_not_found` | `invalid_input` | Tagged facet not in the mesh |
-| `mesh.inverted_cell` | `invalid_input` | Cell with non-positive measure, with its id and location |
-| `mesh.ordering_unknown` | `unsupported` | Node ordering without a converter |
-| `mesh.refcell_invalid` | `invalid_input` | Bad RefCell descriptor |
-| `mesh.units` | `invalid_input` | Coordinates without units |
-| `mesh.unknown_cell_type` | `invalid_input` | Cell type not registered |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `mesh.array` | `invalid_input` | Mesh array invalid | In the mesher: compare the arrays with the Mesh type in `fem schema pxf`. |
+| `mesh.cellmap_missing` | `invalid_output` | Refining or coarsening transform returned no CellMap | In the module: return the output cell_map. |
+| `mesh.check` | `invalid_input` | Mesh fails stage-2 checks | Mend the mesh in the program that made it. In a mesher module, `fem conform` finds this. |
+| `mesh.duplicate_vertex` | `invalid_input` | Duplicate points | Merge the points: in Gmsh, `Coherence;` in the geometry or `Coherence Mesh;` after meshing. |
+| `mesh.facet_not_found` | `invalid_input` | Tagged facet not in the mesh | Mesh volume and boundary in one go, so that they share their nodes. |
+| `mesh.inverted_cell` | `invalid_input` | Cell with non-positive measure, with its id and location | Look at the cell and the place the message names. In Gmsh, optimize the mesh or lower its order; in a mesher module, check the order of the nodes. |
+| `mesh.ordering_unknown` | `unsupported` | Node ordering without a converter | Give the mesh in the order pxf-1, vtk or gmsh. |
+| `mesh.refcell_invalid` | `invalid_input` | Bad RefCell descriptor | In the module: correct [[provides.cell_type]] as the message says. |
+| `mesh.units` | `invalid_input` | Coordinates without units | Say it in [geometry]: `fem modules show` of the mesher names the key, such as `unit` of fem.ref.gmsh. |
+| `mesh.unknown_cell_type` | `invalid_input` | Cell type not registered | Use tri, quad, tet, hex, wedge or pyramid cells, or register the cell with a module in [[cell_type]]. |
 
 ## `mesher`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `mesher.geometry_invalid` | `invalid_input` | [geometry] cannot be meshed |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `mesher.geometry_invalid` | `invalid_input` | [geometry] cannot be meshed | `fem modules show <id>` lists the [geometry] keys of the mesher, with an example. |
 
 ## `module`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `module.not_implemented` | `unsupported` | Optional operation not implemented |
-| `module.out_of_memory` | `crash` | Module ran out of its own memory |
-| `module.unhandled_exception` | `crash` | Uncaught exception inside a module (SDK safety net) |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `module.not_implemented` | `unsupported` | Optional operation not implemented | Choose another module of the same type; `fem modules show <id>` lists what each one can do. |
+| `module.out_of_memory` | `crash` | Module ran out of its own memory | Use a coarser mesh or an iterative solver, or lower --mem to leave more for modules. |
+| `module.unhandled_exception` | `crash` | Uncaught exception inside a module (SDK safety net) | The traceback is in the log of the run folder. Report it to the author of the module, or run `fem conform` on it if it is yours. |
 
 ## `nonlinear`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `nonlinear.diverged` | `numerical` | Residual grew past the divergence limit |
-| `nonlinear.not_converged` | `numerical` | core.nonlinear.solve hit max iterations |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `nonlinear.diverged` | `numerical` | Residual grew past the divergence limit | Set line_search = true in [nonlinear], raise the load in steps with [time], or start closer to the solution. |
+| `nonlinear.not_converged` | `numerical` | core.nonlinear.solve hit max iterations | Give a better start in [initial], raise the load in steps with [time], set line_search = true or a higher max_iterations in [nonlinear]. |
 
 ## `plan`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `plan.budget` | `invalid_input` | Plan-time buffers do not fit the budget |
-| `plan.initial_conditions` | `invalid_input` | Initial data missing for the time order, or not matching constraints |
-| `plan.json` | `internal` | Writing plan.json failed |
-| `plan.module_missing` | `invalid_params` | use does not resolve to an installed module |
-| `plan.not_supported` | `unsupported` | Something the design has and this kernel does not do yet; docs/deferred.md lists each case |
-| `plan.port_mismatch` | `invalid_input` | Ports cannot be wired |
-| `plan.problem` | `invalid_params` | Problem file fails a plan-time rule |
-| `plan.service_missing` | `unsupported` | A [requires.services] entry has no provider |
-| `plan.span` | `invalid_input` | Span overlaps or is not contiguous |
-| `plan.time_system` | `unsupported` | Integrator does not accept the TimeSystem |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `plan.budget` | `invalid_input` | Plan-time buffers do not fit the budget | Raise --mem or [memory] budget. |
+| `plan.initial_conditions` | `invalid_input` | Initial data missing for the time order, or not matching constraints | Add [initial.&lt;field>], and make it agree with the [[bc]] tables at the start time. |
+| `plan.json` | `internal` | Writing plan.json failed | Check the folder runs/ in the project. |
+| `plan.module_missing` | `invalid_params` | use does not resolve to an installed module | Name one of the installed modules that the message lists. `fem modules list --type <type>` shows them, `fem modules add <folder>` installs one, --module-dir adds a folder to search. |
+| `plan.not_supported` | `unsupported` | Something the design has and this kernel does not do yet; docs/deferred.md lists each case | Use the other way that the message names, if there is one. docs/deferred.md in the repository says which release brings the feature. |
+| `plan.port_mismatch` | `invalid_input` | Ports cannot be wired | Choose a module that fits: `fem modules show <id>` lists what each one can do. |
+| `plan.problem` | `invalid_params` | Problem file fails a plan-time rule | Do what the help line says. `fem check` finds all of these without running anything. |
+| `plan.service_missing` | `unsupported` | A [requires.services] entry has no provider | Add the module that has it as a [[service_provider]]. |
+| `plan.span` | `invalid_input` | Span overlaps or is not contiguous | Correct `replaces`: stages follow each other, and each one is replaced once at most. |
+| `plan.time_system` | `unsupported` | Integrator does not accept the TimeSystem | Fill [time] and [time_integrator]. fem.ref.bdf takes equations with dt(u), fem.ref.newmark those with dt2(u). |
 
 ## `problem`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `problem.include_conflict` | `invalid_params` | Same key set in two included files |
-| `problem.include_missing` | `invalid_params` | Included file not found |
-| `problem.override_invalid` | `invalid_params` | --set path or value does not fit the schema |
-| `problem.scale_unrelated` | `invalid_input` | Two time values in units with no exact scale between them |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `problem.empty` | `invalid_params` | The file has no table that says what to solve | Start from a file that runs: `fem new problem DIR --kind static` writes one with comments, `fem new problem DIR --from E03` copies an example. |
+| `problem.include_conflict` | `invalid_params` | Same key set in two included files | Set the key in the problem file itself, which wins over its includes, or take it out of one of the two files. |
+| `problem.include_missing` | `invalid_params` | Included file not found | Correct the path. An included file may include others, each with paths from its own folder. |
+| `problem.override_invalid` | `invalid_params` | --set path or value does not fit the schema | Write --set table.key=value and put quotes around text for the shell, such as --set 'time.dt0="0.1 s"'. |
+| `problem.scale_unrelated` | `invalid_input` | Two time values in units with no exact scale between them | Write the times of the problem and [units] time_scale in the same unit. |
 
 ## `pxf`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `pxf.bad_ref` | `invalid_input` | Reference to unknown object |
-| `pxf.bin_corrupt` | `invalid_input` | Corrupt kernel binary file |
-| `pxf.dtype` | `invalid_input` | Array has the wrong dtype |
-| `pxf.hdf5` | `invalid_input` | HDF5 file unreadable or not a PXF layout (M2) |
-| `pxf.index_overflow` | `invalid_input` | Object over 2^31-1 entries |
-| `pxf.index_range` | `invalid_input` | Index out of range |
-| `pxf.io` | `internal` | Reading or writing a PXF file failed at the OS level (M2) |
-| `pxf.missing_array` | `invalid_input` | Required array missing |
-| `pxf.schema` | `invalid_input` | Object header invalid |
-| `pxf.shape` | `invalid_input` | Array has the wrong shape |
-| `pxf.unit_missing` | `invalid_input` | Array without units |
-| `pxf.version` | `invalid_input` | Object header has an unsupported version |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `pxf.bad_ref` | `invalid_input` | Reference to unknown object | In the module: use only the objects of the current call. |
+| `pxf.bin_corrupt` | `invalid_input` | Corrupt kernel binary file | Resume from an earlier checkpoint, or run again. Files in .fem/cache can be deleted at any time. |
+| `pxf.dtype` | `invalid_input` | Array has the wrong dtype | In the module: use i32 for local indices, i64 for offsets and f64 for values. |
+| `pxf.hdf5` | `invalid_input` | HDF5 file unreadable or not a PXF layout (M2) | Check the file with `h5ls`, and name the array in `dataset` when it is not one of the kernel's own objects. |
+| `pxf.index_overflow` | `invalid_input` | Object over 2^31-1 entries | Use a coarser mesh or a lower degree: this version runs on one machine with 32-bit indices. |
+| `pxf.index_range` | `invalid_input` | Index out of range | In the module: every index is at least 0 and smaller than the size of what it points into. |
+| `pxf.io` | `internal` | Reading or writing a PXF file failed at the OS level (M2) | Check the path in the message. |
+| `pxf.missing_array` | `invalid_input` | Required array missing | In the module: add the array. `fem schema pxf` prints what each type needs. |
+| `pxf.schema` | `invalid_input` | Object header invalid | In the module: build objects with the SDK, or compare the header with `fem schema pxf`. |
+| `pxf.shape` | `invalid_input` | Array has the wrong shape | In the module: give the array the shape the message names. |
+| `pxf.unit_missing` | `invalid_input` | Array without units | In the module: name the unit, or "1" for a pure number. |
+| `pxf.version` | `invalid_input` | Object header has an unsupported version | Upgrade the kernel, or the module that made the object. |
 
 ## `registry`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `registry.id_duplicate` | `invalid_params` | Two installed modules with one id |
-| `registry.id_reserved` | `invalid_params` | Id uses fem. or ext. without permission |
-| `registry.update_blocked` | `invalid_params` | Update not allowed by [modules] update |
-| `registry.version_reused` | `invalid_input` | Same id@version, different content hash |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `registry.id_duplicate` | `invalid_params` | Two installed modules with one id | Remove one of the two folders the message names. |
+| `registry.id_reserved` | `invalid_params` | Id uses fem. or ext. without permission | Choose an id of the form &lt;publisher>.&lt;name>, such as mylab.my_solver. |
+| `registry.update_blocked` | `invalid_params` | Update not allowed by [modules] update | Run `fem modules lock <id>` to accept the new version, or allow such steps with update = "patch", "minor" or "major" in [modules]. |
+| `registry.version_reused` | `invalid_input` | Same id@version, different content hash | In the module: raise the version when you publish a change. |
 
 ## `runtime`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `runtime.budget` | `internal` | A task asked for more cores than the budget holds |
-| `runtime.cancelled` | `timeout_cancelled` | Task cancelled |
-| `runtime.invalid_config` | `invalid_params` | Bad thread settings |
-| `runtime.panicked` | `internal` | A kernel task panicked; caught and reported |
-| `runtime.pool_build` | `internal` | Thread pool could not start |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `runtime.budget` | `internal` | A task asked for more cores than the budget holds | This is a fault of the kernel, not of your problem. Please report it with the run folder. |
+| `runtime.cancelled` | `timeout_cancelled` | Task cancelled | Go on from the last checkpoint with `fem run --resume`. |
+| `runtime.invalid_config` | `invalid_params` | Bad thread settings | Correct [runtime] in the problem file or in ~/.fem/config.toml. |
+| `runtime.panicked` | `internal` | A kernel task panicked; caught and reported | This is a fault of the kernel, not of your problem. Please report it with the run folder. |
+| `runtime.pool_build` | `internal` | Thread pool could not start | Use fewer with --threads, or raise the limit (`ulimit -u`). |
 
 ## `schema`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `schema.invalid` | `invalid_params` | Wrong type, missing required key, value out of range |
-| `schema.syntax` | `invalid_params` | TOML or JSON does not parse |
-| `schema.unknown_key` | `invalid_params` | Key not in the schema (with did-you-mean) |
-| `schema.unsupported_version` | `unsupported` | File or message uses a newer major schema version |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `schema.invalid` | `invalid_params` | Wrong type, missing required key, value out of range | The help line says what the key takes. `fem keys <table>` and `fem modules show <id>` say it for every key. |
+| `schema.syntax` | `invalid_params` | TOML or JSON does not parse | Look at the marked line and the one before it; an open quote or bracket is often reported a line late. |
+| `schema.unknown_key` | `invalid_params` | Key not in the schema (with did-you-mean) | Use the key the message suggests. `fem keys <table>` lists the keys of a table, `fem modules show <id>` the params of a module. |
+| `schema.unsupported_version` | `unsupported` | File or message uses a newer major schema version | Upgrade the kernel, or write the version it knows: `fem version` lists them. |
 
 ## `shm`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `shm.bad_view` | `invalid_input` | Window outside its segment, or length not a multiple of the element size |
-| `shm.busy` | `internal` | Seal asked for while a writer holds the segment (a kernel bug) |
-| `shm.file_map` | `internal` | Mapping a spill or input file failed |
-| `shm.oom` | `internal` | Operating system refused memory (exit 4) |
-| `shm.os` | `internal` | Other OS error creating or mapping a segment |
-| `shm.seal_unsupported` | `unsupported` | memfd seals not available |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `shm.bad_view` | `invalid_input` | Window outside its segment, or length not a multiple of the element size | In the module: check shape, dtype and offset of the array. The SDKs do it for you. |
+| `shm.busy` | `internal` | Seal asked for while a writer holds the segment (a kernel bug) | This is a fault of the kernel, not of your problem. Please report it with the run folder. |
+| `shm.file_map` | `internal` | Mapping a spill or input file failed | Free some space and run again. |
+| `shm.oom` | `internal` | Operating system refused memory (exit 4) | Close other programs, use a coarser mesh or a lower degree, or set a lower budget with --mem so that the kernel moves data to disk in time. |
+| `shm.os` | `internal` | Other OS error creating or mapping a segment | Raise the limit the message names. In Docker, start the container with a larger --shm-size. |
+| `shm.seal_unsupported` | `unsupported` | memfd seals not available | Nothing: the kernel then compares hashes of the shared inputs after each call. |
 
 ## `space`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `space.cell_map` | `invalid_input` | CellMap does not fit the meshes, or a point lies in none of its cells |
-| `space.constraint_conflict` | `invalid_input` | Two conditions want different things of one dof |
-| `space.constraint_cycle` | `invalid_input` | Constraints depend on each other in a loop |
-| `space.dof_range` | `invalid_output` | DofMap out of range |
-| `space.dof_unused` | `invalid_output` | Dofs nobody uses |
-| `space.element_cell` | `invalid_input` | Element does not support the cell |
-| `space.extraction_shape` | `invalid_output` | Extraction matrix has the wrong shape |
-| `space.no_functionals` | `invalid_output` | Element gives no functionals for interpolation |
-| `space.share_mismatch` | `invalid_output` | Inconsistent dof sharing |
-| `space.units` | `invalid_input` | Function space unit problem |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `space.cell_map` | `invalid_input` | CellMap does not fit the meshes, or a point lies in none of its cells | In the module: every new cell lies in the old cell that cell_map names. |
+| `space.constraint_conflict` | `invalid_input` | Two conditions want different things of one dof | Give both the same value there, or take the shared part out of one of them. |
+| `space.constraint_cycle` | `invalid_input` | Constraints depend on each other in a loop | Give every unknown one master: leave a corner out of one of the pairs. |
+| `space.dof_range` | `invalid_output` | DofMap out of range | In the module: numbers go from 0 to num_dofs - 1. |
+| `space.dof_unused` | `invalid_output` | Dofs nobody uses | In the module: leave out the ones without a cell. |
+| `space.element_cell` | `invalid_input` | Element does not support the cell | Mesh with cells the element supports, or choose another element: `fem modules show <id>` lists its cell_types. |
+| `space.extraction_shape` | `invalid_output` | Extraction matrix has the wrong shape | In the module: rows are the unknowns of the cell, columns the functions of the element. |
+| `space.no_functionals` | `invalid_output` | Element gives no functionals for interpolation | Use method = "project" in [initial], or give the element its functionals. |
+| `space.share_mismatch` | `invalid_output` | Inconsistent dof sharing | In the module: use the orientation of the facet when numbering its unknowns. |
+| `space.units` | `invalid_input` | Function space unit problem | Write lengths in one unit in the whole file. |
 
 ## `step`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `step.bad_status` | `invalid_output` | Step result status not accepted, rejected or stop |
-| `step.output_time_missed` | `invalid_output` | An exact integrator did not land on a requested output time |
-| `step.past_end` | `invalid_output` | Integrator stepped past t_end |
-| `step.rejected_too_often` | `numerical` | More than [time] max_rejects rejections in a row |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `step.bad_status` | `invalid_output` | Step result status not accepted, rejected or stop | In the module: return one of the three. |
+| `step.output_time_missed` | `invalid_output` | An exact integrator did not land on a requested output time | In the module: shorten the step before an output time, or declare output = "grid". |
+| `step.past_end` | `invalid_output` | Integrator stepped past t_end | In the module: make the last step end at t_end. |
+| `step.rejected_too_often` | `numerical` | More than [time] max_rejects rejections in a row | Start with a smaller dt0, loosen the tolerance of the integrator, or raise max_rejects in [time]. |
 
 ## `store`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `store.alloc` | `internal` | Allocation failed |
-| `store.cache_corrupt` | `invalid_input` | Cache entry hash mismatch; entry is dropped and recomputed |
-| `store.checkpoint` | `internal` | Checkpoint write failed |
-| `store.checkpoint_incomplete` | `internal` | Incomplete checkpoint found |
-| `store.history_full` | `invalid_input` | History reserve exhausted |
-| `store.history_range` | `invalid_input` | History read, combine or drop asks for entries that are not stored (M2) |
-| `store.history_shape` | `invalid_input` | History entry has the wrong length or dtype (M2) |
-| `store.history_unknown` | `invalid_input` | Unknown history name |
-| `store.not_found` | `internal` | Object id unknown |
-| `store.over_budget` | `invalid_input` | Memory budget exhausted (exit 4) |
-| `store.reserve_impossible` | `invalid_input` | Reservation can never fit (exit 4) |
-| `store.restore` | `internal` | Restore failed |
-| `store.spill_io` | `internal` | Spill write failed |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `store.alloc` | `internal` | Allocation failed | Free some memory and run again. |
+| `store.cache_corrupt` | `invalid_input` | Cache entry hash mismatch; entry is dropped and recomputed | Nothing: the kernel drops the entry and computes it again. If it comes back, delete .fem/cache. |
+| `store.checkpoint` | `internal` | Checkpoint write failed | Free some space. The run goes on from the last good checkpoint with --resume. |
+| `store.checkpoint_incomplete` | `internal` | Incomplete checkpoint found | Resume without naming a checkpoint: the kernel takes the last complete one. |
+| `store.history_full` | `invalid_input` | History reserve exhausted | In the module: reserve more entries, or drop the oldest ones with core.history.drop_oldest. |
+| `store.history_range` | `invalid_input` | History read, combine or drop asks for entries that are not stored (M2) | In the module: ask core.history.info which entries there are. |
+| `store.history_shape` | `invalid_input` | History entry has the wrong length or dtype (M2) | In the module: all entries of one history have the same length and dtype; open another one for the rest. |
+| `store.history_unknown` | `invalid_input` | Unknown history name | In the module: call core.history.open first. |
+| `store.not_found` | `internal` | Object id unknown | This is a fault of the kernel, not of your problem. Please report it with the run folder. |
+| `store.over_budget` | `invalid_input` | Memory budget exhausted (exit 4) | Raise --mem or [memory] budget, use a coarser mesh or a lower degree, or an iterative solver such as fem.ref.cg_amg, which needs far less memory than a direct one. |
+| `store.reserve_impossible` | `invalid_input` | Reservation can never fit (exit 4) | Raise --mem or [memory] budget, or make the problem smaller. |
+| `store.restore` | `internal` | Restore failed | Resume with the same problem file and module versions the run started with; modules.lock in its run folder names them. |
+| `store.spill_io` | `internal` | Spill write failed | Free some space, or raise --mem so that less goes to disk. |
 
 ## `transport`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `transport.bad_message` | `invalid_params` | Frame is not JSON or has the wrong shape |
-| `transport.closed` | `crash` | Process died (exit code, signal, last stderr lines) |
-| `transport.fd_pass` | `internal` | Passing a memory fd failed |
-| `transport.frame_too_large` | `invalid_params` | Frame over 16 MiB |
-| `transport.spawn` | `crash` | Process would not start |
-| `transport.t0_failed` | `crash` | T0 program exited non-zero |
-| `transport.t0_missing_output` | `invalid_output` | T0 program wrote no output |
-| `transport.timeout` | `timeout_cancelled` | Optional per-module deadline passed |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `transport.bad_message` | `invalid_params` | Frame is not JSON or has the wrong shape | In the module: compare the call with the page on services in the guide. |
+| `transport.closed` | `crash` | Process died (exit code, signal, last stderr lines) | Read the last lines it printed, in the message and in the log of the run folder. |
+| `transport.fd_pass` | `internal` | Passing a memory fd failed | Raise the limit and run again. |
+| `transport.frame_too_large` | `invalid_params` | Frame over 16 MiB | In the module: return large data as objects in shared memory; the SDKs do it. |
+| `transport.spawn` | `crash` | Process would not start | Try the command of the manifest by hand in the folder of the module. The message names the line of the manifest. |
+| `transport.t0_failed` | `crash` | T0 program exited non-zero | Its input files are kept in modules/ of the run folder: run the command there by hand. |
+| `transport.t0_missing_output` | `invalid_output` | T0 program wrote no output | In the module: write every output to out/&lt;port>.h5 in the call folder. |
+| `transport.timeout` | `timeout_cancelled` | Optional per-module deadline passed | Raise the timeout if the work is really this long; without one there is no limit. |
 
 ## `units`
 
-| Code | Category | Meaning |
-|---|---|---|
-| `units.alias_invalid` | `invalid_params` | Unit alias shadows a built-in, is recursive or does not parse |
-| `units.mismatch` | `invalid_input` | Producer and consumer units differ (behaviour follows [units] check) |
-| `units.missing` | `invalid_input` | Array or value with physical meaning has no unit |
-| `units.non_integer_exponent` | `invalid_params` | Real exponent; only integers allowed |
-| `units.overflow` | `invalid_params` | Exponent or exact scale out of range |
-| `units.syntax` | `invalid_params` | Unit string does not parse |
-| `units.time_scale_not_time` | `invalid_params` | time_scale is not a time |
-| `units.unknown_symbol` | `invalid_params` | Unknown unit or alias |
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `units.alias_invalid` | `invalid_params` | Unit alias shadows a built-in, is recursive or does not parse | Choose another name and define it with built-in units only. |
+| `units.mismatch` | `invalid_input` | Producer and consumer units differ (behaviour follows [units] check) | Convert the number yourself and write it in the unit the message names: the kernel compares units and converts only times. [units] check = "warn" or "off" turns the check down. |
+| `units.missing` | `invalid_input` | Array or value with physical meaning has no unit | Add the unit, or "1" when the value really has none. |
+| `units.non_integer_exponent` | `invalid_params` | Real exponent; only integers allowed | Units have whole powers only. Put the root into another coefficient, or make the problem nondimensional with [units] system. |
+| `units.overflow` | `invalid_params` | Exponent or exact scale out of range | Write the quantity in base units with a power of ten in the number. |
+| `units.syntax` | `invalid_params` | Unit string does not parse | Write products with *, quotients with / and whole powers with ^: "kg*m^-3", "N/m^2". A quantity has one space between number and unit. |
+| `units.time_scale_not_time` | `invalid_params` | time_scale is not a time | Give a time, such as "1 s" or "1 h". |
+| `units.unknown_symbol` | `invalid_params` | Unknown unit or alias | Correct the unit, or define it in [units] aliases. |
 
 ## Warnings
 
-| Code | Meaning |
-|---|---|
-| `form.compiler_fallback` | Compiled kernel rejected; reference evaluator used |
-| `form.finite_difference` | An opaque operator's derivative uses finite differences |
-| `host.fallback` | A module failed and the fallback of its slot took over |
-| `host.lease_leak` | Leases still held at call end were ended by the kernel |
-| `host.module_warning` | A warning a module gave with its result |
-| `host.nesting_deep` | Service nesting reached three quarters of the limit |
-| `linalg.fallback` | A linalg module failed and its fallback took over |
-| `mesh.topology_jit` | Topology not declared, built during the run |
-| `output.snapped` | An output was written at the nearest step instead of the requested time |
-| `plan.initial_extra` | More initial-data entries than the time order needs |
-| `plan.output_dt_mismatch` | Fixed dt of a grid integrator does not divide the output interval |
-| `registry.hash_changed` | A module's content hash changed since the last run of this problem |
-| `registry.suite_outdated` | The conformance record is from an older major version of the suites |
-| `registry.unpinned` | Dev-mode module run without a lock entry |
-| `schema.deprecated` | A deprecated key or message field is used |
-| `schema.newer_minor` | A message from a newer minor schema version has fields this kernel ignores |
-| `store.high_usage` | Memory use above the warning threshold, or growing like a leak |
-| `store.resume_outputs` | The run resumed from has no results.h5; its earlier outputs are missing in the new run |
-| `store.spilling` | Objects are being spilled to disk |
-| `units.mismatch` | Same check as the error, when [units] check = "warn" |
+| Code | Meaning | What to do |
+|---|---|---|
+| `form.compiler_fallback` | Compiled kernel rejected; reference evaluator used | The result is right, only slower: the kernel evaluated the form itself. Report it to the author of the form compiler. |
+| `form.finite_difference` | An opaque operator's derivative uses finite differences | Nothing, if Newton converges well. Otherwise the module needs a `derivative` for the operator. |
+| `host.fallback` | A module failed and the fallback of its slot took over | Look at why the first one failed: the message has its error. |
+| `host.lease_leak` | Leases still held at call end were ended by the kernel | In the module: release what you acquire. The kernel cleaned up, so the results are not affected. |
+| `host.module_warning` | A warning a module gave with its result | Read the message. `fem modules show <id>` describes the module. |
+| `host.nesting_deep` | Service nesting reached three quarters of the limit | Nothing yet. At the limit the run stops with host.nesting_depth; max_service_depth in [runtime] raises it. |
+| `linalg.fallback` | A linalg module failed and its fallback took over | The result is good. If it happens at every step, put the fallback into `use` and save the failed tries. |
+| `mesh.topology_jit` | Topology not declared, built during the run | Nothing: the results are the same. In the module, declare what it needs in the manifest. |
+| `output.snapped` | An output was written at the nearest step instead of the requested time | Usually nothing. For values at the exact times, set off_grid = "interpolate" in [output]. |
+| `plan.initial_extra` | More initial-data entries than the time order needs | Take the entry out: it has no effect. |
+| `plan.output_dt_mismatch` | Fixed dt of a grid integrator does not divide the output interval | Choose dt0 so that it divides the output times, or set off_grid = "interpolate" in [output]. |
+| `registry.hash_changed` | A module's content hash changed since the last run of this problem | Expect other results, or install the version of the last run: modules.lock in its run folder names it. |
+| `registry.suite_outdated` | The conformance record is from an older major version of the suites | Run `fem conform` on it again. |
+| `registry.unpinned` | Dev-mode module run without a lock entry | Run `fem conform` on the module before you rely on the results, then leave --dev out. |
+| `schema.deprecated` | A deprecated key or message field is used | Use the new key that the message names; the old one goes with the next major version. |
+| `schema.newer_minor` | A message from a newer minor schema version has fields this kernel ignores | Nothing, if the results are fine. Upgrade the kernel to use the new fields. |
+| `store.high_usage` | Memory use above the warning threshold, or growing like a leak | Watch the peak in `fem report`. Raise --mem before you refine the mesh further. |
+| `store.resume_outputs` | The run resumed from has no results.h5; its earlier outputs are missing in the new run | Its earlier outputs cannot be had back; the new run has those from the checkpoint on. |
+| `store.spilling` | Objects are being spilled to disk | Nothing: the results are the same, the run is slower. A higher --mem avoids it. |
+| `units.mismatch` | Same check as the error, when [units] check = "warn" | Convert the number yourself and write it in the unit the message names: the kernel compares units and converts only times. [units] check = "warn" or "off" turns the check down. |

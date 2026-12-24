@@ -183,6 +183,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     if dry {
         return run.finish(Status::Planned, true);
     }
+    run.pin_modules();
     // Phase 7: execute, then phase 8: report, whatever happened.
     let mut sched = Scheduler::new(run.eng.rt.clone());
     run.status = match run.execute(&mut sched) {
@@ -272,8 +273,7 @@ fn begin(
     folder: RunFolder,
     dry: bool,
 ) -> Result<Run, Box<Outcome>> {
-    let file = fem_plan::load::display_name(&problem.path);
-    let mut d = Diags::new(&file, &problem.text);
+    let mut d = Diags::new(problem.sources.clone());
     let started = rfc3339();
     let clock = Instant::now();
     let _ = folder.write("problem.toml", problem.text.as_bytes());
@@ -319,15 +319,10 @@ fn begin(
     let mut extra = opts.module_dirs.clone();
     extra.extend(s.search_path.iter().cloned());
     let sp = SearchPath::of_project(&project, &extra, opts.isolated);
-    let registry = match Registry::scan(&sp) {
-        Ok(r) => r,
-        Err(errs) => {
-            for e in errs {
-                d.object(&e, "modules");
-            }
-            Registry::from_records(Vec::new())
-        }
-    };
+    let (registry, errs) = Registry::scan_all(&sp);
+    for e in errs {
+        d.object(&e, "modules");
+    }
     let lock_path = project.join("modules.lock");
     let lock = match ModulesLock::load(&lock_path) {
         Ok(l) => Some(l),
@@ -702,6 +697,41 @@ impl Run {
         Status::ExpectFailed
     }
 
+    /// Writes the modules of this run that modules.lock does not have yet
+    /// into it, so that a later run knows what this one used (D-105). Not
+    /// those that only run in dev mode: they are still being written.
+    fn pin_modules(&self) {
+        if self.opts.isolated {
+            return;
+        }
+        let path = self.opts.project().join("modules.lock");
+        let pin = || -> Res<()> {
+            // Read again: another run may have written it since.
+            let mut lock = ModulesLock::load(&path)?;
+            let dev = self.host.unverified();
+            let given = |id: &fem_ids::ModuleId| self.opts.given.iter().any(|g| g.record.id == *id);
+            let mut new = 0;
+            for u in self.pipe.uses() {
+                let r = &u.record;
+                if lock.get(&r.id).is_none() && !dev.contains(&r.label()) && !given(&r.id) {
+                    lock.pin(r);
+                    new += 1;
+                }
+            }
+            if new > 0 {
+                lock.save(&path)?;
+                if let Ok(b) = std::fs::read(&path) {
+                    let _ = self.folder.write("modules.lock", &b);
+                }
+                tracing::info!(target: "plan", "{new} module(s) added to {}", path.display());
+            }
+            Ok(())
+        };
+        if let Err(e) = pin() {
+            self.host.warn(e);
+        }
+    }
+
     /// A quantity of the output written at time `t`.
     fn quantity_at(&self, q: &Quantity, t: f64) -> Res<f64> {
         let sys = self.eng.system()?;
@@ -774,7 +804,14 @@ impl Run {
         for w in self.eng.store().take_warnings() {
             self.host.warn(ErrorObject::new(w.code, w.message));
         }
-        let warnings = self.host.warnings();
+        // What the plan said already is said once.
+        let planned = |w: &ErrorObject| {
+            let all = &self.d.list.0;
+            all.iter()
+                .any(|p| p.code.as_str() == w.code.as_str() && p.message == w.message)
+        };
+        let mut warnings = self.host.warnings();
+        warnings.retain(|w| !planned(w));
         let unverified = self.unverified();
         let valid = unverified.is_empty();
         let outputs: Vec<OutputRecord> = self
@@ -868,7 +905,15 @@ impl Run {
                     "call": c.call.0, "module": c.module, "method": c.method,
                     "inputs": c.inputs.iter().cloned().collect::<BTreeMap<_, _>>(),
                     "duration_s": c.duration_s, "ok": c.ok,
+                    "manifest_hash": c.manifest, "params": c.params,
+                    "bytes_in": c.bytes.0, "bytes_out": c.bytes.1,
                 });
+                if !c.seeds.is_empty() {
+                    v["seeds"] = json!(c.seeds);
+                }
+                if let Some(p) = c.peak_memory {
+                    v["peak_memory"] = json!(p);
+                }
                 if let Some(s) = &c.stage {
                     v["stage"] = json!(s);
                 }
@@ -1000,7 +1045,11 @@ mod tests {
     fn load(problem: &str, config: &str, mem: Option<u64>) -> Settings {
         let dir = tempfile::tempdir().unwrap();
         let (p, c) = (dir.path().join("p.toml"), dir.path().join("config.toml"));
-        std::fs::write(&p, format!("schema = \"fem.problem/1.0\"\n{problem}")).unwrap();
+        std::fs::write(
+            &p,
+            format!("schema = \"fem.problem/1.0\"\n[geometry]\n{problem}"),
+        )
+        .unwrap();
         std::fs::write(&c, config).unwrap();
         let mut o = PlanOptions::new(&p);
         o.config = Some(c);

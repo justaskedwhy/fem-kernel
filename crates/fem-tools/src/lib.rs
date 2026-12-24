@@ -1,14 +1,22 @@
 //! fem-tools: the commands of `fem` that run no problem (LLD 14, D-129):
-//! modules, schema export, reports, records of `fem conform`, `fem new`. fem-cli only parses the
-//! command line and prints.
+//! modules, schemas, what a problem file may hold, explanations of codes,
+//! reports, records of `fem conform`, `fem new`, `fem doctor`. fem-cli only
+//! parses the command line and prints.
 
 // Errors are fem-schema ErrorObjects (the wire type, D-096) throughout.
 #![allow(clippy::result_large_err)]
 
 mod conformance;
+mod doctor;
+mod explain;
 mod git;
+pub mod problem;
 pub mod scaffold;
+mod show;
 mod tools;
 
 pub use conformance::*;
+pub use doctor::*;
+pub use explain::*;
+pub use show::*;
 pub use tools::*;

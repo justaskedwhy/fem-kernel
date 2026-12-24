@@ -191,14 +191,13 @@ pub struct Expectations {
 impl Expectations {
     /// Reads and checks the table; `fields` are the unknowns with their
     /// units and component counts, `modules` the names of the
-    /// postprocessors; `transient`: the times are those of the weak form.
+    /// postprocessors.
     pub fn read(
         doc: &ProblemFile,
         ucx: &UnitCtx,
         fields: &[(String, Unit, usize)],
         modules: &[String],
         times: Option<&Times>,
-        transient: bool,
         d: &mut Diags,
     ) -> Expectations {
         let mut out = Expectations::default();
@@ -225,11 +224,8 @@ impl Expectations {
                     }
                     continue;
                 }
-                d.error(
-                    codes::PLAN_PROBLEM,
-                    &p,
-                    format!("{f} is not an unknown field"),
-                );
+                let known: Vec<String> = names.iter().map(|n| n.0.clone()).collect();
+                d.no_field(codes::PLAN_PROBLEM, &p, f, &known);
                 continue;
             };
             match ucx.values(v, *ncomp) {
@@ -284,11 +280,12 @@ impl Expectations {
                 None => None,
                 Some(q) => match ucx.time(q, &p, d) {
                     Some((t, u)) => {
-                        // Load stepping has times of its own.
-                        if transient {
-                            ucx.same("the time", u, ucx.time_unit(), &p, d);
+                        // Load stepping has a unit of its own.
+                        let unit = times.map_or(u, |x| x.unit);
+                        match ucx.time_in(t, u, unit, &p, d) {
+                            Some(t) => Some(t),
+                            None => continue,
                         }
-                        Some(t)
                     }
                     None => continue,
                 },

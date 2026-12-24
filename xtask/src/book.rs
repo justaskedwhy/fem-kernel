@@ -33,7 +33,16 @@ const TYPES: [(&str, &str); 14] = [
 
 /// Decision ids mean something to the developers only.
 fn plain(text: &str) -> String {
-    without_ids(text).replace('<', "&lt;")
+    let text = without_ids(text);
+    // Between backticks it is code and stays as it is.
+    let parts = text.split('`').enumerate();
+    let parts: Vec<String> = parts
+        .map(|(k, p)| match k % 2 {
+            0 => p.replace('<', "&lt;"),
+            _ => p.to_string(),
+        })
+        .collect();
+    parts.join("`")
 }
 
 fn without_ids(text: &str) -> String {
@@ -157,7 +166,11 @@ fn properties(out: &mut String, text: &str, v: &Value) {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    out.push_str("| Key | Value | |\n|---|---|---|\n");
+    let defaults = props.values().any(|p| p.get("default").is_some());
+    out.push_str(match defaults {
+        true => "| Key | Value | Default | |\n|---|---|---|---|\n",
+        false => "| Key | Value | |\n|---|---|---|\n",
+    });
     for k in in_order(text, props) {
         let p = &props[k];
         let must = if required.contains(&k.as_str()) {
@@ -166,7 +179,12 @@ fn properties(out: &mut String, text: &str, v: &Value) {
             ""
         };
         let doc = cell(p["description"].as_str().unwrap_or_default());
-        writeln!(out, "| `{k}`{must} | {} | {doc} |", type_of(p)).unwrap();
+        let default = match p.get("default") {
+            _ if !defaults => String::new(),
+            Some(d) => format!(" {} |", code(&d.to_string())),
+            None => " |".into(),
+        };
+        writeln!(out, "| `{k}`{must} | {} |{default} {doc} |", type_of(p)).unwrap();
     }
     out.push('\n');
 }
@@ -415,7 +433,9 @@ fn codes_page(s: &Schemas) -> String {
     let mut out = format!(
         "{NOTE}# Error codes\n\nEvery error has a code, `<area>.<name>`, and a category. \
          A module can add codes that start with its own id. `fem run --log json` prints them \
-         for scripts.\n\n## Categories\n\n| Category | Number in JSON-RPC |\n|---|---|\n"
+         for scripts.\n\n`fem explain <code>` prints more about each one: what usually leads to \
+         it, an example, and codes worth reading too. For the code of a module it needs that \
+         module installed.\n\n## Categories\n\n| Category | Number in JSON-RPC |\n|---|---|\n"
     );
     for (c, n) in &s.categories {
         writeln!(out, "| `{c}` | {n} |").unwrap();
@@ -427,17 +447,19 @@ fn codes_page(s: &Schemas) -> String {
         if a != area {
             write!(
                 out,
-                "\n## `{a}`\n\n| Code | Category | Meaning |\n|---|---|---|\n"
+                "\n## `{a}`\n\n| Code | Category | Meaning | What to do |\n|---|---|---|---|\n"
             )
             .unwrap();
             area = a;
         }
         let of = c.category.as_deref().map(code).unwrap_or_default();
-        writeln!(out, "| `{}` | {of} | {} |", c.code, cell(&c.meaning)).unwrap();
+        let (meaning, fix) = (cell(&c.meaning), cell(&c.fix));
+        writeln!(out, "| `{}` | {of} | {meaning} | {fix} |", c.code).unwrap();
     }
-    out.push_str("\n## Warnings\n\n| Code | Meaning |\n|---|---|\n");
+    out.push_str("\n## Warnings\n\n| Code | Meaning | What to do |\n|---|---|---|\n");
     for c in &s.warnings {
-        writeln!(out, "| `{}` | {} |", c.code, cell(&c.meaning)).unwrap();
+        let (meaning, fix) = (cell(&c.meaning), cell(&c.fix));
+        writeln!(out, "| `{}` | {meaning} | {fix} |", c.code).unwrap();
     }
     out
 }

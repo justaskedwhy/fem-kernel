@@ -37,10 +37,11 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "schema.unknown_key"          = { category = "invalid_params", from = "D-070", meaning = "Key not in the schema (with did-you-mean)" }
 "schema.invalid"              = { category = "invalid_params", from = "D-070", meaning = "Wrong type, missing required key, value out of range" }
 "schema.unsupported_version"  = { category = "unsupported", from = "D-070", meaning = "File or message uses a newer major schema version" }
+"problem.empty"               = { category = "invalid_params", from = "D-139", meaning = "The file has no table that says what to solve" }
 "problem.include_conflict"    = { category = "invalid_params", from = "D-104", meaning = "Same key set in two included files" }
 "problem.include_missing"     = { category = "invalid_params", from = "D-104", meaning = "Included file not found" }
 "problem.override_invalid"    = { category = "invalid_params", from = "D-104", meaning = "--set path or value does not fit the schema" }
-"problem.scale_unrelated"     = { planned = "fix-up 4", category = "invalid_input", from = "D-104", meaning = "Two time values in units with no exact scale between them" }
+"problem.scale_unrelated"     = { category = "invalid_input", from = "D-104", meaning = "Two time values in units with no exact scale between them" }
 
 # ---------- Units ----------
 "units.syntax"                = { category = "invalid_params", from = "D-067", meaning = "Unit string does not parse" }
@@ -203,6 +204,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "module.unhandled_exception"  = { category = "crash", from = "D-108", meaning = "Uncaught exception inside a module (SDK safety net)" }
 
 # ---------- Warnings: never stop a run; --deny-warnings makes them errors ----------
+# `level = "info"`: nothing is wrong, the console shows it as a note.
 [warnings]
 "schema.deprecated"           = { planned = "fix-up 6", from = "D-070", meaning = "A deprecated key or message field is used" }
 "schema.newer_minor"          = { planned = "fix-up 6", from = "D-070", meaning = "A message from a newer minor schema version has fields this kernel ignores" }
@@ -212,15 +214,957 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "output.snapped"              = { from = "D-103", meaning = "An output was written at the nearest step instead of the requested time" }
 "linalg.fallback"             = { from = "D-104", meaning = "A linalg module failed and its fallback took over" }
 "store.high_usage"            = { from = "D-066", meaning = "Memory use above the warning threshold, or growing like a leak" }
-"store.spilling"              = { from = "D-079", meaning = "Objects are being spilled to disk" }
+"store.spilling"              = { level = "info", from = "D-079", meaning = "Objects are being spilled to disk" }
 "store.resume_outputs"        = { from = "D-102", meaning = "The run resumed from has no results.h5; its earlier outputs are missing in the new run" }
 "host.lease_leak"             = { from = "D-107", meaning = "Leases still held at call end were ended by the kernel" }
 "host.module_warning"         = { from = "D-096", meaning = "A warning a module gave with its result" }
 "host.fallback"               = { from = "D-104", meaning = "A module failed and the fallback of its slot took over" }
 "form.compiler_fallback"      = { from = "D-030", meaning = "Compiled kernel rejected; reference evaluator used" }
 "form.finite_difference"      = { from = "D-086", meaning = "An opaque operator's derivative uses finite differences" }
-"mesh.topology_jit"           = { from = "D-077", meaning = "Topology not declared, built during the run" }
+"mesh.topology_jit"           = { level = "info", from = "D-077", meaning = "Topology not declared, built during the run" }
 "registry.unpinned"           = { from = "D-105", meaning = "Dev-mode module run without a lock entry" }
 "registry.hash_changed"       = { planned = "fix-up 6", from = "D-105", meaning = "A module's content hash changed since the last run of this problem" }
 "registry.suite_outdated"     = { from = "D-116", meaning = "The conformance record is from an older major version of the suites" }
 "host.nesting_deep"           = { from = "D-098", meaning = "Service nesting reached three quarters of the limit" }
+
+# ---------- Explanations: what `fem explain <code>` prints ----------
+# One table per code that is not retired (`cargo xtask check` looks for it):
+#   causes   what usually leads to it, the most likely first
+#   fix      what to do about it
+#   before, after   lines of a file with the mistake and without it
+#   related  other codes worth reading
+#   details  the fields of the error object that go with the code, as
+#            "name: what it holds"
+
+[explain."schema.syntax"]
+causes = ["A string without its closing quote", "A key given twice in one table", "A list or an inline table that is not closed"]
+fix = "Look at the marked line and the one before it; an open quote or bracket is often reported a line late."
+before = '''
+[mesher]
+use = "fem.ref.box_mesher@^1
+'''
+after = '''
+[mesher]
+use = "fem.ref.box_mesher@^1"
+'''
+related = ["schema.invalid"]
+
+[explain."schema.unknown_key"]
+causes = ["A misspelled key", "A key in the wrong table: in TOML every line belongs to the last [table] above it", "A key of a module written next to `use` instead of in its `params`"]
+fix = "Use the key the message suggests. `fem keys <table>` lists the keys of a table, `fem modules show <id>` the params of a module."
+before = '''
+[time]
+end = "1 s"
+dt = "0.1 s"
+'''
+after = '''
+[time]
+end = "1 s"
+dt0 = "0.1 s"
+'''
+related = ["schema.invalid"]
+
+[explain."schema.invalid"]
+causes = ["Text where a number is needed, or the other way round", "A required key is missing", "A value that is not one of the allowed ones"]
+fix = "The help line says what the key takes. `fem keys <table>` and `fem modules show <id>` say it for every key."
+before = '''
+[fields.u]
+space = { degree = "2" }
+'''
+after = '''
+[fields.u]
+space = { degree = 2 }
+'''
+related = ["schema.unknown_key"]
+
+[explain."schema.unsupported_version"]
+causes = ["The file was written for a newer kernel", "A module built with a newer SDK"]
+fix = "Upgrade the kernel, or write the version it knows: `fem version` lists them."
+before = '''
+schema = "fem.problem/3.0"
+'''
+after = '''
+schema = "fem.problem/1.0"
+'''
+
+[explain."problem.empty"]
+causes = ["A new file that has only the schema line or settings", "The tables are in a file that `include` does not name"]
+fix = "Start from a file that runs: `fem new problem DIR --kind static` writes one with comments, `fem new problem DIR --from E03` copies an example."
+related = ["schema.invalid", "problem.include_missing"]
+
+[explain."problem.include_conflict"]
+causes = ["Two included files set the same key, and neither goes before the other"]
+fix = "Set the key in the problem file itself, which wins over its includes, or take it out of one of the two files."
+related = ["problem.include_missing"]
+
+[explain."problem.include_missing"]
+causes = ["A misspelled file name", "The path starts at the wrong folder: it is taken from the folder of the file that has the `include` line"]
+fix = "Correct the path. An included file may include others, each with paths from its own folder."
+related = ["problem.include_conflict"]
+
+[explain."problem.override_invalid"]
+causes = ["`--set` without an equals sign", "The path goes through a key that is not a table"]
+fix = "Write --set table.key=value and put quotes around text for the shell, such as --set 'time.dt0=\"0.1 s\"'."
+related = ["schema.unknown_key"]
+
+[explain."problem.scale_unrelated"]
+causes = ["A time in a unit made with an alias or with high powers, whose factor to the unit of the run has too many digits to be exact"]
+fix = "Write the times of the problem and [units] time_scale in the same unit."
+related = ["units.overflow", "units.mismatch"]
+
+[explain."units.syntax"]
+causes = ["A space in the unit, such as \"N / m\"", "A sign the grammar does not have"]
+fix = "Write products with *, quotients with / and whole powers with ^: \"kg*m^-3\", \"N/m^2\". A quantity has one space between number and unit."
+before = '''
+[coefficients]
+rho = "7800 kg per m^3"
+'''
+after = '''
+[coefficients]
+rho = "7800 kg*m^-3"
+'''
+related = ["units.unknown_symbol"]
+
+[explain."units.unknown_symbol"]
+causes = ["A misspelled unit; upper and lower case differ: Pa, not PA", "A unit the kernel does not have"]
+fix = "Correct the unit, or define it in [units] aliases."
+after = '''
+[units]
+aliases = { psi = "lbf/in^2" }
+'''
+related = ["units.alias_invalid"]
+
+[explain."units.non_integer_exponent"]
+causes = ["A power such as m^0.5 in a unit"]
+fix = "Units have whole powers only. Put the root into another coefficient, or make the problem nondimensional with [units] system."
+related = ["units.syntax"]
+
+[explain."units.overflow"]
+causes = ["Very high powers of a unit, often through an alias"]
+fix = "Write the quantity in base units with a power of ten in the number."
+related = ["problem.scale_unrelated"]
+
+[explain."units.time_scale_not_time"]
+causes = ["[units] time_scale without a unit, or with one that is not a time"]
+fix = "Give a time, such as \"1 s\" or \"1 h\"."
+before = '''
+[units]
+time_scale = 10
+'''
+after = '''
+[units]
+time_scale = "10 s"
+'''
+
+[explain."units.alias_invalid"]
+causes = ["The alias has the name of a built-in unit", "The alias uses itself, directly or through another one"]
+fix = "Choose another name and define it with built-in units only."
+related = ["units.unknown_symbol"]
+
+[explain."units.mismatch"]
+causes = ["The number is in another unit than the place needs, such as mm in a problem in m", "A material constant with a wrong unit", "A value without a unit where one is needed"]
+fix = "Convert the number yourself and write it in the unit the message names: the kernel compares units and converts only times. [units] check = \"warn\" or \"off\" turns the check down."
+before = '''
+[[bc]]
+field = "u"
+on = "left"
+value = "3 mm"
+'''
+after = '''
+[[bc]]
+field = "u"
+on = "left"
+value = "0.003 m"
+'''
+related = ["form.units", "host.port_units"]
+
+[explain."units.missing"]
+causes = ["A number without a unit in a problem that has units", "A module gave an array without saying its unit"]
+fix = "Add the unit, or \"1\" when the value really has none."
+related = ["units.mismatch"]
+
+[explain."shm.oom"]
+causes = ["The machine has too little free memory", "A container or a job limit is lower than the RAM"]
+fix = "Close other programs, use a coarser mesh or a lower degree, or set a lower budget with --mem so that the kernel moves data to disk in time."
+related = ["store.over_budget"]
+
+[explain."shm.os"]
+causes = ["The limit of open files is reached (`ulimit -n`)", "/dev/shm is missing or full, as in some containers"]
+fix = "Raise the limit the message names. In Docker, start the container with a larger --shm-size."
+
+[explain."shm.seal_unsupported"]
+causes = ["A Linux older than 3.17, or macOS, which cannot seal memory"]
+fix = "Nothing: the kernel then compares hashes of the shared inputs after each call."
+related = ["host.input_modified"]
+
+[explain."shm.busy"]
+fix = "This is a fault of the kernel, not of your problem. Please report it with the run folder."
+
+[explain."shm.file_map"]
+causes = ["The disk with the run folder is full or was unmounted", "The spill file was deleted during the run"]
+fix = "Free some space and run again."
+related = ["store.spill_io"]
+
+[explain."shm.bad_view"]
+causes = ["A module described an array that is larger than the memory it asked for"]
+fix = "In the module: check shape, dtype and offset of the array. The SDKs do it for you."
+related = ["pxf.shape"]
+
+[explain."pxf.schema"]
+causes = ["A module wrote the header of an object by hand and left something out"]
+fix = "In the module: build objects with the SDK, or compare the header with `fem schema pxf`."
+related = ["pxf.missing_array"]
+
+[explain."pxf.version"]
+causes = ["The module or the file is from a newer version"]
+fix = "Upgrade the kernel, or the module that made the object."
+
+[explain."pxf.missing_array"]
+causes = ["A module left out an array that the type of the object needs"]
+fix = "In the module: add the array. `fem schema pxf` prints what each type needs."
+related = ["pxf.shape"]
+
+[explain."pxf.shape"]
+causes = ["Rows and columns the wrong way round", "One entry too few, such as a CSR row pointer with n instead of n + 1 entries"]
+fix = "In the module: give the array the shape the message names."
+related = ["pxf.dtype"]
+
+[explain."pxf.dtype"]
+causes = ["Indices of 64 bits where 32 bits are needed: NumPy makes int64 by default", "Values in single precision"]
+fix = "In the module: use i32 for local indices, i64 for offsets and f64 for values."
+related = ["pxf.shape"]
+
+[explain."pxf.unit_missing"]
+causes = ["A module gave an array with a physical meaning and no unit"]
+fix = "In the module: name the unit, or \"1\" for a pure number."
+related = ["units.missing"]
+
+[explain."pxf.index_range"]
+causes = ["Indices that start at 1 instead of 0", "Indices into an array that was renumbered"]
+fix = "In the module: every index is at least 0 and smaller than the size of what it points into."
+
+[explain."pxf.index_overflow"]
+causes = ["More than 2147483647 entries in one object"]
+fix = "Use a coarser mesh or a lower degree: this version runs on one machine with 32-bit indices."
+
+[explain."pxf.bad_ref"]
+causes = ["A module names an object of an earlier call, which is gone by then"]
+fix = "In the module: use only the objects of the current call."
+
+[explain."pxf.bin_corrupt"]
+causes = ["The run that wrote the file was killed while writing", "A disk fault"]
+fix = "Resume from an earlier checkpoint, or run again. Files in .fem/cache can be deleted at any time."
+related = ["store.cache_corrupt"]
+
+[explain."pxf.hdf5"]
+causes = ["The file is not HDF5, or a program still writes it", "The dataset has another name"]
+fix = "Check the file with `h5ls`, and name the array in `dataset` when it is not one of the kernel's own objects."
+related = ["pxf.io"]
+
+[explain."pxf.io"]
+causes = ["No permission to read or write there", "The disk is full"]
+fix = "Check the path in the message."
+
+[explain."store.over_budget"]
+causes = ["The matrix or its factors do not fit into the budget", "A budget that is too low for this mesh"]
+fix = "Raise --mem or [memory] budget, use a coarser mesh or a lower degree, or an iterative solver such as fem.ref.cg_amg, which needs far less memory than a direct one."
+related = ["shm.oom", "store.reserve_impossible"]
+
+[explain."store.reserve_impossible"]
+causes = ["One object alone is larger than the whole budget", "A history reserve larger than the budget"]
+fix = "Raise --mem or [memory] budget, or make the problem smaller."
+related = ["store.over_budget"]
+
+[explain."store.alloc"]
+causes = ["The operating system gave no memory"]
+fix = "Free some memory and run again."
+related = ["shm.oom"]
+
+[explain."store.spill_io"]
+causes = ["The disk with the run folder is full"]
+fix = "Free some space, or raise --mem so that less goes to disk."
+related = ["store.spilling"]
+
+[explain."store.not_found"]
+fix = "This is a fault of the kernel, not of your problem. Please report it with the run folder."
+
+[explain."store.history_full"]
+causes = ["A time integrator reserved room for fewer steps than it stored"]
+fix = "In the module: reserve more entries, or drop the oldest ones with core.history.drop_oldest."
+related = ["store.history_range"]
+
+[explain."store.history_unknown"]
+causes = ["A module reads a history before it opened it, or under another name"]
+fix = "In the module: call core.history.open first."
+
+[explain."store.history_range"]
+causes = ["A module reads steps that are not stored yet or were dropped"]
+fix = "In the module: ask core.history.info which entries there are."
+related = ["store.history_full"]
+
+[explain."store.history_shape"]
+causes = ["An entry has another length than the ones before it"]
+fix = "In the module: all entries of one history have the same length and dtype; open another one for the rest."
+
+[explain."store.cache_corrupt"]
+causes = ["A file in .fem/cache was changed or only half written"]
+fix = "Nothing: the kernel drops the entry and computes it again. If it comes back, delete .fem/cache."
+
+[explain."store.checkpoint"]
+causes = ["The disk is full", "A module could not save what it keeps between steps"]
+fix = "Free some space. The run goes on from the last good checkpoint with --resume."
+related = ["store.restore"]
+
+[explain."store.checkpoint_incomplete"]
+causes = ["The run was killed while it wrote this checkpoint"]
+fix = "Resume without naming a checkpoint: the kernel takes the last complete one."
+related = ["store.restore"]
+
+[explain."store.restore"]
+causes = ["The checkpoint is of another problem or another mesh", "The module that kept a state is not the one that reads it"]
+fix = "Resume with the same problem file and module versions the run started with; modules.lock in its run folder names them."
+related = ["store.checkpoint_incomplete"]
+
+[explain."mesh.check"]
+causes = ["Points that no cell uses", "Tags that point at cells or facets that are not there"]
+fix = "Mend the mesh in the program that made it. In a mesher module, `fem conform` finds this."
+related = ["mesh.array", "mesh.inverted_cell"]
+
+[explain."mesh.array"]
+causes = ["A mesher gave an array of the wrong size or type"]
+fix = "In the mesher: compare the arrays with the Mesh type in `fem schema pxf`."
+
+[explain."mesh.inverted_cell"]
+causes = ["The nodes of a cell go round the wrong way", "A curved or strongly stretched cell folds over itself", "Points that lie on each other"]
+fix = "Look at the cell and the place the message names. In Gmsh, optimize the mesh or lower its order; in a mesher module, check the order of the nodes."
+related = ["mesh.duplicate_vertex"]
+
+[explain."mesh.duplicate_vertex"]
+causes = ["Parts of a geometry that were meshed one by one and not joined"]
+fix = "Merge the points: in Gmsh, `Coherence;` in the geometry or `Coherence Mesh;` after meshing."
+
+[explain."mesh.facet_not_found"]
+causes = ["A boundary mesh that does not fit the cells"]
+fix = "Mesh volume and boundary in one go, so that they share their nodes."
+
+[explain."mesh.unknown_cell_type"]
+causes = ["A cell the kernel does not have, from a mesh file or a mesher"]
+fix = "Use tri, quad, tet, hex, wedge or pyramid cells, or register the cell with a module in [[cell_type]]."
+related = ["mesh.refcell_invalid"]
+
+[explain."mesh.refcell_invalid"]
+causes = ["The description of a new reference cell contradicts itself"]
+fix = "In the module: correct [[provides.cell_type]] as the message says."
+
+[explain."mesh.ordering_unknown"]
+causes = ["A mesh in a node ordering the kernel cannot convert"]
+fix = "Give the mesh in the order pxf-1, vtk or gmsh."
+
+[explain."mesh.units"]
+causes = ["A mesh file has numbers only, and nothing says whether they are m or mm"]
+fix = "Say it in [geometry]: `fem modules show` of the mesher names the key, such as `unit` of fem.ref.gmsh."
+related = ["units.mismatch"]
+
+[explain."mesh.cellmap_missing"]
+causes = ["A mesh_transform module changed the cells and did not say which new cell comes from which old one"]
+fix = "In the module: return the output cell_map."
+
+[explain."space.element_cell"]
+causes = ["The element has no form for a cell of this mesh, such as quads"]
+fix = "Mesh with cells the element supports, or choose another element: `fem modules show <id>` lists its cell_types."
+
+[explain."space.units"]
+causes = ["The space was built with another unit of length than the mesh"]
+fix = "Write lengths in one unit in the whole file."
+related = ["units.mismatch"]
+
+[explain."space.dof_range"]
+causes = ["A function_space module numbered an unknown past the end"]
+fix = "In the module: numbers go from 0 to num_dofs - 1."
+
+[explain."space.dof_unused"]
+causes = ["A function_space module counted unknowns that no cell has"]
+fix = "In the module: leave out the ones without a cell."
+
+[explain."space.share_mismatch"]
+causes = ["Two cells that share a facet disagree about the unknowns on it"]
+fix = "In the module: use the orientation of the facet when numbering its unknowns."
+
+[explain."space.extraction_shape"]
+causes = ["The extraction matrix of a cell does not fit its basis functions"]
+fix = "In the module: rows are the unknowns of the cell, columns the functions of the element."
+
+[explain."space.no_functionals"]
+causes = ["The element cannot say how to take values from a function"]
+fix = "Use method = \"project\" in [initial], or give the element its functionals."
+
+[explain."space.constraint_cycle"]
+causes = ["A ties b and b ties a, often where two periodic pairs meet"]
+fix = "Give every unknown one master: leave a corner out of one of the pairs."
+related = ["space.constraint_conflict"]
+
+[explain."space.constraint_conflict"]
+causes = ["Two [[bc]] tables give different values on a shared edge or corner", "A boundary value on a periodic side"]
+fix = "Give both the same value there, or take the shared part out of one of them."
+before = '''
+[[bc]]
+field = "u"
+on = "left"
+value = 0
+[[bc]]
+field = "u"
+on = "top"
+value = 1
+'''
+after = '''
+[[bc]]
+field = "u"
+on = "left"
+value = 0
+[[bc]]
+field = "u"
+on = "top"
+value = { expr = "x" }
+'''
+related = ["space.constraint_cycle"]
+
+[explain."space.cell_map"]
+causes = ["A mesh_transform moved points and still calls the cells the same"]
+fix = "In the module: every new cell lies in the old cell that cell_map names."
+
+[explain."form.parse"]
+causes = ["A bracket that is not closed", "A missing * between factors", "A term without its measure dx or ds"]
+fix = "Look at the marked place. Every term is a product and ends in *dx, *ds or *ds(\"tag\")."
+before = '''
+[equations]
+weak_form = "k inner(grad(u), grad(v))*dx - f*v*dx"
+'''
+after = '''
+[equations]
+weak_form = "k*inner(grad(u), grad(v))*dx - f*v*dx"
+'''
+related = ["form.unknown_symbol", "form.unknown_op"]
+
+[explain."form.unknown_symbol"]
+causes = ["A coefficient that [coefficients] does not have", "A misspelled field"]
+fix = "Add the name to [coefficients], or correct it. With one field the test function is v; a problem with several fields has one weak form each."
+before = '''
+[equations]
+weak_form = "k*inner(grad(u), grad(v))*dx"
+'''
+after = '''
+[coefficients]
+k = 1
+[equations]
+weak_form = "k*inner(grad(u), grad(v))*dx"
+'''
+related = ["form.unknown_op"]
+
+[explain."form.unknown_op"]
+causes = ["A misspelled function", "A macro that is not in [macros]", "An operator of a module that is not installed"]
+fix = "Correct the name, define it in [macros], or install the module that has it."
+after = '''
+[macros]
+"lap(a, b)" = "inner(grad(a), grad(b))"
+'''
+related = ["form.unknown_symbol"]
+
+[explain."form.units"]
+causes = ["Two terms that are added have different units", "A coefficient with a wrong unit", "A source term without its density or volume"]
+fix = "Compare the units the message gives for each term and correct the coefficient that does not fit."
+related = ["units.mismatch"]
+
+[explain."form.shape"]
+causes = ["A vector added to a number", "inner of a vector and a matrix", "grad of a vector field where its trace div is meant"]
+fix = "Every term is a number at the end. Use inner for two tensors of one shape, dot for a product that takes one direction away."
+related = ["form.units"]
+
+[explain."form.not_linear_in_test"]
+causes = ["A term without the test function v", "A term with v twice"]
+fix = "Multiply each term by the test function exactly once."
+before = '''
+[equations]
+weak_form = "inner(grad(u), grad(v))*dx - f*dx"
+'''
+after = '''
+[equations]
+weak_form = "inner(grad(u), grad(v))*dx - f*v*dx"
+'''
+related = ["form.parse"]
+
+[explain."form.time_term"]
+causes = ["A time derivative inside a nonlinear function", "A coefficient that changes in time before dt(u)"]
+fix = "Bring the equation into a form where time derivatives stand alone, times a coefficient that does not change in time."
+related = ["plan.time_system"]
+
+[explain."form.no_derivative"]
+causes = ["A module's operator in a nonlinear problem that has neither a derivative nor leave for finite differences"]
+fix = "In the module: name a `derivative` for the operator, or set allow_fd = true."
+related = ["form.finite_difference"]
+
+[explain."form.kernel_mismatch"]
+causes = ["A form compiler generated code that computes something else than the weak form"]
+fix = "Report it to the author of the form compiler. Without [form_compiler] the kernel evaluates the form itself."
+related = ["form.compiler_fallback"]
+
+[explain."form.unsupported"]
+causes = ["The weak form uses something the kernel cannot evaluate yet; the message names it"]
+fix = "Write the term in another way, or compute it in a formulation module."
+related = ["plan.not_supported"]
+
+[explain."assembly.kernel"]
+causes = ["A formulation module or a compiled kernel failed or returned matrices of the wrong size"]
+fix = "Run `fem conform` on the module."
+
+[explain."assembly.nonfinite"]
+causes = ["A division by zero or a root of a negative number in the weak form or a coefficient", "Newton went too far and the state makes no sense any more"]
+fix = "Look at the cell the message names. Try a better start in [initial], smaller steps, or line_search = true in [nonlinear]."
+related = ["nonlinear.diverged"]
+
+[explain."assembly.space_mismatch"]
+fix = "This is a fault of the kernel, not of your problem. Please report it with the run folder."
+
+[explain."assembly.pattern_miss"]
+fix = "This is a fault of the kernel, not of your problem. Please report it with the run folder."
+
+[explain."host.manifest"]
+causes = ["A missing or misspelled key in fem-module.toml", "[parameters] or [geometry] is not a JSON Schema"]
+fix = "Correct the manifest at the place the message names; the guide has a page on the keys."
+details = ["path: the manifest"]
+related = ["schema.unknown_key"]
+
+[explain."host.lock_mismatch"]
+causes = ["The files of a module changed since it was pinned", "modules.lock was edited by hand"]
+fix = "If the change is wanted, run `fem conform` on the module, or `fem modules lock` to pin it as it is; else install the pinned version again. `fem modules diff` shows what changed between two copies."
+related = ["registry.version_reused", "host.not_conformant"]
+
+[explain."host.abi_version"]
+causes = ["The library of the module was built for another kernel"]
+fix = "Build the module again with the SDK of this kernel; `fem version` shows its ABI."
+
+[explain."host.no_tier"]
+causes = ["The library of the module is not built", "The module has a library for another system only"]
+fix = "Build the module as its README says, then look again with `fem modules list`."
+
+[explain."host.port_type"]
+causes = ["A module returned another kind of object than its interface says", "An output is missing"]
+fix = "In the module: compare its outputs with the page of its type in the guide. `fem conform` tests this."
+details = ["port: the output or input"]
+related = ["host.port_units"]
+
+[explain."host.port_units"]
+causes = ["A module gave an array in another unit than the one asked for"]
+fix = "In the module: convert the values, or name the unit they are in."
+related = ["units.mismatch"]
+details = ["port: the output or input"]
+
+[explain."host.service_missing"]
+causes = ["A module asks for a service of another module that the problem does not name", "A misspelled service"]
+fix = "Add the module that has the service as a [[service_provider]]; in the module, list the services in [requires.services]."
+details = ["service: the service asked for"]
+related = ["plan.service_missing"]
+
+[explain."host.service_failed"]
+causes = ["Something a module asked the kernel for failed; the error below it says what"]
+fix = "Read the last error of the chain and explain that one."
+details = ["service: the service that failed"]
+related = ["host.module_error"]
+
+[explain."host.module_error"]
+causes = ["The module found that it cannot do what it was asked to; the error below it is the module's own"]
+fix = "Read the last error of the chain and explain that one. The output of the module is in the log of the run folder."
+related = ["host.service_failed", "module.unhandled_exception"]
+
+[explain."host.nesting_depth"]
+causes = ["Modules that call each other in turn, without an end"]
+fix = "Flatten the calls, or raise max_service_depth in [runtime] if they are meant to be this deep."
+details = ["chain: the calls, the first one first", "limit: the limit"]
+related = ["host.service_cycle"]
+
+[explain."host.service_cycle"]
+causes = ["A module asks for a service that needs the module itself"]
+fix = "Compute the inner part in the module, or take it from a third one."
+details = ["chain: the calls, the first one first"]
+related = ["host.nesting_depth"]
+
+[explain."host.input_modified"]
+causes = ["A module writes into an array it was given"]
+fix = "In the module: copy the array before changing it."
+details = ["port: the input that changed"]
+
+[explain."host.not_conformant"]
+causes = ["A new module that was not tested yet", "A module that was changed after its test"]
+fix = "Run `fem conform <folder or id>`; it records the result in modules.lock. While you write the module, use --dev: the results are then marked as unverified."
+related = ["registry.unpinned", "host.lock_mismatch"]
+
+[explain."registry.id_duplicate"]
+causes = ["The same module is in two folders of the search path, such as ./modules and ~/.fem/modules"]
+fix = "Remove one of the two folders the message names."
+
+[explain."registry.id_reserved"]
+causes = ["The id of a module starts with fem. or ext."]
+fix = "Choose an id of the form <publisher>.<name>, such as mylab.my_solver."
+
+[explain."registry.version_reused"]
+causes = ["The files of a module changed and its version did not"]
+fix = "In the module: raise the version when you publish a change."
+related = ["host.lock_mismatch"]
+
+[explain."registry.update_blocked"]
+causes = ["Another version is installed than the one in modules.lock, and [modules] update does not allow the step"]
+fix = "Run `fem modules lock <id>` to accept the new version, or allow such steps with update = \"patch\", \"minor\" or \"major\" in [modules]."
+related = ["host.lock_mismatch"]
+
+[explain."transport.spawn"]
+causes = ["The program in the `command` of the manifest is not installed or not in the PATH", "The file is not executable", "A Python environment that is not active"]
+fix = "Try the command of the manifest by hand in the folder of the module. The message names the line of the manifest."
+details = ["manifest: file and line of the command"]
+related = ["transport.closed"]
+
+[explain."transport.closed"]
+causes = ["The module crashed or ended by itself, such as at a missing import", "The system killed it for lack of memory"]
+fix = "Read the last lines it printed, in the message and in the log of the run folder."
+details = ["stderr: the last lines the module wrote", "exit_code: how it ended"]
+related = ["transport.spawn", "module.unhandled_exception"]
+
+[explain."transport.frame_too_large"]
+causes = ["A module sent numbers as JSON instead of as an array"]
+fix = "In the module: return large data as objects in shared memory; the SDKs do it."
+
+[explain."transport.bad_message"]
+causes = ["A module sent something that is not a message of the protocol, or params that a service does not have"]
+fix = "In the module: compare the call with the page on services in the guide."
+details = ["tag: what the memory was for, in core.memory.alloc"]
+
+[explain."transport.timeout"]
+causes = ["The call takes longer than the `timeout` of its slot or its manifest", "The module hangs"]
+fix = "Raise the timeout if the work is really this long; without one there is no limit."
+before = '''
+[linalg.default]
+use = "fem.ref.direct@^1"
+timeout = "5 s"
+'''
+after = '''
+[linalg.default]
+use = "fem.ref.direct@^1"
+timeout = "10 min"
+'''
+related = ["runtime.cancelled"]
+
+[explain."transport.fd_pass"]
+causes = ["The limit of open files is reached (`ulimit -n`)"]
+fix = "Raise the limit and run again."
+
+[explain."transport.t0_failed"]
+causes = ["The program of the module ended with an error"]
+fix = "Its input files are kept in modules/ of the run folder: run the command there by hand."
+related = ["transport.t0_missing_output"]
+
+[explain."transport.t0_missing_output"]
+causes = ["The program ended well and did not write one of its output files"]
+fix = "In the module: write every output to out/<port>.h5 in the call folder."
+related = ["transport.t0_failed"]
+
+[explain."batch.too_many"]
+causes = ["A module put more calls into one batch than allowed"]
+fix = "In the module: split the batch, or raise batch_max_entries in [runtime]."
+details = ["entries: how many there are", "max: how many are allowed"]
+
+[explain."batch.bad_ref"]
+causes = ["An entry of a batch uses the result of one that comes after it, or that is not there"]
+fix = "In the module: order the entries so that each one comes after what it uses."
+details = ["entry: id of the entry", "ref: what it refers to"]
+
+[explain."batch.duplicate_id"]
+causes = ["Two entries of a batch have the same id"]
+fix = "In the module: give each entry an id of its own."
+details = ["entry: the id"]
+
+[explain."batch.type_mismatch"]
+causes = ["An entry uses the result of another one where it does not fit, such as a matrix as a vector"]
+fix = "In the module: check the params the message names."
+details = ["entry: id of the entry", "ref: what it refers to"]
+
+[explain."plan.problem"]
+causes = ["Two parts of the problem file do not fit each other, or a value makes no sense; the message says which"]
+fix = "Do what the help line says. `fem check` finds all of these without running anything."
+related = ["schema.invalid"]
+
+[explain."plan.not_supported"]
+causes = ["The design has the feature, this version does not"]
+fix = "Use the other way that the message names, if there is one. docs/deferred.md in the repository says which release brings the feature."
+
+[explain."plan.module_missing"]
+causes = ["A slot that every problem needs is not filled", "A misspelled module id", "The module is installed in a version that the range after the @ does not allow", "The module is in a folder that is not searched"]
+fix = "Name one of the installed modules that the message lists. `fem modules list --type <type>` shows them, `fem modules add <folder>` installs one, --module-dir adds a folder to search."
+before = '''
+[linalg.default]
+use = "fem.ref.dirct@^1"
+'''
+after = '''
+[linalg.default]
+use = "fem.ref.direct@^1"
+'''
+related = ["host.not_conformant", "plan.port_mismatch"]
+
+[explain."plan.port_mismatch"]
+causes = ["A module of the wrong type in a slot", "Cells or a degree that a module does not take", "A solver for symmetric matrices in a problem that has none"]
+fix = "Choose a module that fits: `fem modules show <id>` lists what each one can do."
+related = ["plan.module_missing"]
+details = ["cells: how many cells the mesh has, when that is the reason", "max_cells: how many the module takes"]
+
+[explain."plan.span"]
+causes = ["Two modules replace the same stage", "The stages a module replaces have a gap"]
+fix = "Correct `replaces`: stages follow each other, and each one is replaced once at most."
+
+[explain."plan.service_missing"]
+causes = ["A module needs a service that neither the kernel nor another module of the problem has"]
+fix = "Add the module that has it as a [[service_provider]]."
+related = ["host.service_missing"]
+details = ["service: the service asked for"]
+
+[explain."plan.time_system"]
+causes = ["Time derivatives in the weak form and no [time_integrator]", "[time] without end or dt0", "The integrator cannot do this order of the time derivative"]
+fix = "Fill [time] and [time_integrator]. fem.ref.bdf takes equations with dt(u), fem.ref.newmark those with dt2(u)."
+after = '''
+[time]
+end = "10 s"
+dt0 = "0.1 s"
+[time_integrator]
+use = "fem.ref.bdf@^1"
+'''
+related = ["plan.initial_conditions"]
+
+[explain."plan.initial_conditions"]
+causes = ["No start value for a field with a time derivative; one with dt2(u) needs value and rate", "A start value that differs from the boundary value at the same place"]
+fix = "Add [initial.<field>], and make it agree with the [[bc]] tables at the start time."
+after = '''
+[initial.u]
+value = 0
+rate = 0
+'''
+related = ["plan.time_system", "plan.initial_extra"]
+
+[explain."plan.budget"]
+causes = ["The memory budget is smaller than what the plan needs at least"]
+fix = "Raise --mem or [memory] budget."
+related = ["store.over_budget"]
+
+[explain."plan.json"]
+causes = ["The disk with the run folder is full, or it cannot be written"]
+fix = "Check the folder runs/ in the project."
+
+[explain."step.rejected_too_often"]
+causes = ["The solution changes faster than the smallest step the integrator tried", "Newton does not converge at any step size"]
+fix = "Start with a smaller dt0, loosen the tolerance of the integrator, or raise max_rejects in [time]."
+related = ["nonlinear.not_converged"]
+
+[explain."step.past_end"]
+causes = ["An integrator went on after the end time"]
+fix = "In the module: make the last step end at t_end."
+
+[explain."step.output_time_missed"]
+causes = ["An integrator says that it hits output times exactly and did not"]
+fix = "In the module: shorten the step before an output time, or declare output = \"grid\"."
+related = ["output.snapped"]
+
+[explain."step.bad_status"]
+causes = ["An integrator returned a status that is none of accepted, rejected and stop"]
+fix = "In the module: return one of the three."
+
+[explain."nonlinear.not_converged"]
+causes = ["The start is too far from the solution", "The load comes all at once", "A tolerance that rounding does not allow"]
+fix = "Give a better start in [initial], raise the load in steps with [time], set line_search = true or a higher max_iterations in [nonlinear]."
+after = '''
+[nonlinear]
+max_iterations = 50
+line_search = true
+'''
+related = ["nonlinear.diverged"]
+
+[explain."nonlinear.diverged"]
+causes = ["The start is too far from the solution", "The problem has no solution at this load, such as after buckling"]
+fix = "Set line_search = true in [nonlinear], raise the load in steps with [time], or start closer to the solution."
+related = ["nonlinear.not_converged", "assembly.nonfinite"]
+
+[explain."runtime.invalid_config"]
+causes = ["More cores kept back for modules than there are", "A core list in `affinity` that does not fit the machine"]
+fix = "Correct [runtime] in the problem file or in ~/.fem/config.toml."
+
+[explain."runtime.pool_build"]
+causes = ["The system allows no more threads"]
+fix = "Use fewer with --threads, or raise the limit (`ulimit -u`)."
+
+[explain."runtime.budget"]
+fix = "This is a fault of the kernel, not of your problem. Please report it with the run folder."
+
+[explain."runtime.cancelled"]
+causes = ["Ctrl-C, or a signal from the system that runs the job"]
+fix = "Go on from the last checkpoint with `fem run --resume`."
+related = ["transport.timeout"]
+
+[explain."runtime.panicked"]
+fix = "This is a fault of the kernel, not of your problem. Please report it with the run folder."
+
+[explain."expect.failed"]
+causes = ["The result is not as close to the expected value as rtol and atol ask", "The mesh is too coarse", "The expected value is wrong"]
+fix = "The message has both numbers. Refine the mesh and see whether the result moves towards the expected value; if it does not, look at the problem itself."
+
+[explain."conformance.contract"]
+causes = ["The module does not do what its type or its own manifest promises"]
+fix = "`fem conform --explain <test id>` says what the test does and why it usually fails."
+related = ["conformance.accuracy"]
+
+[explain."conformance.accuracy"]
+causes = ["A mistake in the method that makes it converge more slowly", "A tolerance inside the module that is too loose"]
+fix = "`fem conform --explain <test id>` says what the test measures. A method that cannot do better sets its own tolerance in [conformance] of the manifest."
+related = ["conformance.contract"]
+details = ["error: how far off it is", "allowed: the tolerance"]
+
+[explain."linalg.not_converged"]
+causes = ["A preconditioner that does not suit the matrix", "Very stretched cells or coefficients that differ a lot"]
+fix = "Raise max_iterations in the params of the solver, or use a direct solver such as fem.ref.direct."
+related = ["linalg.breakdown", "linalg.singular"]
+
+[explain."linalg.singular"]
+causes = ["Too few boundary conditions: the body can still move or turn, or the pressure is only known up to a constant", "A coefficient that is zero", "An unstable pair of spaces in a mixed problem"]
+fix = "Hold the field somewhere with a [[bc]], and check the coefficients for zeros."
+after = '''
+[[bc]]
+field = "u"
+on = "left"
+value = 0
+'''
+related = ["linalg.not_converged"]
+
+[explain."linalg.breakdown"]
+causes = ["A solver for symmetric positive definite matrices got one that is not"]
+fix = "Use a solver for general matrices, such as fem.ref.direct."
+related = ["linalg.singular"]
+
+[explain."linalg.eigen_not_converged"]
+causes = ["More eigenvalues asked for than the mesh can show", "Eigenvalues that lie very close together"]
+fix = "Ask for fewer in `nev` of [eigen], or raise the iterations of the solver."
+
+[explain."mesher.geometry_invalid"]
+causes = ["A size of zero or less", "A side in `tags` that the shape does not have"]
+fix = "`fem modules show <id>` lists the [geometry] keys of the mesher, with an example."
+
+[explain."element.unsupported_degree"]
+causes = ["A higher `degree` than the element has for these cells"]
+fix = "Lower the degree, or choose another element."
+
+[explain."integrator.step_failed"]
+causes = ["The equations of a step have no solution the integrator could find"]
+fix = "Start with a smaller dt0, or set on_numerical = \"retry_smaller_dt\" in [failure]."
+related = ["step.rejected_too_often"]
+
+[explain."module.out_of_memory"]
+causes = ["The module needs more memory for itself than the machine has left; the factors of a direct solver are the usual reason"]
+fix = "Use a coarser mesh or an iterative solver, or lower --mem to leave more for modules."
+related = ["store.over_budget"]
+
+[explain."module.not_implemented"]
+causes = ["The problem needs an operation that this module leaves out"]
+fix = "Choose another module of the same type; `fem modules show <id>` lists what each one can do."
+
+[explain."module.unhandled_exception"]
+causes = ["A mistake in the code of the module"]
+fix = "The traceback is in the log of the run folder. Report it to the author of the module, or run `fem conform` on it if it is yours."
+related = ["host.module_error"]
+
+[explain."schema.deprecated"]
+causes = ["A key that was replaced by another one"]
+fix = "Use the new key that the message names; the old one goes with the next major version."
+
+[explain."schema.newer_minor"]
+causes = ["The module was built with a newer SDK than this kernel knows"]
+fix = "Nothing, if the results are fine. Upgrade the kernel to use the new fields."
+
+[explain."plan.initial_extra"]
+causes = ["A `rate` for an equation of first order in time"]
+fix = "Take the entry out: it has no effect."
+related = ["plan.initial_conditions"]
+
+[explain."plan.output_dt_mismatch"]
+causes = ["Output times that are not multiples of dt0, with an integrator that keeps its own steps"]
+fix = "Choose dt0 so that it divides the output times, or set off_grid = \"interpolate\" in [output]."
+related = ["output.snapped"]
+
+[explain."output.snapped"]
+causes = ["No step ended at the requested time, so the output is that of the nearest step"]
+fix = "Usually nothing. For values at the exact times, set off_grid = \"interpolate\" in [output]."
+after = '''
+[output]
+times = { every = "0.5 s" }
+off_grid = "interpolate"
+'''
+related = ["plan.output_dt_mismatch"]
+
+[explain."linalg.fallback"]
+causes = ["The solver of the slot failed, and the one in its `fallback` solved the system"]
+fix = "The result is good. If it happens at every step, put the fallback into `use` and save the failed tries."
+related = ["linalg.not_converged"]
+
+[explain."store.high_usage"]
+causes = ["The problem is close to the memory budget", "A module holds much more than its manifest says"]
+fix = "Watch the peak in `fem report`. Raise --mem before you refine the mesh further."
+related = ["store.over_budget"]
+
+[explain."store.spilling"]
+causes = ["The outputs or the history do not fit into the memory budget"]
+fix = "Nothing: the results are the same, the run is slower. A higher --mem avoids it."
+related = ["store.high_usage"]
+
+[explain."store.resume_outputs"]
+causes = ["The run that is resumed was killed before it wrote its results"]
+fix = "Its earlier outputs cannot be had back; the new run has those from the checkpoint on."
+
+[explain."host.lease_leak"]
+causes = ["A module asked for a lease on memory and did not give it back"]
+fix = "In the module: release what you acquire. The kernel cleaned up, so the results are not affected."
+details = ["leases: how many were open"]
+
+[explain."host.module_warning"]
+causes = ["The module wants you to know something; the text is its own"]
+fix = "Read the message. `fem modules show <id>` describes the module."
+details = ["code: the module's own code, if it gave one"]
+
+[explain."host.fallback"]
+causes = ["The module of the slot failed, and the one in its `fallback` did the work"]
+fix = "Look at why the first one failed: the message has its error."
+related = ["linalg.fallback"]
+
+[explain."form.compiler_fallback"]
+causes = ["The form compiler failed or its code gave other numbers than the weak form"]
+fix = "The result is right, only slower: the kernel evaluated the form itself. Report it to the author of the form compiler."
+related = ["form.kernel_mismatch"]
+
+[explain."form.finite_difference"]
+causes = ["An operator of a module has no derivative"]
+fix = "Nothing, if Newton converges well. Otherwise the module needs a `derivative` for the operator."
+related = ["form.no_derivative"]
+
+[explain."mesh.topology_jit"]
+causes = ["A module asked for edges or faces it did not declare in `needs`", "[mesh] topology = \"on_demand\""]
+fix = "Nothing: the results are the same. In the module, declare what it needs in the manifest."
+
+[explain."registry.unpinned"]
+causes = ["--dev lets a module run that has not passed its tests"]
+fix = "Run `fem conform` on the module before you rely on the results, then leave --dev out."
+related = ["host.not_conformant"]
+
+[explain."registry.hash_changed"]
+causes = ["A module was changed or updated since the last run of this problem"]
+fix = "Expect other results, or install the version of the last run: modules.lock in its run folder names it."
+related = ["host.lock_mismatch"]
+
+[explain."registry.suite_outdated"]
+causes = ["The module was tested with an older version of the tests"]
+fix = "Run `fem conform` on it again."
+
+[explain."host.nesting_deep"]
+causes = ["Modules that call each other several levels deep"]
+fix = "Nothing yet. At the limit the run stops with host.nesting_depth; max_service_depth in [runtime] raises it."
+details = ["chain: the calls, the first one first"]
+related = ["host.nesting_depth"]

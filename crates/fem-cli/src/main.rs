@@ -8,19 +8,21 @@
 //! kernel failed, 3 a module failed or crashed, 4 out of the memory
 //! budget, 5 an `[expect]` check did not hold, 130 interrupted.
 
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 mod conform;
+mod console;
+mod new;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use fem_exec::{Outcome, PlanOptions, Session, Status};
+use console::Console;
+use fem_exec::{PlanOptions, Session};
 use fem_schema::ErrorObject;
-use fem_tools::scaffold::{Language, NewModule, new_module};
 use fem_tools::{self as tools, ModulesScope};
-use serde_json::{Value, json};
+use serde_json::json;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -76,8 +78,9 @@ enum Command {
     /// Installed modules and modules.lock (D-016, D-087, D-105).
     #[command(subcommand)]
     Modules(ModulesCmd),
-    /// Start a module: a small working project with a test, from the
-    /// templates of an SDK.
+    /// Start a problem file (`fem new problem DIR`), or a module: a small
+    /// working project with a test, from the templates of an SDK.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     New(NewArgs),
     /// Test a module against its interface (D-050, D-116).
     Conform(conform::ConformArgs),
@@ -88,6 +91,15 @@ enum Command {
     Schema(SchemaArgs),
     /// Print a run's report in readable form.
     Report(RunFolderArg),
+    /// What an error or warning code means, and how to fix it.
+    Explain(ExplainArgs),
+    /// The tables of a problem file, or the keys of one table.
+    Keys {
+        /// The table, e.g. time, bc or fields.space (default: list them).
+        table: Option<String>,
+    },
+    /// Check the installation and say what to fix.
+    Doctor(ScopeArgs),
     /// Kernel, protocol, PXF, ABI and schema versions.
     Version,
 }
@@ -121,6 +133,9 @@ struct PlanArgs {
     /// Plan warnings fail the plan (D-106).
     #[arg(long)]
     deny_warnings: bool,
+    /// Show every error of the problem file, not just the first 20.
+    #[arg(long)]
+    all: bool,
     /// Project folder (default: the problem file's folder).
     #[arg(long)]
     project: Option<PathBuf>,
@@ -135,7 +150,20 @@ struct RunFolderArg {
 #[derive(Subcommand, Debug)]
 enum ModulesCmd {
     /// List installed modules with their lock state.
-    List(ScopeArgs),
+    List {
+        /// Only modules of this type, e.g. mesher, with what they do.
+        #[arg(long = "type", value_name = "TYPE")]
+        module_type: Option<String>,
+        #[command(flatten)]
+        scope: ScopeArgs,
+    },
+    /// What a module does: its params, geometry keys, ports and an example.
+    Show {
+        /// The module's id, e.g. fem.ref.box_mesher.
+        id: String,
+        #[command(flatten)]
+        scope: ScopeArgs,
+    },
     /// Check installed modules against modules.lock.
     Verify(ScopeArgs),
     /// Pin the installed versions and hashes in modules.lock.
@@ -185,6 +213,55 @@ struct ScopeArgs {
 
 #[derive(Args, Debug)]
 struct NewArgs {
+    #[command(subcommand)]
+    what: Option<NewCmd>,
+    #[command(flatten)]
+    module: Option<NewModuleArgs>,
+}
+
+#[derive(Subcommand, Debug)]
+enum NewCmd {
+    /// A problem file that runs as it is, with TODO marks for your own
+    /// problem. Without --kind and --from it asks what you need, in a
+    /// terminal.
+    Problem(NewProblemArgs),
+}
+
+#[derive(Args, Debug)]
+struct NewProblemArgs {
+    /// The folder to put problem.toml in.
+    dir: PathBuf,
+    /// A copy of a standard example, e.g. E03 or E06_heat.
+    #[arg(long, value_name = "EXAMPLE", conflicts_with_all = ["kind", "dim", "components"])]
+    from: Option<String>,
+    /// The kind of problem.
+    #[arg(long, value_enum)]
+    kind: Option<KindArg>,
+    /// Dimensions of space: 2 or 3 (default 2).
+    #[arg(long)]
+    dim: Option<usize>,
+    /// Components of the unknown: 1 for a scalar such as a temperature
+    /// (default), 2 or 3 for a displacement.
+    #[arg(long)]
+    components: Option<usize>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+enum KindArg {
+    /// Nothing depends on time.
+    Static,
+    /// Changes in time, such as heating up.
+    Transient,
+    /// Eigenvalues, such as natural frequencies.
+    Eigen,
+    /// Solved by Newton's method.
+    Nonlinear,
+    /// Two unknowns: velocity and pressure.
+    Mixed,
+}
+
+#[derive(Args, Debug)]
+struct NewModuleArgs {
     /// The language to write it in; the SDK for it must be installed.
     #[arg(long, value_enum)]
     lang: Lang,
@@ -201,6 +278,14 @@ struct NewArgs {
     templates: Option<PathBuf>,
 }
 
+#[derive(Args, Debug)]
+struct ExplainArgs {
+    /// The code, e.g. plan.module_missing (default: list them all).
+    code: Option<String>,
+    #[command(flatten)]
+    scope: ScopeArgs,
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
 enum Lang {
     Python,
@@ -214,6 +299,14 @@ struct SchemaArgs {
     /// Write every schema under this folder.
     #[arg(long)]
     out: Option<PathBuf>,
+    /// Write the schema of problem files with the installed modules in it to
+    /// .fem/problem.schema.json in this project folder (default: the current
+    /// folder), for completion in editors.
+    #[arg(long, value_name = "DIR", conflicts_with_all = ["name", "out"])]
+    project: Option<Option<PathBuf>>,
+    /// Extra folder to search for modules first.
+    #[arg(long = "module-dir", value_name = "DIR", requires = "project")]
+    module_dir: Vec<PathBuf>,
 }
 
 /// `32G`, `512M`, `64K`, `1T` (powers of 1024) or plain bytes.
@@ -244,62 +337,6 @@ fn parse_size(s: &str) -> Result<u64, String> {
         return Err(format!("{s:?} is not a positive size"));
     }
     Ok((n * mul as f64) as u64)
-}
-
-/// What the console shows.
-struct Console {
-    json: bool,
-    level: i8,
-    color: bool,
-}
-
-impl Console {
-    fn new(c: &CommonArgs) -> Console {
-        let color = match c.color {
-            ColorWhen::Always => true,
-            ColorWhen::Never => false,
-            ColorWhen::Auto => {
-                std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none()
-            }
-        };
-        Console {
-            json: c.log == LogFormat::Json,
-            level: c.verbose as i8 - c.quiet as i8,
-            color,
-        }
-    }
-
-    /// Prints a JSON line (json mode) or text to stderr.
-    fn diag(&self, text: &str, line: Value) {
-        if self.level <= -2 {
-            return;
-        }
-        if self.json {
-            eprintln!("{line}");
-        } else if !text.is_empty() {
-            eprint!("{text}");
-            if !text.ends_with('\n') {
-                eprintln!();
-            }
-        }
-    }
-
-    fn error(&self, e: &ErrorObject) {
-        let mut text = format!("error[{}]: {}\n", e.code.as_str(), e.message);
-        // The code of the first of the errors that led to this one.
-        let mut first = e;
-        while let Some(c) = &first.cause {
-            first = c;
-        }
-        let cause = e.cause.is_some().then(|| first.code.as_str());
-        if let Some(h) = &e.hint {
-            text.push_str(&format!("  help: {h}\n"));
-        }
-        self.diag(
-            &text,
-            json!({"severity": "error", "code": e.code.as_str(), "message": e.message, "help": e.hint, "cause": cause}),
-        );
-    }
 }
 
 /// Installs the log subscriber (D-061): every event as a JSON line in the
@@ -386,6 +423,13 @@ fn install_ctrl_c(cancel: Arc<AtomicU8>) {
     });
 }
 
+/// `--module-dir` counts from the current folder, wherever the problem file
+/// is.
+fn from_here(dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let whole = |d: &PathBuf| std::path::absolute(d).unwrap_or_else(|_| d.clone());
+    dirs.iter().map(whole).collect()
+}
+
 fn plan_options(a: &PlanArgs, cancel: Option<Arc<AtomicU8>>) -> PlanOptions {
     let mut o = PlanOptions::new(&a.problem);
     o.overrides = a.set.clone();
@@ -395,7 +439,7 @@ fn plan_options(a: &PlanArgs, cancel: Option<Arc<AtomicU8>>) -> PlanOptions {
     o.threads = a.threads;
     o.deterministic = a.deterministic;
     o.dev = a.dev;
-    o.module_dirs = a.module_dir.clone();
+    o.module_dirs = from_here(&a.module_dir);
     o.deny_warnings = a.deny_warnings;
     o.cancel = cancel;
     if let Some(home) = fem_host::registry::home_dir() {
@@ -405,58 +449,6 @@ fn plan_options(a: &PlanArgs, cancel: Option<Arc<AtomicU8>>) -> PlanOptions {
         }
     }
     o
-}
-
-fn print_outcome(con: &Console, out: &Outcome) {
-    if con.json {
-        for l in out.diags.json_lines() {
-            con.diag("", l);
-        }
-        for e in &out.errors {
-            con.error(e);
-        }
-    } else {
-        let mut text = String::new();
-        if !out.diags.list.0.is_empty() {
-            text.push_str(&out.diags.render());
-        }
-        con.diag(&text, Value::Null);
-        for e in &out.errors {
-            con.error(e);
-        }
-    }
-    let dir = out
-        .run_dir
-        .as_ref()
-        .map(|d| d.display().to_string())
-        .unwrap_or_default();
-    let summary = match out.status {
-        Status::Planned => format!("plan ok: {dir}"),
-        Status::Ok => format!(
-            "run ok: {} steps, {} outputs: {dir}",
-            out.steps,
-            out.outputs.len()
-        ),
-        s => format!("{}: {dir}", s.name()),
-    };
-    if con.json {
-        println!(
-            "{}",
-            json!({"status": out.status.name(), "exit_code": out.status.exit_code(), "run_dir": dir, "steps": out.steps, "outputs": out.outputs.len(), "validated": out.unverified.is_empty(), "expect": out.expect.iter().map(|r| r.to_json()).collect::<Vec<_>>()})
-        );
-    } else if con.level > -2 {
-        for r in &out.expect {
-            println!("expect {r}");
-        }
-        if !out.unverified.is_empty() {
-            println!(
-                "unverified results (dev mode), from: {}",
-                out.unverified.join(", ")
-            );
-        }
-        // Last, for scripts: the run folder ends it.
-        println!("{summary}");
-    }
 }
 
 fn plan(con: &Console, a: &PlanArgs, resume: Option<PathBuf>, dry: bool) -> i32 {
@@ -469,7 +461,7 @@ fn plan(con: &Console, a: &PlanArgs, resume: Option<PathBuf>, dry: bool) -> i32 
     let session = match Session::open(opts) {
         Ok(s) => s,
         Err(out) => {
-            print_outcome(con, &out);
+            console::outcome(con, &out, a.all);
             return out.status.exit_code();
         }
     };
@@ -477,7 +469,7 @@ fn plan(con: &Console, a: &PlanArgs, resume: Option<PathBuf>, dry: bool) -> i32 
     tracing::info!(problem = %a.problem.display(), dry_run = dry, "fem start");
     let out = if dry { session.check() } else { session.run() };
     tracing::info!(status = out.status.name(), "fem end");
-    print_outcome(con, &out);
+    console::outcome(con, &out, a.all);
     out.status.exit_code()
 }
 
@@ -491,20 +483,23 @@ fn fail(con: &Console, errs: &[ErrorObject]) -> i32 {
 fn scope(s: &ScopeArgs) -> ModulesScope {
     ModulesScope {
         project: s.project.clone(),
-        extra: s.module_dir.clone(),
+        extra: from_here(&s.module_dir),
         isolated: false,
     }
 }
 
-fn print_rows(con: &Console, rows: &[tools::ModuleRow]) {
+/// `about`: what each does in place of its hash.
+fn print_rows(con: &Console, rows: &[tools::ModuleRow], about: bool) {
     let mut o = std::io::stdout().lock();
     for r in rows {
         if con.json {
             let _ = writeln!(
                 o,
                 "{}",
-                json!({"module": r.label, "type": r.module_type, "origin": r.origin, "path": r.root, "hash": r.hash, "lock": r.lock})
+                json!({"module": r.label, "type": r.module_type, "origin": r.origin, "path": r.root, "hash": r.hash, "lock": r.lock, "description": r.description})
             );
+        } else if about {
+            let _ = writeln!(o, "{:<28} {}", r.label, r.description);
         } else {
             let _ = writeln!(
                 o,
@@ -520,16 +515,23 @@ fn print_rows(con: &Console, rows: &[tools::ModuleRow]) {
 
 fn modules(con: &Console, cmd: &ModulesCmd) -> i32 {
     match cmd {
-        ModulesCmd::List(s) => match tools::modules_list(&scope(s)) {
+        ModulesCmd::List {
+            module_type,
+            scope: s,
+        } => match tools::modules_list(&scope(s), module_type.as_deref()) {
             Ok(rows) => {
-                print_rows(con, &rows);
+                print_rows(con, &rows, module_type.is_some());
                 0
             }
             Err(e) => fail(con, &e),
         },
+        ModulesCmd::Show { id, scope: s } => match con.json {
+            true => print_json(con, tools::module_json(&scope(s), id)),
+            false => print_text(con, tools::module_text(&scope(s), id)),
+        },
         ModulesCmd::Verify(s) => match tools::modules_verify(&scope(s)) {
             Ok(rows) => {
-                print_rows(con, &rows);
+                print_rows(con, &rows, false);
                 0
             }
             Err(e) => fail(con, &e),
@@ -560,7 +562,87 @@ fn modules(con: &Console, cmd: &ModulesCmd) -> i32 {
     }
 }
 
+/// Writes to stdout; a reader that stops early (`| head`) is no error.
+fn out(text: &str) {
+    let _ = std::io::stdout().lock().write_all(text.as_bytes());
+}
+
+fn print_text(con: &Console, r: Result<String, ErrorObject>) -> i32 {
+    match r {
+        Ok(t) => {
+            out(&t);
+            0
+        }
+        Err(e) => fail(con, &[e]),
+    }
+}
+
+fn print_json(con: &Console, r: Result<serde_json::Value, ErrorObject>) -> i32 {
+    print_text(con, r.map(|v| format!("{v}\n")))
+}
+
+fn explain(con: &Console, a: &ExplainArgs) -> i32 {
+    let Some(code) = &a.code else {
+        for (code, level, meaning) in tools::all_codes() {
+            out(&match con.json {
+                true => format!(
+                    "{}\n",
+                    json!({"code": code, "level": level, "meaning": meaning})
+                ),
+                false => format!("{code:<30} {level:<8} {meaning}\n"),
+            });
+        }
+        return 0;
+    };
+    match con.json {
+        true => print_json(con, tools::explain_json(&scope(&a.scope), code)),
+        false => print_text(con, tools::explain(&scope(&a.scope), code)),
+    }
+}
+
+/// Exit code 1 when something that every problem needs is not there.
+fn doctor(con: &Console, s: &ScopeArgs) -> i32 {
+    let all = tools::doctor(&scope(s));
+    for f in &all {
+        if con.json {
+            let line =
+                json!({"what": f.what, "health": f.health.name(), "found": f.found, "fix": f.fix});
+            println!("{line}");
+            continue;
+        }
+        println!("{:<8}{:<12}{}", f.health.name(), f.what, f.found);
+        if !f.fix.is_empty() {
+            println!("{:<20}fix: {}", "", f.fix);
+        }
+    }
+    let bad = all.iter().any(|f| f.health == tools::Health::Bad);
+    if !con.json {
+        println!(
+            "{}",
+            match bad {
+                true => "problems cannot run yet: see the lines marked BAD",
+                false => "ready to run problems",
+            }
+        );
+    }
+    i32::from(bad)
+}
+
 fn schema(con: &Console, a: &SchemaArgs) -> i32 {
+    if let Some(dir) = &a.project {
+        let s = ModulesScope {
+            project: dir.clone().unwrap_or_else(|| ".".into()),
+            extra: from_here(&a.module_dir),
+            isolated: false,
+        };
+        return match tools::write_project_schema(&s) {
+            Ok(p) => {
+                println!("wrote {}", p.display());
+                0
+            }
+            Err(e) => fail(con, &e),
+        };
+    }
     if let Some(dir) = &a.out {
         return match tools::write_schemas(dir) {
             Ok(n) => {
@@ -636,25 +718,11 @@ fn main() {
             Err(e) => fail(&con, &[e]),
         },
         Command::Modules(m) => modules(&con, m),
-        Command::New(a) => {
-            let new = NewModule {
-                language: match a.lang {
-                    Lang::Python => Language::Python,
-                    Lang::Cpp => Language::Cpp,
-                },
-                module_type: a.module_type.clone(),
-                id: a.id.clone(),
-                out: a.out.clone(),
-                templates: a.templates.clone(),
-            };
-            match new_module(&new) {
-                Ok(dir) => {
-                    println!("made {}; its README.md says how to go on", dir.display());
-                    0
-                }
-                Err(e) => fail(&con, &[e]),
-            }
-        }
+        Command::New(a) => match (&a.what, &a.module) {
+            (Some(NewCmd::Problem(p)), _) => new::problem(&con, p),
+            (None, Some(m)) => new::module(&con, m),
+            (None, None) => unreachable!("clap asks for one of them"),
+        },
         Command::Conform(a) => conform::conform(&con, a),
         Command::Test(a) => conform::test_module(&con, a),
         Command::Schema(a) => schema(&con, a),
@@ -665,6 +733,12 @@ fn main() {
             }
             Err(e) => fail(&con, &[e]),
         },
+        Command::Explain(a) => explain(&con, a),
+        Command::Keys { table } => match con.json {
+            true => print_json(&con, tools::keys_json(table.as_deref())),
+            false => print_text(&con, tools::keys(table.as_deref())),
+        },
+        Command::Doctor(a) => doctor(&con, a),
         Command::Version => {
             for (k, v) in tools::versions() {
                 if con.json {

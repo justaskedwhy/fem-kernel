@@ -190,6 +190,22 @@ pub fn unit_table(m: &fem_schema::Manifest) -> Result<UnitTable, fem_units::Unit
     UnitTable::builtin().with_aliases(&own)
 }
 
+/// A length of time on the clock, such as `"90 s"` or `"2 h"`.
+pub fn seconds(text: &str, table: &UnitTable) -> Result<std::time::Duration, String> {
+    let bad = || format!("\"{text}\" is not a length of time, such as \"90 s\" or \"2 h\"");
+    let (v, u) = text.trim().split_once(' ').ok_or_else(bad)?;
+    let v: f64 = v.parse().map_err(|_| bad())?;
+    let u = table
+        .parse(u.trim())
+        .map_err(|e| format!("{}: {e}", bad()))?;
+    fem_units::nondimensionalize_time(fem_units::Unit::ONE, u).map_err(|_| bad())?;
+    let v = u.scale.apply(v);
+    match v > 0.0 {
+        true => std::time::Duration::try_from_secs_f64(v).map_err(|_| bad()),
+        false => Err(bad()),
+    }
+}
+
 /// Cells in a mesh object.
 pub fn cells(o: &fem_pxf::PxfObject) -> u64 {
     let count = |b: usize| -> Option<u64> {

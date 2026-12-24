@@ -106,6 +106,18 @@ fn collect(
                     });
                 }
             }
+            jsonschema::error::ValidationErrorKind::Enum { options } => {
+                let given = err.instance();
+                let names = options.as_array().into_iter().flatten();
+                let names: Vec<String> = names
+                    .map(|v| v.as_str().map_or(v.to_string(), str::to_string))
+                    .collect();
+                let mut p = Problem::invalid(path, format!("{given} is not a value of this key"));
+                let near = given.as_str().and_then(|g| suggest(g, &names));
+                p.suggestion = near.map(|s| format!("did you mean \"{s}\"?"));
+                p.help = Some(format!("one of {}", names.join(", ")));
+                out.push(p);
+            }
             _ => {
                 let mut p = Problem::invalid(path, err.to_string());
                 p.help = description_at(schema, err.schema_path().as_str())
@@ -168,13 +180,21 @@ fn description_at(schema: &Value, schema_path: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The closest allowed key within edit distance 2, if any.
+/// The closest allowed name within edit distance 2, or 1 for names of up to
+/// three letters unless they only have the same letters; if any. Of two
+/// that are as close, the one with the same end (`cels`: `cells`, not `cell`).
 pub fn suggest(key: &str, allowed: &[String]) -> Option<String> {
+    let letters = |s: &str| {
+        let mut l: Vec<char> = s.to_lowercase().chars().collect();
+        l.sort_unstable();
+        l
+    };
+    let near = |d: usize, a: &str| d <= 1 || (d == 2 && a.len() > 3) || letters(a) == letters(key);
     allowed
         .iter()
         .map(|a| (edit_distance(key, a), a))
-        .filter(|(d, _)| *d <= 2)
-        .min_by_key(|(d, a)| (*d, (*a).clone()))
+        .filter(|(d, a)| near(*d, a))
+        .min_by_key(|(d, a)| (*d, a.chars().last() != key.chars().last(), (*a).clone()))
         .map(|(_, a)| a.clone())
 }
 
