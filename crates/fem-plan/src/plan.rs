@@ -303,6 +303,7 @@ fn plan_json(
             "orders": forms.orders,
             "classical": forms.classical(),
             "nonlinear": forms.nonlinear,
+            "operators": forms.operators(),
         },
         "time": times.map(|t| json!({
             "start": t.start, "end": t.end, "dt0": t.dt0, "max_rejects": t.max_rejects,

@@ -283,11 +283,24 @@ fn form_compilers_are_checked_and_cached() {
     assert_eq!(builds(), made);
 
     // A kernel that is wrong is not used.
-    let r = p.run("e1_wrong", &(e1 + &slot(1.001)));
+    let r = p.run("e1_wrong", &(e1.clone() + &slot(1.001)));
     same_errors(&kernel, &r, 1e-12);
     assert_eq!(r["stats"]["compiled_kernels"]["compiled"], 0);
     let warned = r["warnings"].to_string();
     assert!(warned.contains("form.compiler_fallback"), "{warned}");
+
+    // One that turns wrong later is found by the checks of a strict run.
+    let late = slot(1.001).replace("scale =", "right = 30, scale =");
+    let own = with(&e1, "cells = 4", "cells = 64");
+    let own = own[..own.find("[expect").unwrap()].to_string()
+        + &late
+        + "[diagnostics]\nvalidate = \"strict\"\n";
+    let out = p.fem("late", &own, &[]);
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(said.contains("form.kernel_mismatch"), "{said}");
+    let r = p.run("e1_strict", &with(&own, "right = 30", "right = 100000"));
+    let seen = r["stats"]["compared_cells"].as_u64();
+    assert!(seen.is_some_and(|n| n > 0), "{}", r["stats"]);
 
     let e4 = example("E04_stokes/problem.toml");
     let e4 = with(&e4, "levels = 4", "levels = 3");

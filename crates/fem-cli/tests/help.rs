@@ -157,6 +157,98 @@ fn messages_of_a_problem_file() {
     snapshot("messages.txt", &all);
 }
 
+/// The words of the warnings. A new one needs a case here, or its name in
+/// `ELSEWHERE` with the test that sees it.
+#[test]
+fn every_warning_has_its_words() {
+    const ELSEWHERE: [(&str, &str); 11] = [
+        ("form.compiler_fallback", "pipeline.rs"),
+        ("form.finite_difference", "correctness.rs"),
+        ("host.fallback", "correctness.rs"),
+        ("host.lease_leak", "fem-host host.rs"),
+        ("host.module_warning", "correctness.rs"),
+        ("host.nesting_deep", "fem-host host.rs"),
+        ("registry.hash_changed", "planned"),
+        ("registry.suite_outdated", "fem-host registry.rs"),
+        ("schema.deprecated", "planned"),
+        ("schema.newer_minor", "planned"),
+        ("store.high_usage", "fem-store tests.rs"),
+    ];
+    let form = "[capabilities]\nterms = [\"dt\", \"linear\"]\n[[storage]]\nname = \"s\"\nkind = \"qp_state\"\nunits = \"1\"\n";
+    let p = Project::new().module("test.solver", "linalg", "").module(
+        "test.poisson",
+        "formulation",
+        form,
+    );
+    let e6 = example("E06_heat/problem.toml");
+    let e6 = with(
+        &e6[..e6.find("[expect").unwrap()],
+        "degree = 4",
+        "degree = 1",
+    );
+    let own = "use = \"test.solver@^0.1\"\nparams = { seed = 1 }";
+    let units = "nondimensional\"\ncheck = \"warn";
+    let eigen = "\n[linalg.eigen]\nuse = \"fem.ref.eigen@^1\"\nparams = { rtol = 1e-6 }\n";
+    let form = e6.lines().find(|l| l.starts_with("weak_form")).unwrap();
+    let fails =
+        "use = \"test.solver@^0.1\"\nparams = { nan = true }\nfallback = \"fem.ref.direct@^1\"";
+    let off = with(&e6, "every = 0.025", "at = [0.0126]");
+    let off = with(&off, "order = 1", "order = 1, output = \"grid\"");
+    let cases = [
+        (
+            "check",
+            with(
+                POISSON,
+                "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n",
+                "",
+            ),
+        ),
+        ("check", with(POISSON, "use = \"fem.ref.direct@^1\"", own)),
+        ("check", format!("{POISSON}{eigen}")),
+        (
+            "check",
+            with(
+                &with(POISSON, "nondimensional", units),
+                "value = 0",
+                "value = \"1 s\"",
+            ),
+        ),
+        ("check", with(&e6, "[time]", "rate = 0\n\n[time]")),
+        ("check", with(&e6, form, "use = \"test.poisson@^0.1\"")),
+        ("run", off),
+        ("run", with(POISSON, "use = \"fem.ref.direct@^1\"", fails)),
+    ];
+    let mut all = String::new();
+    for (what, problem) in cases {
+        std::fs::write(p.path().join("p.toml"), problem).unwrap();
+        let o = fem(p.path(), &[what, "p.toml", "--dev"]);
+        let said = String::from_utf8(o.stderr).unwrap();
+        assert_eq!(o.status.code(), Some(0), "{said}");
+        all += &format!("{said}\n");
+    }
+    // The run gone on from has lost its outputs.
+    let kept = format!("{e6}\n[checkpoint]\nevery = {{ every_steps = 2 }}\n");
+    std::fs::write(p.path().join("p.toml"), kept).unwrap();
+    ok(p.path(), &["run", "p.toml", "--out", "kept"]);
+    std::fs::remove_file(p.path().join("runs/kept/results.h5")).unwrap();
+    let o = fem(p.path(), &["run", "p.toml", "--resume", "kept"]);
+    all += &String::from_utf8(o.stderr).unwrap();
+    snapshot("warnings.txt", &all);
+    let list = ok(p.path(), &["explain"]);
+    for l in list.lines() {
+        let mut w = l.split_whitespace();
+        let (Some(code), Some("warning")) = (w.next(), w.next()) else {
+            continue;
+        };
+        let here = all.contains(&format!("warning[{code}]"));
+        let there = ELSEWHERE.iter().any(|(c, _)| *c == code);
+        assert!(
+            here != there,
+            "{code}: in the snapshot {here}, elsewhere {there}"
+        );
+    }
+}
+
 #[test]
 fn twenty_errors_unless_asked_for_all() {
     let dir = tempfile::tempdir().unwrap();
@@ -536,4 +628,56 @@ fn doctor() {
         .unwrap();
     assert_eq!(o.status.code(), Some(1));
     has(&text(&o), &["cargo xtask modules --release"]);
+}
+
+/// The defaults of the params are `default` fields in the manifests, where
+/// `fem modules show` and editors find them, not words in a description.
+#[test]
+fn the_defaults_of_params_are_fields() {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p
+                .file_name()
+                .is_some_and(|n| n == "fem-module.toml" || n == "manifest.toml")
+            {
+                out.push(p);
+            }
+        }
+    }
+    fn look(at: &str, v: &toml::Value, wrong: &mut Vec<String>) {
+        let Some(t) = v.as_table() else { return };
+        let said = t.get("description").and_then(toml::Value::as_str);
+        if said.is_some_and(|d| d.contains("default")) && !t.contains_key("default") {
+            wrong.push(at.to_string());
+        }
+        for (k, v) in t {
+            look(&format!("{at}.{k}"), v, wrong);
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    walk(&root.join("modules"), &mut files);
+    walk(&root.join("sdk"), &mut files);
+    assert!(files.len() > 20, "{}", files.len());
+    let mut wrong = Vec::new();
+    for f in &files {
+        let t = std::fs::read_to_string(f).unwrap();
+        // Templates have marks in place of whole tables.
+        let t: String = t
+            .lines()
+            .filter(|l| !l.starts_with('@'))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let t: toml::Value = toml::from_str(&t).unwrap_or_else(|e| panic!("{f:?}: {e}"));
+        let name = f.strip_prefix(&root).unwrap().display().to_string();
+        look(&name, &t, &mut wrong);
+    }
+    // These depend on another param, so no single value is right; and the
+    // word has another meaning in what a module says of itself.
+    let known = [".cell", ".size", ".origin", ".module", ".max_subspace"];
+    wrong.retain(|w| !known.iter().any(|k| w.ends_with(k)));
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

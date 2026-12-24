@@ -587,7 +587,8 @@ fn poisson(points: &[f64], cells: &[i32]) -> Vec<f64> {
 
 /// Builds `kernel.c` around the form with the C compiler. The slot's params
 /// say where the reference evaluator's library is (`reference`) and give a
-/// `scale` for a kernel that is wrong. It counts its builds in `log`.
+/// `scale` for a kernel that is wrong, from the first call on or after some
+/// that are `right`. It counts its builds in `log`.
 fn compile(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
     let io = |e: std::io::Error| fail(e.to_string());
     let conf = |k: &str| c.params["config"][k].as_str().unwrap_or_default();
@@ -611,6 +612,10 @@ fn compile(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
         .arg(format!(
             "-DSCALE={}",
             c.params["config"]["scale"].as_f64().unwrap_or(1.0)
+        ))
+        .arg(format!(
+            "-DRIGHT={}",
+            c.params["config"]["right"].as_u64().unwrap_or(0)
         ))
         .arg(format!("-I{}", here.join("fem-host/include").display()))
         .arg(format!(
