@@ -19,11 +19,12 @@ pub const DEFAULT_BLOCK: usize = 256;
 
 /// Cells (or facets) a kernel with `dofs` rows gets at once, so that the
 /// local matrices of 32 threads take no more than an eighth of the memory
-/// budget; at most [`DEFAULT_BLOCK`].
-pub fn batch_for(budget: u64, dofs: usize) -> usize {
+/// budget; at most a whole block of `block` (0 = [`DEFAULT_BLOCK`]).
+pub fn batch_for(budget: u64, dofs: usize, block: usize) -> usize {
+    let block = if block == 0 { DEFAULT_BLOCK } else { block };
     let each = (dofs * dofs * 8).max(1) as u64;
     let n = budget / 8 / 32 / each;
-    usize::try_from(n).map_or(DEFAULT_BLOCK, |n| n.clamp(1, DEFAULT_BLOCK))
+    usize::try_from(n).map_or(block, |n| n.clamp(1, block))
 }
 
 /// The '-' side of a block of interior facets.
@@ -474,9 +475,10 @@ mod tests {
 
     #[test]
     fn blocks_shrink_only_when_memory_is_short() {
-        assert_eq!(batch_for(8 << 30, 24), DEFAULT_BLOCK);
+        assert_eq!(batch_for(8 << 30, 24, 0), DEFAULT_BLOCK);
+        assert_eq!(batch_for(8 << 30, 8, 65_536), 65_536);
         // 32 blocks of 28 cells with 24 x 24 numbers: an eighth of 32 MiB.
-        assert_eq!(batch_for(32 << 20, 24), 28);
-        assert_eq!(batch_for(1 << 10, 24), 1);
+        assert_eq!(batch_for(32 << 20, 24, 0), 28);
+        assert_eq!(batch_for(1 << 10, 24, 0), 1);
     }
 }

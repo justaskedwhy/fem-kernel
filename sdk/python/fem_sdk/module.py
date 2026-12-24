@@ -20,7 +20,8 @@ from ._params import check_params
 from ._version import KERNEL_API, SDK_VERSION
 from .ctx import Call, Ctx, Link, Params
 from .errors import FemError, UnknownMethod
-from .interfaces import BY_TYPE
+from .hooks import HOOKS
+from .interfaces import BY_TYPE, Interface
 from .interfaces._base import Operation, Port
 from .msg import manifest as manifest_types
 from .msg._base import StepResult
@@ -64,6 +65,13 @@ def read_manifest(path: Path) -> manifest_types.Manifest:
         raise FemError(codes.host.manifest, f"{path}: " + "; ".join(lines)) from None
 
 
+class _Provider(Interface):
+    """Modules that fill no stage and only provide hooks and services (D-145)."""
+
+    INTERFACE = "provider/1.0"
+    TYPE = "provider"
+
+
 class Module:
     """One FEM module.
 
@@ -86,12 +94,14 @@ class Module:
         self.root = root
         self.id = manifest.module.id
         self.type = manifest.module.type
-        self.interface = BY_TYPE[self.type]()
+        self.interface = BY_TYPE.get(self.type, _Provider)()
         self.interface.handlers = {}
         self._lifecycle: dict[str, Callable[..., Any]] = {}
         self._services: dict[str, Callable[..., Any]] = {}
         provides = manifest.provides
         self._provided = {s.name: s for s in (provides.service if provides else None) or []}
+        self._hooks: dict[str, Callable[..., Any]] = {}
+        self._hooked = [h.name for h in (provides.hook if provides else None) or []]
 
     @classmethod
     def from_manifest(cls, path: str | os.PathLike[str]) -> Module:
@@ -104,19 +114,19 @@ class Module:
 
     def configure(self, fn: F) -> F:
         """``fn(ctx, params)``, once before the first call."""
-        return self._hook("configure", fn)
+        return self._on("configure", fn)
 
     def shutdown(self, fn: F) -> F:
         """``fn(ctx)``, before the process ends."""
-        return self._hook("shutdown", fn)
+        return self._on("shutdown", fn)
 
     def checkpoint(self, fn: F) -> F:
         """``fn(ctx)`` returns the module's private state as bytes or a dict (D-035)."""
-        return self._hook("checkpoint", fn)
+        return self._on("checkpoint", fn)
 
     def restore(self, fn: F) -> F:
         """``fn(ctx, data)`` gets back what ``checkpoint`` returned."""
-        return self._hook("restore", fn)
+        return self._on("restore", fn)
 
     def service(self, name: str) -> Callable[[F], F]:
         """``@mod.service("ext.<module id>.<object>.<verb>")``: a service of the
@@ -131,7 +141,21 @@ class Module:
 
         return add
 
-    def _hook(self, name: str, fn: F) -> F:
+    def hook(self, name: str) -> Callable[[F], F]:
+        """``@mod.hook("output.interpolate")``: answers a hook of the kernel that the
+        manifest names in ``[[provides.hook]]`` (D-145). ``fn(ctx, call)`` has the
+        params and inputs that ``fem keys hooks`` lists."""
+        if name not in self._hooked or name not in HOOKS:
+            have = ", ".join(self._hooked) or "none"
+            raise ValueError(f"the manifest provides no hook {name!r}; it provides: {have}")
+
+        def add(fn: F) -> F:
+            self._hooks[name] = fn
+            return fn
+
+        return add
+
+    def _on(self, name: str, fn: F) -> F:
         if name in self._lifecycle:
             raise ValueError(f"@mod.{name} is used twice")
         self._lifecycle[name] = fn
@@ -142,7 +166,7 @@ class Module:
             raise AttributeError(name)
         if name in self.interface.OPERATIONS:
             return getattr(self.interface, name)
-        have = ", ".join([*self.interface.OPERATIONS, *_LIFECYCLE, "service"])
+        have = ", ".join([*self.interface.OPERATIONS, *_LIFECYCLE, "service", "hook"])
         raise AttributeError(f"a {self.type} module has no {name!r}; it has: {have}")
 
     def __dir__(self) -> list[str]:
@@ -156,7 +180,8 @@ class Module:
         need = [n for n, op in ops.items() if op.required]
         need += [n for n in (self.manifest.capabilities or {}).get("ops", []) if n in ops]
         out = [f"@mod.{n}" for n in dict.fromkeys(need) if n not in self.interface.handlers]
-        return out + [f"@mod.service({n!r})" for n in self._provided if n not in self._services]
+        out += [f"@mod.service({n!r})" for n in self._provided if n not in self._services]
+        return out + [f"@mod.hook({n!r})" for n in self._hooked if n not in self._hooks]
 
     def check(self) -> None:
         """Raises ``module.not_implemented`` when a required operation is missing."""
@@ -234,7 +259,7 @@ class Session:
             "pxf": "1.0",
             "transport": self.transport,
             "sdk": f"fem-sdk-python/{SDK_VERSION}",
-            "operations": [*m.interface.handlers, *m._services],
+            "operations": [*m.interface.handlers, *m._services, *m._hooks],
         }
 
     def _configure(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -275,6 +300,8 @@ class Session:
         m = self.module
         if name in m._services:
             fn, op, check = m._services[name], _service_operation(m._provided[name]), None
+        elif name in m._hooks:
+            fn, op, check = m._hooks[name], HOOKS[name], None
         elif name in m.interface.handlers:
             fn, op = m.interface.handlers[name], m.interface.OPERATIONS[name]
             check = _models(m.type)[name][0]

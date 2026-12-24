@@ -39,6 +39,7 @@ members = [
     "modules/newmark",
     "modules/probe",
     "modules/zz",
+    "modules/interp",
     "modules/vtkhdf",
     "modules/gmsh",
     "xtask",
@@ -187,4 +188,7 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.fem-ref-zz]
+opt-level = 2
+
+[profile.dev.package.fem-ref-interp]
 opt-level = 2

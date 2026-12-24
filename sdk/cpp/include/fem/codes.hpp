@@ -168,6 +168,8 @@ inline constexpr Code bad_value{"plan.bad_value", Category::invalid_params};
 inline constexpr Code budget{"plan.budget", Category::invalid_input};
 /// A file named in the problem cannot be used
 inline constexpr Code file{"plan.file", Category::invalid_params};
+/// No module answers a hook that the run needs, or the one chosen for it does not
+inline constexpr Code hook_missing{"plan.hook_missing", Category::unsupported};
 /// Initial data missing for the time order, or not matching constraints
 inline constexpr Code initial_conditions{"plan.initial_conditions", Category::invalid_input};
 /// Writing plan.json failed

@@ -20,7 +20,7 @@
 | `conformance` | `{ cases, not_for, tolerances }` | What `fem conform` needs to know about this module |
 | `ports` | `{ inputs, outputs }` |  |
 | `span` | `{ replaces }` |  |
-| `provides` | `{ cell_type, operator, service }` |  |
+| `provides` | `{ cell_type, hook, operator, service }` |  |
 | `requires` | `{ services }` |  |
 | `storage` | list of [Storage](#storage) |  |
 | `units` | `{ aliases }` |  |
@@ -34,7 +34,7 @@
 | `id` (required) | text | &lt;publisher>.&lt;name>; fem.* reserved, ext.* forbidden |
 | `name` | text |  |
 | `version` (required) | text | SemVer 2.0 |
-| `type` (required) | `"mesher"`, `"mesh_transform"`, `"element"`, `"quadrature"`, `"function_space"`, `"formulation"`, `"form_transform"`, `"form_compiler"`, `"bc"`, `"linalg"`, `"time_integrator"`, `"postprocessor"`, `"writer"`, `"monolithic"` | One of the fourteen module types |
+| `type` (required) | `"mesher"`, `"mesh_transform"`, `"element"`, `"quadrature"`, `"function_space"`, `"formulation"`, `"form_transform"`, `"form_compiler"`, `"bc"`, `"linalg"`, `"time_integrator"`, `"postprocessor"`, `"writer"`, `"monolithic"`, `"provider"` | One of the fourteen module types, each a stage of a run; or provider, for a module that fills no stage and only has what [provides] lists: hooks, services, operators or cells |
 | `authors` | list of text |  |
 | `license` | text | SPDX id |
 | `description` | text |  |
@@ -100,6 +100,7 @@ What `fem conform` needs to know about this module.
 | `service` | list of [Service](#service) |  |
 | `operator` | list of [Operator](#operator) |  |
 | `cell_type` | list of table | Reference cells the module registers, each a RefCell/1.0 descriptor |
+| `hook` | list of [Hook](#hook) | Hooks of the kernel that the module answers |
 
 ## `[requires]`
 
@@ -112,6 +113,15 @@ What `fem conform` needs to know about this module.
 | Key | Value | |
 |---|---|---|
 | `aliases` | table of text |  |
+
+## Hook
+
+A fixed point inside a stage where the kernel calls the module; the kernel defines the signature.
+
+| Key | Value | Default | |
+|---|---|---|---|
+| `name` (required) | text | | Its name, such as output.interpolate; `fem keys hooks` lists them |
+| `states` | whole number | `2` | output.interpolate: how many accepted states the kernel keeps for it |
 
 ## ConformanceCase
 

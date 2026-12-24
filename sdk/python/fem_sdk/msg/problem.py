@@ -121,6 +121,18 @@ class Field(Closed):
     units: str | None = _F(default=None, description="Unit of the field (D-015)")
 
 
+class Hooks(Closed):
+    """One table per hook"""
+
+    output: HooksOutput | None = None
+
+
+class HooksOutput(Closed):
+    """The hooks of the output"""
+
+    interpolate: Slot | None = _F(default=None, description="The values at an output time between two steps, with [output] off_grid = \"interpolate\". Without this table the time integrator answers when it provides the hook, else fem.ref.interp")
+
+
 class Initial(Open):
     """Initial data for one field: value, rate, d2, ... and method (D-036)"""
 
@@ -186,7 +198,7 @@ class Output(Closed):
     compression: Annotated[int, _F(ge=0, le=9)] | None = _F(default=None, description="Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small")
     fields: list[str] | None = _F(default=None, description="Fields to write; without it all")
     node_ordering: str | None = _F(default=None, description="Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes (D-017)")
-    off_grid: Literal["snap", "interpolate"] | None = _F(default=None, description="An output time between two steps: snap takes the nearest step, interpolate the line between the two, or the cubic when the state has the time derivative too, as for dt2(u) (D-103)")
+    off_grid: Literal["snap", "interpolate"] | None = _F(default=None, description="An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)")
     times: Union[OutputTimes1, OutputTimes2, OutputTimes3] | None = _F(default=None, description="Output times; without them the start and the end only (D-103)")
 
 
@@ -221,6 +233,7 @@ class ProblemFile(Closed):
     form_compiler: Slot | None = _F(default=None, description="The module that compiles the weak form; without one the kernel evaluates it itself")
     form_transform: list[Slot] | None = _F(default=None, description="Weak-form rewrites, run in order (D-028)")
     geometry: dict[str, Any] | None = _F(default=None, description="Free-form, passed to the mesher as JSON params (D-097)")
+    hooks: Hooks | None = _F(default=None, description="Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)")
     include: list[str] | None = _F(default=None, description="Files merged into this one; the same key in two files is an error (D-104)")
     initial: dict[str, Initial] | None = _F(default=None, description="Initial data per field (D-036)")
     linalg: dict[str, Slot] | None = _F(default=None, description="Named linalg slots; default is required when any solve happens (D-103, D-118)")

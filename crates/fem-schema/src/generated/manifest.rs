@@ -242,6 +242,84 @@ impl ::std::str::FromStr for DriverTier {
         }
     }
 }
+#[doc = "A fixed point inside a stage where the kernel calls the module; the kernel defines the signature (D-145)"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Hook {
+    #[doc = "Its name, such as output.interpolate; `fem keys hooks` lists them"]
+    pub name: HookName,
+    #[doc = "output.interpolate: how many accepted states the kernel keeps for it"]
+    #[serde(default = "defaults::default_u64::<i64, 2>")]
+    pub states: i64,
+}
+#[doc = "Its name, such as output.interpolate; `fem keys hooks` lists them"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct HookName(::std::string::String);
+impl ::std::ops::Deref for HookName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<HookName> for ::std::string::String {
+    fn from(value: HookName) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for HookName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[a-z_]+\\.[a-z_]+$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[a-z_]+\\.[a-z_]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HookName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for HookName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for HookName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for HookName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
 #[doc = "fem-module.toml: what a module is, how to start it and what it can do."]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -681,7 +759,7 @@ pub struct ManifestModule {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub timeout: ::std::option::Option<::std::string::String>,
-    #[doc = "One of the fourteen module types (D-095, D-118)"]
+    #[doc = "One of the fourteen module types (D-095, D-118), each a stage of a run; or provider, for a module that fills no stage and only has what [provides] lists: hooks, services, operators or cells (D-145)"]
     #[serde(rename = "type")]
     pub type_: ManifestModuleType,
     #[doc = "SemVer 2.0"]
@@ -745,7 +823,7 @@ impl<'de> ::serde::Deserialize<'de> for ManifestModuleId {
             })
     }
 }
-#[doc = "One of the fourteen module types (D-095, D-118)"]
+#[doc = "One of the fourteen module types (D-095, D-118), each a stage of a run; or provider, for a module that fills no stage and only has what [provides] lists: hooks, services, operators or cells (D-145)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -787,6 +865,8 @@ pub enum ManifestModuleType {
     Writer,
     #[serde(rename = "monolithic")]
     Monolithic,
+    #[serde(rename = "provider")]
+    Provider,
 }
 impl ::std::convert::TryFrom<&str> for ManifestModuleType {
     type Error = self::error::ConversionError;
@@ -819,6 +899,7 @@ impl ::std::fmt::Display for ManifestModuleType {
             Self::Postprocessor => f.write_str("postprocessor"),
             Self::Writer => f.write_str("writer"),
             Self::Monolithic => f.write_str("monolithic"),
+            Self::Provider => f.write_str("provider"),
         }
     }
 }
@@ -840,6 +921,7 @@ impl ::std::str::FromStr for ManifestModuleType {
             "postprocessor" => Ok(Self::Postprocessor),
             "writer" => Ok(Self::Writer),
             "monolithic" => Ok(Self::Monolithic),
+            "provider" => Ok(Self::Provider),
             _ => Err("invalid value".into()),
         }
     }
@@ -919,6 +1001,9 @@ pub struct ManifestProvides {
     #[doc = "Reference cells the module registers, each a RefCell/1.0 descriptor (D-042)"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub cell_type: ::std::vec::Vec<::serde_json::Map<::std::string::String, ::serde_json::Value>>,
+    #[doc = "Hooks of the kernel that the module answers (D-145)"]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub hook: ::std::vec::Vec<Hook>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub operator: ::std::vec::Vec<Operator>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
@@ -1680,6 +1765,13 @@ impl ::std::fmt::Display for StorageShapeItem {
 }
 #[doc = " Generation of default values for serde."]
 pub mod defaults {
+    pub(super) fn default_u64<T, const V: u64>() -> T
+    where
+        T: ::std::convert::TryFrom<u64>,
+        <T as ::std::convert::TryFrom<u64>>::Error: ::std::fmt::Debug,
+    {
+        T::try_from(V).unwrap()
+    }
     pub(super) fn operator_class() -> super::OperatorClass {
         super::OperatorClass("space".to_string())
     }

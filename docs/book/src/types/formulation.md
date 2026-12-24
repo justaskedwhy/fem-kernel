@@ -55,7 +55,7 @@ What `[capabilities]` in the manifest can say:
 | `assembles_global` | `bool` | `false` | It has assemble and makes the global matrices and vectors itself |
 | `deterministic` | `bool` | `true` | Same inputs give bit-identical outputs |
 | `facets` | `bool` | `false` |  |
-| `max_cells` | `int` | `0` | Largest block the module accepts; 0 = no limit |
+| `max_cells` | `int` | `0` | Largest block the module accepts; 0 = the kernel chooses: up to 256 cells for a library, which several threads call side by side, and 65536 for a process |
 | `multi_block` | `bool` | `true` | false: a pipelined stream instead of one call per block (O-1) |
 | `needs` | `string[]` | `[]` | interior_facets: also local_facets between cells |
 | `symmetric` | `bool` | `false` |  |

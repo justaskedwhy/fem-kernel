@@ -816,7 +816,7 @@ fn services(s: &Schemas) -> String {
             }
             writeln!(
                 h,
-                "\n{}    typename C::template result<{}> {}({}) const {{\n        Request r({});",
+                "\n{}    typename C::template result<{}> {}({}) const {{\n        const detail::Uncounted sdk;\n        Request r({});",
                 doc("    ", &d),
                 v.returns,
                 v.name,
@@ -978,6 +978,48 @@ fn has_step(op: &Operation) -> bool {
 /// batches of cells (`fem/formulation.hpp`).
 const OWN_BASE: &str = "formulation";
 
+/// `{name, required, inputs, outputs, params}`: an `OperationSpec`.
+fn spec_of(op: &Operation) -> String {
+    let table = |v: &[Port]| {
+        list(v, |p| {
+            let t = if p.types.len() == 1 && p.types[0] != "ObjRef" {
+                p.types[0].as_str()
+            } else {
+                ""
+            };
+            format!(
+                "{{{}, {}, {}, {}, {}}}",
+                quoted(&p.name),
+                quoted(t),
+                p.list,
+                p.optional,
+                p.object
+            )
+        })
+    };
+    format!(
+        "{{{}, {}, {{{}}}, {{{}}}, {{{}}}}}",
+        quoted(&op.name),
+        op.required,
+        table(&op.inputs),
+        table(&op.outputs),
+        list(&op.params, |(n, t)| {
+            format!("{{{}, {}}}", quoted(n), quoted(t.trim_end_matches('?')))
+        })
+    )
+}
+
+/// The signatures of the hooks (D-145), for `Module::hook`.
+fn hooks(s: &Schemas) -> String {
+    let mut c = header("hook/*/1.toml");
+    c.push_str("#include <fem/module.hpp>\n\nnamespace fem {\n\nconst InterfaceSpec& hook_specs() {\n    static const InterfaceSpec s = {\n        \"\",\n        \"\",\n        {\n");
+    for h in &s.hooks {
+        writeln!(c, "            {},", spec_of(&h.operation)).unwrap();
+    }
+    c.push_str("        }};\n    return s;\n}\n\n}  // namespace fem\n");
+    c
+}
+
 fn interface(i: &Interface, known: &BTreeSet<&str>) -> (String, String) {
     let source = format!("iface/{}/1.toml", i.ty);
     let class = camel(&i.ty);
@@ -999,36 +1041,8 @@ fn interface(i: &Interface, known: &BTreeSet<&str>) -> (String, String) {
     writeln!(h, "\nnamespace fem {{\n\nnamespace {} {{\n\n/// The operations and ports.\nconst InterfaceSpec& spec();", i.ty).unwrap();
 
     writeln!(c, "const InterfaceSpec& spec() {{\n    static const InterfaceSpec s = {{\n        {},\n        {},\n        {{", quoted(&i.ty), quoted(&i.id)).unwrap();
-    let table = |v: &[Port]| {
-        list(v, |p| {
-            let t = if p.types.len() == 1 && p.types[0] != "ObjRef" {
-                p.types[0].as_str()
-            } else {
-                ""
-            };
-            format!(
-                "{{{}, {}, {}, {}, {}}}",
-                quoted(&p.name),
-                quoted(t),
-                p.list,
-                p.optional,
-                p.object
-            )
-        })
-    };
     for op in &i.operations {
-        writeln!(
-            c,
-            "            {{{}, {}, {{{}}}, {{{}}}, {{{}}}}},",
-            quoted(&op.name),
-            op.required,
-            table(&op.inputs),
-            table(&op.outputs),
-            list(&op.params, |(n, t)| {
-                format!("{{{}, {}}}", quoted(n), quoted(t.trim_end_matches('?')))
-            })
-        )
-        .unwrap();
+        writeln!(c, "            {},", spec_of(op)).unwrap();
     }
     writeln!(
         c,
@@ -1126,7 +1140,7 @@ fn interface_table(s: &Schemas) -> String {
         )
         .unwrap();
     }
-    c.push_str("    return nullptr;\n}\n\n}  // namespace fem\n");
+    c.push_str("    if (type == \"provider\") return &provider_spec();\n    return nullptr;\n}\n\n}  // namespace fem\n");
     c
 }
 
@@ -1195,6 +1209,7 @@ pub fn files(s: &Schemas) -> Result<Vec<(String, String)>, String> {
     all.push_str("\nnamespace fem {\n\n/// The interface of a module type, or null.\nconst InterfaceSpec* interface_spec(std::string_view type);\n\n}  // namespace fem\n");
     v.push(("include/fem/interfaces.hpp".into(), all));
     v.push(("src/gen/interfaces.cpp".into(), interface_table(s)));
+    v.push(("src/gen/hooks.cpp".into(), hooks(s)));
     v.push(("src/gen/msg_check.cpp".into(), service_checks(s)));
     Ok(v)
 }

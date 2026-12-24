@@ -8,6 +8,7 @@ namespace fem::msg::manifest {
 struct AuthorError;
 struct ConformanceCase;
 struct Driver;
+struct Hook;
 struct ManifestConformance;
 struct ManifestEntry;
 struct ManifestInterface;
@@ -79,6 +80,18 @@ struct Driver {
     json to_json() const;
 };
 
+/// A fixed point inside a stage where the kernel calls the module; the kernel defines the signature (D-145)
+struct Hook {
+    /// Its name, such as output.interpolate; `fem keys hooks` lists them
+    std::string name{};
+    /// output.interpolate: how many accepted states the kernel keeps for it
+    std::optional<std::int64_t> states{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Hook parse(const json& j, const std::string& at = "Hook");
+    json to_json() const;
+};
+
 /// What `fem conform` needs to know about this module (D-116)
 struct ManifestConformance {
     /// Settings to test the module with; without any it is tested once, with its default params
@@ -136,7 +149,7 @@ struct ManifestModule {
     std::optional<std::string> name{};
     /// Longest time one call may take unless the problem file says otherwise, such as "10 min"; no limit without it (D-081)
     std::optional<std::string> timeout{};
-    /// One of the fourteen module types (D-095, D-118)
+    /// One of the fourteen module types (D-095, D-118), each a stage of a run; or provider, for a module that fills no stage and only has what [provides] lists: hooks, services, operators or cells (D-145)
     std::string type{};
     /// SemVer 2.0
     std::string version{};
@@ -256,6 +269,8 @@ struct Service {
 struct ManifestProvides {
     /// Reference cells the module registers, each a RefCell/1.0 descriptor (D-042)
     std::optional<std::vector<std::map<std::string, json>>> cell_type{};
+    /// Hooks of the kernel that the module answers (D-145)
+    std::optional<std::vector<Hook>> hook{};
     std::optional<std::vector<Operator>> operator_{};
     std::optional<std::vector<Service>> service{};
 

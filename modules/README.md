@@ -18,6 +18,7 @@ in `crates/fem-module-rt`. All are Apache-2.0.
 | `fem.ref.newmark` | time_integrator | Newmark, and explicit central differences with a lumped mass |
 | `fem.ref.probe` | postprocessor | field values at points |
 | `fem.ref.zz` | postprocessor | an error estimate per cell, for `[adapt]` |
+| `fem.ref.interp` | provider | the solution between two steps, for `off_grid = "interpolate"` (hook `output.interpolate`) |
 | `fem.ref.vtkhdf` | writer | VTKHDF files for ParaView, linked to results.h5 |
 
 The parameters of a module and their defaults are in its `fem-module.toml`.

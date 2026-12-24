@@ -90,7 +90,7 @@ configure_package_config_file(cmake/FemSDKConfig.cmake.in FemSDKConfig.cmake INS
                               PATH_VARS CMAKE_INSTALL_LIBDIR)
 write_basic_package_version_file(FemSDKConfigVersion.cmake COMPATIBILITY SameMajorVersion)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/FemSDKConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/FemSDKConfigVersion.cmake"
-              cmake/FemModule.cmake cmake/exports.map
+              cmake/FemModule.cmake cmake/exports.map cmake/count_allocs.cpp
         DESTINATION "${package_dir}")
 
 include(cmake/FemModule.cmake)

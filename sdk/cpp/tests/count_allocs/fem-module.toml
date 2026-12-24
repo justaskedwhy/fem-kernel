@@ -1,0 +1,16 @@
+manifest_version = 1
+
+[module]
+id = "test.mass"
+version = "0.1.0"
+type = "formulation"
+license = "Apache-2.0"
+language = "cpp"
+
+[interface]
+implements = ["formulation/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libquiet.so"
+

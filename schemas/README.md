@@ -14,6 +14,8 @@ are generated from these files.
 | `msg/services/core/1.0.json` | params and results of every `core.*` service (D-115); `x-services` lists name, version and the type each returns | read at run time (`fem_schema::services`) |
 | `iface/1.0.json` | the format of an interface descriptor | `Interface` |
 | `iface/<type>/1.toml` | the 14 interface descriptors: operations, ports, capability keys, kernel checks (D-096) | read at run time (`fem_schema::iface`) |
+| `hook/1.0.json` | the format of a hook descriptor (D-145) | `Hook` |
+| `hook/<name>/1.toml` | the hooks: when the kernel calls them, who answers, params and ports | read at run time (`fem_schema::hook`) |
 | `run/1.0.json` | `run.json` in a run folder (D-061, D-091) | `RunRecord` |
 | `conformance/report/1.0.json` | what `fem conform` found, in `.fem/conformance/` (D-116) | `ConformanceReport` |
 | `pxf/<Type>/1.0.json` | the PXF object types (Mesh, CsrMatrix, ...): the JSON Schema checks the header's `meta`, the `x-pxf` block lists the arrays with dtype, shape symbols, unit rule and index rules | read at run time by fem-pxf (`spec_for`) |

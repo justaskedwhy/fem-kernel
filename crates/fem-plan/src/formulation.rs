@@ -9,7 +9,7 @@
 
 use fem_form::{FormError, Shape, Symbols, WeakForm, parse_form};
 use fem_host::ModuleRecord;
-use fem_schema::generated::manifest::StorageKind;
+use fem_schema::generated::manifest::{DriverTier, StorageKind};
 use fem_units::Unit;
 use serde_json::Value as Json;
 
@@ -44,8 +44,12 @@ pub struct ModuleForm {
 /// rest, as residual and tangent. Their sum is 0.
 pub const TERMS: [&str; 4] = ["dt2", "dt", "linear", "rest"];
 
-/// Cells in one call when the module does not say (O-1).
+/// Cells in one call when the module does not say (O-1). A call of a process
+/// has a cost of its own, so it gets many; the calls of a library run side
+/// by side (D-111), and that takes many blocks.
 const BLOCK: u64 = 65_536;
+/// The same for a library.
+const LIBRARY_BLOCK: u64 = 256;
 
 /// Names no problem file uses, for constants that only fill the form.
 const VALUE: &str = "_fem_value_";
@@ -73,7 +77,10 @@ impl ModuleForm {
             return Err("the term linear is for equations with dt or dt2; without them everything is in rest".into());
         }
         let cells = m.capability("max_cells").and_then(Json::as_u64);
-        let cells = cells.filter(|n| *n > 0).unwrap_or(BLOCK);
+        let cells = cells.filter(|n| *n > 0).unwrap_or_else(|| {
+            let library = m.drivers().iter().any(|d| d.tier == DriverTier::T2);
+            if library { LIBRARY_BLOCK } else { BLOCK }
+        });
         let facets = on("facets") == Some(true);
         let whole = on("assembles_global") == Some(true);
         if whole && !m.manifest.storage.is_empty() {
@@ -202,5 +209,46 @@ impl ModuleForm {
             ]
         };
         fields.iter().flat_map(of).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The threads call copies of a library side by side, one block each: all
+    /// cells in one block would leave nothing to share.
+    #[test]
+    fn a_library_gets_small_blocks_and_a_process_large_ones() {
+        let block = |entry: &str, capabilities: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let text = format!(
+                r#"manifest_version = 1
+[module]
+id = "test.form"
+version = "0.1.0"
+type = "formulation"
+license = "Apache-2.0"
+language = "cpp"
+[interface]
+implements = ["formulation/1"]
+[[entry.driver]]
+{entry}
+[capabilities]
+{capabilities}
+"#
+            );
+            std::fs::write(dir.path().join("fem-module.toml"), text).unwrap();
+            let rec =
+                fem_host::registry::load_module(dir.path(), fem_host::registry::Origin::Project);
+            ModuleForm::new(&rec.unwrap()).unwrap().block
+        };
+        let library = "tier = \"T2\"\nlibrary = \"libform.so\"";
+        let process = "tier = \"T1\"\ncommand = [\"./form\"]";
+        assert_eq!(block(library, ""), 256);
+        assert_eq!(block(process, ""), 65_536);
+        for entry in [library, process] {
+            assert_eq!(block(entry, "max_cells = 1000"), 1000);
+        }
     }
 }

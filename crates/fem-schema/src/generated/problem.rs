@@ -907,6 +907,29 @@ impl ::std::str::FromStr for FieldKind {
         }
     }
 }
+#[doc = "One table per hook"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Hooks {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub output: ::std::option::Option<HooksOutput>,
+}
+#[doc = "The hooks of the output"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HooksOutput {
+    #[doc = "The values at an output time between two steps, with [output] off_grid = \"interpolate\". Without this table the time integrator answers when it provides the hook, else fem.ref.interp"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub interpolate: ::std::option::Option<Slot>,
+}
 #[doc = "Initial data for one field: value, rate, d2, ... and method (D-036)"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct Initial {
@@ -1681,7 +1704,7 @@ pub struct Output {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub node_ordering: ::std::option::Option<::std::string::String>,
-    #[doc = "An output time between two steps: snap takes the nearest step, interpolate the line between the two, or the cubic when the state has the time derivative too, as for dt2(u) (D-103)"]
+    #[doc = "An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1696,7 +1719,7 @@ pub struct Output {
     )]
     pub times: ::std::option::Option<OutputTimes>,
 }
-#[doc = "An output time between two steps: snap takes the nearest step, interpolate the line between the two, or the cubic when the state has the time derivative too, as for dt2(u) (D-103)"]
+#[doc = "An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -1859,6 +1882,13 @@ pub struct ProblemFile {
     #[doc = "Free-form, passed to the mesher as JSON params (D-097)"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub geometry: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    #[doc = "Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub hooks: ::std::option::Option<Hooks>,
     #[doc = "Files merged into this one; the same key in two files is an error (D-104)"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub include: ::std::vec::Vec<::std::string::String>,

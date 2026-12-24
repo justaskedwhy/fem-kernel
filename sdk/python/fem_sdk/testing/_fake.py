@@ -380,6 +380,10 @@ class FakeKernel:
         ops = self.module.interface.OPERATIONS
         if name in ops:
             return ops[name]
+        if name in self.module._hooked:
+            from ..hooks import HOOKS
+
+            return HOOKS[name]
         if name in self.module._provided:
             from ..module import _service_operation
 
@@ -403,7 +407,8 @@ class FakeKernel:
             _checked(ErrorDocument, _json(error_object(e), "the error"), "the error")
             raise
         result = _json(result, f"the result of {method}")
-        if method == "run" and params["operation"] in _models(self.module.type):
+        own = self.module.interface.OPERATIONS
+        if method == "run" and params["operation"] in own:
             model = _models(self.module.type)[params["operation"]][1]
             _checked(model, result, f"the result of {params['operation']}")
         return result
@@ -457,24 +462,22 @@ class FakeKernel:
         return self.cancel
 
     def notify(self, method: str, params: Mapping[str, Any]) -> None:
-        params = _json(params, method)
+        given: dict[str, Any] = _json(params, method)
         if method == "progress":
-            _checked(envelope.ProgressParams, params, method)
-            self.progress.append(params)
+            _checked(envelope.ProgressParams, given, method)
+            self.progress.append(given)
 
     def request(self, method: str, params: Mapping[str, Any]) -> Any:
         if self.cancelled:
             raise Cancelled()
-        params = _json(params, method)
+        given: dict[str, Any] = _json(params, method)
         if method == "core.memory.alloc":
-            size = np.dtype(params.get("dtype", "f8")).itemsize * math.prod(
-                params.get("shape", [0])
-            )
-            return self.allocate(params["bytes"] or size)
+            size = np.dtype(given.get("dtype", "f8")).itemsize * math.prod(given.get("shape", [0]))
+            return self.allocate(given["bytes"] or size)
         if method == "batch":
-            return self._batch(params)
+            return self._batch(given)
         try:
-            return self._expose(self._service(method, params))
+            return self._expose(self._service(method, given))
         except FemError as e:
             raise ServiceError(self._wrapped(method, e)) from None
 

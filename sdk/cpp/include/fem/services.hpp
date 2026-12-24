@@ -151,6 +151,7 @@ public:
 
     /// y = scale * op x without storing op (matrix-free).
     typename C::template result<Vector> action(const Arg& op, const Arg& x, std::optional<double> scale = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.assemble.action");
         r.add("op", op).add("x", x).add("scale", scale);
         return c_->template call<Vector>(r);
@@ -158,6 +159,7 @@ public:
 
     /// sum c_k op_k in one pass over the cells, as a matrix or its action, as a matrix.
     typename C::template result<CsrMatrix> combination(const std::vector<Term>& terms) const {
+        const detail::Uncounted sdk;
         Request r("core.assemble.combination");
         r.add("terms", terms).add("mode", std::string("matrix"));
         return c_->template call<CsrMatrix>(r);
@@ -165,6 +167,7 @@ public:
 
     /// sum c_k op_k in one pass over the cells, as a matrix or its action, as a vector.
     typename C::template result<Vector> combination_action(const std::vector<Term>& terms, const Arg& x) const {
+        const detail::Uncounted sdk;
         Request r("core.assemble.combination");
         r.add("terms", terms).add("x", x).add("mode", std::string("action"));
         return c_->template call<Vector>(r);
@@ -172,6 +175,7 @@ public:
 
     /// dF/du at (t, u), as a matrix or its action on v (D-030, D-038, D-115), as a matrix.
     typename C::template result<CsrMatrix> jacobian(const Arg& u, std::optional<double> t = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.assemble.jacobian");
         r.add("u", u).add("t", t).add("mode", std::string("matrix"));
         return c_->template call<CsrMatrix>(r);
@@ -179,6 +183,7 @@ public:
 
     /// dF/du at (t, u), as a matrix or its action on v (D-030, D-038, D-115), as a vector.
     typename C::template result<Vector> jacobian_action(const Arg& u, const Arg& v, std::optional<double> t = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.assemble.jacobian");
         r.add("u", u).add("v", v).add("t", t).add("mode", std::string("action"));
         return c_->template call<Vector>(r);
@@ -186,6 +191,7 @@ public:
 
     /// Diagonal of a lumped matrix, in one pass.
     typename C::template result<Vector> lumped(const Arg& op, const AssembleLumpedOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.assemble.lumped");
         r.add("op", op).add("method", o.method);
         return c_->template call<Vector>(r);
@@ -193,6 +199,7 @@ public:
 
     /// Assemble a named matrix of the system (M, K, ...) as CSR.
     typename C::template result<CsrMatrix> matrix(const Arg& op, std::optional<double> t = {}, const AssembleMatrixOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.assemble.matrix");
         r.add("op", op).add("t", t).add("constraints", o.constraints).add("u", o.u);
         return c_->template call<CsrMatrix>(r);
@@ -200,6 +207,7 @@ public:
 
     /// Assemble the right-hand side F(t, u).
     typename C::template result<Vector> rhs(std::optional<double> t = {}, const Arg& u = {}, const AssembleRhsOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.assemble.rhs");
         r.add("t", t).add("u", u).add("constraints", o.constraints);
         return c_->template call<Vector>(r);
@@ -207,6 +215,7 @@ public:
 
     /// Assemble one weak-form term with coefficient fields the module built, as a matrix.
     typename C::template result<CsrMatrix> term(const std::string& term, const AssembleTermOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.assemble.term");
         r.add("term", term).add("coefficients", o.coefficients).add("out", std::string("matrix"));
         return c_->template call<CsrMatrix>(r);
@@ -214,6 +223,7 @@ public:
 
     /// Assemble one weak-form term with coefficient fields the module built, as a vector.
     typename C::template result<Vector> term_vector(const std::string& term, const AssembleTermVectorOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.assemble.term");
         r.add("term", term).add("coefficients", o.coefficients).add("out", std::string("vector"));
         return c_->template call<Vector>(r);
@@ -232,6 +242,7 @@ public:
     /// Look up a cache entry.
     ///   key: Key inputs
     typename C::template result<std::optional<fem::Object>> get(const json& key) const {
+        const detail::Uncounted sdk;
         Request r("core.cache.get");
         r.add("key", key);
         return c_->template call<std::optional<fem::Object>>(r);
@@ -240,6 +251,7 @@ public:
     /// Store data under hash(module id, version, key inputs); never evicted automatically.
     ///   key: Key inputs chosen by the module
     typename C::template result<void> put(const json& key, const Arg& x) const {
+        const detail::Uncounted sdk;
         Request r("core.cache.put");
         r.add("key", key).add("x", x);
         return c_->template call<void>(r);
@@ -257,6 +269,7 @@ public:
 
     /// Write constraint values at t into a vector, or zeros (homogeneous) for a Newton increment.
     typename C::template result<Vector> apply(const Arg& x, std::optional<double> t = {}, const OutArg& out = {}, const ConstraintsApplyOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.constraints.apply");
         r.add("x", x).add("t", t).add(out).add("derivative", o.derivative).add("homogeneous", o.homogeneous);
         return c_->template call<Vector>(r);
@@ -264,6 +277,7 @@ public:
 
     /// Values of the constrained dofs at t; derivative order 0, 1 or 2.
     typename C::template result<Vector> values(std::optional<double> t = {}, std::optional<std::int64_t> derivative = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.constraints.values");
         r.add("t", t).add("derivative", derivative);
         return c_->template call<Vector>(r);
@@ -281,6 +295,7 @@ public:
 
     /// Evaluate an expression of the weak form at given values of its variables (e.g. alpha points).
     typename C::template result<std::vector<double>> eval(const std::string& expr, std::optional<std::vector<double>> at = {}, const FormEvalOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.form.eval");
         r.add("expr", expr).add("at", at).add("of", o.of).add("t", o.t).add("vars", o.vars);
         return c_->template call<std::vector<double>>(r);
@@ -298,6 +313,7 @@ public:
 
     /// Append one entry (staged until the step commits, D-099).
     typename C::template result<void> append(const std::string& handle, const Arg& x = {}, const HistoryAppendOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.history.append");
         r.add("handle", handle).add("x", x).add("step", o.step).add("t", o.t).add("values", o.values);
         return c_->template call<void>(r);
@@ -305,6 +321,7 @@ public:
 
     /// End a history's lifetime.
     typename C::template result<void> close(const std::string& handle) const {
+        const detail::Uncounted sdk;
         Request r("core.history.close");
         r.add("handle", handle);
         return c_->template call<void>(r);
@@ -313,6 +330,7 @@ public:
     /// sum c_j u_j over stored entries, streamed from RAM or disk, Kahan summation in fixed order (D-080).
     ///   weights: One per entry, the newest first
     typename C::template result<Vector> combine(const std::string& handle, const std::vector<double>& weights, const HistoryCombineOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.history.combine");
         r.add("handle", handle).add("weights", weights).add("first", o.first).add("name", o.name).add("sum", o.sum);
         return c_->template call<Vector>(r);
@@ -320,6 +338,7 @@ public:
 
     /// Drop the n newest entries.
     typename C::template result<void> drop_newest(const std::string& handle, std::int64_t n) const {
+        const detail::Uncounted sdk;
         Request r("core.history.drop_newest");
         r.add("handle", handle).add("n", n);
         return c_->template call<void>(r);
@@ -327,6 +346,7 @@ public:
 
     /// Drop the n oldest entries.
     typename C::template result<void> drop_oldest(const std::string& handle, std::int64_t n) const {
+        const detail::Uncounted sdk;
         Request r("core.history.drop_oldest");
         r.add("handle", handle).add("n", n);
         return c_->template call<void>(r);
@@ -334,6 +354,7 @@ public:
 
     /// Stored entry count, bytes in RAM and on disk.
     typename C::template result<msg::core::HistoryInfoResult> info(const std::string& handle) const {
+        const detail::Uncounted sdk;
         Request r("core.history.info");
         r.add("handle", handle);
         return c_->template call<msg::core::HistoryInfoResult>(r);
@@ -341,6 +362,7 @@ public:
 
     /// Open a history series, optionally reserving capacity in steps.
     typename C::template result<std::string> open(const std::string& name, const HistoryOpenOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.history.open");
         r.add("name", name).add("capacity", o.capacity).add("len", o.len);
         return c_->template call<std::string>(r);
@@ -349,6 +371,7 @@ public:
     /// Read entry k (0 = newest), or count entries from k on; never changes anything.
     ///   k: The entry, or the first of a range; 0 = newest, 1 = the one before it
     typename C::template result<Vector> read(const std::string& handle, std::int64_t k, const HistoryReadOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.history.read");
         r.add("handle", handle).add("k", k).add("count", o.count).add("names", o.names);
         return c_->template call<Vector>(r);
@@ -356,6 +379,7 @@ public:
 
     /// Times and steps of the stored entries, the newest first, without their vectors.
     typename C::template result<msg::core::HistoryTimesResult> times(const std::string& handle) const {
+        const detail::Uncounted sdk;
         Request r("core.history.times");
         r.add("handle", handle);
         return c_->template call<msg::core::HistoryTimesResult>(r);
@@ -373,6 +397,7 @@ public:
 
     /// Eigenpairs of (A, B) with a linalg slot module (D-117: on the reduced system).
     typename C::template result<EigenResult> eigen(const Arg& a, std::int64_t nev, const LinalgEigenOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.linalg.eigen");
         r.add("a", a).add("nev", nev).add("b", o.b).add("slot", o.slot).add("target", o.target).add("which", o.which);
         return c_->template call<EigenResult>(r);
@@ -380,6 +405,7 @@ public:
 
     /// Set up (factorize) a matrix in a linalg slot; the handle is reused while dt stays fixed.
     typename C::template result<std::string> factorize(const Arg& a, const LinalgFactorizeOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.linalg.factorize");
         r.add("a", a).add("slot", o.slot);
         return c_->template call<std::string>(r);
@@ -387,6 +413,7 @@ public:
 
     /// y = A x for a CSR matrix.
     typename C::template result<Vector> matvec(const Arg& a, const Arg& x) const {
+        const detail::Uncounted sdk;
         Request r("core.linalg.matvec");
         r.add("a", a).add("x", x);
         return c_->template call<Vector>(r);
@@ -394,6 +421,7 @@ public:
 
     /// Solve A x = b with a linalg slot module (nested call).
     typename C::template result<Vector> solve(const Arg& a, const Arg& b, const OutArg& out = {}, const LinalgSolveOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.linalg.solve");
         r.add("a", a).add("b", b).add(out).add("handle", o.handle).add("slot", o.slot).add("x0", o.x0);
         return c_->template call<Vector>(r);
@@ -411,6 +439,7 @@ public:
 
     /// Structured log line from the module.
     typename C::template result<void> message(const std::string& message, std::optional<std::string> level = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.log.message");
         r.add("message", message).add("level", level);
         return c_->template call<void>(r);
@@ -418,6 +447,7 @@ public:
 
     /// Progress of the current call.
     typename C::template result<void> progress(double fraction, std::optional<std::string> message = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.log.progress");
         r.add("fraction", fraction).add("message", message);
         return c_->template call<void>(r);
@@ -436,6 +466,7 @@ public:
     /// Allocate a buffer from the kernel budget; it is shared with the caller before the reply.
     ///   bytes: Size; 0 takes it from shape and dtype
     typename C::template result<msg::core::MemoryAllocResult> alloc(std::int64_t bytes, const MemoryAllocOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.memory.alloc");
         r.add("bytes", bytes).add("dtype", o.dtype).add("shape", o.shape).add("tag", o.tag);
         return c_->template call<msg::core::MemoryAllocResult>(r);
@@ -453,6 +484,7 @@ public:
 
     /// Newton loop kept in the kernel: residual, Jacobian, linear solve, update.
     typename C::template result<Vector> solve(const Arg& u, std::optional<double> t = {}, const OutArg& out = {}, const NonlinearSolveOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.nonlinear.solve");
         r.add("u", u).add("t", t).add(out).add("atol", o.atol).add("b", o.b).add("jacobian_every", o.jacobian_every).add("line_search", o.line_search).add("max_iters", o.max_iters).add("rtol", o.rtol).add("slot", o.slot).add("terms", o.terms);
         return c_->template call<Vector>(r);
@@ -470,6 +502,7 @@ public:
 
     /// Hand the state at t to postprocessors and writers (monolithic modules and spans only, D-101).
     typename C::template result<void> emit(double t, const Arg& u) const {
+        const detail::Uncounted sdk;
         Request r("core.output.emit");
         r.add("t", t).add("u", u);
         return c_->template call<void>(r);
@@ -487,6 +520,7 @@ public:
 
     /// y = sum c_k x_k over kernel vectors.
     typename C::template result<Vector> combine(const std::vector<Term>& terms, const OutArg& out = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.vector.combine");
         r.add("terms", terms).add(out);
         return c_->template call<Vector>(r);
@@ -494,6 +528,7 @@ public:
 
     /// Dot product over free dofs, fixed reduction order (D-054).
     typename C::template result<double> dot(const Arg& x, const Arg& y) const {
+        const detail::Uncounted sdk;
         Request r("core.vector.dot");
         r.add("x", x).add("y", y);
         return c_->template call<double>(r);
@@ -501,6 +536,7 @@ public:
 
     /// Norm over free dofs: l2, max or wrms with per-dof atol and rtol.
     typename C::template result<double> norm(const Arg& x, std::optional<std::string> kind = {}, const VectorNormOptions& o = {}) const {
+        const detail::Uncounted sdk;
         Request r("core.vector.norm");
         r.add("x", x).add("kind", kind).add("atol", o.atol).add("atol_dofs", o.atol_dofs).add("ref", o.ref).add("rtol", o.rtol).add("rtol_dofs", o.rtol_dofs);
         return c_->template call<double>(r);

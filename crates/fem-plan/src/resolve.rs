@@ -40,6 +40,23 @@ const REFINE: &str = "fem.ref.refine@*";
 /// Writes the run's output when the problem names no writer (D-084).
 const WRITER: &str = "fem.ref.vtkhdf@*";
 
+/// A module that answers a hook of the kernel (D-145).
+#[derive(Clone, Debug)]
+pub struct HookUse {
+    /// The module: that of the slot `hooks.<name>`, or the one of another
+    /// slot that provides the hook next to its own work.
+    pub slot: SlotUse,
+    /// How many accepted states it takes.
+    pub states: usize,
+}
+
+impl HookUse {
+    /// It has a slot of its own.
+    pub fn own_slot(&self) -> bool {
+        self.slot.slot.starts_with("hooks.")
+    }
+}
+
 /// A slot with no params.
 fn module_slot(module: &str) -> Slot {
     Slot {
@@ -112,6 +129,8 @@ pub struct Pipeline {
     pub form_compiler: Option<SlotUse>,
     /// The time integrator (transient problems).
     pub integrator: Option<SlotUse>,
+    /// Answers `output.interpolate`, when outputs may lie between steps.
+    pub interpolate: Option<HookUse>,
     /// Named linalg slots (D-118).
     pub linalg: BTreeMap<String, SlotUse>,
     /// Element and quadrature modules by field.
@@ -175,6 +194,8 @@ impl Pipeline {
         v.extend(self.formulation.iter());
         v.extend(self.form_compiler.iter());
         v.extend(self.integrator.iter());
+        let hooks = self.interpolate.iter().filter(|h| h.own_slot());
+        v.extend(hooks.map(|h| &h.slot));
         v.extend(self.linalg.values());
         for s in self.spaces.values() {
             v.extend(s.uses());
@@ -205,6 +226,7 @@ impl Pipeline {
         });
         one.into_iter()
             .flatten()
+            .chain(self.interpolate.iter_mut().map(|h| &mut h.slot))
             .chain(&mut self.transforms)
             .chain(spaces)
             .chain(&mut self.bcs)
@@ -460,6 +482,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         .as_ref()
         .filter(|_| kept("solve"))
         .and_then(|s| slot(host, s, "time_integrator", "solve", "time_integrator", d));
+    let interpolate = interpolate(doc, host, integrator.as_ref(), d);
     let mut linalg = BTreeMap::new();
     let mut names: Vec<&String> = doc.linalg.keys().filter(|_| kept("solve")).collect();
     names.sort();
@@ -599,8 +622,11 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
                     .values()
                     .map(|u: &SlotUse| format!("{}={}", u.slot, u.record.label()))
                     .collect();
+                let hook = interpolate.as_ref().map_or(String::new(), |h| {
+                    format!("; output.interpolate={}", h.slot.record.label())
+                });
                 match who(&integrator) {
-                    Some(i) => format!("{i}; {}", la.join(", ")),
+                    Some(i) => format!("{i}; {}{hook}", la.join(", ")),
                     None => format!("kernel Newton loop (D-101); {}", la.join(", ")),
                 }
             }
@@ -619,6 +645,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         formulation,
         form_compiler,
         integrator,
+        interpolate,
         linalg,
         spaces,
         bcs,
@@ -717,6 +744,91 @@ fn cell_types(
         list.push(u);
     }
     (reg, list, rules)
+}
+
+/// Who gives the values at output times between two steps: the module of
+/// `[hooks.output.interpolate]`, else the integrator if it can, else the
+/// reference module (D-145).
+fn interpolate(
+    doc: &ProblemFile,
+    host: &Host,
+    integrator: Option<&SlotUse>,
+    d: &mut Diags,
+) -> Option<HookUse> {
+    const HOOK: &str = fem_schema::hook::OUTPUT_INTERPOLATE;
+    const SLOT: &str = "hooks.output.interpolate";
+    let given = doc.hooks.as_ref().and_then(|h| h.output.as_ref());
+    let given = given.and_then(|o| o.interpolate.as_ref());
+    let asked = between_steps(doc);
+    if given.is_some() && !(asked && doc.time_integrator.is_some()) {
+        let m = "this hook is for output times between two steps: it needs a [time_integrator], and off_grid = \"interpolate\" in [output]";
+        d.error(codes::PLAN_UNUSED_KEY, SLOT, m);
+        return None;
+    }
+    let integrator = integrator.filter(|_| asked)?;
+    let states = |r: &ModuleRecord| r.hook(HOOK).map(|h| h.states as usize);
+    let of = |slot: SlotUse| {
+        let states = states(&slot.record)?;
+        Some(HookUse { slot, states })
+    };
+    if given.is_none() {
+        if let Some(own) = of(integrator.clone()) {
+            return Some(own);
+        }
+        if integrator
+            .record
+            .capability("output")
+            .and_then(Json::as_str)
+            == Some("exact")
+        {
+            // It steps onto every output time.
+            return None;
+        }
+    }
+    let reference = fem_schema::hook::descriptor(HOOK).map(|h| h.reference.as_str());
+    let default = module_slot(reference?);
+    let with = || {
+        let all = host.registry().modules().filter(|m| m.hook(HOOK).is_some());
+        let all: Vec<String> = all.map(ModuleRecord::label).collect();
+        match all.is_empty() {
+            true => "no installed module provides it".to_string(),
+            false => format!("installed modules that provide it: {}", all.join(", ")),
+        }
+    };
+    if given.is_none() && host.registry().resolve(default.use_.as_str()).is_err() {
+        let m = format!(
+            "off_grid = \"interpolate\" needs a module for the hook {HOOK}, and {} is not installed",
+            default.use_.as_str()
+        );
+        let x = d.error(codes::PLAN_HOOK_MISSING, "output.off_grid", m);
+        x.notes.push(with());
+        return None;
+    }
+    let s = given.unwrap_or(&default);
+    let u = slot(host, s, SLOT, "solve", ANY, d)?;
+    // Those that may take over have to answer the hook as well.
+    for r in std::iter::once(&u.module_ref).chain(&u.fallback) {
+        let Ok(rec) = host.registry().resolve(r) else {
+            continue;
+        };
+        if states(rec).is_none() {
+            let key = match *r == u.module_ref {
+                true => "use",
+                false => "fallback",
+            };
+            let m = format!("{} does not provide the hook {HOOK}", rec.label());
+            let x = d.error(codes::PLAN_HOOK_MISSING, &format!("{SLOT}.{key}"), m);
+            x.notes.push(with());
+            return None;
+        }
+    }
+    of(u)
+}
+
+/// `off_grid = "interpolate"`.
+fn between_steps(doc: &ProblemFile) -> bool {
+    let grid = doc.output.as_ref().and_then(|o| o.off_grid.as_ref());
+    grid.is_some_and(|g| g.to_string() == "interpolate")
 }
 
 /// `[[service_provider]]`: their services are there for every module of
@@ -933,10 +1045,6 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
         }
     }
     let unit = t_unit.unwrap_or(second);
-    let interpolate = out
-        .and_then(|o| o.off_grid.as_ref())
-        .map(|g| serde_json::to_value(g).ok() == Some(json!("interpolate")))
-        .unwrap_or(false);
     Some(Times {
         unit,
         start,
@@ -951,7 +1059,7 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
             .and_then(|c| c.keep)
             .map(|k| k.get() as usize)
             .unwrap_or(2),
-        interpolate,
+        interpolate: between_steps(doc),
     })
 }
 

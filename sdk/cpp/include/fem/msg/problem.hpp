@@ -36,6 +36,8 @@ struct Time;
 struct Equations;
 struct Slot;
 struct Adapt;
+struct HooksOutput;
+struct Hooks;
 struct SlotOptional;
 struct Span;
 struct Units;
@@ -304,7 +306,7 @@ struct Output {
     std::optional<std::vector<std::string>> fields{};
     /// Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes (D-017)
     std::optional<std::string> node_ordering{};
-    /// An output time between two steps: snap takes the nearest step, interpolate the line between the two, or the cubic when the state has the time derivative too, as for dt2(u) (D-103)
+    /// An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)
     std::optional<std::string> off_grid{};
     /// Output times; without them the start and the end only (D-103)
     std::optional<std::variant<OutputTimes1, OutputTimes2, OutputTimes3>> times{};
@@ -501,6 +503,25 @@ struct Adapt {
     json to_json() const;
 };
 
+/// The hooks of the output
+struct HooksOutput {
+    /// The values at an output time between two steps, with [output] off_grid = "interpolate". Without this table the time integrator answers when it provides the hook, else fem.ref.interp
+    std::optional<Slot> interpolate{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static HooksOutput parse(const json& j, const std::string& at = "HooksOutput");
+    json to_json() const;
+};
+
+/// One table per hook
+struct Hooks {
+    std::optional<HooksOutput> output{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Hooks parse(const json& j, const std::string& at = "Hooks");
+    json to_json() const;
+};
+
 /// A slot whose module may be left to the kernel default
 struct SlotOptional {
     /// The module that takes over when this one fails
@@ -663,6 +684,8 @@ struct ProblemFile {
     std::optional<std::vector<Slot>> form_transform{};
     /// Free-form, passed to the mesher as JSON params (D-097)
     std::optional<std::map<std::string, json>> geometry{};
+    /// Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)
+    std::optional<Hooks> hooks{};
     /// Files merged into this one; the same key in two files is an error (D-104)
     std::optional<std::vector<std::string>> include{};
     /// Initial data per field (D-036)

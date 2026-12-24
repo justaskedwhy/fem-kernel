@@ -104,7 +104,10 @@ mod tests {
     fn ids_are_in_order_and_unique() {
         let groups = std::iter::once(("common", suites::common::TESTS))
             .chain(suites::SUITES.iter().map(|(t, s)| (*t, s.tests)))
-            .chain(std::iter::once(("service", suites::service::TESTS)));
+            .chain([
+                ("hook", suites::hook::TESTS),
+                ("service", suites::service::TESTS),
+            ]);
         for (name, tests) in groups {
             for (i, t) in tests.iter().enumerate() {
                 assert_eq!(t.id, format!("conform.{name}.{:03}", i + 1));
@@ -119,6 +122,7 @@ mod tests {
         for (ty, _) in fem_schema::iface::SOURCES {
             assert!(suites::of(ty).is_some(), "{ty}");
         }
-        assert_eq!(fem_schema::iface::SOURCES.len(), suites::SUITES.len());
+        // And providers, which have no interface of their own.
+        assert_eq!(fem_schema::iface::SOURCES.len() + 1, suites::SUITES.len());
     }
 }

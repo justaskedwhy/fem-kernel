@@ -70,6 +70,21 @@ json Driver::to_json() const {
     return o;
 }
 
+Hook Hook::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"name", "states"}, true);
+    Hook o;
+    f.need("name", o.name, [](const json& j, const std::string& at) { return get_text(j, at, "^[a-z_]+\\.[a-z_]+$"); });
+    f.maybe("states", o.states, [](const json& j, const std::string& at) { return get_int(j, at, 2, 16); });
+    return o;
+}
+
+json Hook::to_json() const {
+    json o = json::object();
+    put(o, "name", name);
+    put(o, "states", states);
+    return o;
+}
+
 ManifestConformance ManifestConformance::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"cases", "not_for", "tolerances"}, true);
     ManifestConformance o;
@@ -140,7 +155,7 @@ ManifestModule ManifestModule::parse(const json& j, const std::string& at) {
     f.maybe("license", o.license, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("name", o.name, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("timeout", o.timeout, [](const json& j, const std::string& at) { return get_text(j, at); });
-    f.need("type", o.type, [](const json& j, const std::string& at) { return get_choice(j, at, {"mesher", "mesh_transform", "element", "quadrature", "function_space", "formulation", "form_transform", "form_compiler", "bc", "linalg", "time_integrator", "postprocessor", "writer", "monolithic"}); });
+    f.need("type", o.type, [](const json& j, const std::string& at) { return get_choice(j, at, {"mesher", "mesh_transform", "element", "quadrature", "function_space", "formulation", "form_transform", "form_compiler", "bc", "linalg", "time_integrator", "postprocessor", "writer", "monolithic", "provider"}); });
     f.need("version", o.version, [](const json& j, const std::string& at) { return get_text(j, at, "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"); });
     return o;
 }
@@ -313,9 +328,10 @@ json Service::to_json() const {
 }
 
 ManifestProvides ManifestProvides::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"cell_type", "operator", "service"}, true);
+    const Fields f(j, at, {"cell_type", "hook", "operator", "service"}, true);
     ManifestProvides o;
     f.maybe("cell_type", o.cell_type, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); }); });
+    f.maybe("hook", o.hook, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Hook::parse(j, at); }); });
     f.maybe("operator", o.operator_, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Operator::parse(j, at); }); });
     f.maybe("service", o.service, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Service::parse(j, at); }); });
     return o;
@@ -324,6 +340,7 @@ ManifestProvides ManifestProvides::parse(const json& j, const std::string& at) {
 json ManifestProvides::to_json() const {
     json o = json::object();
     put(o, "cell_type", cell_type);
+    put(o, "hook", hook);
     put(o, "operator", operator_);
     put(o, "service", service);
     return o;

@@ -176,7 +176,7 @@ and `--module-dir` are as above.
 
 | Command | |
 |---|---|
-| `fem modules list` | installed modules and their state in the lock; `--type <TYPE>` shows those of one type and what they do, `--class <CLASS>` the operators of a class |
+| `fem modules list` | installed modules and their state in the lock; `--type <TYPE>` shows those of one type and what they do, `--class <CLASS>` the operators of a class, `--hook <HOOK>` those that answer a hook |
 | `fem modules show <ID>` | what a module does: its geometry keys and params with types and defaults, an example, its ports and its own errors |
 | `fem modules add <PATH>` | copies a folder or `git+https://host/repo@tag` to `modules/`, builds it with CMake when it is C++ source, tests it and pins it |
 | `fem modules lock` | pins what is installed |

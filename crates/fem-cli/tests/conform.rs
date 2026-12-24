@@ -30,7 +30,7 @@ fn every_reference_module_passes_strict() {
         .map(|e| e.unwrap().path())
         .filter(|p| p.join(fem_host::MANIFEST_FILE).is_file())
         .collect();
-    assert_eq!(all.len(), 13);
+    assert_eq!(all.len(), 14);
     all.sort();
     let (left, failed) = (Mutex::new(all), Mutex::new(String::new()));
     std::thread::scope(|s| {

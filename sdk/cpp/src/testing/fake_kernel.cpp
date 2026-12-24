@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <csignal>
 #include <cstdlib>
@@ -1152,10 +1153,12 @@ FakeKernel::FakeKernel(std::string file, json params, Options o) {
     impl_ = std::make_unique<Impl>(*this, file, o);
     if (impl_->shared) impl_->driver = std::make_unique<Impl::Program>(*impl_, file);
     else impl_->driver = std::make_unique<Impl::Library>(*impl_, file);
+    static std::atomic<unsigned> runs{0};
+    const std::string run = "fake-" + std::to_string(++runs);
     impl_->hello = impl_->request("initialize", {{"kernel_api", kernel_api},
                                                  {"pxf", {"1.0"}},
                                                  {"transports", {"shm", "file"}},
-                                                 {"host", {{"threads", o.threads}, {"run_id", "fake"}}},
+                                                 {"host", {{"threads", o.threads}, {"run_id", run}}},
                                                  {"module", "test"},
                                                  {"instance", "test"},
                                                  {"threads", o.threads},
@@ -1180,6 +1183,7 @@ Outcome FakeKernel::call(const std::string& operation, const Inputs& inputs) {
     const auto id = k.hello.at("interface").get<std::string>();
     const InterfaceSpec* spec = interface_spec(id.substr(0, id.find('/')));
     const OperationSpec* op = spec != nullptr ? spec->find(operation) : nullptr;
+    if (op == nullptr) op = hook_specs().find(operation);
     const auto port = [](const std::vector<PortSpec>& ports, const std::string& name) -> const PortSpec* {
         for (const auto& p : ports)
             if (p.name == name.substr(0, name.find('['))) return &p;

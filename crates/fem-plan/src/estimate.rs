@@ -268,10 +268,14 @@ pub fn estimate(
         .iter()
         .map(|f| space(pipe, f))
         .collect::<Option<_>>()?;
-    match grid(pipe, study, dim) {
+    let mut e = match grid(pipe, study, dim) {
         Some(g) => of_grid(&g, &spaces, forms),
         None => Counted::ask(host, geometry, pipe, study)?.estimate(&spaces, forms),
-    }
+    }?;
+    e.vectors = e
+        .vectors
+        .checked_add(e.dofs.checked_mul(past(pipe, forms))?)?;
+    Some(e)
 }
 
 /// Bytes per entry of the system matrix, with the matrices that fem-exec
@@ -285,6 +289,13 @@ fn per_entry(forms: &Forms) -> u64 {
 
 /// Bytes of the vectors of a solve per dof, as fem-exec reserves them.
 const VECTORS: u64 = 8 * 8;
+
+/// Bytes per dof of the past states, with their derivatives, kept for
+/// `output.interpolate`. They may be spilled.
+fn past(pipe: &Pipeline, forms: &Forms) -> u64 {
+    let states = pipe.interpolate.as_ref().map_or(0, |h| h.states as u64);
+    8 * states * forms.states().min(3) as u64
+}
 
 fn of_grid(g: &Grid, spaces: &[Space], forms: &Forms) -> Option<Estimate> {
     let boxes = g.boxes()?;

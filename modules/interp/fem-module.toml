@@ -1,0 +1,39 @@
+manifest_version = 1
+
+[module]
+id = "fem.ref.interp"
+version = "1.0.0"
+type = "provider"
+license = "Apache-2.0"
+language = "rust"
+description = "The solution at an output time between two steps: the cubic with the values and time derivatives at both ends."
+
+[interface]
+implements = ["provider/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_interp.so"
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_interp.dylib"
+
+[[provides.hook]]
+name = "output.interpolate"
+states = 5
+
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.slopes]
+description = "The time derivatives at the ends of the step. fit: those of the state when it has them, else from the cubic through the step and the three before it. monotone: the same, made smaller where the solution would swing past the values at the ends"
+default = "fit"
+enum = ["fit", "monotone"]
+
+[[conformance.cases]]
+params = { slopes = "fit" }
+
+[[conformance.cases]]
+params = { slopes = "monotone" }

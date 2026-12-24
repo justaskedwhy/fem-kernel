@@ -100,7 +100,8 @@ pub struct Built {
 }
 
 impl Built {
-    /// Copies the products into an installed module.
+    /// Copies the products into an installed module and notes them there, so
+    /// that the hash of the module stays that of its sources (D-144).
     pub fn copy_to(&self, module: &Path) -> std::io::Result<()> {
         for f in &self.files {
             let to = module.join(f);
@@ -109,7 +110,7 @@ impl Built {
             }
             std::fs::copy(self.work.path().join(f), to)?;
         }
-        Ok(())
+        fem_host::registry::record_built(module, &self.files)
     }
 }
 

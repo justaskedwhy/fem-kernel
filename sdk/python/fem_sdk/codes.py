@@ -176,6 +176,8 @@ class plan:
     budget = Code("plan.budget", "invalid_input")
     #: A file named in the problem cannot be used
     file = Code("plan.file", "invalid_params")
+    #: No module answers a hook that the run needs, or the one chosen for it does not
+    hook_missing = Code("plan.hook_missing", "unsupported")
     #: Initial data missing for the time order, or not matching constraints
     initial_conditions = Code("plan.initial_conditions", "invalid_input")
     #: Writing plan.json failed
@@ -554,6 +556,7 @@ ALL = {
     "plan.bad_value": plan.bad_value,
     "plan.budget": plan.budget,
     "plan.file": plan.file,
+    "plan.hook_missing": plan.hook_missing,
     "plan.initial_conditions": plan.initial_conditions,
     "plan.json": plan.json_,
     "plan.missing_key": plan.missing_key,

@@ -257,7 +257,8 @@ fn toml_has_only_keys_that_exist() {
                 continue;
             }
         };
-        let is_manifest = v.get("id").is_some() || b.page.starts_with("writing/");
+        let is_manifest =
+            v.get("module").is_some() || v.get("id").is_some() || b.page.starts_with("writing/");
         let schema = if is_manifest { &manifest } else { &problem };
         for w in unknown(&v, schema, schema, "") {
             wrong.push(format!("{}: {w}", b.at));

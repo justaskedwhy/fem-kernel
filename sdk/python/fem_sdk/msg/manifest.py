@@ -39,6 +39,13 @@ class Driver(Closed):
     tier: Literal["T0", "T1", "T2"]
 
 
+class Hook(Closed):
+    """A fixed point inside a stage where the kernel calls the module; the kernel defines the signature (D-145)"""
+
+    name: Annotated[str, _F(pattern="^[a-z_]+\\.[a-z_]+$")] = _F(description="Its name, such as output.interpolate; `fem keys hooks` lists them")
+    states: Annotated[int, _F(ge=2, le=16)] | None = _F(default=None, description="output.interpolate: how many accepted states the kernel keeps for it")
+
+
 class Manifest(Closed):
     """fem-module.toml: what a module is, how to start it and what it can do."""
 
@@ -94,7 +101,7 @@ class ManifestModule(Closed):
     license: str | None = _F(default=None, description="SPDX id (D-018)")
     name: str | None = None
     timeout: str | None = _F(default=None, description="Longest time one call may take unless the problem file says otherwise, such as \"10 min\"; no limit without it (D-081)")
-    type: Literal["mesher", "mesh_transform", "element", "quadrature", "function_space", "formulation", "form_transform", "form_compiler", "bc", "linalg", "time_integrator", "postprocessor", "writer", "monolithic"] = _F(description="One of the fourteen module types (D-095, D-118)")
+    type: Literal["mesher", "mesh_transform", "element", "quadrature", "function_space", "formulation", "form_transform", "form_compiler", "bc", "linalg", "time_integrator", "postprocessor", "writer", "monolithic", "provider"] = _F(description="One of the fourteen module types (D-095, D-118), each a stage of a run; or provider, for a module that fills no stage and only has what [provides] lists: hooks, services, operators or cells (D-145)")
     version: Annotated[str, _F(pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$")] = _F(description="SemVer 2.0")
 
 
@@ -105,6 +112,7 @@ class ManifestPorts(Closed):
 
 class ManifestProvides(Closed):
     cell_type: list[dict[str, Any]] | None = _F(default=None, description="Reference cells the module registers, each a RefCell/1.0 descriptor (D-042)")
+    hook: list[Hook] | None = _F(default=None, description="Hooks of the kernel that the module answers (D-145)")
     operator: list[Operator] | None = None
     service: list[Service] | None = None
 

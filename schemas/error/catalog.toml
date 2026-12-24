@@ -171,6 +171,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "plan.file"                   = { category = "invalid_params", from = "D-141", meaning = "A file named in the problem cannot be used" }
 "plan.not_supported"          = { category = "unsupported", from = "D-136", meaning = "Something the design has and this kernel does not do yet; docs/deferred.md lists each case" }
 "plan.module_missing"         = { category = "invalid_params", from = "D-087", meaning = "use does not resolve to an installed module" }
+"plan.hook_missing"           = { category = "unsupported", from = "D-145", meaning = "No module answers a hook that the run needs, or the one chosen for it does not" }
 "plan.port_mismatch"          = { category = "invalid_input", from = "D-014", meaning = "Ports cannot be wired" }
 "plan.operator_ambiguous"     = { category = "invalid_params", from = "D-139", meaning = "A weak form names an operator that more than one module provides" }
 "plan.span"                   = { category = "invalid_input", from = "D-014", meaning = "Span overlaps or is not contiguous" }
@@ -989,6 +990,19 @@ causes = ["A module of the wrong type in a slot", "Cells or a degree that a modu
 fix = "Choose a module that fits: `fem modules show <id>` lists what each one can do."
 related = ["plan.module_missing"]
 details = ["cells: how many cells the mesh has, when that is the reason", "max_cells: how many the module takes"]
+
+[explain."plan.hook_missing"]
+causes = ["The module in [hooks.<name>] does not have the hook in its fem-module.toml", "The reference module that answers by default is not installed"]
+fix = "Name a module that provides the hook: `fem modules list --hook output.interpolate` shows them. As the author of a module, add [[provides.hook]] to its manifest."
+before = '''
+[hooks.output.interpolate]
+use = "fem.ref.probe@^1"
+'''
+after = '''
+[hooks.output.interpolate]
+use = "fem.ref.interp@^1"
+'''
+related = ["plan.module_missing", "plan.service_missing"]
 
 [explain."plan.operator_ambiguous"]
 causes = ["Two installed modules provide an operator of the same name, and the weak form uses it"]

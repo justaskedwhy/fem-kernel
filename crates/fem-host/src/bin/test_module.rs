@@ -529,6 +529,18 @@ fn run(
                 None => (json!({"depth": 0}), vec![]),
             }
         }
+        // The number of states it got, in place of the solution.
+        ("output.interpolate", _) => {
+            if st.config["fail"] == true {
+                return Err(fail("no output today"));
+            }
+            let n = values(input("values")?, "values").len();
+            let u = match st.config["nan"] == true {
+                true => f64::NAN,
+                false => params["valid"].as_f64().unwrap_or(0.0),
+            };
+            (json!({}), vec![("u".into(), vector(&a, &vec![u; n]))])
+        }
         (_, "params") => (json!({"params": st.config}), vec![]),
         (_, "double") => {
             let y: Vec<f64> = values(input("x")?, "values")

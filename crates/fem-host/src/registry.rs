@@ -85,6 +85,12 @@ impl ModuleRecord {
         })
     }
 
+    /// The hook of this name it provides (D-145).
+    pub fn hook(&self, name: &str) -> Option<&fem_schema::generated::manifest::Hook> {
+        let mut all = self.manifest.provides.iter().flat_map(|p| &p.hook);
+        all.find(|h| h.name.as_str() == name)
+    }
+
     /// A capability from the manifest, if set.
     pub fn capability(&self, key: &str) -> Option<&serde_json::Value> {
         self.manifest.capabilities.get(key)
@@ -219,7 +225,8 @@ fn io_err(path: &Path, e: std::io::Error) -> ErrorObject {
 /// symbolic link hashes its target path), then BLAKE3 over the sorted
 /// `path NUL file-hash` list. `.git` is left out, since what runs is the
 /// installed bytes, not the history, and what running a module writes:
-/// `__pycache__` by Python and `.fem` by the kernel.
+/// `__pycache__` by Python and `.fem` by the kernel. See [`tree_files`] for
+/// what a build made.
 pub fn tree_hash(root: &Path) -> Result<Hash256, ErrorObject> {
     let files = tree_files(root)?;
     let mut h = blake3::Hasher::new();
@@ -232,12 +239,44 @@ pub fn tree_hash(root: &Path) -> Result<Hash256, ErrorObject> {
 }
 
 /// Every file of a module folder with its BLAKE3 hash, sorted by path
-/// (`/`-separated, relative to the root).
+/// (`/`-separated, relative to the root). What `fem modules add` built there
+/// from the other files is left out (D-144): compilers do not give the same
+/// bytes on every machine, and the lock is for all of them. A built file
+/// that changed since then counts like any other.
 pub fn tree_files(root: &Path) -> Result<Vec<(String, Hash256)>, ErrorObject> {
     let mut out = Vec::new();
     walk(root, root, &mut out)?;
+    let built = built_files(root);
+    out.retain(|(f, h)| built.get(f) != Some(&h.to_string()));
     out.sort();
     Ok(out)
+}
+
+/// The files that a build added to an installed module, with their hashes.
+const BUILT: &str = ".fem/build.json";
+
+fn built_files(root: &Path) -> BTreeMap<String, String> {
+    let text = std::fs::read_to_string(root.join(BUILT)).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Notes that `files` (relative to `root`) were built from the module's
+/// sources, so that its hash is that of the sources.
+pub fn record_built(root: &Path, files: &[PathBuf]) -> std::io::Result<()> {
+    let mut all = BTreeMap::new();
+    for f in files {
+        let hash = blake3::hash(&std::fs::read(root.join(f))?);
+        all.insert(slashed(f), Hash256(*hash.as_bytes()).to_string());
+    }
+    let path = root.join(BUILT);
+    std::fs::create_dir_all(path.parent().unwrap_or(root))?;
+    std::fs::write(path, serde_json::to_string_pretty(&all)? + "\n")
+}
+
+/// A relative path with `/` between its parts.
+fn slashed(p: &Path) -> String {
+    let parts = p.components().map(|c| c.as_os_str().to_string_lossy());
+    parts.collect::<Vec<_>>().join("/")
 }
 
 fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Hash256)>) -> Result<(), ErrorObject> {
@@ -254,13 +293,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Hash256)>) -> Result<(),
         {
             continue;
         }
-        let rel = path
-            .strip_prefix(root)
-            .expect("inside root")
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join("/");
+        let rel = slashed(path.strip_prefix(root).expect("inside root"));
         let ft = e.file_type().map_err(|e| io_err(&path, e))?;
         if ft.is_symlink() {
             let target = std::fs::read_link(&path).map_err(|e| io_err(&path, e))?;
@@ -367,6 +400,23 @@ fn check_contents(m: &Manifest) -> Result<(), (fem_ids::ErrorCode, String)> {
         if time && o.args[1..].iter().any(|a| a.shape.as_str() != "scalar") {
             return no("the arguments after the field are numbers: shape = \"scalar\"".into());
         }
+    }
+    let mut hooks: Vec<&str> = Vec::new();
+    for h in m.provides.iter().flat_map(|p| &p.hook) {
+        let name = h.name.as_str();
+        if hooks.contains(&name) {
+            let m = format!("[[provides.hook]] {name} is there twice");
+            return Err((codes::HOST_MANIFEST, m));
+        }
+        if fem_schema::hook::descriptor(name).is_none() {
+            let all: Vec<&str> = fem_schema::hook::descriptors().map(|(n, _)| n).collect();
+            let m = format!(
+                "[[provides.hook]] {name}: this kernel has no such hook; it has {}",
+                all.join(", ")
+            );
+            return Err((codes::HOST_MANIFEST, m));
+        }
+        hooks.push(name);
     }
     if let Some(t) = &m.module.timeout {
         let no = |e| (codes::HOST_MANIFEST, format!("[module] timeout: {e}"));

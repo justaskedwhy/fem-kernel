@@ -1,6 +1,6 @@
 //! Tests of the services a module provides (`[[provides.service]]`,
-//! D-029). A provider is a role, not a type: these come on top of the
-//! suite of the module's type.
+//! D-029). A module of any type may have some: these come on top of the
+//! suite of its type.
 
 use std::sync::Arc;
 
@@ -45,6 +45,17 @@ pub const TESTS: &[Test] = &[
         run: nested,
     },
 ];
+
+/// Calls every service once, for the common tests of a provider.
+pub(super) fn call_all(cx: &Ctx, rig: &Rig) -> R {
+    rig.host.register_module_services(rig.id)?;
+    for s in provided(cx) {
+        if let Some((args, objects)) = arguments(rig, &s)? {
+            let _ = rig.host.call_service_with(s.name.as_str(), args, objects);
+        }
+    }
+    Ok(())
+}
 
 fn provided(cx: &Ctx) -> Vec<Service> {
     let p = cx.module.manifest.provides.as_ref();
@@ -92,7 +103,7 @@ fn arguments(rig: &Rig, s: &Service) -> R<Option<(Value, Vec<Arc<PxfObject>>)>> 
 }
 
 /// Whether a module may well refuse the made-up arguments with this error.
-fn refused(e: &fem_schema::ErrorObject) -> bool {
+pub(super) fn refused(e: &fem_schema::ErrorObject) -> bool {
     let e = innermost(e);
     let kinds = [
         Category::InvalidParams,

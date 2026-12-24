@@ -65,6 +65,7 @@ const Code* find(std::string_view text) noexcept {
         &plan::bad_value,
         &plan::budget,
         &plan::file,
+        &plan::hook_missing,
         &plan::initial_conditions,
         &plan::json,
         &plan::missing_key,

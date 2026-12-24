@@ -35,6 +35,12 @@ add_both(probe modules/probe)
 add_both(services modules/services)
 add_both(history modules/history)
 add_both(slow modules/slow)
+add_both(between modules/between)
+
+add_test(NAME count_allocs
+  COMMAND "${CMAKE_COMMAND}" "-DSDK=${CMAKE_BINARY_DIR}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/count_allocs" "-DCXX=${CMAKE_CXX_COMPILER}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/count_allocs.cmake")
 add_both(diffusion ../examples/diffusion)
 add_both(backward_euler ../examples/backward_euler)
 if(Eigen3_FOUND)

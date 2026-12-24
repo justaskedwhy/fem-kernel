@@ -2,7 +2,10 @@
 //! and the time loop (D-099 to D-103). Each function is one box of the
 //! graph; the solution goes to `due`, from where the output boxes take it.
 
+use std::collections::VecDeque;
+
 use fem_host::{CallOutput, InstanceId};
+use fem_ids::ObjectId;
 use fem_plan::resolve::INITIAL;
 use fem_store::{StateSet, StepStage};
 
@@ -36,7 +39,21 @@ pub(super) struct TimeLoop {
     /// for.
     energy: Option<(f64, f64)>,
     pub trend: watch::Trend,
+    /// The last accepted states for the hook `output.interpolate`, the
+    /// newest first; empty when nothing asks for them. A run that goes on
+    /// from a checkpoint and one on a new mesh start with one.
+    past: VecDeque<Past>,
 }
+
+/// An accepted state in the store.
+struct Past {
+    t: f64,
+    /// u, and u' and u'' when the state has them.
+    parts: Vec<ObjectId>,
+}
+
+/// Their ports.
+const PAST: [&str; 3] = ["values", "rates", "d2"];
 
 /// The load loop.
 #[derive(Default)]
@@ -71,17 +88,6 @@ fn may_retry(e: &ErrorObject) -> bool {
 
 fn blame(e: ErrorObject, m: &SlotUse) -> ErrorObject {
     e.with_module(m.record.id.as_str())
-}
-
-/// The cubic with the values and rates `[u, u']` at both ends of a step of
-/// `dt`, at the part `w` of it (D-103).
-fn hermite(w: f64, dt: f64, old: [&[f64]; 2], new: [&[f64]; 2]) -> Vec<f64> {
-    let v = 1.0 - w;
-    let (from, to) = (v * v * (1.0 + 2.0 * w), w * w * (1.0 + 2.0 * v));
-    let (leave, arrive) = (dt * w * v * v, -dt * w * w * v);
-    (0..old[0].len())
-        .map(|i| from * old[0][i] + leave * old[1][i] + to * new[0][i] + arrive * new[1][i])
-        .collect()
 }
 
 impl Run {
@@ -518,6 +524,7 @@ impl Run {
     }
 
     pub(super) fn start_loop(&mut self, s: Start) -> Res<Flow> {
+        self.forget_past();
         let sys = self.eng.system()?;
         let times = self.times.as_ref().expect("transient");
         let (count, bytes) = (s.states.len(), sys.n() * 8);
@@ -545,7 +552,9 @@ impl Run {
             stopped: false,
             energy,
             trend: watch::Trend::default(),
+            past: VecDeque::new(),
         });
+        self.keep_past()?;
         Ok(Flow::Next)
     }
 
@@ -789,12 +798,13 @@ impl Run {
         l.t = t_new;
         self.steps += 1;
         self.eng.remember(&sys, &u, t_new, self.steps)?;
+        self.keep_past()?;
         self.eng.store().end_iteration();
         for (te, ue) in self.eng.take_emitted() {
             self.due.push(Due::now(ue, te, self.steps));
         }
         self.track_energy(&sys)?;
-        self.outputs_reached(m, t, taken)
+        self.outputs_reached(m, t)
     }
 
     fn track_energy(&mut self, sys: &Arc<System>) -> Res<()> {
@@ -810,19 +820,21 @@ impl Run {
         Ok(())
     }
 
-    /// Outputs in (t, t + taken] (D-103).
-    fn outputs_reached(&mut self, m: &SlotUse, t: f64, taken: f64) -> Res<()> {
+    /// Outputs after `t`, up to the end of the step (D-103).
+    fn outputs_reached(&mut self, m: &SlotUse, t: f64) -> Res<()> {
         let exact = m.record.capability("output").and_then(Value::as_str) == Some("exact");
         let times = self.times.as_ref().expect("transient");
         let l = self.time.as_mut().ok_or_else(no_loop)?;
         let (t_new, tol) = (l.t, l.tol);
+        // The hook gives those without values.
+        let mut out: Vec<(f64, Option<Vec<f64>>)> = Vec::new();
         while let Some(&o) = times.outputs.get(l.next_out) {
             if o > t_new + tol {
                 break;
             }
             let new = Engine::read_slot(&l.state.committed()[0])?;
             let u = if (o - t_new).abs() <= tol {
-                new
+                Some(new)
             } else if exact {
                 return Err(blame(
                     ErrorObject::new(
@@ -835,22 +847,11 @@ impl Run {
                     m,
                 ));
             } else {
-                // After the swap the scratch slots hold the old state.
-                let old = Engine::read_slot(&l.state.scratch()[0])?;
                 if times.interpolate {
-                    let w = (o - t) / taken;
-                    match (l.state.scratch().get(1), l.state.committed().get(1)) {
-                        (Some(a), Some(b)) => {
-                            let (a, b) = (Engine::read_slot(a)?, Engine::read_slot(b)?);
-                            hermite(w, taken, [&old, &a], [&new, &b])
-                        }
-                        // A state without u'.
-                        _ => {
-                            let mix = old.iter().zip(&new).map(|(a, b)| a + w * (b - a));
-                            mix.collect()
-                        }
-                    }
+                    None
                 } else {
+                    // After the swap the scratch slots hold the old state.
+                    let old = Engine::read_slot(&l.state.scratch()[0])?;
                     let (u, ts) = match o - t < t_new - o {
                         true => (old, t),
                         false => (new, t_new),
@@ -859,17 +860,138 @@ impl Run {
                         warnings::OUTPUT_SNAPPED,
                         format!("output at t = {o} written from the step at t = {ts}; off_grid = \"snap\" takes the nearest step (D-103)"),
                     ));
-                    u
+                    Some(u)
                 }
             };
-            self.due.push(Due::now(u, o, self.steps));
+            out.push((o, u));
             l.next_out += 1;
         }
+        for (o, u) in out {
+            let u = match u {
+                Some(u) => u,
+                None => self.interpolated(o)?,
+            };
+            self.due.push(Due::now(u, o, self.steps));
+        }
+        let (times, l) = (self.times.as_ref(), self.time.as_ref());
+        let (times, l) = (times.expect("transient"), l.ok_or_else(no_loop)?);
         if times.every_steps.is_some_and(|n| self.steps % n == 0) {
             let u = Engine::read_slot(&l.state.committed()[0])?;
             self.due.push(Due::now(u, t_new, self.steps));
         }
         Ok(())
+    }
+
+    /// Adds the committed state to the ring for `output.interpolate` and
+    /// lets go of the oldest one.
+    fn keep_past(&mut self) -> Res<()> {
+        let Some(states) = self.pipe.interpolate.as_ref().map(|h| h.states) else {
+            return Ok(());
+        };
+        let unit = self.eng.system()?.forms.state_unit();
+        let l = self.time.as_mut().ok_or_else(no_loop)?;
+        let keep = |slot| -> Res<ObjectId> {
+            let v = self.eng.vector(&Engine::read_slot(slot)?, unit)?;
+            self.eng.keep(v, Owner::Kernel("output.interpolate"))
+        };
+        let parts = l.state.committed().iter().take(PAST.len()).map(keep);
+        let parts = parts.collect::<Res<_>>()?;
+        l.past.push_front(Past { t: l.t, parts });
+        let gone = l.past.split_off(states.min(l.past.len()));
+        self.drop_past(gone);
+        Ok(())
+    }
+
+    /// Empties the ring: the states are of another mesh, or not needed.
+    fn forget_past(&mut self) {
+        let all = self.time.as_mut().map(|l| std::mem::take(&mut l.past));
+        self.drop_past(all.unwrap_or_default());
+    }
+
+    fn drop_past(&self, all: VecDeque<Past>) {
+        let mut st = self.eng.store();
+        for id in all.iter().flat_map(|p| &p.parts) {
+            let _ = st.drop_ref(*id);
+        }
+    }
+
+    /// The solution at `t` between the last two steps, from the module that
+    /// answers `output.interpolate` (D-145). When it fails, the fallback of
+    /// its slot is asked.
+    fn interpolated(&mut self, t: f64) -> Res<Vec<f64>> {
+        let hook = self.pipe.interpolate.clone();
+        let hook = hook.ok_or_else(|| {
+            let m = "an output between two steps, and no module for output.interpolate";
+            ErrorObject::new(codes::PLAN_HOOK_MISSING, m)
+        })?;
+        let l = self.time.as_ref().ok_or_else(no_loop)?;
+        let id = match (hook.own_slot(), l.integrator) {
+            (false, Some(id)) => id,
+            _ => self.slot_instance(&hook.slot)?,
+        };
+        match self.interpolated_by(id, &hook.slot, t) {
+            Err(e) if hook.own_slot() && self.cancelled() == 0 => {
+                let u = self.pipe.interpolate.as_mut().map(|h| &mut h.slot);
+                let u = u.ok_or_else(no_loop)?;
+                let old = u.record.label();
+                crate::engine::next_module(&self.host, u, &old, e)?;
+                self.started_slots.remove(&hook.slot.slot);
+                self.interpolated(t)
+            }
+            r => r,
+        }
+    }
+
+    fn interpolated_by(&self, id: InstanceId, m: &SlotUse, t: f64) -> Res<Vec<f64>> {
+        let past = &self.time.as_ref().ok_or_else(no_loop)?.past;
+        let times: Vec<f64> = past.iter().map(|p| p.t).collect();
+        let dt: Vec<f64> = times.windows(2).map(|w| w[0] - w[1]).collect();
+        let mut spec = CallSpec::run(fem_schema::hook::OUTPUT_INTERPOLATE)
+            .param("t", json!(t))
+            .param("valid", json!(times.len()))
+            .param("times", json!(times))
+            .param("dt", json!(dt))
+            .output("u", "Vector");
+        spec.stage = Some(fem_ids::StageId::new("solve"));
+        for (k, p) in past.iter().enumerate() {
+            for (port, &id) in PAST.iter().zip(&p.parts) {
+                let get = self
+                    .eng
+                    .with_store_ctx("output.interpolate", move |st, ctx| {
+                        st.get(ctx, id).map_err(store_err)
+                    });
+                let v = get?;
+                spec = spec.input(&list_item(port, k), v);
+            }
+        }
+        let out = self.host.call(id, spec)?;
+        let wrong = |m: &SlotUse, code, e: String| {
+            blame(
+                ErrorObject::new(code, format!("{}: {e}", m.record.label())),
+                m,
+            )
+        };
+        let u = out.output("u").ok_or_else(|| {
+            wrong(
+                m,
+                codes::HOST_PORT_TYPE,
+                "output.interpolate returned no u".into(),
+            )
+        })?;
+        let u = fem_assembly::vector_from_pxf(u).map_err(asm_err)?;
+        let n = self.eng.system()?.n();
+        if u.len() != n {
+            let e = format!(
+                "output.interpolate returned {} values for {n} unknowns",
+                u.len()
+            );
+            return Err(wrong(m, codes::HOST_PORT_TYPE, e));
+        }
+        if let Some(k) = u.iter().position(|x| !x.is_finite()) {
+            let e = format!("output.interpolate gave {} in u[{k}] at t = {t}", u[k]);
+            return Err(wrong(m, codes::STEP_NONFINITE, e));
+        }
+        Ok(u)
     }
 
     pub(super) fn end_steps(&mut self) -> Res<()> {

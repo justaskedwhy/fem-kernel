@@ -606,7 +606,11 @@ impl System {
             all.map(|e| e.ndofs() * e.block_size()).max().unwrap_or(0)
         });
         let mut sys = System {
-            batch: fem_assembly::batch_for(budget, sizes.max().unwrap_or(0)),
+            batch: fem_assembly::batch_for(
+                budget,
+                sizes.max().unwrap_or(0),
+                forms.module.as_ref().map_or(0, |m| m.block),
+            ),
             mesh,
             fields,
             forms,

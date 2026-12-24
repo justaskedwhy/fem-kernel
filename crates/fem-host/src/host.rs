@@ -1535,6 +1535,13 @@ impl Host {
                     .collect(),
             ));
         }
+        if let Some(h) = fem_schema::hook::descriptor(op) {
+            let conv = |p: &fem_schema::generated::hook::Ports| -> BTreeMap<String, String> {
+                p.iter().map(|(k, v)| (k.clone(), v.to_string())).collect()
+            };
+            let inputs = h.inputs.as_ref().map(conv).unwrap_or_default();
+            return Some((inputs, conv(&h.outputs)));
+        }
         let iface = fem_schema::iface::descriptor(&inst.record.module_type())?;
         let o = fem_schema::iface::operation(iface, op)?;
         let conv = |p: &Option<fem_schema::generated::iface::Ports>| -> BTreeMap<String, String> {

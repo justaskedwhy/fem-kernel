@@ -66,7 +66,24 @@ develop.
 
 A function that the kernel calls for every block of cells, such as `eval_cells`, runs thousands
 of times. With `--dev` the kernel warns once when it asks for a service, starts a batch or takes
-memory with `ctx.alloc` there. Do that in `setup` instead.
+memory with `ctx.alloc` there. Do that in `configure` instead. The warning is in the run's
+`log.jsonl`, and with `-v` on the console.
+
+A dev build also finds memory from the heap: `new`, or a `std::vector` that grows. Configure with
+`-DCMAKE_BUILD_TYPE=RelWithDebInfo`, or `Debug`, and `--dev` warns once for each place, with the
+number of allocations in one batch and a command that shows the line. A compiler that copies
+a line, as when it unrolls a loop, makes several places of it. Take such memory with
+`ctx.scratch<double>(n)`, which is reused from batch to batch. In an optimised build the line is
+that of your code; a `Debug` build often names the inside of the standard library.
+
+The count comes from an `operator new` and `delete` that `fem_add_module` puts into dev builds of
+the module, for it alone. Three things to know:
+
+- `malloc` in C code, such as a library that you link, does **not** go through them and is not
+  seen. Neither are allocations in threads that `eval_cells` starts.
+- A module that replaces `operator new` itself keeps its own and builds as before, but its memory
+  is not counted. `-DFEM_SDK_COUNT_ALLOCS=OFF` leaves the counter out altogether.
+- A `Release` build, as `fem modules add` makes it, never has the counter.
 
 `fem/eigen.hpp` and `fem/petsc.hpp` show the kernel's vectors and matrices to Eigen and PETSc
 without copies.

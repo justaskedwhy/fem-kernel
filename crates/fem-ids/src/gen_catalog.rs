@@ -129,6 +129,8 @@ pub mod codes {
     pub const PLAN_BUDGET: ErrorCode = ErrorCode("plan.budget");
     /// A file named in the problem cannot be used
     pub const PLAN_FILE: ErrorCode = ErrorCode("plan.file");
+    /// No module answers a hook that the run needs, or the one chosen for it does not
+    pub const PLAN_HOOK_MISSING: ErrorCode = ErrorCode("plan.hook_missing");
     /// Initial data missing for the time order, or not matching constraints
     pub const PLAN_INITIAL_CONDITIONS: ErrorCode = ErrorCode("plan.initial_conditions");
     /// Writing plan.json failed
@@ -1333,6 +1335,24 @@ pub const ERRORS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &["schema.syntax"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::PLAN_HOOK_MISSING,
+        category: Some(Category::Unsupported),
+        meaning: "No module answers a hook that the run needs, or the one chosen for it does not",
+        from: "D-145",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "The module in [hooks.<name>] does not have the hook in its fem-module.toml",
+                "The reference module that answers by default is not installed",
+            ],
+            fix: "Name a module that provides the hook: `fem modules list --hook output.interpolate` shows them. As the author of a module, add [[provides.hook]] to its manifest.",
+            before: "[hooks.output.interpolate]\nuse = \"fem.ref.probe@^1\"",
+            after: "[hooks.output.interpolate]\nuse = \"fem.ref.interp@^1\"",
+            related: &["plan.module_missing", "plan.service_missing"],
             details: &[],
         },
     },

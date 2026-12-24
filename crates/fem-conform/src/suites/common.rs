@@ -176,16 +176,16 @@ enum Kind {
 
 fn capabilities(cx: &mut Ctx) -> R {
     let ty = cx.module.module_type();
-    let Some(i) = iface::descriptor(&ty) else {
-        return contract(format!("no interface {ty}"));
-    };
+    // A provider has no interface, and so no capabilities of its own.
+    let own = iface::descriptor(&ty).map(|i| i.capabilities.clone());
+    let of_type = own.unwrap_or_default();
     for (key, v) in &cx.module.manifest.capabilities {
         let own = HOST_KEYS.iter().find(|(k, _)| k == key);
-        let (kind, values) = match (i.capabilities.get(key), own) {
+        let (kind, values) = match (of_type.get(key), own) {
             (Some(c), _) => (Kind::Is(c.type_), c.values.clone()),
             (None, Some((_, t))) => (*t, vec![]),
             (None, None) => {
-                let known: Vec<&str> = i.capabilities.keys().map(String::as_str).collect();
+                let known: Vec<&str> = of_type.keys().map(String::as_str).collect();
                 let known = known.join(", ");
                 return contract(format!("{ty} has no capability {key}; it has {known}"));
             }
@@ -234,7 +234,7 @@ fn first_run(s: &Sample) -> R<(Map<String, Value>, Record)> {
 
 /// The scalar params of an operation, each with a value of the wrong type.
 fn malformed(ty: &str, op: &str) -> Vec<(String, Value)> {
-    let Some(o) = iface::descriptor(ty).and_then(|i| iface::operation(i, op)) else {
+    let Some(o) = crate::ctx::operation(ty, op) else {
         return vec![];
     };
     let mut v: Vec<(String, Value)> = Vec::new();

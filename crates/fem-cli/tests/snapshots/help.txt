@@ -123,6 +123,7 @@ Usage: fem modules list [OPTIONS]
 Options:
       --type <TYPE>        Only modules of this type, e.g. mesher, with what they do
       --class <CLASS>      The operators of this class that modules provide, e.g. time or space.nonlocal, in place of the modules
+      --hook <HOOK>        Only modules that answer this hook, e.g. output.interpolate, with what they do
       --project <PROJECT>  Project folder (default: the current folder) [default: .]
       --module-dir <DIR>   Extra folder to search for modules first
       --log <LOG>          Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]

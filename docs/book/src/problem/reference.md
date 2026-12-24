@@ -35,6 +35,7 @@ Every table and key that a problem file can have. A key that is not here is an e
 | `nonlinear` | [Nonlinear](#nonlinear) | When Newton's method stops |
 | `linalg` | table of [Slot](#slot) | Named linalg slots; default is required when any solve happens |
 | `service_provider` | list of [Slot](#slot) | Modules providing ext.* services |
+| `hooks` | [Hooks](#hooks) | Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] |
 | `monolithic` | [Span](#span) | One module that does the whole solve |
 | `span` | list of [Span](#span) | Modules that each take over several stages in a row |
 | `postprocessor` | list of [Slot](#slot) | Modules that compute values and fields from the solution |
@@ -60,6 +61,22 @@ Checked after the run; for examples and tests.
 | `convergence` | [Convergence](#convergence) | Runs the problem at several levels and checks how fast an error falls |
 
 Any other key: [Expect](#expect).
+
+## Hooks
+
+One table per hook.
+
+| Key | Value | |
+|---|---|---|
+| `output` | [HooksOutput](#hooksoutput) |  |
+
+## HooksOutput
+
+The hooks of the output.
+
+| Key | Value | |
+|---|---|---|
+| `interpolate` | [Slot](#slot) | The values at an output time between two steps, with [output] off_grid = "interpolate". Without this table the time integrator answers when it provides the hook, else fem.ref.interp |
 
 ## ModuleRef
 
@@ -215,7 +232,7 @@ Output settings.
 | Key | Value | Default | |
 |---|---|---|---|
 | `times` | `{ every }` or `{ at }` or `{ every_steps }` | | Output times; without them the start and the end only |
-| `off_grid` | `"snap"`, `"interpolate"` | `"snap"` | An output time between two steps: snap takes the nearest step, interpolate the line between the two, or the cubic when the state has the time derivative too, as for dt2(u) |
+| `off_grid` | `"snap"`, `"interpolate"` | `"snap"` | An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] |
 | `node_ordering` | text | | Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes |
 | `compression` | whole number | `0` | Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small |
 | `fields` | list of text | | Fields to write; without it all |

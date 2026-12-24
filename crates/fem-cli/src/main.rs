@@ -190,6 +190,10 @@ enum ModulesCmd {
         /// space.nonlocal, in place of the modules.
         #[arg(long, value_name = "CLASS", conflicts_with = "module_type")]
         class: Option<String>,
+        /// Only modules that answer this hook, e.g. output.interpolate, with
+        /// what they do.
+        #[arg(long, value_name = "HOOK", conflicts_with = "class")]
+        hook: Option<String>,
         #[command(flatten)]
         scope: ScopeArgs,
     },
@@ -646,10 +650,11 @@ fn modules(con: &Console, cmd: &ModulesCmd) -> i32 {
         ModulesCmd::List {
             module_type,
             class: None,
+            hook,
             scope: s,
-        } => match tools::modules_list(&scope(s), module_type.as_deref()) {
+        } => match tools::modules_list(&scope(s), module_type.as_deref(), hook.as_deref()) {
             Ok(rows) => {
-                print_rows(con, &rows, module_type.is_some());
+                print_rows(con, &rows, module_type.is_some() || hook.is_some());
                 0
             }
             Err(e) => fail(con, &e),

@@ -21,4 +21,4 @@ A run is a chain of stages, and each stage is a slot that a module fills. There 
 | [Writer](writer.md) | Writes objects to files |
 | [Monolithic](monolithic.md) | Runs a contiguous range of stages on its own |
 
-A module can also provide services to other modules, whatever its type: see `[[provides.service]]` in [the manifest](../writing/manifest.md).
+A module of any type can also answer [hooks](../reference/hooks.md), fixed points inside a stage, and provide services to other modules: see `[[provides.hook]]` and `[[provides.service]]` in [the manifest](../writing/manifest.md). One that does only that has the type `provider`, which fills no stage.

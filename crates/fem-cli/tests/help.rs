@@ -639,7 +639,7 @@ fn doctor() {
     has(
         &said,
         &[
-            "ok      modules     13 installed",
+            "ok      modules     14 installed",
             "HDF5",
             "Python SDK",
             "C++ SDK",
@@ -654,7 +654,7 @@ fn doctor() {
     let said = fails(p.path(), &["doctor"]);
     has(
         &said,
-        &["BAD     modules", "13 installed", "problems cannot run yet"],
+        &["BAD     modules", "14 installed", "problems cannot run yet"],
     );
 
     let o = Command::new(env!("CARGO_BIN_EXE_fem"))

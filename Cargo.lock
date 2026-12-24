@@ -1138,6 +1138,7 @@ dependencies = [
  "fem-schema",
  "fem-units",
  "serde_json",
+ "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
 ]
@@ -1229,6 +1230,14 @@ dependencies = [
  "fem-mesh",
  "fem-module-rt",
  "fem-units",
+ "serde_json",
+]
+
+[[package]]
+name = "fem-ref-interp"
+version = "1.0.0"
+dependencies = [
+ "fem-module-rt",
  "serde_json",
 ]
 

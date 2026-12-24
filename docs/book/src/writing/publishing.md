@@ -23,8 +23,14 @@ fem modules add git+https://example.org/mylab/my_solver@v1.2.0
 ```
 
 copies the module to `modules/`, runs the basic tests and writes to `modules.lock`: the
-version, the commit, a hash of every byte and the result of the tests. Commit that file, and
+version, the commit, a hash of every file and the result of the tests. Commit that file, and
 everybody who runs the project uses the same modules, or hears that they do not.
+
+What `fem modules add` builds is not part of the hash, because two compilers do not give the
+same bytes: the lock of a module with source is the same on every machine. The hashes of the
+built files are kept next to them, in `.fem/build.json` of the module's folder, and a built file
+that somebody changes no longer matches the lock. When the project has `modules/` without the
+built files, `fem modules add` with the same source builds them again.
 
 | Command | |
 |---|---|

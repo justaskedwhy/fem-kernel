@@ -473,6 +473,36 @@ fn modules_add_builds_a_cmake_project() {
     let o = p.fem(&add);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert!(!text(&o).contains("building"), "{}", text(&o));
+
+    // The lock has the hash of the sources, the same on every machine
+    // (D-144), and still finds a built file that somebody changed.
+    let hash = |d: &Path| fem_host::tree_hash(d).unwrap();
+    assert_eq!(hash(&dir), hash(&src));
+    let lock = std::fs::read_to_string(p.root.join("modules.lock")).unwrap();
+    assert!(lock.contains(&hash(&src).to_string()), "{lock}");
+    let run = dir.join("build/run");
+    let was = std::fs::read(&run).unwrap();
+    std::fs::write(&run, "#!/bin/sh\nexit 0\n").unwrap();
+    let o = p.fem(&["modules", "verify"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    std::fs::write(&run, &was).unwrap();
+    let o = p.fem(&["modules", "verify"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+
+    // A clone of the project has the sources only, and builds them.
+    std::fs::remove_dir_all(dir.join("build")).unwrap();
+    let o = p.fem(&add);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains("building"), "{}", text(&o));
+    assert!(run.exists() && hash(&dir) == hash(&src));
+
+    // A module cannot say itself which of its files do not count.
+    let other = p.root.join("other");
+    std::fs::rename(&dir, &other).unwrap();
+    std::fs::remove_file(p.root.join("modules.lock")).unwrap();
+    let o = p.fem(&["modules", "add", other.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_ne!(hash(&dir), hash(&src));
 }
 
 #[test]

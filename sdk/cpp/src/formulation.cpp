@@ -51,13 +51,14 @@ const CellBatch::Argument& CellBatch::trial() const {
     return arguments_[trial_];
 }
 
-const CellBatch::Argument& CellBatch::argument(const std::string& field) const {
+const CellBatch::Argument& CellBatch::argument(std::string_view field) const {
+    const detail::Uncounted sdk;
     std::string have;
     for (const auto& a : arguments_) {
         if (a.field == field) return a;
         have += (have.empty() ? "" : ", ") + a.field;
     }
-    throw Error(codes::pxf::missing_array, "the batch has no field " + field + "; it has: " + have);
+    throw Error(codes::pxf::missing_array, "the batch has no field " + std::string(field) + "; it has: " + have);
 }
 
 std::span<const std::int32_t> CellBatch::cells() const {
@@ -66,6 +67,7 @@ std::span<const std::int32_t> CellBatch::cells() const {
 }
 
 view<const double, 2> CellBatch::weights_detj() const {
+    const detail::Uncounted sdk;
     const auto [i, fresh] = computed_.try_emplace("wdet");
     if (fresh) {
         const auto w = at("weights").span<double>();
@@ -77,7 +79,8 @@ view<const double, 2> CellBatch::weights_detj() const {
     return view<const double, 2>(i->second.data(), ncells_, nqp_);
 }
 
-view<const double, 2> CellBatch::basis(const std::string& field) const {
+view<const double, 2> CellBatch::basis(std::string_view field) const {
+    const detail::Uncounted sdk;
     return at("basis/" + argument(field).field + "/values").view<double, 2>();
 }
 
@@ -98,36 +101,42 @@ view<const double, 4> CellBatch::gradients(const std::string& key, const Array& 
     return view<const double, 4>(i->second.data(), ncells_, nqp_, L, gdim_);
 }
 
-view<const double, 4> CellBatch::grad_basis(const std::string& field) const {
+view<const double, 4> CellBatch::grad_basis(std::string_view field) const {
+    const detail::Uncounted sdk;
     const std::string at_ = "basis/" + argument(field).field + "/derivs";
     return gradients(at_, at(at_), at("jinv"));
 }
 
-view<const double, 3> CellBatch::coefficient(const std::string& name) const {
-    const Array& a = at("coefficients/" + name + "/values");
+view<const double, 3> CellBatch::coefficient(std::string_view name) const {
+    const detail::Uncounted sdk;
+    const Array& a = at("coefficients/" + std::string(name) + "/values");
     const std::size_t n = ncells_ * nqp_;
     return view<const double, 3>(a.span<double>().data(), ncells_, nqp_, n > 0 ? a.size() / n : 0);
 }
 
-view<const double, 4> CellBatch::grad_coefficient(const std::string& name) const {
-    const Array& a = at("coefficients/" + name + "/grads");
+view<const double, 4> CellBatch::grad_coefficient(std::string_view name) const {
+    const detail::Uncounted sdk;
+    const Array& a = at("coefficients/" + std::string(name) + "/grads");
     const std::size_t n = ncells_ * nqp_ * gdim_;
     return view<const double, 4>(a.span<double>().data(), ncells_, nqp_, n > 0 ? a.size() / n : 0, gdim_);
 }
 
-view<const double, 3> CellBatch::qp_state(const std::string& name) const {
-    const Array& a = at("qp_state/" + name);
+view<const double, 3> CellBatch::qp_state(std::string_view name) const {
+    const detail::Uncounted sdk;
+    const Array& a = at("qp_state/" + std::string(name));
     const std::size_t n = ncells_ * nqp_;
     return view<const double, 3>(a.span<double>().data(), ncells_, nqp_, n > 0 ? a.size() / n : 0);
 }
 
 FacetBatch::FacetBatch(Object o) : CellBatch(std::move(o), "FacetBatch") {}
 
-view<const double, 2> FacetBatch::minus_basis(const std::string& field) const {
+view<const double, 2> FacetBatch::minus_basis(std::string_view field) const {
+    const detail::Uncounted sdk;
     return at("minus/basis/" + argument(field).field + "/values").view<double, 2>();
 }
 
-view<const double, 4> FacetBatch::minus_grad_basis(const std::string& field) const {
+view<const double, 4> FacetBatch::minus_grad_basis(std::string_view field) const {
+    const detail::Uncounted sdk;
     const std::string at_ = "minus/basis/" + argument(field).field + "/derivs";
     return gradients(at_, at(at_), at("minus/jinv"));
 }
@@ -137,7 +146,7 @@ view<const double, 4> FacetBatch::minus_grad_basis(const std::string& field) con
 LocalOut::LocalOut(std::size_t cells, std::size_t rows, std::size_t cols, Kind kind, std::span<double> into)
     : cells_(cells), rows_(rows), cols_(cols), kind_(kind), into_(into) {}
 
-std::span<double> LocalOut::part(Part& p, Kind kind, std::vector<std::size_t> shape, const std::string& unit) {
+std::span<double> LocalOut::part(Part& p, Kind kind, std::vector<std::size_t> shape, std::string_view unit) {
     if (p.used) return p.data;
     std::size_t n = 1;
     for (auto s : shape) n *= s;
@@ -148,31 +157,37 @@ std::span<double> LocalOut::part(Part& p, Kind kind, std::vector<std::size_t> sh
         p.data = into_;
         std::fill(p.data.begin(), p.data.end(), 0.0);
     } else if (allocate) {
-        p.data = allocate(n, unit);
+        p.data = allocate(n, std::string(unit));
     } else {
         p.own.assign(n, 0.0);
         p.data = p.own;
     }
     p.used = true;
-    p.array = Array(DType::f64, std::move(shape), unit, reinterpret_cast<const std::byte*>(p.data.data()));
+    p.array = Array(DType::f64, std::move(shape), std::string(unit), reinterpret_cast<const std::byte*>(p.data.data()));
     return p.data;
 }
 
-view<double, 3> LocalOut::matrices(const std::string& unit) {
+view<double, 3> LocalOut::matrices(std::string_view unit) {
+    const detail::Uncounted sdk;
     return view<double, 3>(part(m_, Kind::matrix, {cells_, rows_, cols_}, unit).data(), cells_, rows_, cols_);
 }
 
-view<double, 2> LocalOut::vectors(const std::string& unit) {
+view<double, 2> LocalOut::vectors(std::string_view unit) {
+    const detail::Uncounted sdk;
     return view<double, 2>(part(v_, Kind::vector, {cells_, rows_}, unit).data(), cells_, rows_);
 }
 
-std::span<double> LocalOut::scalars() { return part(s_, Kind::scalar, {cells_}, "1"); }
+std::span<double> LocalOut::scalars() {
+    const detail::Uncounted sdk;
+    return part(s_, Kind::scalar, {cells_}, "1");
+}
 
-view<double, 3> LocalOut::state(const std::string& name) {
+view<double, 3> LocalOut::state(std::string_view name) {
+    const detail::Uncounted sdk;
     if (batch == nullptr) throw Error(codes::pxf::missing_array, "the batch has no qp_state fields");
     const auto old = batch->qp_state(name);
-    const Array& a = batch->at("qp_state/" + name);
-    Part& p = state_[name];
+    const Array& a = batch->at("qp_state/" + std::string(name));
+    Part& p = state_[std::string(name)];
     const bool first = !p.used;
     const auto to = part(p, Kind::state, {old.extent(0), old.extent(1), old.extent(2)}, a.unit());
     if (first) std::ranges::copy(a.span<double>(), to.begin());
@@ -209,10 +224,11 @@ json Formulation::dispatch(Ctx& ctx, const std::string& operation, const json& p
         local.allocate = [&](std::size_t n, const std::string& unit) -> std::span<double> {
             return {reinterpret_cast<double*>(ctx.wire().alloc(n * sizeof(double), unit)), n};
         };
-        const HotPath hot(ctx, operation == "action"         ? "eval_action"
+        HotPath hot(ctx, operation == "action"         ? "eval_action"
                                : operation == "local_facets" ? "eval_facets"
                                                              : "eval_cells");
         eval(local);
+        hot.done();
         const json at = {{"cell_block", b.meta().value("cell_block", 0)}};
         if (const Array* a = local.matrix_array()) {
             Object o("LocalMatrices", at);
@@ -301,8 +317,9 @@ json Formulation::raw(Ctx& ctx, const std::string& method, const json& p) {
     LocalOut out(C, kind == "scalar" ? 1 : batch.nrows(), batch.ncols(),
                  kind == "matrix" ? Kind::matrix : kind == "vector" ? Kind::vector : Kind::scalar,
                  {reinterpret_cast<double*>(s.data), s.size / sizeof(double)});
-    const HotPath hot(ctx, "eval_cells");
+    HotPath hot(ctx, "eval_cells");
     eval_cells(ctx, batch, out);
+    hot.done();
     return json::object();
 }
 

@@ -12,6 +12,7 @@
 pub mod conformance;
 pub mod envelope;
 pub mod error;
+pub mod hook;
 pub mod iface;
 pub mod lock;
 pub mod manifest;

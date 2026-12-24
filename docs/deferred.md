@@ -24,6 +24,7 @@ Without a message, because nothing asks for them yet:
 
 | Feature | Decision | Release |
 |---|---|---|
+| Splitting single cells with curved sides (geometry of order > 1) in `fem.ref.refine`, for `[adapt]`: the nodes of a curved hanging face must stay on the coarse one. The module refuses it; refining every cell works | D-078, D-144 | v1.1 |
 | The manifest capability `dtypes`, for modules that compute in `f32` or on a GPU; every array of values is `f64` until then | D-007, D-139 | v2 |
 
 Also for v1.1 (D-135), a clean-up without a message: fem-exec still reads some tables

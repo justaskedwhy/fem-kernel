@@ -565,6 +565,32 @@ json Adapt::to_json() const {
     return o;
 }
 
+HooksOutput HooksOutput::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"interpolate"}, true);
+    HooksOutput o;
+    f.maybe("interpolate", o.interpolate, [](const json& j, const std::string& at) { return Slot::parse(j, at); });
+    return o;
+}
+
+json HooksOutput::to_json() const {
+    json o = json::object();
+    put(o, "interpolate", interpolate);
+    return o;
+}
+
+Hooks Hooks::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"output"}, true);
+    Hooks o;
+    f.maybe("output", o.output, [](const json& j, const std::string& at) { return HooksOutput::parse(j, at); });
+    return o;
+}
+
+json Hooks::to_json() const {
+    json o = json::object();
+    put(o, "output", output);
+    return o;
+}
+
 SlotOptional SlotOptional::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"fallback", "params", "timeout", "use"}, true);
     SlotOptional o;
@@ -729,7 +755,7 @@ json ProblemFileExpect::to_json() const {
 }
 
 ProblemFile ProblemFile::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"adapt", "bc", "cell_type", "checkpoint", "coefficients", "constraint", "dev", "diagnostics", "eigen", "equations", "expect", "failure", "fields", "form_compiler", "form_transform", "geometry", "include", "initial", "linalg", "macros", "memory", "mesh", "mesh_transform", "mesher", "meta", "modules", "monolithic", "nonlinear", "operators", "output", "postprocessor", "runtime", "schema", "service_provider", "space", "span", "time", "time_integrator", "units", "writer"}, true);
+    const Fields f(j, at, {"adapt", "bc", "cell_type", "checkpoint", "coefficients", "constraint", "dev", "diagnostics", "eigen", "equations", "expect", "failure", "fields", "form_compiler", "form_transform", "geometry", "hooks", "include", "initial", "linalg", "macros", "memory", "mesh", "mesh_transform", "mesher", "meta", "modules", "monolithic", "nonlinear", "operators", "output", "postprocessor", "runtime", "schema", "service_provider", "space", "span", "time", "time_integrator", "units", "writer"}, true);
     ProblemFile o;
     f.maybe("adapt", o.adapt, [](const json& j, const std::string& at) { return Adapt::parse(j, at); });
     f.maybe("bc", o.bc, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Bc::parse(j, at); }); });
@@ -747,6 +773,7 @@ ProblemFile ProblemFile::parse(const json& j, const std::string& at) {
     f.maybe("form_compiler", o.form_compiler, [](const json& j, const std::string& at) { return Slot::parse(j, at); });
     f.maybe("form_transform", o.form_transform, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Slot::parse(j, at); }); });
     f.maybe("geometry", o.geometry, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("hooks", o.hooks, [](const json& j, const std::string& at) { return Hooks::parse(j, at); });
     f.maybe("include", o.include, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.maybe("initial", o.initial, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return Initial::parse(j, at); }); });
     f.maybe("linalg", o.linalg, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return Slot::parse(j, at); }); });
@@ -792,6 +819,7 @@ json ProblemFile::to_json() const {
     put(o, "form_compiler", form_compiler);
     put(o, "form_transform", form_transform);
     put(o, "geometry", geometry);
+    put(o, "hooks", hooks);
     put(o, "include", include);
     put(o, "initial", initial);
     put(o, "linalg", linalg);

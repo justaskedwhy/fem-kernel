@@ -1113,32 +1113,162 @@ fn an_integrator_leaves_newton_to_the_kernel() {
     assert!(e.contains("needs terms"), "{e}");
 }
 
-#[test]
-fn outputs_between_steps_are_cubic_with_the_rate() {
-    let p = Project::new();
-    // u = t^2, which Newmark's method and a cubic both give exactly.
-    let t = format!(
-        "{POINT}[equations]\nweak_form = \"dt2(u)*v*dx = 2*v*dx\"\n\
-         [initial.u]\nvalue = 0\nrate = 0\n[time]\nend = 1\ndt0 = 0.25\n\
-         [time_integrator]\nuse = \"fem.ref.newmark@^1\"\n\
-         [output]\ntimes = {{ every = 0.1 }}\noff_grid = \"interpolate\"\n"
-    );
-    p.run("line", &t);
-    let path = p.path().join("runs/line/results.h5");
+/// The values of `u` at every output of a run, one number for each.
+fn outputs(p: &Project, run: &str) -> Vec<f64> {
+    let path = p.path().join(format!("runs/{run}/results.h5"));
     let names = fem_pxf::hdf5::names(&path).unwrap();
     let alloc = fem_shm::Allocator::new(std::sync::Arc::new(fem_shm::NoopHook));
     let mut own: Vec<&String> = names.iter().filter(|n| n.starts_with("u_0")).collect();
     own.sort();
-    assert_eq!(own.len(), 11, "{names:?}");
-    for (k, n) in own.iter().enumerate() {
+    let one = |n: &&String| {
         let o = fem_pxf::hdf5::read_named(&path, Some(n), &alloc).unwrap();
         let v: Vec<f64> = o.array("values").unwrap().to_vec().unwrap();
-        let want = (0.1 * k as f64).powi(2);
-        assert!(
-            v.iter().all(|x| (x - want).abs() < 1e-12),
-            "{n}: {v:?} for {want}"
-        );
+        assert!(v.iter().all(|x| (x - v[0]).abs() < 1e-12), "{n}: {v:?}");
+        v[0]
+    };
+    own.iter().map(one).collect()
+}
+
+/// One unknown in time, with outputs between the steps.
+fn between(form: &str, start: &str, integrator: &str) -> String {
+    format!(
+        "{POINT}[equations]\nweak_form = \"{form}\"\n[initial.u]\n{start}\n\
+         [time]\nend = 1\ndt0 = 0.25\n[time_integrator]\n{integrator}\n\
+         [output]\ntimes = {{ every = 0.1 }}\noff_grid = \"interpolate\"\n"
+    )
+}
+
+fn assert_near(got: &[f64], want: impl Fn(f64) -> f64, tol: f64) {
+    assert_eq!(got.len(), 11, "{got:?}");
+    for (k, u) in got.iter().enumerate() {
+        let want = want(0.1 * k as f64);
+        assert!((u - want).abs() < tol, "output {k}: {u}, not {want}");
     }
+}
+
+/// `output.interpolate` without a table of its own: the reference module,
+/// with the rates of the state when it has them (D-145).
+#[test]
+fn outputs_between_steps_are_cubic() {
+    let p = Project::new();
+    // u = t^2, which Newmark's method and a cubic both give exactly.
+    let second = between(
+        "dt2(u)*v*dx = 2*v*dx",
+        "value = 0\nrate = 0",
+        "use = \"fem.ref.newmark@^1\"",
+    );
+    p.run("second", &second);
+    assert_near(&outputs(&p, "second"), |t| t * t, 1e-12);
+
+    // Backward Euler has no rates. Its steps for u' = 2 t are 0.25 n (n + 1)
+    // / 4, a parabola through the steps: from the third step on the slopes
+    // are those of the parabola.
+    let first = between(
+        "dt(u)*v*dx = 2*t*v*dx",
+        "value = 0",
+        "use = \"fem.ref.bdf@^1\"\nparams = { order = 1, output = \"grid\" }",
+    );
+    p.run("first", &first);
+    let got = outputs(&p, "first");
+    let steps = |t: f64| t * (t + 0.25);
+    assert_eq!(got.len(), 11);
+    for k in [0, 6, 7, 8, 9, 10] {
+        let want = steps(0.1 * k as f64);
+        assert!((got[k] - want).abs() < 1e-12, "{k}: {} {want}", got[k]);
+    }
+    // The first step has only its ends: the line between them.
+    assert!((got[1] - 0.4 * steps(0.25)).abs() < 1e-12, "{got:?}");
+
+    // A run that goes on from a checkpoint has one state, and then two.
+    let kept = format!("{first}[checkpoint]\nevery = {{ every_steps = 2 }}\n");
+    p.run("kept", &kept);
+    let o = p.fem("rest", &kept, &["--resume", "kept"]);
+    assert!(o.status.success(), "{}", support::text(&o));
+    assert!((p.field("rest", "u")[0] - steps(1.0)).abs() < 1e-12);
+}
+
+/// Who answers the hook: the module of `[hooks.output.interpolate]`, then
+/// the integrator, then the reference module.
+#[test]
+fn a_module_of_choice_gives_the_outputs_between_steps() {
+    let hook = "[[provides.hook]]\nname = \"output.interpolate\"\nstates = 3\n";
+    let services = "[requires.services]\n\"core.nonlinear.solve\" = \"^1\"\n\
+                    \"core.assemble.action\" = \"^1\"\n";
+    let p = Project::new()
+        .module("test.marks", "provider", hook)
+        .module("test.plain", "provider", "")
+        .module(
+            "test.steps",
+            "time_integrator",
+            &format!("{services}{hook}"),
+        );
+    let form = "dt(u)*v*dx = v*dx";
+    let bdf = "use = \"fem.ref.bdf@^1\"\nparams = { order = 1, output = \"grid\" }";
+    let own = "use = \"test.steps@^0.1\"\nparams = { newton = true }";
+    let with_table = |integrator: &str, table: &str| {
+        let t = between(form, "value = 0", integrator);
+        format!("{t}[hooks.output.interpolate]\n{table}\n")
+    };
+    // The test modules answer with the number of states they got.
+    let marks = |t: f64| match (10.0 * t).round() as i64 {
+        k if k % 5 == 0 => 0.1 * k as f64, // a step ends here
+        1 | 2 => 2.0,
+        _ => 3.0,
+    };
+    p.run("chosen", &with_table(bdf, "use = \"test.marks@^0.1\""));
+    assert_near(&outputs(&p, "chosen"), marks, 1e-12);
+    p.run("integrator", &between(form, "value = 0", own));
+    assert_near(&outputs(&p, "integrator"), marks, 1e-12);
+    p.run("over", &with_table(own, "use = \"fem.ref.interp@^1\""));
+    assert_near(&outputs(&p, "over"), |t| t, 1e-12);
+
+    // A module that fails gives way to the next one.
+    let falls = "use = \"test.marks@^0.1\"\nparams = { fail = true }\n\
+                 fallback = \"fem.ref.interp@^1\"";
+    p.run("falls", &with_table(bdf, falls));
+    assert_near(&outputs(&p, "falls"), |t| t, 1e-12);
+
+    let bad = with_table(bdf, "use = \"test.marks@^0.1\"\nparams = { nan = true }");
+    let e = p.refused("nan", &bad);
+    assert!(
+        e.contains("step.nonfinite") && e.contains("test.marks"),
+        "{e}"
+    );
+    let e = p.refused("none", &with_table(bdf, "use = \"test.plain@^0.1\""));
+    assert!(e.contains("plan.hook_missing"), "{e}");
+    assert!(
+        e.contains("test.plain") && e.contains("output.interpolate"),
+        "{e}"
+    );
+    // Without outputs between steps nothing asks.
+    let idle = with_table(bdf, "use = \"test.marks@^0.1\"");
+    let idle = with(&idle, "off_grid = \"interpolate\"\n", "");
+    let o = p.check(&idle);
+    let said = support::text(&o);
+    assert!(
+        said.contains("plan.unused_key") && said.contains("hooks"),
+        "{said}"
+    );
+
+    // Finding them.
+    let list = p.cli(&["modules", "list", "--hook", "output.interpolate"]);
+    for id in ["test.marks", "test.steps", "fem.ref.interp"] {
+        assert!(list.contains(id), "{list}");
+    }
+    assert!(!list.contains("test.plain"), "{list}");
+    let show = p.cli(&["modules", "show", "fem.ref.interp"]);
+    assert!(show.contains("[hooks.output.interpolate]"), "{show}");
+    let keys = p.cli(&["keys", "hooks"]);
+    for w in ["output.interpolate", "values: Vector[]", "u: Vector"] {
+        assert!(keys.contains(w), "no {w} in {keys}");
+    }
+    let marks = p.path().join("modules/test.marks");
+    let c = p
+        .command(&["conform", marks.to_str().unwrap(), "--level", "strict"])
+        .output();
+    let said = support::text(&c.unwrap());
+    assert!(said.contains("pass conform.hook.001"), "{said}");
+    assert!(said.contains("fail conform.hook.002"), "{said}");
 }
 
 #[test]

@@ -7,6 +7,7 @@ use std::process::Command;
 
 use fem_host::{ModuleRecord, Origin, registry};
 use fem_ids::{Category, category_of, codes};
+use fem_schema::hook::OUTPUT_INTERPOLATE;
 use fem_schema::{ErrorObject, check_value};
 use serde_json::{Map, Value as Json};
 use toml::{Table, Value};
@@ -274,6 +275,27 @@ impl Module<'_> {
                     }
                     None => list.push(self.slot(None).into()),
                 }
+            }
+            // Outputs that fall between the steps, for it to make.
+            "provider" if self.m.hook(OUTPUT_INTERPOLATE).is_some() => {
+                let dt = p.get("time").and_then(|t| t.get("dt0"));
+                let Some(dt) = dt.and_then(Value::as_float) else {
+                    return none("time steps");
+                };
+                let mut times = Table::new();
+                times.insert("every".into(), (2.7 * dt).into());
+                let output = at(p, &["output"]);
+                output.insert("times".into(), times.into());
+                output.insert("off_grid".into(), "interpolate".into());
+                // Without this it steps onto the times of the outputs.
+                let by = p.get("time_integrator").and_then(|t| t.get("use"));
+                let by = by.and_then(Value::as_str);
+                if by.is_some_and(|u| u.starts_with("fem.ref.bdf")) {
+                    let params = at(p, &["time_integrator", "params"]);
+                    params.insert("output".into(), "grid".into());
+                }
+                let s = self.slot(None);
+                at(p, &["hooks", "output"]).insert("interpolate".into(), s.into());
             }
             "form_compiler" => {
                 p.insert(ty, self.slot(None).into());

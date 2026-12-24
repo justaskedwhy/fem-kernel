@@ -1,0 +1,25 @@
+# output.interpolate/1: the solution between two steps (D-103, D-145).
+hook      = "output.interpolate/1.0"
+summary   = "The unknowns at an output time between two steps, from the last accepted states"
+when      = "[output] off_grid = \"interpolate\" and an output time lies between two steps"
+reference = "fem.ref.interp@^1"
+order     = ["[hooks.output.interpolate]", "the time integrator, when it provides the hook", "fem.ref.interp"]
+
+params    = { t = "number", times = "number[]", dt = "number[]", valid = "int" }
+inputs    = { values = "Vector[]", rates = "Vector[]?", d2 = "Vector[]?" }
+outputs   = { u = "Vector" }
+
+checks = [
+  "u has as many entries as each of the values, all finite",
+  "the module provides the hook ([[provides.hook]])",
+]
+
+[about]
+t     = "The output time; times[1] < t < times[0]"
+times = "The time of every state, the newest first"
+dt    = "The step that led to a state: dt[i] = times[i] - times[i+1]; one entry less than times"
+valid = "How many states there are: at most the `states` of the manifest, fewer in the first steps and after a restart, at least 2"
+values = "The unknowns at each of the times, the newest first"
+rates = "Their first derivatives in time; only when the state of the problem has them, as for dt2(u)"
+d2    = "Their second derivatives in time; only when the state has them"
+u     = "The unknowns at t"

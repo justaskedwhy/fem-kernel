@@ -7,6 +7,10 @@
 # manifest looks for them. The module's id and version come from the manifest,
 # next to CMakeLists.txt unless MANIFEST says otherwise.
 #
+# In the build types Debug and RelWithDebInfo the module also counts the memory that
+# eval_cells takes from the heap, and says so with --dev. FEM_SDK_COUNT_ALLOCS=OFF turns
+# that off, for a module with an operator new of its own.
+#
 # fem_add_module_test(<name> SOURCES <files...> [MODULE <module>] [LIBRARIES <targets...>])
 #
 # Builds a test program for ctest, unless BUILD_TESTING is OFF, as in `fem modules add`. FEM_MODULE_FILE is the path of the module, for
@@ -19,6 +23,9 @@
 # examples, which take minutes and have the label `examples`:
 #     ctest --test-dir build -LE examples       all but the examples
 #     ctest --test-dir build -L examples        only them
+
+option(FEM_SDK_COUNT_ALLOCS
+  "In Debug and RelWithDebInfo builds, count the memory that eval_cells takes, for a warning with --dev" ON)
 
 set(_fem_cmake_dir "${CMAKE_CURRENT_LIST_DIR}")
 
@@ -74,6 +81,11 @@ function(fem_add_module name)
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
   target_link_libraries(${name} PRIVATE FemSDK::sdk ${arg_LIBRARIES})
+  if(FEM_SDK_COUNT_ALLOCS)
+    # Replaces operator new and delete in this module; never in a release build.
+    target_sources(${name} PRIVATE
+      "$<$<CONFIG:Debug,RelWithDebInfo>:${_fem_cmake_dir}/count_allocs.cpp>")
+  endif()
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # The module brings its own C++ runtime, so that it runs next to modules and a
     # kernel built with other compilers, and shows only its C entry point.

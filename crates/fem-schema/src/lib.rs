@@ -12,6 +12,7 @@
 //! | modules.lock | `schemas/lock/1.0.json` | [`Lock`] | strict |
 //! | error object | `schemas/error/1.0.json` | [`ErrorObject`] | lenient |
 //! | message frame | `schemas/msg/envelope/1.0.json` | [`Message`] | lenient |
+//! | hook descriptor | `schemas/hook/1.0.json` | [`Hook`] | strict |
 //! | interface descriptor | `schemas/iface/1.0.json` | [`Interface`] | strict |
 //! | run.json | `schemas/run/1.0.json` | [`RunRecord`] | strict |
 //! | conformance report | `schemas/conformance/report/1.0.json` | [`ConformanceReport`] | strict |
@@ -47,6 +48,7 @@
 pub mod diag;
 mod error_object;
 pub mod generated;
+pub mod hook;
 pub mod iface;
 mod load;
 pub mod paint;
@@ -70,6 +72,7 @@ pub use generated::envelope::{
     BatchEntry, BatchEntryResult, BatchEntryResultStatus, BatchParams, BatchResult,
 };
 pub use generated::error::{ErrorObject, SourceSpan};
+pub use generated::hook::Hook;
 pub use generated::iface::Interface;
 pub use generated::lock::Lock;
 pub use generated::manifest::Manifest;
@@ -214,6 +217,7 @@ impl_schema!(
 );
 impl_schema!(ErrorObject, "error", 1, 0, "error/1.0.json", Lenient, None);
 impl_schema!(Interface, "iface", 1, 0, "iface/1.0.json", Strict, None);
+impl_schema!(Hook, "hook", 1, 0, "hook/1.0.json", Strict, None);
 impl_schema!(
     RunRecord,
     "run",
@@ -246,6 +250,7 @@ impl_schema!(
 pub const SUPPORTED: &[SchemaId] = &[
     <ProblemFile as Schema>::ID,
     <Interface as Schema>::ID,
+    <Hook as Schema>::ID,
     <RunRecord as Schema>::ID,
     <ConformanceReport as Schema>::ID,
     <Manifest as Schema>::ID,

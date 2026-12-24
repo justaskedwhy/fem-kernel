@@ -94,29 +94,37 @@ fn row(rec: &ModuleRecord, lock: &ModulesLock) -> ModuleRow {
 pub fn modules_list(
     scope: &ModulesScope,
     ty: Option<&str>,
+    hook: Option<&str>,
 ) -> Result<Vec<ModuleRow>, Vec<ErrorObject>> {
-    if let Some(ty) = ty {
-        let known = fem_schema::iface::descriptors().map(|(t, _)| t.to_string());
-        let known: Vec<String> = known.collect();
-        if !known.iter().any(|t| t == ty) {
-            let m = format!("there is no module type {ty}");
-            let hint = match fem_schema::suggest(ty, &known) {
-                Some(s) => format!("did you mean {s}?"),
-                None => format!("the types are {}", known.join(", ")),
-            };
-            return Err(vec![
-                ErrorObject::new(codes::PLAN_PROBLEM, m).with_hint(hint),
-            ]);
-        }
+    let types = fem_schema::iface::descriptors().map(|(t, _)| t);
+    let types: Vec<&str> = types.chain([PROVIDER]).collect();
+    let hooks: Vec<&str> = fem_schema::hook::descriptors().map(|(n, _)| n).collect();
+    for (what, name, known) in [("module type", ty, types), ("hook", hook, hooks)] {
+        let Some(name) = name.filter(|n| !known.contains(n)) else {
+            continue;
+        };
+        let m = format!("there is no {what} {name}");
+        let known: Vec<String> = known.iter().map(|k| k.to_string()).collect();
+        let hint = match fem_schema::suggest(name, &known) {
+            Some(s) => format!("did you mean {s}?"),
+            None => format!("there is {}", known.join(", ")),
+        };
+        return Err(vec![
+            ErrorObject::new(codes::PLAN_PROBLEM, m).with_hint(hint),
+        ]);
     }
     let reg = scope.registry()?;
     let lock = scope.lock().map_err(|e| vec![e])?;
     let of_type = |r: &&ModuleRecord| ty.is_none_or(|t| r.module_type() == t);
-    let all = reg.modules().filter(of_type);
+    let has = |r: &&ModuleRecord| hook.is_none_or(|h| r.hook(h).is_some());
+    let all = reg.modules().filter(of_type).filter(has);
     let mut rows: Vec<ModuleRow> = all.map(|r| row(r, &lock)).collect();
     rows.sort_by(|a, b| a.label.cmp(&b.label));
     Ok(rows)
 }
+
+/// The type of the modules that fill no stage of the run.
+const PROVIDER: &str = "provider";
 
 /// One operator of `fem modules list --class` (D-139).
 #[derive(Clone, Debug, PartialEq)]
@@ -226,18 +234,6 @@ pub fn modules_add(scope: &ModulesScope, src: &str, say: &dyn Fn(&str)) -> Res<S
     install(scope, Path::new(src), None, say)
 }
 
-/// Is `old` a copy of `from`, but for files a build added next to `products`?
-fn same_source(old: &Path, from: &Path, products: &[PathBuf]) -> Res<bool> {
-    let source = fem_host::tree_files(from)?;
-    let has = fem_host::tree_files(old)?;
-    let built = |f: &str| {
-        let folder = Path::new(f).parent();
-        products.iter().any(|p| p.parent() == folder)
-    };
-    Ok(source.iter().all(|f| has.contains(f))
-        && has.iter().all(|f| source.contains(f) || built(&f.0)))
-}
-
 fn install(
     scope: &ModulesScope,
     from: &Path,
@@ -254,44 +250,48 @@ fn install(
     };
     let rec = fem_host::load_module(from, Origin::Extra)?;
     let dest = scope.project.join("modules").join(rec.id.as_str());
-    let source = crate::build::is_needed(&rec);
     if dest.exists() {
         let old = fem_host::load_module(&dest, Origin::Project)?;
-        // Built once already, from the same source.
-        let own = match source {
-            true => crate::build::products(&rec),
-            false => vec![],
-        };
-        if old.hash == rec.hash || (source && same_source(&dest, from, &own)?) {
-            pin(&old)?;
-            return Ok(old.label());
+        if old.hash != rec.hash {
+            return Err(ErrorObject::new(
+                codes::PLAN_PROBLEM,
+                format!(
+                    "{} is already installed at {} with other content",
+                    old.label(),
+                    dest.display()
+                ),
+            )
+            .with_hint("remove that folder first, or bump the module's version"));
         }
-        return Err(ErrorObject::new(
-            codes::PLAN_PROBLEM,
-            format!(
-                "{} is already installed at {} with other content",
-                old.label(),
-                dest.display()
-            ),
-        )
-        .with_hint("remove that folder first, or bump the module's version"));
+        // The sources came with the project, not yet what is built of them.
+        if let Some(b) = built(&old, say)? {
+            place(&b, &dest)?;
+        }
+        pin(&old)?;
+        return Ok(old.label());
     }
-    let built = match source {
-        true => {
-            say(&format!("building {} with CMake", rec.label()));
-            Some(crate::build::build(&rec)?)
-        }
-        false => None,
-    };
+    let made = built(&rec, say)?;
     copy_dir(from, &dest)?;
-    if let Some(b) = built {
-        b.copy_to(&dest).map_err(|e| {
-            ErrorObject::new(codes::PLAN_PROBLEM, format!("{}: {e}", dest.display()))
-        })?;
+    if let Some(b) = made {
+        place(&b, &dest)?;
     }
     let installed = fem_host::load_module(&dest, Origin::Project)?;
     pin(&installed)?;
     Ok(installed.label())
+}
+
+/// Builds a module that comes as source.
+fn built(rec: &ModuleRecord, say: &dyn Fn(&str)) -> Res<Option<crate::build::Built>> {
+    if !crate::build::is_needed(rec) {
+        return Ok(None);
+    }
+    say(&format!("building {} with CMake", rec.label()));
+    crate::build::build(rec).map(Some)
+}
+
+fn place(b: &crate::build::Built, dest: &Path) -> Res<()> {
+    let bad = |e| ErrorObject::new(codes::PLAN_PROBLEM, format!("{}: {e}", dest.display()));
+    b.copy_to(dest).map_err(bad)
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Res<()> {
@@ -302,7 +302,8 @@ fn copy_dir(from: &Path, to: &Path) -> Res<()> {
     for e in std::fs::read_dir(from).map_err(|e| io(from, e))? {
         let e = e.map_err(|e| io(from, e))?;
         let name = e.file_name();
-        if name == ".git" {
+        // `.fem` says what was built on this machine: not for others to say.
+        if name == ".git" || name == ".fem" {
             continue;
         }
         let (src, dst) = (e.path(), to.join(&name));
