@@ -6,12 +6,13 @@ namespace fem::msg::run {
 using namespace detail;
 
 CallRecord CallRecord::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"call", "duration_s", "inputs", "method", "module", "ok", "parent", "stage"}, true);
+    const Fields f(j, at, {"call", "duration_s", "inputs", "method", "metrics", "module", "ok", "parent", "stage"}, true);
     CallRecord o;
     f.need("call", o.call, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("duration_s", o.duration_s, [](const json& j, const std::string& at) { return get_number(j, at, 0.0, {}); });
     f.maybe("inputs", o.inputs, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.need("method", o.method, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("metrics", o.metrics, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
     f.need("module", o.module, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("ok", o.ok, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("parent", o.parent, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
@@ -25,6 +26,7 @@ json CallRecord::to_json() const {
     put(o, "duration_s", duration_s);
     put(o, "inputs", inputs);
     put(o, "method", method);
+    put(o, "metrics", metrics);
     put(o, "module", module);
     put(o, "ok", ok);
     put(o, "parent", parent);

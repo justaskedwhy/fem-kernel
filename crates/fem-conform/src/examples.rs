@@ -229,10 +229,8 @@ impl Module<'_> {
                 if ty == "postprocessor" && !p.contains_key(&ty) {
                     return none("postprocessor");
                 }
-                if ty == "mesh_transform" {
-                    if self.refines() {
-                        fewer_levels(p);
-                    }
+                if ty == "mesh_transform" && self.refines() {
+                    fewer_levels(p);
                 }
                 let list = p.entry(ty).or_insert_with(|| Value::Array(vec![]));
                 let Some(list) = list.as_array_mut() else {

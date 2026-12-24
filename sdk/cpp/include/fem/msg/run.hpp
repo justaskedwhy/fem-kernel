@@ -23,6 +23,8 @@ struct CallRecord {
     std::optional<std::map<std::string, std::string>> inputs{};
     /// run operation, or a service name for a service call
     std::string method{};
+    /// What the module measured itself, from its reply
+    std::optional<std::map<std::string, json>> metrics{};
     std::string module{};
     std::optional<bool> ok{};
     /// The call this one is nested in (D-098)

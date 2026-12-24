@@ -15,6 +15,7 @@ class CallRecord(Closed):
     duration_s: Annotated[float, _F(ge=0)] | None = None
     inputs: dict[str, str] | None = _F(default=None, description="port or param = BLAKE3 hex of its content")
     method: str = _F(description="run operation, or a service name for a service call")
+    metrics: dict[str, Any] | None = _F(default=None, description="What the module measured itself, from its reply")
     module: str
     ok: bool | None = None
     parent: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The call this one is nested in (D-098)")

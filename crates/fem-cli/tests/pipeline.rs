@@ -1014,7 +1014,8 @@ fn formulation_modules_take_the_place_of_the_weak_form() {
     let e4 = with(&e4, "levels = 4", "levels = 3");
     let e4 = with(&e4, "tol = 0.1", "tol = 0.3");
     let own = formulated(&e4, "test.stokes", "");
-    same_errors(&p.run("e4", &e4), &p.run("e4_own", &own), 1e-11);
+    // The error is 3e-4, so this is rounding in the values of u.
+    same_errors(&p.run("e4", &e4), &p.run("e4_own", &own), 1e-10);
 
     // Facets between cells.
     let e14 = example("E14_dg_poisson/problem.toml");

@@ -42,6 +42,8 @@ use serde_json::{Value, json};
 mod formulation;
 #[path = "support/pipeline.rs"]
 mod pipeline;
+#[path = "support/services.rs"]
+mod services;
 
 type Res<T> = Result<T, RpcError>;
 
@@ -376,6 +378,10 @@ fn run(
             let want = params["dt"].as_f64().unwrap_or(0.0);
             let dt = (want * st.shrink).min(t_end - t);
             let t1 = t + dt;
+            let checks = st.config["check_services"] == true && t == 0.0;
+            if checks {
+                services::check(env, params, values(input("state")?, "values").len())?;
+            }
             let r = |id: &str| json!({"$ref": id});
             let mut batch = json!({"requests": [
                 {"id": "x0", "method": "core.constraints.apply", "params": {"x": "$input:state", "t": t1}},
@@ -435,6 +441,10 @@ fn run(
             });
             if dt < want {
                 res["result"]["dt_taken"] = json!(dt);
+            }
+            if checks {
+                res["warnings"] = json!([{"code": "test.note", "message": "only a note"}]);
+                res["metrics"] = json!({"wall_time_s": 0.25});
             }
             (res, vec![])
         }

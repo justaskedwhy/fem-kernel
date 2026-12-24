@@ -343,6 +343,36 @@ fn a_failed_step_is_tried_with_half_of_it() {
     assert!(said.contains("step.rejected_too_often"), "{said}");
 }
 
+#[test]
+fn the_services_take_all_their_options() {
+    let more = [
+        "core.assemble.matrix",
+        "core.linalg.matvec",
+        "core.vector.norm",
+        "core.form.eval",
+        "core.history.open",
+        "core.history.append",
+        "core.history.read",
+        "core.history.combine",
+        "core.history.close",
+        "core.memory.alloc",
+        "core.log.message",
+    ];
+    let more: String = more.map(|s| format!("\"{s}\" = \"^1\"\n")).concat();
+    let p = Project::new().module("test.asks", "time_integrator", &(STEPS.to_string() + &more));
+    let own = "use = \"test.asks@^0.1\"\nparams = { check_services = true }";
+    let r = p.run("asks", &with(HEAT, "use = \"fem.ref.bdf@^1\"", own));
+    // What the module says about its call is kept.
+    let warnings = r["warnings"].to_string();
+    assert!(warnings.contains("host.module_warning"), "{warnings}");
+    assert!(warnings.contains("only a note"), "{warnings}");
+    let run = std::fs::read(p.path().join("runs/asks/run.json")).unwrap();
+    let run: Value = serde_json::from_slice(&run).unwrap();
+    let calls = run["calls"].as_array().unwrap();
+    let kept = calls.iter().any(|c| c["metrics"]["wall_time_s"] == 0.25);
+    assert!(kept, "{calls:?}");
+}
+
 const STEPS: &str = r#"[requires.services]
 "core.constraints.apply" = "^1"
 "core.assemble.combination" = "^1"
@@ -381,6 +411,43 @@ fn newton_options_change_the_iterations_not_the_answer() {
             assert_ne!(its, plain, "every third matrix takes more iterations");
         }
     }
+}
+
+#[test]
+fn a_newton_that_blows_up_says_so() {
+    let p = Project::new();
+    let e1 = with(&e1(), "= f*v*dx", "- exp(80*u)*v*dx = f*v*dx");
+    let said = p.refused("up", &e1);
+    assert!(said.contains("nonlinear.diverged"), "{said}");
+    assert!(said.contains("Newton diverged in iteration"), "{said}");
+}
+
+/// u^2 by a module without a derivative.
+#[test]
+fn finite_differences_in_the_jacobian_are_announced() {
+    let op = r#"
+[[provides.service]]
+name = "ext.test.op.square.eval"
+version = "1.0"
+inputs = { args = "Vector" }
+outputs = { result = "Vector" }
+[[provides.operator]]
+name = "ext.test.op.square"
+args = [{ shape = "scalar", units = "1" }]
+result = { shape = "scalar", units = "1" }
+linear = false
+allow_fd = true
+eval_service = "ext.test.op.square.eval"
+"#;
+    let p = Project::new().module("test.op", "postprocessor", op);
+    let own = with(&e1(), "= f*v*dx", "+ ext.test.op.square(u)*v*dx = f*v*dx");
+    let own = format!("{own}\n[[service_provider]]\nuse = \"test.op@^0.1\"\n");
+    warned(
+        &p,
+        &own,
+        &["form.finite_difference", "ext.test.op.square", "allow_fd"],
+    );
+    p.run("square", &own);
 }
 
 /// The matrix must be the derivative of the residual as it is computed: with

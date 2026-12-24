@@ -875,6 +875,9 @@ impl Run {
                 if let Some(p) = c.parent {
                     v["parent"] = json!(p.0);
                 }
+                if !c.metrics.is_empty() {
+                    v["metrics"] = json!(c.metrics);
+                }
                 v
             })
             .collect();
