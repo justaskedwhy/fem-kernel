@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -184,6 +185,7 @@ public:
         std::size_t n = sizeof(T);
         for (auto s : shape) n *= s;
         (void)dtype_of<T>();
+        if (hot_ != nullptr) slow("ctx.alloc", "use ctx.scratch for working memory");
         return Buffer<T>(reinterpret_cast<T*>(wire_.alloc(n, unit)), std::move(shape), std::move(unit));
     }
 
@@ -230,6 +232,9 @@ public:
 private:
     friend class Session;
     friend struct ScratchScope;
+    friend struct HotPath;
+    /// In dev mode, says once that a function of the hot path does something slow.
+    void slow(const std::string& what, const std::string& instead);
     json send(const Request& r);
     void run(Batch& b);
     static void* scratch_bytes(std::size_t n);
@@ -239,6 +244,22 @@ private:
     Link& link_;
     int threads_ = 1;
     bool dev_ = false;
+    /// In dev mode, the function of a formulation that runs.
+    const char* hot_ = nullptr;
+    std::set<std::string> said_;
+};
+
+/// Around the functions that the kernel calls for every batch of cells.
+struct HotPath {
+    HotPath(Ctx& ctx, const char* function) noexcept : ctx_(ctx) {
+        if (ctx.dev_) ctx.hot_ = function;
+    }
+    ~HotPath() { ctx_.hot_ = nullptr; }
+    HotPath(const HotPath&) = delete;
+    HotPath& operator=(const HotPath&) = delete;
+
+private:
+    Ctx& ctx_;
 };
 
 /// Gives the scratch memory of this thread back at the end of a block.

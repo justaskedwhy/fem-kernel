@@ -3,7 +3,10 @@
 
 class Services : public fem::TimeIntegrator {
 public:
-    void configure(fem::Ctx&, const fem::Params& p) override { mode_ = p.get<std::string>("mode"); }
+    void configure(fem::Ctx&, const fem::Params& p) override {
+        mode_ = p.get<std::string>("mode");
+        text_ = p.get<std::string>("text", "");
+    }
     void init(fem::Ctx&, const fem::time_integrator::InitIn&, fem::time_integrator::InitOut&) override {}
 
     fem::StepResult step(fem::Ctx& ctx, const fem::time_integrator::StepIn& in,
@@ -64,6 +67,28 @@ public:
             std::ranges::copy(sum.values(), out.u_new().begin());
             return fem::accept();
         }
+        if (mode_ == "newton") {
+            // Backward Euler: M (u_new - u) / dt + K u_new + f = 0.
+            if (in.time_unit() != "s") return fem::stop("a step without its unit");
+            const fem::Vector b = ctx.core().assemble.action("M", u, -1.0 / dt);
+            fem::NonlinearSolveOptions o;
+            o.terms = {{1.0 / dt, "M"}, {1.0, "K"}};
+            o.b = b;
+            o.line_search = true;
+            const fem::Vector next = ctx.core().nonlinear.solve(u, in.t() + dt, out.u_new(), o);
+            if (!next.info().value("converged", false)) return fem::reject(0.5 * dt);
+            return fem::accept(dt);
+        }
+        if (mode_ == "term") {
+            const fem::Vector f = ctx.core().assemble.term_vector(text_, {.coefficients = {{"k", u}}});
+            std::ranges::copy(f.values(), out.u_new().begin());
+            return fem::accept();
+        }
+        if (mode_ == "expr") {
+            const auto v = ctx.core().form.eval(text_, std::vector<double>{3.0}, {.of = "a", .t = 1.0});
+            out.u_new()[0] = v.at(0);
+            return fem::accept();
+        }
         if (mode_ == "ext") {
             const fem::Vector rho(ctx.ext("ext.mylab.material.density.eval", {{"x", u}}, {{"kind", "steel"}}));
             std::ranges::copy(rho.values(), out.u_new().begin());
@@ -73,7 +98,7 @@ public:
     }
 
 private:
-    std::string mode_;
+    std::string mode_, text_;
     double last_ = 0;
 };
 

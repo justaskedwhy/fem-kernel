@@ -89,8 +89,18 @@ void Batch::run() {
 
 // ------------------------------------------------------------------ ctx
 
+void Ctx::slow(const std::string& what, const std::string& instead) {
+    // The warning is a call too.
+    const char* const hot = std::exchange(hot_, nullptr);
+    const std::string function = hot;
+    if (said_.insert(function + " " + what).second)
+        warn(function + " calls " + what + ", and the kernel calls " + function + " for every batch of cells; " + instead);
+    hot_ = hot;
+}
+
 json Ctx::send(const Request& r) {
     check_cancel();
+    if (hot_ != nullptr) slow(r.method, "ask for it once, in configure, and keep the answer");
     try {
         return link_.request(r.method, r.encode(wire_, nullptr));
     } catch (const Cancelled&) {
@@ -100,6 +110,7 @@ json Ctx::send(const Request& r) {
 }
 
 void Ctx::run(Batch& b) {
+    if (hot_ != nullptr) slow("ctx.batch", "ask for it once, in configure, and keep the answers");
     try {
         b.run();
     } catch (const Cancelled&) {

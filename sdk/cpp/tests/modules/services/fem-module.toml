@@ -18,8 +18,11 @@ library = "libservices_T2.so"
 accepts = { max_order = 2 }
 
 [requires.services]
+"core.assemble.action" = "^1"
 "core.assemble.combination" = "^1"
 "core.assemble.matrix" = "^1"
+"core.assemble.term" = "^1"
+"core.form.eval" = "^1"
 "core.history.append" = "^1"
 "core.history.combine" = "^1"
 "core.history.info" = "^1"
@@ -28,6 +31,7 @@ accepts = { max_order = 2 }
 "core.history.times" = "^1"
 "core.linalg.factorize" = "^1"
 "core.linalg.solve" = "^1"
+"core.nonlinear.solve" = "^1"
 "core.vector.combine" = "^1"
 "core.vector.dot" = "^1"
 "core.vector.norm" = "^1"

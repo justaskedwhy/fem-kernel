@@ -1,0 +1,18 @@
+manifest_version = 1
+
+[module]
+id = "test.slow"
+version = "0.1.0"
+type = "formulation"
+license = "Apache-2.0"
+language = "cpp"
+
+[interface]
+implements = ["formulation/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libslow_T2.so"
+
+[requires.services]
+"core.form.eval" = "^1"

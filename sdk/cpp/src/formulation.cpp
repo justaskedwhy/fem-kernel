@@ -206,7 +206,12 @@ json Formulation::dispatch(Ctx& ctx, const std::string& operation, const json& p
                                                : Kind::any;
         LocalOut local(b.ncells(), sides * b.nrows(), sides * b.ncols(), kind);
         local.batch = &b;
-        local.allocate = [&](std::size_t n, const std::string& unit) { return ctx.alloc<double>({n}, unit).span(); };
+        local.allocate = [&](std::size_t n, const std::string& unit) -> std::span<double> {
+            return {reinterpret_cast<double*>(ctx.wire().alloc(n * sizeof(double), unit)), n};
+        };
+        const HotPath hot(ctx, operation == "action"         ? "eval_action"
+                               : operation == "local_facets" ? "eval_facets"
+                                                             : "eval_cells");
         eval(local);
         const json at = {{"cell_block", b.meta().value("cell_block", 0)}};
         if (const Array* a = local.matrix_array()) {
@@ -296,6 +301,7 @@ json Formulation::raw(Ctx& ctx, const std::string& method, const json& p) {
     LocalOut out(C, kind == "scalar" ? 1 : batch.nrows(), batch.ncols(),
                  kind == "matrix" ? Kind::matrix : kind == "vector" ? Kind::vector : Kind::scalar,
                  {reinterpret_cast<double*>(s.data), s.size / sizeof(double)});
+    const HotPath hot(ctx, "eval_cells");
     eval_cells(ctx, batch, out);
     return json::object();
 }
