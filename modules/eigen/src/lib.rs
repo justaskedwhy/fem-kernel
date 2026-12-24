@@ -58,7 +58,7 @@ fn identity(n: usize) -> Csr {
         indptr: (0..=n).collect(),
         indices: (0..n).collect(),
         data: vec![1.0; n],
-        spd: true,
+        symmetric: true,
     }
 }
 

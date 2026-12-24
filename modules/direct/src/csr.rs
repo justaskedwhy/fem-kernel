@@ -13,8 +13,8 @@ pub struct Csr {
     pub indices: Vec<usize>,
     /// Values.
     pub data: Vec<f64>,
-    /// The kernel says it is symmetric positive definite.
-    pub spd: bool,
+    /// The kernel says it is symmetric.
+    pub symmetric: bool,
 }
 
 impl Csr {
@@ -36,7 +36,7 @@ impl Csr {
             indptr: o.i64("indptr")?.iter().map(|&i| i as usize).collect(),
             indices: o.i32("indices")?.iter().map(|&i| i as usize).collect(),
             data: o.f64("data")?.to_vec(),
-            spd: o.meta()["spd_hint"] == true,
+            symmetric: o.meta()["symmetric"] == true || o.meta()["spd_hint"] == true,
         };
         if a.data.iter().any(|v| !v.is_finite()) {
             return Err(fail(

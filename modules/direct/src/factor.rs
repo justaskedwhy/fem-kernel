@@ -21,10 +21,21 @@ fn same_pattern(a: &Csr, b: &Csr) -> bool {
     a.n == b.n && a.indptr == b.indptr && a.indices == b.indices
 }
 
+/// Whether nothing speaks against positive definite at first sight:
+/// symmetric, and every diagonal entry above 0.
+pub fn may_be_spd(a: &Csr) -> bool {
+    let positive = |r: usize| {
+        let mut row = a.indptr[r]..a.indptr[r + 1];
+        row.any(|k| a.indices[k] == r && a.data[k] > 0.0)
+    };
+    a.symmetric && (0..a.n).all(positive)
+}
+
 /// Which factorization to use.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum Method {
-    /// By the matrix.
+    /// Cholesky for a symmetric matrix with a positive diagonal, LU when
+    /// that fails and for all others.
     #[default]
     Auto,
     /// LU with partial pivoting.
@@ -47,6 +58,8 @@ enum Numeric {
 pub struct Factor {
     /// The matrix, for residuals.
     pub a: Csr,
+    /// Cholesky was tried first and failed.
+    pub fell_back: bool,
     symbolic: Symbolic,
     numeric: Numeric,
 }
@@ -71,13 +84,13 @@ impl Factor {
     /// faer cannot be interrupted within one.
     pub fn new(a: Csr, method: Method, old: Option<Factor>, stop: Stop<'_>) -> Res<Factor> {
         stop.check()?;
-        if method == Method::Cholesky || (method == Method::Auto && a.spd) {
-            let sym = match old {
+        if method == Method::Cholesky || (method == Method::Auto && may_be_spd(&a)) {
+            let sym = match &old {
                 Some(Factor {
                     a: b,
                     symbolic: Symbolic::Llt(s),
                     ..
-                }) if same_pattern(&a, &b) => s,
+                }) if same_pattern(&a, b) => s.clone(),
                 _ => SymbolicLlt::try_new(transposed(&a)?.symbolic(), Side::Lower)
                     .map_err(|e| singular("symbolic Cholesky", e))?,
             };
@@ -86,6 +99,7 @@ impl Factor {
                 Ok(f) => {
                     return Ok(Factor {
                         a,
+                        fell_back: false,
                         symbolic: Symbolic::Llt(sym),
                         numeric: Numeric::Llt(f),
                     });
@@ -96,8 +110,8 @@ impl Factor {
                         e,
                     ));
                 }
-                // The hint was wrong: LU still works.
-                Err(_) => return Factor::new(a, Method::Lu, None, stop),
+                // Symmetric but not positive definite.
+                Err(_) => return Factor::after_cholesky(a, old, stop),
             }
         }
         let sym = match old {
@@ -114,9 +128,17 @@ impl Factor {
             .map_err(|e| singular("LU", e))?;
         Ok(Factor {
             a,
+            fell_back: false,
             symbolic: Symbolic::Lu(sym),
             numeric: Numeric::Lu(Box::new(f)),
         })
+    }
+
+    /// LU for a matrix with which Cholesky failed.
+    pub fn after_cholesky(a: Csr, old: Option<Factor>, stop: Stop<'_>) -> Res<Factor> {
+        let mut f = Factor::new(a, Method::Lu, old, stop)?;
+        f.fell_back = true;
+        Ok(f)
     }
 
     /// Name for the report.

@@ -188,15 +188,15 @@ fn linear(cx: &Ctx) -> impl Iterator<Item = &'static Linear> {
     all.filter(|s| fits(cx, s.symmetric, s.positive_definite))
 }
 
-fn matrix(rig: &Rig, a: &Dense, symmetric: bool, spd: bool) -> R<Arc<PxfObject>> {
-    let o = csr(a).to_pxf(rig.alloc(), Unit::ONE, symmetric)?;
+fn matrix(rig: &Rig, a: &Dense, spd: bool) -> R<Arc<PxfObject>> {
+    let o = csr(a).to_pxf(rig.alloc(), Unit::ONE)?;
     let mut h = o.header().clone();
     h.meta["spd_hint"] = json!(spd);
     Ok(Arc::new(PxfObject::assemble(h, o.arrays().clone())?))
 }
 
 fn setup(rig: &Rig, s: &Linear) -> R {
-    let a = matrix(rig, &s.matrix, s.symmetric, s.positive_definite)?;
+    let a = matrix(rig, &s.matrix, s.positive_definite)?;
     rig.call(CallSpec::run("setup").input("matrix", a))?;
     Ok(())
 }
@@ -373,11 +373,11 @@ fn problems(cx: &Ctx) -> impl Iterator<Item = &'static Eigen> {
 
 fn eigen(rig: &Rig, e: &Eigen, nev: usize, which: &str, target: Option<f64>) -> R<Pairs> {
     let mut spec = CallSpec::run("eigen")
-        .input("a", matrix(rig, &e.k, e.symmetric, e.symmetric)?)
+        .input("a", matrix(rig, &e.k, e.symmetric)?)
         .param("nev", json!(nev))
         .param("which", json!(which));
     if let Some(b) = &e.m {
-        spec = spec.input("b", matrix(rig, b, true, true)?);
+        spec = spec.input("b", matrix(rig, b, true)?);
     }
     if which == "target" {
         spec = spec.param("target", json!(target.unwrap_or(0.0)));

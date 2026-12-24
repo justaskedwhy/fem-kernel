@@ -98,6 +98,22 @@ The kernel has its own Lagrange elements, Gauss rules, dof numbering, boundary c
 and form evaluator, so `element`, `quadrature`, `function_space`, `form_compiler` and the
 `use` of a `[[bc]]` may stay empty.
 
+## Solvers
+
+`fem.ref.direct` factorizes the matrix, `fem.ref.cg_amg` iterates and is the choice for large
+problems. Both take the method that fits the matrix: for a symmetric one Cholesky or
+conjugate gradients, which are the fastest, and LU or GMRES when that fails or the matrix is
+not symmetric. `fem.ref.direct` goes straight to LU when a diagonal entry is not positive. To choose yourself, name it:
+
+```toml
+[linalg.default]
+use = "fem.ref.direct@^1"
+params = { method = "lu" }       # or "cholesky"; "cg" or "gmres" for fem.ref.cg_amg
+```
+
+`report.json` lists the methods that solved the systems under `linalg`, and in `fell_back` how
+often the first choice failed.
+
 ## Several files
 
 `include` merges other files into this one. What the file itself says wins:

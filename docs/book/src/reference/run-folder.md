@@ -12,7 +12,7 @@ given with `--out`. Nothing in it is changed later. It says what ran and what ca
 | `log.jsonl` | the log, one JSON object per line |
 | `results.h5` | the solution at each output time |
 | `output/` | what the writer made, such as `solution_000000.vtkhdf` |
-| `report.json` | where the time and the memory went, for `fem report` |
+| `report.json` | where the time and the memory went, and which methods the solvers used |
 | `checkpoints/` | for `--resume` |
 | `calls/` | the files that T0 modules get and give |
 | `spill/` | memory that did not fit; empty after the run |

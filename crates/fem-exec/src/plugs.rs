@@ -87,14 +87,9 @@ pub fn elements(host: &Arc<Host>, u: &SlotUse, def: &FieldDef, mesh: &Mesh) -> R
         })?;
         let e = ModuleElement::new(host.clone(), id, cell, def.degree)?;
         let s = e.spec();
-        // Assembly takes values as they are on the reference cell and has
-        // no signs for the dofs of shared edges and faces.
+        // The plan refused what the manifest says; this is what the module does.
         if s.mapping != MapKind::Identity || !s.value_shape.is_empty() {
-            let m = format!(
-                "{} elements with vector values or the {} map are not supported yet by the assembly",
-                s.family,
-                s.mapping.as_str()
-            );
+            let m = fem_plan::resolve::unsupported_element(&s.family, s.mapping.as_str());
             return Err(ErrorObject::new(codes::FORM_UNSUPPORTED, m).with_module(&u.module_ref));
         }
         Ok(Arc::new(e.blocked(def.ncomp)) as Arc<dyn Element>)

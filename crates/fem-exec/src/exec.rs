@@ -401,6 +401,8 @@ fn begin(
                     setups: 0,
                     solves: 0,
                     iterations: 0,
+                    methods: BTreeMap::new(),
+                    fell_back: 0,
                 },
             );
         }
@@ -916,7 +918,8 @@ impl Run {
             .map(|(k, s)| {
                 (
                     k.clone(),
-                    json!({"setups": s.setups, "solves": s.solves, "iterations": s.iterations}),
+                    json!({"setups": s.setups, "solves": s.solves, "iterations": s.iterations,
+                           "methods": s.methods, "fell_back": s.fell_back}),
                 )
             })
             .collect::<serde_json::Map<_, _>>()

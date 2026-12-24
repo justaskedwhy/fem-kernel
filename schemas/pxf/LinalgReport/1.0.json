@@ -19,7 +19,12 @@
       "type": "number"
     },
     "method": {
-      "type": "string"
+      "type": "string",
+      "description": "The method that gave the solution"
+    },
+    "fell_back": {
+      "type": "boolean",
+      "description": "True when the module tried another method first and that one failed"
     }
   },
   "x-pxf": {

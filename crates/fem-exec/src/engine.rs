@@ -46,6 +46,10 @@ pub struct LinalgSlot {
     pub solves: u64,
     /// Iterations of all solves together, as the module reports them.
     pub iterations: u64,
+    /// Solves by method, as the module names it.
+    pub methods: BTreeMap<String, u64>,
+    /// Solves for which the module gave up its first choice of a method.
+    pub fell_back: u64,
 }
 
 /// What a `h:<n>` names.
@@ -452,6 +456,10 @@ impl Engine {
         if let Some(s) = g.get_mut(slot) {
             s.solves += 1;
             s.iterations += report["iterations"].as_u64().unwrap_or(0);
+            if let Some(m) = report["method"].as_str() {
+                *s.methods.entry(m.to_string()).or_default() += 1;
+            }
+            s.fell_back += u64::from(report["fell_back"] == true);
         }
         Ok((x, report))
     }
@@ -654,7 +662,7 @@ impl Newton {
         let alloc = alloc.clone();
         move |ctx| {
             let j = s.matrix(ctx, &[(1.0, &s.jacobian)], At::state(t, &u))?;
-            j.to_pxf(&alloc, s.forms.unit(), false)
+            j.to_pxf(&alloc, s.forms.unit())
                 .map(Arc::new)
                 .map_err(|e| ErrorObject::new(e.code(), e.to_string()))
         }

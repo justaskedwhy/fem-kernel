@@ -30,7 +30,7 @@ type = "object"
 additionalProperties = false
 
 [parameters.properties.method]
-description = "auto (default): CG when the kernel marks the matrix positive definite, else GMRES"
+description = "auto (default): CG for symmetric matrices, GMRES when that fails and for all others"
 type = "string"
 enum = ["auto", "cg", "gmres"]
 
