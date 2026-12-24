@@ -65,9 +65,10 @@ json Driver::to_json() const {
 }
 
 ManifestConformance ManifestConformance::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"cases", "tolerances"}, true);
+    const Fields f(j, at, {"cases", "not_for", "tolerances"}, true);
     ManifestConformance o;
     f.maybe("cases", o.cases, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return ConformanceCase::parse(j, at); }); });
+    f.maybe("not_for", o.not_for, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.maybe("tolerances", o.tolerances, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); }); });
     return o;
 }
@@ -75,6 +76,7 @@ ManifestConformance ManifestConformance::parse(const json& j, const std::string&
 json ManifestConformance::to_json() const {
     json o = json::object();
     put(o, "cases", cases);
+    put(o, "not_for", not_for);
     put(o, "tolerances", tolerances);
     return o;
 }

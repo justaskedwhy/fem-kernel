@@ -24,7 +24,7 @@ public:
         };
         const auto cell = cells.find(in.cell_type());
         if (cell == cells.end() || in.degree() > 1)
-            throw fem::Error(fem::codes::schema::invalid,
+            throw fem::Error(fem::codes::element::unsupported_degree,
                              "no rule of degree " + std::to_string(in.degree()) + " on " + in.cell_type());
         // TODO: your rules.
         const auto& [middle, size] = cell->second;

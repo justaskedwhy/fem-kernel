@@ -35,7 +35,7 @@ class FormTransform(Interface):
     }
 
     def transform(self, fn: F) -> F:
-        """The transform operation.
+        """Rewrites the form, a tree in the meta of the WeakForm; storage declares the unknowns that the new form needs in addition.
 
         Required.
         Inputs: form (WeakForm).

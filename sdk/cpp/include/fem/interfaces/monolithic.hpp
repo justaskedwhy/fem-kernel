@@ -34,7 +34,7 @@ struct RunOut : Out {
 /// The base of monolithic modules: Runs a contiguous range of stages on its own.
 class Monolithic : public Module {
 public:
-    /// The run operation. Required.
+    /// Does all the stages of its span; params is what the problem file says about them, mesh is there when the span starts after it. Required.
     /// Inputs: mesh (Mesh?), params (Params).
     /// Outputs: mesh (Mesh?), solution (Solution[]).
     virtual void run(Ctx& ctx, const monolithic::RunIn& in, monolithic::RunOut& out) = 0;

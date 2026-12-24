@@ -16,6 +16,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod ctx;
+pub mod examples;
 pub mod geo;
 pub mod native;
 pub mod problems;

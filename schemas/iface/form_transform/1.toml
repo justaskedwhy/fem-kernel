@@ -11,6 +11,7 @@ checks = [
 [[operation]]
 name     = "transform"
 required = true
+summary  = "Rewrites the form, a tree in the meta of the WeakForm; storage declares the unknowns that the new form needs in addition"
 inputs   = { form = "WeakForm" }
 outputs  = { form = "WeakForm", storage = "AuxDecl[]?" }
 

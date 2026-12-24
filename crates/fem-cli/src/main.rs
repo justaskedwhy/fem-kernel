@@ -81,6 +81,9 @@ enum Command {
     New(NewArgs),
     /// Test a module against its interface (D-050, D-116).
     Conform(conform::ConformArgs),
+    /// Test a module the way its CI does: the conformance tests, or the
+    /// standard examples with the module in them (D-050, D-104).
+    Test(conform::TestArgs),
     /// Export the JSON Schemas and interface descriptors (editors, SDKs).
     Schema(SchemaArgs),
     /// Print a run's report in readable form.
@@ -283,12 +286,18 @@ impl Console {
 
     fn error(&self, e: &ErrorObject) {
         let mut text = format!("error[{}]: {}\n", e.code.as_str(), e.message);
+        // The code of the first of the errors that led to this one.
+        let mut first = e;
+        while let Some(c) = &first.cause {
+            first = c;
+        }
+        let cause = e.cause.is_some().then(|| first.code.as_str());
         if let Some(h) = &e.hint {
             text.push_str(&format!("  help: {h}\n"));
         }
         self.diag(
             &text,
-            json!({"severity": "error", "code": e.code.as_str(), "message": e.message, "help": e.hint}),
+            json!({"severity": "error", "code": e.code.as_str(), "message": e.message, "help": e.hint, "cause": cause}),
         );
     }
 }
@@ -647,6 +656,7 @@ fn main() {
             }
         }
         Command::Conform(a) => conform::conform(&con, a),
+        Command::Test(a) => conform::test_module(&con, a),
         Command::Schema(a) => schema(&con, a),
         Command::Report(a) => match tools::report_text(&a.run) {
             Ok(t) => {

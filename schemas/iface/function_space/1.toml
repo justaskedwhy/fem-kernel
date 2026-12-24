@@ -13,6 +13,7 @@ checks = [
 [[operation]]
 name     = "build"
 required = true
+summary  = "Numbers the global dofs; elements has the element of each block of cells, components how many numbers the field has at each node"
 params   = { components = "int" }
 inputs   = { mesh = "Mesh", elements = "ElementSpec[]" }
 outputs  = { parts = "SpaceParts" }
@@ -27,6 +28,7 @@ outputs  = { values = "Vector" }
 [[operation]]
 name     = "transfer"
 required = false
+summary  = "Carries a solution over to the space of a changed mesh"
 inputs   = { from = "DofMap", to = "DofMap", u = "Vector", parent = "CellMap?" }
 outputs  = { values = "Vector" }
 

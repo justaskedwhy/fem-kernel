@@ -1,0 +1,70 @@
+# Testing a module
+
+## fem conform
+
+```sh
+fem conform .                    # basic
+fem conform . --level strict
+```
+
+runs the module with the real kernel, over its real tier. Nine tests are the same for every
+module: does it answer, refuse what it does not know, give errors from the catalog, stop when
+asked, give back its memory, and give the same bytes twice. The others depend on the type:
+a quadrature rule must be exact up to its degree, a solver must find the known solutions, an
+integrator must show the order it claims.
+
+What a module does not claim is not tested: a test whose capability is not in the manifest is
+skipped, and says why with `-v`.
+
+| Option | |
+|---|---|
+| `--explain conform.linalg.005` | what a test does, and why it usually fails |
+| `--only conform.linalg.005` | runs one test |
+| `--keep` | saves the inputs and outputs of failed tests in `.fem/conformance/failures/` |
+| `--perf` | measures the usual calls too |
+| `--list` | every test |
+
+The report is in `.fem/conformance/<id>@<version>.json`.
+
+## What the manifest tells the tests
+
+The tests need to know what to expect:
+
+```toml
+[conformance.tolerances]
+"conform.mesher.007" = 1e-3        # curved cells: at most 100 times the usual one
+
+[[conformance.cases]]              # an integrator: its order with these params
+params = { order = 2 }
+order = 2
+a_stable = true
+
+[[conformance.cases]]              # a formulation: a problem with the same equation
+params = { k = 2.0 }
+problem = "conformance/problem.toml"
+
+[conformance.not_for]              # standard examples it does not claim to solve
+E04_stokes = "needs a matrix without zeros on the diagonal"
+```
+
+Every case is tested on its own. For a formulation module, the weak form in `problem` is what
+its matrices and vectors are compared with, entry by entry. [The manifest](manifest.md) lists
+all keys.
+
+## The standard examples
+
+```sh
+fem test --examples .
+```
+
+puts the module into its slot in every [standard example](../examples/index.md) and runs it.
+Each example knows its answer. An example is skipped when it has no such slot, or when the
+module says that it cannot do this one: an element without quadratic order, an integrator for
+first-order systems only. Look at the list once, so that nothing is skipped that you thought
+was tested.
+
+## Why the kernel asks for it
+
+`fem run` refuses a module that has not passed at least `basic` with exactly this content,
+unless you say `--dev`. `fem modules add` runs these tests when it installs one. So whoever
+gets results from a module knows that it passed, and which version it was.

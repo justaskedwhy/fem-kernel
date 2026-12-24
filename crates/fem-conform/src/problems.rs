@@ -97,7 +97,7 @@ pub fn ask(p: &mut Table, quantity: &str) {
 }
 
 /// Every space of the unknowns, mixed parts included.
-fn spaces(p: &mut Table) -> Vec<&mut Table> {
+pub fn spaces(p: &mut Table) -> Vec<&mut Table> {
     let fields = p.get_mut("fields").and_then(Value::as_table_mut);
     let mut out = Vec::new();
     for f in fields.into_iter().flat_map(|t| t.iter_mut()) {

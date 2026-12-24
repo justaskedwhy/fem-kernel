@@ -61,6 +61,7 @@ class ManifestConformance(Closed):
     """What `fem conform` needs to know about this module (D-116)"""
 
     cases: list[ConformanceCase] | None = _F(default=None, description="Settings to test the module with; without any it is tested once, with its default params")
+    not_for: dict[str, str] | None = _F(default=None, description="Standard example = why the module does not claim to solve it; `fem test --examples` skips it. A folder such as E04_stokes, or one problem file such as E03_cooks_membrane/problem")
     tolerances: dict[str, float] | None = _F(default=None, description="Test id = its tolerance, when the method cannot meet the default; at most 100 times the default")
 
 

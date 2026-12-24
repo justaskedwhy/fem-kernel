@@ -41,7 +41,7 @@ class TimeIntegrator(Interface):
     }
 
     def init(self, fn: F) -> F:
-        """The init operation.
+        """Called once before the first step; system says which time derivatives the equation has.
 
         Required.
         Params: t0 (number), t_end (number).

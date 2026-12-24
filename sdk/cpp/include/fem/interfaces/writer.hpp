@@ -33,7 +33,7 @@ struct WriteOut : Out {
 /// The base of writer modules: Writes objects to files.
 class Writer : public Module {
 public:
-    /// The write operation. Required.
+    /// Called at every output time with the mesh and every field at its nodes; files names what was written, relative to out_dir. Required.
     /// Inputs: objects (ObjRef[]).
     /// Outputs: files (FileList).
     virtual void write(Ctx& ctx, const writer::WriteIn& in, writer::WriteOut& out) = 0;

@@ -64,3 +64,7 @@ description = "AMG: a neighbour is strong when |a_ij| > strength * sqrt(a_ii a_j
 type = "number"
 minimum = 0
 maximum = 1
+
+[conformance.not_for]
+E04_stokes = "the pressure has no matrix of its own, which ILU(0) and AMG cannot do without"
+"E03_cooks_membrane/nearly_incompressible" = "GMRES with ILU(0) does not converge near the incompressible limit"

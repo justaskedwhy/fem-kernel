@@ -11,6 +11,7 @@ checks = [
 [[operation]]
 name     = "write"
 required = true
+summary  = "Called at every output time with the mesh and every field at its nodes; files names what was written, relative to out_dir"
 params   = { step = "int", t = "number", out_dir = "string" }
 inputs   = { objects = "ObjRef[]" }
 outputs  = { files = "FileList" }

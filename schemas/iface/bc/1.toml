@@ -12,6 +12,7 @@ checks = [
 [[operation]]
 name     = "values"
 required = true
+summary  = "The prescribed value at each point; tags says which boundary part the point is on, derivative asks for a time derivative"
 params   = { t = "number", derivative = "int?" }
 inputs   = { points = "Array", tags = "Array" }
 outputs  = { values = "Array" }
@@ -19,6 +20,7 @@ outputs  = { values = "Array" }
 [[operation]]
 name     = "constraints"
 required = false
+summary  = "Equations that tie dofs to each other, such as periodic ones"
 params   = { t = "number" }
 inputs   = { space = "DofMap" }
 outputs  = { constraints = "Constraints" }

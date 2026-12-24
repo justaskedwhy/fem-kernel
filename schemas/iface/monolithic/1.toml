@@ -17,6 +17,7 @@ checks = [
 [[operation]]
 name     = "run"
 required = true
+summary  = "Does all the stages of its span; params is what the problem file says about them, mesh is there when the span starts after it"
 inputs   = { params = "Params", mesh = "Mesh?" }
 outputs  = { solution = "Solution[]", mesh = "Mesh?" }
 services = ["core.output.emit"]

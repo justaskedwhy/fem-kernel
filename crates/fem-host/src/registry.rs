@@ -168,8 +168,8 @@ fn io_err(path: &Path, e: std::io::Error) -> ErrorObject {
 /// The tree hash of a module folder (D-105): BLAKE3 of every file (a
 /// symbolic link hashes its target path), then BLAKE3 over the sorted
 /// `path NUL file-hash` list. `.git` is left out, since what runs is the
-/// installed bytes, not the history, and `__pycache__`, which Python writes
-/// when a module runs.
+/// installed bytes, not the history, and what running a module writes:
+/// `__pycache__` by Python and `.fem` by the kernel.
 pub fn tree_hash(root: &Path) -> Result<Hash256, ErrorObject> {
     let files = tree_files(root)?;
     let mut h = blake3::Hasher::new();
@@ -198,7 +198,10 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Hash256)>) -> Result<(),
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let path = e.path();
-        if e.file_name() == ".git" || e.file_name() == "__pycache__" {
+        if [".git", "__pycache__", ".fem"]
+            .iter()
+            .any(|n| e.file_name() == *n)
+        {
             continue;
         }
         let rel = path

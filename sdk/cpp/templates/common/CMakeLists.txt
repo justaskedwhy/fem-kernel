@@ -13,3 +13,6 @@ fem_add_module(@package@ SOURCES src/@package@.cpp TIER T2)
 
 enable_testing()
 fem_add_module_test(test_@package@ SOURCES test/test_@package@.cpp MODULE @package@)
+
+# Tests with the real kernel, when `fem` is on the PATH.
+fem_add_conformance_tests()

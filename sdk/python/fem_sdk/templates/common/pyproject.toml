@@ -18,3 +18,5 @@ packages = ["@package@"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+markers = ["examples: the standard examples of the kernel with this module in them"]
+addopts = "-m 'not examples'"

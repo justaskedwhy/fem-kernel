@@ -13,7 +13,10 @@ def setup(ctx, call):
     call.inputs.matrix: a CsrMatrix, with indptr, indices, data and to_scipy().
     Keep in ctx.state what `solve` needs. Copy arrays: inputs end with the call.
     """
-    # TODO: factorize, or set up a preconditioner.
+    # TODO: factorize, or set up a preconditioner. A dense matrix is for small systems only.
+    n = len(call.inputs.matrix.indptr) - 1
+    if n > 2000:
+        raise FemError(codes.module.not_implemented, f"{n} unknowns are too many for this solver")
     ctx.state["a"] = call.inputs.matrix.to_dense()
 
 

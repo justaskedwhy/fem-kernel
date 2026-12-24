@@ -1,4 +1,10 @@
 // Units, errors, params, objects and the helpers for tests themselves.
+#include <unistd.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+
 #include <fem/sdk.hpp>
 #include <fem/testing.hpp>
 
@@ -145,6 +151,25 @@ FEM_TEST(near_finds_the_worst_entry) {
         }
         FEM_CHECK(failed);
     }
+}
+
+// A shell script stands in for the kernel: it fails when a folder is called bad.
+FEM_TEST(conformance_runs_fem_test) {
+    const auto dir = std::filesystem::temp_directory_path() / ("fem sdk " + std::to_string(::getpid()));
+    std::filesystem::create_directories(dir);
+    const auto program = dir / "fem";
+    std::ofstream(program) << "#!/bin/sh\necho \"$@\"\ncase \"$3\" in */bad) exit 3;; esac\n";
+    std::filesystem::permissions(program, std::filesystem::perms::owner_all);
+    ::setenv("FEM", program.c_str(), 1);
+    fem::testing::conformance((dir / "good").string(), "strict", true);
+    std::string said;
+    try {
+        fem::testing::conformance((dir / "bad").string());
+    } catch (const fem::testing::Failure& e) {
+        said = e.what();
+    }
+    FEM_CHECK(said.find("test --conformance " + (dir / "bad").string() + " --level basic") != std::string::npos);
+    std::filesystem::remove_all(dir);
 }
 
 FEM_TEST_MAIN

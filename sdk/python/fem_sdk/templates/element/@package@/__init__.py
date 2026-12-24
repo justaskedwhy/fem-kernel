@@ -8,7 +8,8 @@ mod = Module.from_manifest(__file__)
 
 def check(call):
     if (call.cell_type, call.order) != ("tri", 1):
-        raise FemError(codes.schema.invalid, f"no order {call.order} on {call.cell_type!r}")
+        why = f"no order {call.order} on {call.cell_type!r}"
+        raise FemError(codes.element.unsupported_degree, why)
 
 
 @mod.describe

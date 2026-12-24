@@ -38,7 +38,7 @@ struct RunOut : Out {
 /// The base of postprocessor modules: Fields, scalars and error indicators from a solution.
 class Postprocessor : public Module {
 public:
-    /// The run operation. Required.
+    /// Called for every field at every output time. scalars go to run.json and to [expect]; indicator is an error per cell, for refinement. Required.
     /// Inputs: mesh (Mesh), solution (Solution), space (DofMap?).
     /// Outputs: fields (Field[]), indicator (ErrorIndicator?), scalars (Scalars).
     virtual void run(Ctx& ctx, const postprocessor::RunIn& in, postprocessor::RunOut& out) = 0;

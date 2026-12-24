@@ -11,6 +11,7 @@ checks = [
 [[operation]]
 name     = "run"
 required = true
+summary  = "Called for every field at every output time. scalars go to run.json and to [expect]; indicator is an error per cell, for refinement"
 inputs   = { solution = "Solution", mesh = "Mesh", space = "DofMap?" }
 outputs  = { fields = "Field[]", scalars = "Scalars", indicator = "ErrorIndicator?" }
 

@@ -307,6 +307,13 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+/// Tests the module in `folder` with the real kernel: `fem test --conformance` at `level`
+/// "basic" or "strict" (D-050, D-116). `examples` also runs every standard example the
+/// module can take part in (D-104), which takes minutes. Throws a `Failure` with the
+/// report when a test fails. Needs the `fem` program, named by FEM or found on PATH; in
+/// CMakeLists.txt, `fem_add_conformance_tests` makes ctest entries of the same.
+void conformance(const std::string& folder, const std::string& level = "basic", bool examples = false);
+
 }  // namespace fem::testing
 
 /// Declares a test: `FEM_TEST(name) { ... }`.

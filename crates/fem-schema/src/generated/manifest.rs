@@ -295,9 +295,66 @@ pub struct ManifestConformance {
     #[doc = "Settings to test the module with; without any it is tested once, with its default params"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub cases: ::std::vec::Vec<ConformanceCase>,
+    #[doc = "Standard example = why the module does not claim to solve it; `fem test --examples` skips it. A folder such as E04_stokes, or one problem file such as E03_cooks_membrane/problem"]
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub not_for: ::std::collections::HashMap<::std::string::String, ManifestConformanceNotForValue>,
     #[doc = "Test id = its tolerance, when the method cannot meet the default; at most 100 times the default"]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub tolerances: ::std::collections::HashMap<::std::string::String, f64>,
+}
+#[doc = "`ManifestConformanceNotForValue`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct ManifestConformanceNotForValue(::std::string::String);
+impl ::std::ops::Deref for ManifestConformanceNotForValue {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<ManifestConformanceNotForValue> for ::std::string::String {
+    fn from(value: ManifestConformanceNotForValue) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for ManifestConformanceNotForValue {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ManifestConformanceNotForValue {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for ManifestConformanceNotForValue {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for ManifestConformanceNotForValue {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ManifestConformanceNotForValue {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`ManifestEntry`"]
 #[derive(

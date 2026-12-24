@@ -1,0 +1,57 @@
+# The five rungs of testing a module: its own tests and FakeKernel, `fem conform` at the
+# levels basic and strict on every push, and the standard examples every night.
+name: test
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: module
+      # There are no packages of the kernel yet, so it is built here.
+      - uses: actions/checkout@v4
+        with:
+          repository: justaskedwhy/fem-kernel
+          path: fem-kernel
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fem-kernel
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: install HDF5 (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libhdf5-dev
+      - name: install HDF5 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install hdf5
+          echo "HDF5_DIR=$(brew --prefix hdf5)" >> "$GITHUB_ENV"
+      - name: build the kernel and the reference modules
+        working-directory: fem-kernel
+        run: |
+          cargo build --release --locked -p fem-cli
+          cargo xtask modules --release --out target/modules
+          echo "$PWD/target/release" >> "$GITHUB_PATH"
+          echo "FEM_BUILTIN_MODULES=$PWD/target/modules" >> "$GITHUB_ENV"
+      - run: python3 -m pip install ./fem-kernel/sdk/python "./module[test]"
+      - name: its own tests, FakeKernel and fem conform
+        working-directory: module
+        run: python3 -m pytest
+      - name: the standard examples
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        working-directory: module
+        run: python3 -m pytest -m examples

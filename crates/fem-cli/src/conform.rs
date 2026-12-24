@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{Args, ValueEnum};
+use fem_conform::examples::{self, Example, Verdict};
 use fem_conform::{Level, Options, TestResult, suites};
 use fem_ids::codes;
 use fem_schema::ErrorObject;
@@ -48,10 +49,36 @@ pub struct ConformArgs {
     worker: Option<PathBuf>,
 }
 
+#[derive(Args, Debug)]
+#[command(group = clap::ArgGroup::new("what").required(true).multiple(true))]
+pub struct TestArgs {
+    /// The conformance tests of the module in this folder, as `fem conform`.
+    #[arg(long, group = "what", value_name = "FOLDER")]
+    conformance: Option<PathBuf>,
+    /// Every standard example with a slot that the module in this folder
+    /// fills; each checks its own answer.
+    #[arg(long, group = "what", value_name = "FOLDER")]
+    examples: Option<PathBuf>,
+    /// How far the conformance tests go.
+    #[arg(long, value_enum, default_value_t = LevelArg::Basic)]
+    level: LevelArg,
+    #[command(flatten)]
+    scope: ScopeArgs,
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
 enum LevelArg {
     Basic,
     Strict,
+}
+
+impl From<LevelArg> for Level {
+    fn from(l: LevelArg) -> Level {
+        match l {
+            LevelArg::Basic => Level::Basic,
+            LevelArg::Strict => Level::Strict,
+        }
+    }
 }
 
 /// `last` is the message of the last failed test: the usual calls fail in many
@@ -190,11 +217,7 @@ pub fn conform(con: &Console, a: &ConformArgs) -> i32 {
         Ok(f) => f,
         Err(e) => return fail(con, &[e]),
     };
-    let level = match a.level {
-        LevelArg::Basic => Level::Basic,
-        LevelArg::Strict => Level::Strict,
-    };
-    let mut o = Options::new(folder, level);
+    let mut o = Options::new(folder, a.level.into());
     o.perf = a.perf;
     o.only = a.only.clone();
     o.timeout = Duration::from_secs(a.timeout.max(1));
@@ -203,6 +226,76 @@ pub fn conform(con: &Console, a: &ConformArgs) -> i32 {
         o.keep = Some(failures(&a.scope.project));
     }
     test(con, &a.scope, &o)
+}
+
+fn show_example(con: &Console, e: &Example) {
+    let (Verdict::Fail(why) | Verdict::Skip(why)) = &e.verdict else {
+        return match con.json {
+            true => println!("{}", json!({"example": e.name, "verdict": "pass"})),
+            false if con.level > -2 => println!("pass {}", e.name),
+            false => {}
+        };
+    };
+    let v = e.verdict.name();
+    if con.json {
+        println!(
+            "{}",
+            json!({"example": e.name, "verdict": v, "message": why})
+        );
+    } else if con.level > -2 {
+        let why = why.replace('\n', "\n     ");
+        println!("{v} {}: {why}", e.name);
+    }
+}
+
+fn run_examples(con: &Console, folder: &Path) -> i32 {
+    let fem = match std::env::current_exe() {
+        Ok(f) => f,
+        Err(e) => {
+            let m = format!("where this program is: {e}");
+            return fail(con, &[ErrorObject::new(codes::PXF_IO, m)]);
+        }
+    };
+    let all = match examples::run(folder, &fem, &mut |e| show_example(con, e)) {
+        Ok(a) => a,
+        Err(e) => return fail(con, &[e]),
+    };
+    let count = |v: &str| all.iter().filter(|e| e.verdict.name() == v).count();
+    let (pass, failed, skip) = (count("pass"), count("fail"), count("skip"));
+    if con.json {
+        println!(
+            "{}",
+            json!({"passed": failed == 0, "pass": pass, "fail": failed, "skip": skip})
+        );
+    } else {
+        println!("standard examples: {pass} passed, {failed} failed, {skip} skipped");
+    }
+    if failed == 0 { 0 } else { 3 }
+}
+
+/// `fem test`.
+pub fn test_module(con: &Console, a: &TestArgs) -> i32 {
+    let folder = |f: &Path| {
+        let f = f.to_string_lossy();
+        tools::module_folder(&scope(&a.scope), &f)
+    };
+    let mut worst = 0;
+    if let Some(f) = &a.conformance {
+        let f = match folder(f) {
+            Ok(f) => f,
+            Err(e) => return fail(con, &[e]),
+        };
+        let mut o = Options::new(f, a.level.into());
+        o.program = worker();
+        worst = worst.max(test(con, &a.scope, &o));
+    }
+    if let Some(f) = &a.examples {
+        worst = worst.max(match folder(f) {
+            Ok(f) => run_examples(con, &f),
+            Err(e) => fail(con, &[e]),
+        });
+    }
+    worst
 }
 
 fn failures(project: &Path) -> PathBuf {

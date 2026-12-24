@@ -1,0 +1,17 @@
+[book]
+title = "The FEM kernel"
+description = "Finite element problems built from modules: how to use the kernel and how to write modules for it"
+language = "en"
+src = "src"
+
+[build]
+build-dir = "../../target/book"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/justaskedwhy/fem-kernel"
+no-section-label = true
+mathjax-support = true
+
+[output.html.search]
+limit-results = 30

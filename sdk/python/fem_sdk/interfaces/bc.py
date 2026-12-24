@@ -41,7 +41,7 @@ class Bc(Interface):
     }
 
     def values(self, fn: F) -> F:
-        """The values operation.
+        """The prescribed value at each point; tags says which boundary part the point is on, derivative asks for a time derivative.
 
         Required.
         Params: derivative (int?), t (number).
@@ -51,7 +51,7 @@ class Bc(Interface):
         return self._operation("values", fn)
 
     def constraints(self, fn: F) -> F:
-        """The constraints operation.
+        """Equations that tie dofs to each other, such as periodic ones.
 
         Optional.
         Params: t (number).

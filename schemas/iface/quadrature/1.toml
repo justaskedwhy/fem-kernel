@@ -12,6 +12,7 @@ checks = [
 [[operation]]
 name     = "rule"
 required = true
+summary  = "Points and weights that integrate polynomials up to degree exactly on the reference cell"
 params   = { cell_type = "string", degree = "int" }
 outputs  = { rule = "QuadratureRule" }
 

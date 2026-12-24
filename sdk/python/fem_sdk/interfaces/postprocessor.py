@@ -34,7 +34,7 @@ class Postprocessor(Interface):
     }
 
     def run(self, fn: F) -> F:
-        """The run operation.
+        """Called for every field at every output time. scalars go to run.json and to [expect]; indicator is an error per cell, for refinement.
 
         Required.
         Inputs: mesh (Mesh), solution (Solution), space (DofMap?).
