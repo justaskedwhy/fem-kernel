@@ -326,6 +326,7 @@ impl System {
                 compiled: vec![],
             }],
             out: OutKind::Vector,
+            whole: None,
         };
         let plan = fem_assembly::AssemblyPlan::new(
             ctx,

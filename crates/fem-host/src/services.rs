@@ -174,6 +174,10 @@ pub trait ServiceProvider: Send + Sync {
     fn version(&self) -> Option<&str> {
         None
     }
+    /// The module that answers, if it is one.
+    fn provided_by(&self) -> Option<String> {
+        None
+    }
     /// Serves one request. Objects in `args` are already `obj:<n>` ids.
     fn call(&self, cx: &ServiceCtx<'_>, args: Value) -> Result<Value, ErrorObject>;
 }

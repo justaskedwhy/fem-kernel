@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use fem_ids::{Hash256, ModuleId, codes};
 use fem_schema::generated::lock::{LockedModule, LockedModuleConformance, LockedModuleSource};
-use fem_schema::generated::manifest::Driver;
+use fem_schema::generated::manifest::{Driver, Operator};
 use fem_schema::{ErrorObject, Lock, Manifest};
 use semver::{Version, VersionReq};
 
@@ -64,10 +64,60 @@ impl ModuleRecord {
         format!("{}@{}", self.id, self.version)
     }
 
+    /// The operators it provides (D-032, D-139).
+    pub fn operators(&self) -> impl Iterator<Item = ProvidedOperator<'_>> {
+        let all = self.manifest.provides.iter().flat_map(|p| &p.operator);
+        all.map(|o| {
+            let own = format!("ext.{}.", self.id.as_str());
+            // An older manifest gives the full name.
+            let short = o.name.strip_prefix(&own).unwrap_or(&o.name);
+            let full = |n: &str| match n.starts_with("ext.") {
+                true => n.to_string(),
+                false => format!("{own}{n}"),
+            };
+            ProvidedOperator {
+                name: full(&o.name),
+                id: format!("{}:{short}", self.id.as_str()),
+                class: o.class.as_str(),
+                derivative: o.derivative.as_ref().map(|d| full(d)),
+                entry: o,
+            }
+        })
+    }
+
     /// A capability from the manifest, if set.
     pub fn capability(&self, key: &str) -> Option<&serde_json::Value> {
         self.manifest.capabilities.get(key)
     }
+}
+
+/// An operator of a module (`[[provides.operator]]`).
+#[derive(Clone, Debug)]
+pub struct ProvidedOperator<'a> {
+    /// Its full name in a form: `ext.<module id>.<name>`.
+    pub name: String,
+    /// Its identity: `<module id>:<name>`.
+    pub id: String,
+    /// `space` or `time`, and the labels of its author after it.
+    pub class: &'a str,
+    /// Full name of the operator that gives its derivative.
+    pub derivative: Option<String>,
+    /// The entry in the manifest.
+    pub entry: &'a Operator,
+}
+
+impl ProvidedOperator<'_> {
+    /// True for an operator on the history of a field.
+    pub fn in_time(&self) -> bool {
+        self.class.split('.').next() == Some("time")
+    }
+}
+
+/// True when `class` is `want` or below it: `time.memory.tempered` is a
+/// `time.memory` and a `time`.
+pub fn class_is(class: &str, want: &str) -> bool {
+    let rest = class.strip_prefix(want);
+    rest.is_some_and(|r| r.is_empty() || r.starts_with('.'))
 }
 
 /// Where a module was found (D-087).
@@ -292,6 +342,30 @@ fn check_contents(m: &Manifest) -> Result<(), (fem_ids::ErrorCode, String)> {
             table
                 .parse(u)
                 .map_err(|e| (e.code(), format!("unit of {port}/{path}, {u:?}: {e}")))?;
+        }
+    }
+    let own = format!("ext.{}.", m.module.id.as_str());
+    let operators = m.provides.iter().flat_map(|p| &p.operator);
+    for o in operators {
+        let no = |why: String| {
+            let m = format!("operator {}: {why}", o.name.as_str());
+            Err((codes::HOST_MANIFEST, m))
+        };
+        let short = o.name.strip_prefix(&own).unwrap_or(&o.name);
+        if short.starts_with("ext.") || short.contains('.') {
+            return no(format!(
+                "the name is one word, or {own}<word> with the id of this module (D-139)"
+            ));
+        }
+        let time = o.class.split('.').next() == Some("time");
+        if time && o.eval_service.is_none() {
+            return no("an operator of the class time needs an eval_service".into());
+        }
+        if time && (o.args.is_empty() || o.derivative.is_some() || o.linear == Some(false)) {
+            return no("an operator of the class time acts on a field, its first argument, and is linear in it: no `derivative` and no `linear = false`".into());
+        }
+        if time && o.args[1..].iter().any(|a| a.shape.as_str() != "scalar") {
+            return no("the arguments after the field are numbers: shape = \"scalar\"".into());
         }
     }
     if let Some(t) = &m.module.timeout {

@@ -118,6 +118,50 @@ pub fn modules_list(
     Ok(rows)
 }
 
+/// One operator of `fem modules list --class` (D-139).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OperatorRow {
+    /// `<module id>:<name>`.
+    pub id: String,
+    /// Its class.
+    pub class: String,
+    /// How it is called and what comes out.
+    pub usage: String,
+}
+
+/// The operators of a module, sorted by name.
+pub fn operators(rec: &ModuleRecord) -> Vec<OperatorRow> {
+    let value = |a: &fem_schema::generated::manifest::OperatorArg| {
+        let unit = a.units.as_str();
+        format!("{} in {unit}", a.shape.as_str())
+    };
+    let row = |o: fem_host::registry::ProvidedOperator<'_>| {
+        let args: Vec<String> = o.entry.args.iter().map(value).collect();
+        let name = o.id.rsplit(':').next().unwrap_or_default().to_string();
+        OperatorRow {
+            usage: format!("{name}({}) -> {}", args.join(", "), value(&o.entry.result)),
+            class: o.class.into(),
+            id: o.id,
+        }
+    };
+    let mut rows: Vec<OperatorRow> = rec.operators().map(row).collect();
+    rows.sort_by(|a, b| a.id.cmp(&b.id));
+    rows
+}
+
+/// `fem modules list --class`: the operators of a class and those below it
+/// (`time` has `time.memory.tempered`) that installed modules provide.
+pub fn operators_list(
+    scope: &ModulesScope,
+    class: &str,
+) -> Result<Vec<OperatorRow>, Vec<ErrorObject>> {
+    let reg = scope.registry()?;
+    let mut rows: Vec<OperatorRow> = reg.modules().flat_map(operators).collect();
+    rows.retain(|r| fem_host::registry::class_is(&r.class, class));
+    rows.sort_by(|a, b| (&a.class, &a.id).cmp(&(&b.class, &b.id)));
+    Ok(rows)
+}
+
 /// `fem modules verify`: [`modules_list`] plus every lock entry whose module
 /// is no longer installed. Fails (the error list) when anything does not
 /// match the lock.
@@ -304,7 +348,7 @@ pub fn write_schemas(dir: &Path) -> Res<usize> {
     Ok(files.len())
 }
 
-fn read_json(p: &Path) -> Res<Value> {
+pub(crate) fn read_json(p: &Path) -> Res<Value> {
     let b = std::fs::read(p).map_err(|e| {
         ErrorObject::new(codes::PLAN_PROBLEM, format!("{}: {e}", p.display()))
             .with_hint("give a run folder (runs/<name>)")
@@ -547,7 +591,7 @@ fn solver(rec: &Value, slot: &str, report: &Value) -> String {
 }
 
 /// An entry of `expect` in run.json as one line.
-fn expectation(x: &Value) -> String {
+pub(crate) fn expectation(x: &Value) -> String {
     let mut s = x["name"].as_str().unwrap_or("-").to_string();
     for (key, label) in [
         ("value", ""),

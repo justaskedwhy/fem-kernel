@@ -476,7 +476,7 @@ pub fn module(
     let f = &fields[field];
     let make = || -> Res<Condition> {
         let b = Boundary::new(ctx, &f.space, &tags)?;
-        let alloc = host.allocator();
+        let alloc = &host.allocator_for(id);
         let names: BTreeMap<String, i32> = mesh
             .tag_names()
             .iter()
@@ -557,7 +557,7 @@ fn field_of(fields: &[FieldSpace], bc: &Bc, p: &str, d: &mut Diags) -> Option<us
     let i = fields.iter().position(|f| f.def.name == bc.field);
     if i.is_none() {
         d.error(
-            codes::PLAN_PROBLEM,
+            codes::PLAN_UNKNOWN_FIELD,
             &format!("{p}.field"),
             format!("{} is not an unknown field", bc.field),
         );
@@ -573,7 +573,7 @@ fn tags_of(mesh: &Mesh, on: &BcOn, p: &str, d: &mut Diags) -> Option<Vec<i32>> {
     match tag_ids(mesh, &names) {
         Ok(t) => Some(t),
         Err(e) => {
-            d.error(codes::PLAN_PROBLEM, &format!("{p}.on"), e);
+            d.error(codes::PLAN_UNKNOWN_TAG, &format!("{p}.on"), e);
             None
         }
     }
@@ -592,7 +592,7 @@ pub fn given(
     let def = &fields[i].def;
     let Some(v) = &bc.value else {
         let m = "a bc entry needs a value, or a module in `use`";
-        d.error(codes::PLAN_PROBLEM, p, m);
+        d.error(codes::PLAN_MISSING_KEY, p, m);
         return None;
     };
     let comp = match bc.params.get("component").map(|c| c.as_u64()) {
@@ -600,7 +600,7 @@ pub fn given(
         Some(Some(c)) if (c as usize) < def.ncomp => Some(c as usize),
         Some(_) => {
             d.error(
-                codes::PLAN_PROBLEM,
+                codes::PLAN_BAD_VALUE,
                 &format!("{p}.params.component"),
                 format!("component must be 0 to {}", def.ncomp - 1),
             );
@@ -614,7 +614,7 @@ pub fn given(
     let values = match values {
         Ok(v) => v,
         Err(e) => {
-            d.error(codes::PLAN_PROBLEM, &format!("{p}.value"), e);
+            d.error(codes::PLAN_BAD_VALUE, &format!("{p}.value"), e);
             return None;
         }
     };
@@ -665,7 +665,7 @@ pub fn tables(
             let (first, second) = match (on(&pair[0]), on(&pair[1])) {
                 (Ok(a), Ok(b)) => (a, b),
                 (Err(e), _) | (_, Err(e)) => {
-                    d.error(codes::PLAN_PROBLEM, &at, e);
+                    d.error(codes::PLAN_UNKNOWN_TAG, &at, e);
                     continue;
                 }
             };

@@ -391,3 +391,435 @@ fn a_module_dir_counts_from_here() {
         "mine",
     ]);
 }
+
+const PAST: &str = r#"
+[[provides.service]]
+name = "ext.ID.past"
+version = "1.0"
+outputs = { memory = "Vector" }
+[[provides.operator]]
+name = "past"
+class = "time.memory.exponential"
+args = [{ shape = "scalar", units = "1" }, { shape = "scalar", units = "s^-1" }]
+result = { shape = "scalar", units = "s" }
+eval_service = "ext.ID.past"
+[requires.services]
+"core.history.times" = "^1"
+"core.history.combine" = "^1"
+"core.history.close" = "^1"
+"#;
+
+/// A strip without gradients: every value is that of one equation in time.
+fn flat(form: &str, more: &str) -> String {
+    let own = with(
+        HEAT,
+        "dt(u)*v*dx + kappa*inner(grad(u), grad(v))*dx = f*v*dx",
+        form,
+    );
+    let own = with(
+        &own,
+        "[[bc]]\nfield = \"u\"\non = [\"left\", \"right\"]\nvalue = 0\n",
+        "",
+    );
+    let own = with(
+        &own,
+        "[coefficients]",
+        "[coefficients]\nc = \"0.3 s^-1\"\nq = \"0.2 s^-2\"",
+    );
+    format!("{own}\n[[service_provider]]\nuse = \"test.past@^0.1\"\n{more}")
+}
+
+/// `u' + q * integral of exp(-c (t - s)) u(s) ds = f`, backward Euler and the
+/// trapezoidal rule.
+fn by_hand(steps: usize, dt: f64) -> f64 {
+    let (c, q) = (0.3, 0.2);
+    let mut u = vec![0.0];
+    for n in 1..=steps {
+        let e = |k: usize| (-c * dt * (n - k) as f64).exp();
+        let mut past = 0.5 * dt * e(0) * u[0];
+        past += (1..n).map(|k| dt * e(k) * u[k]).sum::<f64>();
+        let last = u[n - 1];
+        u.push((last + dt * (1.0 - q * past)) / (1.0 + 0.5 * q * dt * dt));
+    }
+    u[steps]
+}
+
+/// An operator of the class time acts on the accepted states (D-139): the
+/// kernel keeps them and the module weighs them, also after a restart.
+#[test]
+fn a_time_operator_sees_the_history_of_its_field() {
+    let manifest = PAST.replace("ID", "test.past");
+    let p = Project::new().module("test.past", "postprocessor", &manifest);
+    let own = flat("dt(u)*v*dx + q*past(u, c)*v*dx = f*v*dx", "");
+    let whole = p.run("whole", &own);
+    let want = by_hand(3, 2.0);
+    assert!(
+        (probe(&whole) - want).abs() < 1e-10,
+        "{} {want}",
+        probe(&whole)
+    );
+
+    // Another name for it, and a sign.
+    let sign = own.replace("past(u, c)", "Ψ(u, c)");
+    let sign = format!("{sign}\n[operators]\n\"Ψ\" = \"test.past:past\"\n");
+    assert_eq!(probe(&p.run("sign", &sign)), probe(&whole));
+
+    // The history is in the checkpoint.
+    let kept = format!("{own}\n[checkpoint]\nevery = {{ every_steps = 2 }}\n");
+    p.run("kept", &kept);
+    let o = p.fem("rest", &kept, &["--resume", "kept"]);
+    assert!(o.status.success(), "{}", support::text(&o));
+    let steps = |name: &str| {
+        let r = run_json(&p, name);
+        let calls = r["calls"].as_array().expect("calls").iter();
+        calls.filter(|c| c["method"] == "run:step").count()
+    };
+    assert_eq!((steps("kept"), steps("rest")), (3, 1));
+    assert_eq!(p.field("rest", "u"), p.field("whole", "u"));
+}
+
+#[test]
+fn a_time_operator_needs_a_field_and_time_steps() {
+    let manifest = PAST.replace("ID", "test.past");
+    let p = Project::new().module("test.past", "postprocessor", &manifest);
+    let own = flat("dt(u)*v*dx + q*past(2*u, c)*v*dx = f*v*dx", "");
+    has(
+        &p.refused("no-field", &own),
+        &[
+            "form.time_term",
+            "test.past:past acts on the history of an unknown field",
+        ],
+    );
+    let own = flat("dt(u)*v*dx + q*past(u, c)*v*dx = f*v*dx", "");
+    let own = with(
+        &own,
+        "\n[[service_provider]]\nuse = \"test.past@^0.1\"\n",
+        "",
+    );
+    has(
+        &p.refused("no-module", &own),
+        &[
+            "plan.service_missing",
+            "[[service_provider]]",
+            "test.past@^0.1",
+        ],
+    );
+}
+
+/// Two modules with an operator of one name: the weak form says which.
+#[test]
+fn an_operator_name_of_two_modules_is_ambiguous() {
+    let p = Project::new()
+        .module(
+            "test.past",
+            "postprocessor",
+            &PAST.replace("ID", "test.past"),
+        )
+        .module(
+            "other.past",
+            "postprocessor",
+            &PAST.replace("ID", "other.past"),
+        );
+    let own = flat("dt(u)*v*dx + q*past(u, c)*v*dx = f*v*dx", "");
+    has(
+        &p.refused("two", &own),
+        &[
+            "error[plan.operator_ambiguous]",
+            "two modules provide the operator `past`",
+            "= other.past:past   (class time.memory.exponential)",
+            "= test.past:past    (class time.memory.exponential)",
+            "[operators]\n",
+            "past   = \"other.past:past\"",
+            "past_t = \"test.past:past\"",
+        ],
+    );
+    let named = format!("{own}\n[operators]\npast = \"test.past:past\"\n");
+    p.run("named", &named);
+    let wrong = format!("{own}\n[operators]\npast = \"test.past:pats\"\n");
+    has(
+        &p.refused("wrong", &wrong),
+        &["form.unknown_op", "did you mean `test.past:past`?"],
+    );
+    let shadow = format!("{own}\n[operators]\ngrad = \"test.past:past\"\n");
+    has(
+        &p.refused("shadow", &shadow),
+        &["grad is a built-in operator already"],
+    );
+    let l = p.cli(&["modules", "list", "--class", "time.memory"]);
+    has(
+        &l,
+        &[
+            "test.past:past",
+            "other.past:past",
+            "time.memory.exponential",
+        ],
+    );
+}
+
+/// E1 with this solver from the test modules, on a coarse mesh.
+fn solver(params: &str) -> (Project, String) {
+    let e1 = example("E01_poisson/problem.toml");
+    let e1 = &e1[..e1.find("[expect.convergence]").unwrap()];
+    let own = format!("use = \"test.solver@^0.1\"\nparams = {params}");
+    let p = Project::new().module("test.solver", "linalg", "");
+    (p, with(e1, "use = \"fem.ref.direct@^1\"", &own))
+}
+
+/// What `fem` with these arguments says, and its exit code.
+fn says(p: &Project, name: &str, problem: &str, args: &[&str]) -> (String, i32) {
+    let o = p.fem(name, problem, args);
+    (support::text(&o), o.status.code().unwrap_or(-1))
+}
+
+/// A step above the limit of an explicit integrator ends the run, and the
+/// step it proposes works (D-141).
+#[test]
+fn a_step_that_is_too_large_is_named_with_one_that_works() {
+    let p = Project::new();
+    let e7 = example("E07_elastic_wave/central_difference.toml");
+    let e7 = &e7[..e7.find("[expect.exact]").unwrap()];
+    let e7 = with(e7, "cells = 16", "cells = 6");
+    let e7 = with(&e7, "end = 0.5", "end = 6");
+    let (said, code) = says(&p, "a", &with(&e7, "dt0 = 0.002", "dt0 = 0.06"), &[]);
+    assert_eq!(code, 3, "{said}");
+    has(
+        &said,
+        &["error[step.unstable]", "take dt0 below", "implicit"],
+    );
+    let at = said.find("take dt0 below about ").unwrap() + "take dt0 below about ".len();
+    let dt: f64 = said[at..]
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(dt > 0.01 && dt < 0.06, "{dt}");
+    p.run("b", &with(&e7, "dt0 = 0.002", &format!("dt0 = {dt}")));
+    // Without the check the numbers go on until they are no longer finite.
+    let far = with(&e7, "dt0 = 0.002", "dt0 = 0.06");
+    let (said, _) = says(&p, "c", &far, &["--validate", "off"]);
+    assert!(!said.contains("step.unstable"), "{said}");
+}
+
+/// The first number that is not finite has a name (D-141).
+#[test]
+fn a_number_that_is_not_finite_is_traced_to_its_source() {
+    let p = Project::new();
+    let log = "f = { expr = \"log(1 - t/4)\", units = \"s^-1\" }";
+    let said = p.refused("a", &with(HEAT, "f = \"1 s^-1\"", log));
+    has(
+        &said,
+        &["[assembly.nonfinite]", "the coefficient f is -inf at x = ["],
+    );
+    let (p, own) = solver("{ nan = true }");
+    let said = p.refused("a", &own);
+    has(
+        &said,
+        &["error[linalg.singular]", "linalg.default gave NaN"],
+    );
+}
+
+/// `--validate`: strict sees a solver that is a little wrong (D-137).
+#[test]
+fn strict_validation_checks_the_residuals() {
+    let (p, own) = solver("{ times = 1.001 }");
+    p.run("a", &own);
+    let (said, code) = says(&p, "b", &own, &["--validate", "strict"]);
+    assert_eq!(code, 3, "{said}");
+    has(&said, &["error[linalg.residual]", "--validate strict"]);
+    // Also as a key; the right solver passes.
+    let right = with(&own, "times = 1.001", "seed = 1");
+    let right = format!("{right}\n[diagnostics]\nvalidate = \"strict\"\n");
+    p.run("c", &right);
+}
+
+/// A module that stops leaves its last call behind (D-141).
+#[test]
+fn the_call_in_which_a_module_stopped_can_be_made_again() {
+    let (p, own) = solver("{ crash_on = \"solve\" }");
+    let (said, code) = says(&p, "a", &own, &[]);
+    assert_eq!(code, 3, "{said}");
+    has(
+        &said,
+        &["error[transport.closed]", "exit code 9", "fem replay"],
+    );
+    let said = p.cli(&["replay", "runs/a"]);
+    has(
+        &said,
+        &["fails", "solve of test.solver@0.1.0", "0 of 1 calls differ"],
+    );
+    let said = p.cli(&["diagnose", "runs/a"]);
+    has(
+        &said,
+        &[
+            "module_failed (exit code 3)",
+            "[transport.closed]",
+            "usual causes",
+            "fem replay",
+            "fem explain transport.closed",
+        ],
+    );
+    // The module is well again, and says that it was not set up: only the
+    // last call was kept.
+    let f = p.path().join("runs/a/bad/calls.jsonl");
+    let kept = std::fs::read_to_string(&f).unwrap();
+    std::fs::write(&f, kept.replace("\"crash_on\":\"solve\"", "\"seed\":1")).unwrap();
+    let o = p.command(&["replay", "runs/a"]).output().unwrap();
+    assert_eq!(o.status.code(), Some(5), "{}", support::text(&o));
+    has(&support::text(&o), &["DIFFERS", "solve before setup"]);
+}
+
+/// `--keep-intermediates` keeps every call, and `fem replay` gets the same
+/// numbers from them, services included.
+#[test]
+fn a_run_that_keeps_its_calls_can_be_replayed() {
+    let p = Project::new();
+    let o = p.fem("a", HEAT, &["--keep-intermediates"]);
+    assert!(o.status.success(), "{}", support::text(&o));
+    let said = p.cli(&["replay", "runs/a"]);
+    has(&said, &["same", "step of fem.ref.bdf", "0 of "]);
+    assert!(!said.contains("DIFFERS"), "{said}");
+    let mesh = p.cli(&["replay", "runs/a", "--stage", "mesh"]);
+    has(&mesh, &["generate of fem.ref.box_mesher", "0 of 1 calls"]);
+    let services = run_json(&p, "a")["calls"].as_array().unwrap().clone();
+    let services = services.iter().filter(|c| c["provider"] == "kernel");
+    let mut n = 0;
+    for s in services {
+        assert!(s["version"].is_string(), "{s:#}");
+        n += 1;
+    }
+    assert!(n > 0, "no service calls on record");
+
+    // Another run keeps nothing, and says what to do.
+    p.run("b", HEAT);
+    let o = p.command(&["replay", "runs/b"]).output().unwrap();
+    has(
+        &support::text(&o),
+        &["kept no calls", "--keep-intermediates"],
+    );
+}
+
+/// A field that nothing holds is seen before the run, and the warning can be
+/// allowed (D-141).
+#[test]
+fn a_free_field_is_warned_about_unless_allowed() {
+    let (p, own) = solver("{ seed = 1 }");
+    let hold = "on = [\"left\", \"right\", \"bottom\", \"top\"]\nvalue = 0\n";
+    let free = with(&own, &format!("[[bc]]\nfield = \"u\"\n{hold}"), "");
+    let warned = |problem: &str| {
+        let o = p.check(problem);
+        support::text(&o)
+    };
+    let said = warned(&free);
+    has(&said, &["warning[plan.free_motion]", "nothing holds u"]);
+    let allow = |code: &str| format!("{free}\n[diagnostics]\nallow = [\"{code}\"]\n");
+    let said = warned(&allow("plan.free_motion"));
+    assert!(!said.contains("free_motion"), "{said}");
+    has(
+        &warned(&allow("plan.free_moton")),
+        &["error[plan.bad_value]", "did you mean \"plan.free_motion\""],
+    );
+    // A term with the value of u, or a boundary, holds it.
+    assert!(!warned(&own).contains("free_motion"));
+    let robin = with(&free, "= f*v*dx", "+ u*v*ds(\"left\") = f*v*dx");
+    assert!(!warned(&robin).contains("free_motion"));
+
+    // One direction of a body.
+    let e7 = example("E07_elastic_wave/central_difference.toml");
+    let body = &e7[..e7.find("[expect.exact]").unwrap()];
+    let body = with(body, "rho*dot(dt2(u), v)*dx + ", "");
+    let body = with(&body, "\"bottom\", \"top\"", "\"left\", \"right\"");
+    let body = with(&body, "component = 1", "component = 0");
+    let part = |from: &str, to: &str| {
+        let (a, b) = (body.find(from).unwrap(), body.find(to).unwrap());
+        (a, b)
+    };
+    let (a, b) = part("[initial.u]", "[linalg.default]");
+    let still = format!("{}{}", &body[..a], &body[b..]);
+    has(&warned(&still), &["a shift of u in y (component 1)"]);
+}
+
+/// Newton says how it went and what may help (D-141).
+#[test]
+fn newton_that_gets_nowhere_shows_its_history() {
+    let p = Project::new();
+    let e1 = example("E01_poisson/problem.toml");
+    let e1 = &e1[..e1.find("[expect.convergence]").unwrap()];
+    // u^2 + 1 has no zero.
+    let form = "0.001*inner(grad(u), grad(v))*dx + (u^2 + 1)*v*dx = 0";
+    let said = p.refused("a", &with(e1, "inner(grad(u), grad(v))*dx = f*v*dx", form));
+    has(&said, &["error[nonlinear.", "residual", "line_search"]);
+}
+
+/// `fem check` says what the run will hold, and a budget that is too small
+/// for the solve is found there (Check 14).
+#[test]
+fn the_memory_is_estimated_before_the_run() {
+    let p = Project::new();
+    let said = support::text(&p.check(HEAT));
+    has(&said, &["memory: about ", "cells and ", "each time step"]);
+    let e1 = example("E01_poisson/problem.toml");
+    let (said, code) = says(&p, "small", &e1, &["--mem", "100K"]);
+    assert_eq!(code, 4, "{said}");
+    has(&said, &["error[plan.budget]", "for its 4225 unknowns"]);
+    // The first unknowns are those of 64 x 64 squares cut in two.
+    let one = &e1[..e1.find("[expect.convergence]").unwrap()];
+    let r = p.run("one", &with(one, "cells = 4", "cells = 16"));
+    let plan = p.path().join("runs/one/plan.json");
+    let plan: Value = serde_json::from_slice(&std::fs::read(plan).unwrap()).unwrap();
+    let e = &plan["memory"]["estimate"];
+    assert_eq!(e["dofs"], r["stats"]["dofs"], "{e}");
+    let (a, b) = (e["nnz"].as_f64().unwrap(), &r["stats"]["nnz"]);
+    let b = b.as_f64().unwrap();
+    assert!((a / b - 1.0).abs() < 0.2, "{a} {b}");
+    // Less memory gives the same numbers in smaller blocks.
+    p.fem(
+        "tight",
+        &with(one, "cells = 4", "cells = 16"),
+        &["--mem", "2M"],
+    );
+    let (a, b) = (p.field("one", "u"), p.field("tight", "u"));
+    assert_eq!(a.len(), b.len());
+    for (a, b) in a.iter().zip(&b) {
+        assert!((a - b).abs() < 1e-12, "{a} {b}");
+    }
+}
+
+/// Values that are the same everywhere need no mesh to disagree (Check 10).
+#[test]
+fn a_start_that_contradicts_the_boundary_is_found_by_check() {
+    let p = Project::new();
+    let e6 = example("E06_heat/problem.toml");
+    let expr = "value = { expr = \"sin(pi*x)*sin(pi*y)\" }";
+    let wrong = with(&e6, expr, "value = 2");
+    let said = support::text(&p.check(&wrong));
+    has(
+        &said,
+        &[
+            "[plan.initial_conditions]",
+            "u is 0 here",
+            "[initial] says 2",
+        ],
+    );
+    // Only the mesh can say where the sides are.
+    assert!(p.check(&e6).status.success());
+}
+
+/// What a module in a process reads is made in shared memory (D-055), and
+/// its inputs are leased while it runs (D-064) without a lease left over.
+#[test]
+fn objects_for_processes_are_shared_from_the_start() {
+    let p = Project::new().module("test.writer", "writer", "");
+    let e1 = example("E01_poisson/problem.toml");
+    let e1 = &e1[..e1.find("[expect.convergence]").unwrap()];
+    let own = format!("{e1}\n[[writer]]\nuse = \"test.writer@^0.1\"\n");
+    let r = p.run("a", &own);
+    let plan = p.path().join("runs/a/plan.json");
+    let plan: Value = serde_json::from_slice(&std::fs::read(plan).unwrap()).unwrap();
+    assert_eq!(
+        plan["memory"]["shared"],
+        serde_json::json!(["derived", "node_fields", "output_mesh"])
+    );
+    let warned = r["warnings"].to_string();
+    assert!(!warned.contains("lease"), "{warned}");
+}

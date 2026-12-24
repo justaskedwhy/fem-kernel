@@ -10,6 +10,7 @@
 
 pub mod checks;
 pub mod diag;
+pub mod estimate;
 pub mod expect;
 pub mod expr;
 pub mod files;
@@ -60,6 +61,10 @@ pub struct PlanOptions {
     pub config: Option<PathBuf>,
     /// `--deny-warnings`: plan warnings fail the plan.
     pub deny_warnings: bool,
+    /// `--validate off|basic|strict`.
+    pub validate: Option<String>,
+    /// `--keep-intermediates`.
+    pub keep_intermediates: bool,
     /// Ctrl-C: 1 = finish the step, checkpoint, stop; 2 = stop now.
     pub cancel: Option<Arc<AtomicU8>>,
     /// `--resume`: go on from the last checkpoint of this run folder; an

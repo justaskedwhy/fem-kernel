@@ -196,15 +196,15 @@ struct Operator {
     /// Without a derivative, the kernel may take central differences of the operator for a Jacobian; without either, form.no_derivative at plan time (D-086, L-37)
     std::optional<bool> allow_fd{};
     std::vector<OperatorArg> args{};
-    /// What the operator acts on. Only space: it is evaluated at the points of a cell (D-138)
+    /// What the operator acts on, then labels of your choice, such as time.memory.tempered (D-139). space: values at the points of a cell. time: the history of an unknown field, which is its first argument. The kernel reads the first part only
     std::optional<std::string> class_{};
-    /// Operator giving the derivative, called as d(args..., d_arg) (D-086)
+    /// Operator of the module giving the derivative, called as d(args..., d_arg) (D-086)
     std::optional<std::string> derivative{};
-    /// Service that evaluates the operator at a batch of points, so the reference evaluator can use it (D-032)
+    /// Service of the module that evaluates the operator: at a batch of points (D-032), or, for the class time, its weight and memory at a time (D-139)
     std::optional<std::string> eval_service{};
     /// Linear in all arguments jointly
     std::optional<bool> linear{};
-    /// ext.<module id>.<op>
+    /// What a weak form calls the operator, such as tempered; its identity is <module id>:<name> (D-139). The full form ext.<module id>.<name> is read too
     std::string name{};
     OperatorArg result{};
 
@@ -285,7 +285,7 @@ struct Manifest {
     std::optional<ManifestConformance> conformance{};
     ManifestEntry entry{};
     std::optional<std::vector<AuthorError>> error{};
-    /// Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097). `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key
+    /// Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097). `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key. `x-cells` says how many cells it makes, for the memory estimate of `fem check`: `count`, `cell` and `order` name the parameters with the cells per axis of a box grid, the cell type and the order of the geometry, `default` the cell type of each dimension
     std::optional<std::map<std::string, json>> geometry{};
     ManifestInterface interface{};
     std::optional<std::map<std::string, std::string>> macros{};

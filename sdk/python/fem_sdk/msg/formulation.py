@@ -106,9 +106,49 @@ class FormulationActionResult(Open):
     warnings: list[dict[str, Any]] | None = None
 
 
+class FormulationAssembleInputs(Open):
+    """Input ports of assemble."""
+
+    coefficients: ObjRef | None = None
+    mesh: ObjRef
+    pattern: ObjRef | None = None
+    space: ObjRef
+    state: ObjRef | None = None
+
+
+class FormulationAssembleOutputs(Open):
+    """Output ports of assemble."""
+
+    matrix: OutputRef | None = None
+    vector: OutputRef | None = None
+
+
+class FormulationAssembleParams(Open):
+    """Params of `run` for assemble."""
+
+    operation: Literal["assemble"]
+    call: int | None = None
+    stage: str | None = None
+    cores: int | None = None
+    fields: Any | None = None
+    out: str | None = None
+    t: float | None = None
+    term: str | None = None
+    inputs: FormulationAssembleInputs
+
+
+class FormulationAssembleResult(Open):
+    """Result of `run` for assemble."""
+
+    outputs: FormulationAssembleOutputs | None = None
+    metrics: dict[str, Any] | None = None
+    warnings: list[dict[str, Any]] | None = None
+
+
 #: operation = (params model, result model)
 OPERATIONS = {
     "local": (FormulationLocalParams, FormulationLocalResult),
     "local_facets": (FormulationLocalFacetsParams, FormulationLocalFacetsResult),
     "action": (FormulationActionParams, FormulationActionResult),
+    "assemble": (FormulationAssembleParams, FormulationAssembleResult),
 }

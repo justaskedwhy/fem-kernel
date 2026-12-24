@@ -14,7 +14,7 @@
 | `entry` (required) | `{ driver }` |  |
 | `capabilities` | table | Keys defined per interface; unknown keys are kept and ignored |
 | `parameters` | table | JSON Schema (as TOML) for the module's params table |
-| `geometry` | table | Meshers: JSON Schema (as TOML) for the problem file's [geometry] table. `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key |
+| `geometry` | table | Meshers: JSON Schema (as TOML) for the problem file's [geometry] table. `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key. `x-cells` says how many cells it makes, for the memory estimate of `fem check`: `count`, `cell` and `order` name the parameters with the cells per axis of a box grid, the cell type and the order of the geometry, `default` the cell type of each dimension |
 | `memory` | `{ hint }` | What the module expects to use; nothing is reserved for it |
 | `tests` | `{ conformance, extra }` |  |
 | `conformance` | `{ cases, not_for, tolerances }` | What `fem conform` needs to know about this module |
@@ -195,13 +195,13 @@ A module-defined error code.
 
 An opaque weak-form operator.
 
-| Key | Value | |
-|---|---|---|
-| `name` (required) | text | ext.&lt;module id>.&lt;op> |
-| `args` (required) | list of [OperatorArg](#operatorarg) |  |
-| `result` (required) | [OperatorArg](#operatorarg) |  |
-| `class` | `"space"` | What the operator acts on. Only space: it is evaluated at the points of a cell |
-| `linear` | `true` or `false` | Linear in all arguments jointly |
-| `derivative` | text | Operator giving the derivative, called as d(args..., d_arg) |
-| `allow_fd` | `true` or `false` | Without a derivative, the kernel may take central differences of the operator for a Jacobian; without either, form.no_derivative at plan time |
-| `eval_service` | text | Service that evaluates the operator at a batch of points, so the reference evaluator can use it |
+| Key | Value | Default | |
+|---|---|---|---|
+| `name` (required) | text | | What a weak form calls the operator, such as tempered; its identity is &lt;module id>:&lt;name>. The full form ext.&lt;module id>.&lt;name> is read too |
+| `args` (required) | list of [OperatorArg](#operatorarg) | |  |
+| `result` (required) | [OperatorArg](#operatorarg) | |  |
+| `class` | text | `"space"` | What the operator acts on, then labels of your choice, such as time.memory.tempered. space: values at the points of a cell. time: the history of an unknown field, which is its first argument. The kernel reads the first part only |
+| `linear` | `true` or `false` | | Linear in all arguments jointly |
+| `derivative` | text | | Operator of the module giving the derivative, called as d(args..., d_arg) |
+| `allow_fd` | `true` or `false` | | Without a derivative, the kernel may take central differences of the operator for a Jacobian; without either, form.no_derivative at plan time |
+| `eval_service` | text | | Service of the module that evaluates the operator: at a batch of points, or, for the class time, its weight and memory at a time |

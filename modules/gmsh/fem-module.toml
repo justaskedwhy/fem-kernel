@@ -44,7 +44,8 @@ minItems = 1
 maxItems = 1
 
 [geometry.properties.unit]
-description = "Unit of the coordinates in the file; default \"1\""
+description = "Unit of the coordinates in the file"
+default = "1"
 type = "string"
 
 # What `fem conform` reads: second order triangles, quads and tetrahedra.

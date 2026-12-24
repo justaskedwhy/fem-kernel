@@ -237,7 +237,12 @@ impl ModuleElement {
     fn call_tabulate(&self, pts: &[[f64; 3]], nderiv: u8) -> fem_space::Result<BasisTable> {
         let dim = self.refcell.dim as usize;
         let flat: Vec<f64> = pts.iter().flat_map(|p| p[..dim].iter().copied()).collect();
-        let points = array(self.host.allocator(), &[pts.len(), dim], &flat).map_err(space_err)?;
+        let points = array(
+            &self.host.allocator_for(self.instance),
+            &[pts.len(), dim],
+            &flat,
+        )
+        .map_err(space_err)?;
         let spec = CallSpec::run("tabulate")
             .param("cell_type", json!(self.spec.cell_type))
             .param("order", json!(self.spec.order))
@@ -566,32 +571,80 @@ impl ModuleOperator {
     /// `[[provides.operator]]`. `form.unsupported` when it has no
     /// `eval_service`.
     pub fn new(host: Arc<Host>, name: &str) -> Result<ModuleOperator, ErrorObject> {
-        for m in host.registry().modules() {
-            let Some(p) = m.manifest.provides.as_ref() else {
-                continue;
-            };
-            for op in &p.operator {
-                if op.name.as_str() == name {
-                    let Some(svc) = op.eval_service.as_ref() else {
-                        return Err(ErrorObject::new(
-                            codes::FORM_UNSUPPORTED,
-                            format!("operator {name} of {} has no eval_service", m.label()),
-                        )
-                        .with_module(m.id.as_str()));
-                    };
-                    let service = svc.to_string();
-                    return Ok(ModuleOperator {
-                        host: host.clone(),
-                        service,
-                    });
-                }
-            }
-        }
-        Err(ErrorObject::new(
-            codes::FORM_UNSUPPORTED,
-            format!("no installed module provides operator {name}"),
-        ))
+        let service = eval_service(&host, name)?;
+        Ok(ModuleOperator { host, service })
     }
+}
+
+/// The service that evaluates the operator `name` (its full name).
+fn eval_service(host: &Host, name: &str) -> Result<String, ErrorObject> {
+    for m in host.registry().modules() {
+        let Some(op) = m.operators().find(|o| o.name == name) else {
+            continue;
+        };
+        let Some(svc) = op.entry.eval_service.as_ref() else {
+            return Err(ErrorObject::new(
+                codes::FORM_UNSUPPORTED,
+                format!("operator {name} of {} has no eval_service", m.label()),
+            )
+            .with_module(m.id.as_str()));
+        };
+        return Ok(svc.to_string());
+    }
+    Err(ErrorObject::new(
+        codes::FORM_UNSUPPORTED,
+        format!("no installed module provides operator {name}"),
+    ))
+}
+
+/// What an operator of the class `time` is at a time (D-139): its value is
+/// `memory + weight * u`.
+#[derive(Clone, Debug)]
+pub struct TimeValue {
+    /// What the state now counts.
+    pub weight: f64,
+    /// The part of the states before: a number per dof of the field, or
+    /// none for 0.
+    pub memory: Option<Vec<f64>>,
+}
+
+/// Asks the operator `name` of the class `time` for its value: one call of its
+/// `eval_service` with params `t`, `history` (a handle that core.history
+/// services read), `n` (dofs of the field) and `args`. The reply has
+/// `weight` and, unless there is no memory, `ref`: a Vector.
+pub fn time_value(
+    host: &Host,
+    name: &str,
+    t: f64,
+    history: &str,
+    n: usize,
+    args: &[f64],
+) -> Result<TimeValue, ErrorObject> {
+    let params = json!({"t": t, "history": history, "n": n, "args": args});
+    let service = eval_service(host, name)?;
+    let bad = |m: String| ErrorObject::new(codes::HOST_PORT_TYPE, format!("{service} {m}"));
+    let (v, outs) = host.call_service(&service, params)?;
+    let weight = v.get("weight").and_then(Value::as_f64);
+    let weight = weight.filter(|w| w.is_finite());
+    let weight = weight.ok_or_else(|| bad(format!("returned no finite weight, but {v}")))?;
+    let memory = match v.get("ref").and_then(Value::as_str) {
+        None => None,
+        Some(id) => {
+            let o = outs.iter().find(|(k, _)| k == id);
+            let (_, o) = o.ok_or_else(|| bad(format!("returned no object {id}")))?;
+            let err = |e: fem_pxf::PxfError| ErrorObject::new(e.code(), e.to_string());
+            let x: Vec<f64> = o.array("values").and_then(|a| a.to_vec()).map_err(err)?;
+            if x.len() != n {
+                let m = format!("returned {} values for {n} dofs", x.len());
+                return Err(bad(m));
+            }
+            if let Some(i) = x.iter().position(|v| !v.is_finite()) {
+                return Err(bad(format!("returned {} at dof {i}", x[i])));
+            }
+            Some(x)
+        }
+    };
+    Ok(TimeValue { weight, memory })
 }
 
 /// A dimensionless `Array` of numbers.

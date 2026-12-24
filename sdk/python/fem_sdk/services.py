@@ -52,6 +52,7 @@ SERVICES: dict[str, Service] = {
     "core.history.info": Service(m.HistoryInfoParams, m.HistoryInfoResult, "struct", None, {}),
     "core.history.open": Service(m.HistoryOpenParams, m.HistoryOpenResult, "handle", None, {}),
     "core.history.read": Service(m.HistoryReadParams, m.HistoryReadResult, "object", "Vector", {}),
+    "core.history.times": Service(m.HistoryTimesParams, m.HistoryTimesResult, "struct", None, {}),
     "core.linalg.eigen": Service(m.LinalgEigenParams, m.LinalgEigenResult, "object", "EigenResult", {"a": "CsrMatrix", "b": "CsrMatrix"}),
     "core.linalg.factorize": Service(m.LinalgFactorizeParams, m.LinalgFactorizeResult, "handle", None, {"a": "CsrMatrix"}),
     "core.linalg.matvec": Service(m.LinalgMatvecParams, m.Ref, "object", "Vector", {"a": "CsrMatrix", "x": "Vector"}),
@@ -202,6 +203,10 @@ class HistoryServices(_Group):
         names: Of an entry with named vectors, the ones to read; default all
         """
         return self._call("core.history.read", {"handle": handle, "k": k, "count": count, "names": names})
+
+    def times(self, handle: str) -> m.HistoryTimesResult:
+        """Times and steps of the stored entries, the newest first, without their vectors."""
+        return self._call("core.history.times", {"handle": handle})
 
 
 class LinalgServices(_Group):

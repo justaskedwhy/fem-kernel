@@ -43,6 +43,11 @@ impl Module {
         self.host.call(self.id, spec).map_err(space_err)
     }
 
+    /// For what it reads.
+    fn alloc(&self) -> fem_shm::Allocator {
+        self.host.allocator_for(self.id)
+    }
+
     fn numbers(&self, out: &CallOutput, port: &str) -> Result<Vec<f64>> {
         let o = out.output(port).ok_or_else(|| {
             let m = format!("the module returned no {port}");
@@ -153,7 +158,7 @@ impl SpaceBuilder for ModuleSpace {
             .input("mesh", Arc::new(src))
             .output("parts", "SpaceParts");
         for (k, e) in elems.iter().enumerate() {
-            let s = element_spec(self.module.host.allocator(), e.as_ref()).map_err(pxf)?;
+            let s = element_spec(&self.module.alloc(), e.as_ref()).map_err(pxf)?;
             spec = spec.input(&crate::list_item("elements", k), Arc::new(s));
         }
         let out = self.module.call(spec)?;
@@ -220,7 +225,7 @@ impl SpaceBuilder for ModuleSpace {
         }
         let ask = || {
             let meta = json!({"location": "dof", "name": "f", "units": self.unit.canonical()});
-            let alloc = self.module.host.allocator();
+            let alloc = &self.module.alloc();
             let mut b = PxfBuilder::of::<fem_pxf::types::Field>(alloc, meta);
             let shape = [v.len()];
             let s = b
@@ -247,7 +252,7 @@ impl SpaceBuilder for ModuleSpace {
             return None;
         }
         let ask = || {
-            let alloc = self.module.host.allocator();
+            let alloc = &self.module.alloc();
             let dofs = |s: &FunctionSpace| s.dofmap().to_pxf(alloc, s.mesh().length_unit());
             let u = vector(alloc, values).map_err(space_err)?;
             let mut spec = CallSpec::run("transfer")
@@ -275,7 +280,7 @@ impl SpaceBuilder for ModuleSpace {
     }
 
     fn extract(&self, block: u16, cells: &[i32], n: usize, m: usize) -> Result<Vec<f64>> {
-        let alloc = self.module.host.allocator();
+        let alloc = &self.module.alloc();
         let list: Vec<i32> = cells
             .iter()
             .flat_map(|&c| std::iter::repeat_n(c, m))
@@ -356,7 +361,7 @@ impl GeometryMap for ModuleGeometry {
         out: &mut GeomTable,
     ) -> Result<()> {
         let (gdim, dim) = (self.gdim as usize, self.dim as usize);
-        let alloc = self.module.host.allocator();
+        let alloc = &self.module.alloc();
         let flat: Vec<f64> = ref_pts.iter().flat_map(|p| p[..dim].to_vec()).collect();
         let pts = array(alloc, &[ref_pts.len(), dim], &flat).map_err(space_err)?;
         let spec = CallSpec::run("geometry")

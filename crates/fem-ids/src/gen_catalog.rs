@@ -87,6 +87,8 @@ pub mod codes {
     pub const LINALG_EIGEN_NOT_CONVERGED: ErrorCode = ErrorCode("linalg.eigen_not_converged");
     /// Iterative linear solve hit its limit
     pub const LINALG_NOT_CONVERGED: ErrorCode = ErrorCode("linalg.not_converged");
+    /// With --validate strict: the solution of a linear solver does not solve the system
+    pub const LINALG_RESIDUAL: ErrorCode = ErrorCode("linalg.residual");
     /// Matrix singular or factorization broke down
     pub const LINALG_SINGULAR: ErrorCode = ErrorCode("linalg.singular");
     /// Mesh array invalid
@@ -121,16 +123,24 @@ pub mod codes {
     pub const NONLINEAR_DIVERGED: ErrorCode = ErrorCode("nonlinear.diverged");
     /// core.nonlinear.solve hit max iterations
     pub const NONLINEAR_NOT_CONVERGED: ErrorCode = ErrorCode("nonlinear.not_converged");
+    /// A value cannot be read, or is outside of what the key can be
+    pub const PLAN_BAD_VALUE: ErrorCode = ErrorCode("plan.bad_value");
     /// Plan-time buffers do not fit the budget
     pub const PLAN_BUDGET: ErrorCode = ErrorCode("plan.budget");
+    /// A file named in the problem cannot be used
+    pub const PLAN_FILE: ErrorCode = ErrorCode("plan.file");
     /// Initial data missing for the time order, or not matching constraints
     pub const PLAN_INITIAL_CONDITIONS: ErrorCode = ErrorCode("plan.initial_conditions");
     /// Writing plan.json failed
     pub const PLAN_JSON: ErrorCode = ErrorCode("plan.json");
+    /// A key or table that this problem needs is not there
+    pub const PLAN_MISSING_KEY: ErrorCode = ErrorCode("plan.missing_key");
     /// use does not resolve to an installed module
     pub const PLAN_MODULE_MISSING: ErrorCode = ErrorCode("plan.module_missing");
     /// Something the design has and this kernel does not do yet; docs/deferred.md lists each case
     pub const PLAN_NOT_SUPPORTED: ErrorCode = ErrorCode("plan.not_supported");
+    /// A weak form names an operator that more than one module provides
+    pub const PLAN_OPERATOR_AMBIGUOUS: ErrorCode = ErrorCode("plan.operator_ambiguous");
     /// Ports cannot be wired
     pub const PLAN_PORT_MISMATCH: ErrorCode = ErrorCode("plan.port_mismatch");
     /// Problem file fails a plan-time rule
@@ -141,6 +151,12 @@ pub mod codes {
     pub const PLAN_SPAN: ErrorCode = ErrorCode("plan.span");
     /// Integrator does not accept the TimeSystem
     pub const PLAN_TIME_SYSTEM: ErrorCode = ErrorCode("plan.time_system");
+    /// A name that is not a field of the problem
+    pub const PLAN_UNKNOWN_FIELD: ErrorCode = ErrorCode("plan.unknown_field");
+    /// A tag that the mesh does not have
+    pub const PLAN_UNKNOWN_TAG: ErrorCode = ErrorCode("plan.unknown_tag");
+    /// A key that does nothing in this problem
+    pub const PLAN_UNUSED_KEY: ErrorCode = ErrorCode("plan.unused_key");
     /// The file has no table that says what to solve
     pub const PROBLEM_EMPTY: ErrorCode = ErrorCode("problem.empty");
     /// Same key set in two included files
@@ -183,6 +199,8 @@ pub mod codes {
     pub const REGISTRY_UPDATE_BLOCKED: ErrorCode = ErrorCode("registry.update_blocked");
     /// Same id@version, different content hash
     pub const REGISTRY_VERSION_REUSED: ErrorCode = ErrorCode("registry.version_reused");
+    /// A replayed call does something else than it did in the run
+    pub const REPLAY_DIFFERS: ErrorCode = ErrorCode("replay.differs");
     /// A task asked for more cores than the budget holds
     pub const RUNTIME_BUDGET: ErrorCode = ErrorCode("runtime.budget");
     /// Task cancelled
@@ -235,12 +253,16 @@ pub mod codes {
     pub const SPACE_UNITS: ErrorCode = ErrorCode("space.units");
     /// Step result status not accepted, rejected or stop
     pub const STEP_BAD_STATUS: ErrorCode = ErrorCode("step.bad_status");
+    /// A new solution has NaN or infinity in it; says who gave it first
+    pub const STEP_NONFINITE: ErrorCode = ErrorCode("step.nonfinite");
     /// An exact integrator did not land on a requested output time
     pub const STEP_OUTPUT_TIME_MISSED: ErrorCode = ErrorCode("step.output_time_missed");
     /// Integrator stepped past t_end
     pub const STEP_PAST_END: ErrorCode = ErrorCode("step.past_end");
     /// More than [time] max_rejects rejections in a row
     pub const STEP_REJECTED_TOO_OFTEN: ErrorCode = ErrorCode("step.rejected_too_often");
+    /// The solution blows up because the time step is too large for the integrator
+    pub const STEP_UNSTABLE: ErrorCode = ErrorCode("step.unstable");
     /// Allocation failed
     pub const STORE_ALLOC: ErrorCode = ErrorCode("store.alloc");
     /// Cache entry hash mismatch; entry is dropped and recomputed
@@ -961,6 +983,28 @@ pub const ERRORS: &[CatalogEntry] = &[
         },
     },
     CatalogEntry {
+        code: codes::LINALG_RESIDUAL,
+        category: Some(Category::InvalidOutput),
+        meaning: "With --validate strict: the solution of a linear solver does not solve the system",
+        from: "D-137",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "The matrix is close to singular",
+                "An iterative solver stopped at a tolerance that is too loose for this problem",
+                "A fault in the solver module",
+            ],
+            fix: "Give an iterative solver a smaller rtol, or try fem.ref.direct. As the author of the solver: run `fem conform` on it.",
+            before: "",
+            after: "",
+            related: &["linalg.singular", "linalg.not_converged"],
+            details: &[
+                "residual: the norm of b - A x over that of b",
+                "limit: what it may be",
+            ],
+        },
+    },
+    CatalogEntry {
         code: codes::LINALG_SINGULAR,
         category: Some(Category::Numerical),
         meaning: "Matrix singular or factorization broke down",
@@ -1241,6 +1285,25 @@ pub const ERRORS: &[CatalogEntry] = &[
         },
     },
     CatalogEntry {
+        code: codes::PLAN_BAD_VALUE,
+        category: Some(Category::InvalidParams),
+        meaning: "A value cannot be read, or is outside of what the key can be",
+        from: "D-141",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "A number outside of what makes sense, such as a negative tolerance",
+                "A component that the field does not have",
+                "An expression with a mistake, or with a name it cannot use",
+            ],
+            fix: "The message says what the value can be; `fem keys <table>` shows it for every key.",
+            before: "[nonlinear]\nrtol = -1e-8",
+            after: "[nonlinear]\nrtol = 1e-8",
+            related: &["schema.invalid", "units.mismatch"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
         code: codes::PLAN_BUDGET,
         category: Some(Category::InvalidInput),
         meaning: "Plan-time buffers do not fit the budget",
@@ -1252,6 +1315,24 @@ pub const ERRORS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &["store.over_budget"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::PLAN_FILE,
+        category: Some(Category::InvalidParams),
+        meaning: "A file named in the problem cannot be used",
+        from: "D-141",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "A wrong path: paths are relative to the file that names them",
+                "The file does not have the table the problem asks for",
+            ],
+            fix: "Check the path and the content of the file that the message names.",
+            before: "",
+            after: "",
+            related: &["schema.syntax"],
             details: &[],
         },
     },
@@ -1289,6 +1370,24 @@ pub const ERRORS: &[CatalogEntry] = &[
         },
     },
     CatalogEntry {
+        code: codes::PLAN_MISSING_KEY,
+        category: Some(Category::InvalidParams),
+        meaning: "A key or table that this problem needs is not there",
+        from: "D-141",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "The key or table was forgotten",
+                "It is in another table than the one it belongs to",
+            ],
+            fix: "Add what the message names. `fem keys <table>` shows what a table can have, `fem new problem` writes a file that has everything.",
+            before: "[[bc]]\nfield = \"u\"\non = \"left\"",
+            after: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0",
+            related: &["plan.bad_value"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
         code: codes::PLAN_MODULE_MISSING,
         category: Some(Category::InvalidParams),
         meaning: "use does not resolve to an installed module",
@@ -1320,6 +1419,23 @@ pub const ERRORS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &[],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::PLAN_OPERATOR_AMBIGUOUS,
+        category: Some(Category::InvalidParams),
+        meaning: "A weak form names an operator that more than one module provides",
+        from: "D-139",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "Two installed modules provide an operator of the same name, and the weak form uses it",
+            ],
+            fix: "Say in [operators] which one each name means. An entry may be written before there is a second one.",
+            before: "",
+            after: "[operators]\ntempered = \"mylab.fracops:tempered\"",
+            related: &["form.unknown_op"],
             details: &[],
         },
     },
@@ -1413,6 +1529,61 @@ pub const ERRORS: &[CatalogEntry] = &[
             before: "",
             after: "[time]\nend = \"10 s\"\ndt0 = \"0.1 s\"\n[time_integrator]\nuse = \"fem.ref.bdf@^1\"",
             related: &["plan.initial_conditions"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::PLAN_UNKNOWN_FIELD,
+        category: Some(Category::InvalidParams),
+        meaning: "A name that is not a field of the problem",
+        from: "D-141",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "A misspelled name",
+                "The field has no [fields.<name>] table",
+            ],
+            fix: "Use one of the names in the message, or add the field.",
+            before: "[fields.u]\nspace = { degree = 1 }\n[[bc]]\nfield = \"v\"",
+            after: "[fields.u]\nspace = { degree = 1 }\n[[bc]]\nfield = \"u\"",
+            related: &["plan.unknown_tag"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::PLAN_UNKNOWN_TAG,
+        category: Some(Category::InvalidParams),
+        meaning: "A tag that the mesh does not have",
+        from: "D-141",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "A misspelled tag",
+                "The mesher names its sides in another way",
+                "The mesh file has no physical group of this name",
+            ],
+            fix: "Use one of the tags in the message. `fem modules show <mesher>` says how a mesher names them; a mesh from a file has the names of its physical groups.",
+            before: "",
+            after: "",
+            related: &["plan.unknown_field"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::PLAN_UNUSED_KEY,
+        category: Some(Category::InvalidParams),
+        meaning: "A key that does nothing in this problem",
+        from: "D-141",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "The key belongs to another kind of problem, such as [nonlinear] in one with time steps",
+                "A `timeout` where no module is called",
+            ],
+            fix: "Take the key out, or put it where the message says.",
+            before: "",
+            after: "",
+            related: &["plan.idle_params"],
             details: &[],
         },
     },
@@ -1758,6 +1929,25 @@ pub const ERRORS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &["host.lock_mismatch"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::REPLAY_DIFFERS,
+        category: Some(Category::InvalidOutput),
+        meaning: "A replayed call does something else than it did in the run",
+        from: "D-141",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "The module changed since the run",
+                "The module uses random numbers, the time or files of its own",
+                "Only the inputs of the call were kept, not the answers of the kernel",
+            ],
+            fix: "Run the problem again with --keep-intermediates and replay that run.",
+            before: "",
+            after: "",
+            related: &[],
             details: &[],
         },
     },
@@ -2184,6 +2374,27 @@ pub const ERRORS: &[CatalogEntry] = &[
         },
     },
     CatalogEntry {
+        code: codes::STEP_NONFINITE,
+        category: Some(Category::Numerical),
+        meaning: "A new solution has NaN or infinity in it; says who gave it first",
+        from: "D-141",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "A division by zero, a root of a negative number or an overflow in the weak form, a coefficient or a module",
+                "The time step is so large that the solution blew up",
+            ],
+            fix: "The message says what gave the first number that is not finite: look there. Then try a smaller dt0 in [time].",
+            before: "",
+            after: "",
+            related: &["step.unstable", "assembly.nonfinite"],
+            details: &[
+                "first: who gave the first number that is not finite, when the step was made again to find out",
+                "t: the time of the step",
+            ],
+        },
+    },
+    CatalogEntry {
         code: codes::STEP_OUTPUT_TIME_MISSED,
         category: Some(Category::InvalidOutput),
         meaning: "An exact integrator did not land on a requested output time",
@@ -2229,6 +2440,27 @@ pub const ERRORS: &[CatalogEntry] = &[
             after: "",
             related: &["nonlinear.not_converged"],
             details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::STEP_UNSTABLE,
+        category: Some(Category::Numerical),
+        meaning: "The solution blows up because the time step is too large for the integrator",
+        from: "D-141",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "dt0 is larger than an explicit integrator can take: the limit goes with the size of the smallest cell, and for a diffusion with its square",
+            ],
+            fix: "Take a smaller dt0, the message has an estimate, or an implicit integrator. A few very small cells may be what makes the limit so small.",
+            before: "[time]\ndt0 = 0.1",
+            after: "[time]\ndt0 = 0.01",
+            related: &["step.nonfinite"],
+            details: &[
+                "dt_stable: an estimate of the largest stable time step",
+                "growth: by how much the change per step grows in one step",
+                "smallest_cell: the length of the shortest edge of the mesh",
+            ],
         },
     },
     CatalogEntry {
@@ -2733,10 +2965,18 @@ pub mod warnings {
     pub const MESH_TOPOLOGY_JIT: ErrorCode = ErrorCode("mesh.topology_jit");
     /// An output was written at the nearest step instead of the requested time
     pub const OUTPUT_SNAPPED: ErrorCode = ErrorCode("output.snapped");
+    /// Nothing holds a component of a field: the solution is not unique and the matrix is singular
+    pub const PLAN_FREE_MOTION: ErrorCode = ErrorCode("plan.free_motion");
+    /// Params of a module that this problem never runs
+    pub const PLAN_IDLE_PARAMS: ErrorCode = ErrorCode("plan.idle_params");
     /// More initial-data entries than the time order needs
     pub const PLAN_INITIAL_EXTRA: ErrorCode = ErrorCode("plan.initial_extra");
     /// Fixed dt of a grid integrator does not divide the output interval
     pub const PLAN_OUTPUT_DT_MISMATCH: ErrorCode = ErrorCode("plan.output_dt_mismatch");
+    /// A formulation module has qp_state fields that nothing updates
+    pub const PLAN_STATE_KEPT: ErrorCode = ErrorCode("plan.state_kept");
+    /// A module's manifest says nothing of the params it was given
+    pub const PLAN_UNCHECKED_PARAMS: ErrorCode = ErrorCode("plan.unchecked_params");
     /// A module's content hash changed since the last run of this problem
     pub const REGISTRY_HASH_CHANGED: ErrorCode = ErrorCode("registry.hash_changed");
     /// The conformance record is from an older major version of the suites
@@ -2902,6 +3142,41 @@ pub const WARNINGS: &[CatalogEntry] = &[
         },
     },
     CatalogEntry {
+        code: warnings::PLAN_FREE_MOTION,
+        category: None,
+        meaning: "Nothing holds a component of a field: the solution is not unique and the matrix is singular",
+        from: "D-141",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "A field without [[bc]] in a problem that only sees its gradient, such as a body that nothing holds",
+                "A [[bc]] with `component` that holds one direction and leaves another free",
+            ],
+            fix: "Hold the component the message names with a [[bc]], on one side at least. If the module you use fixes it in another way, allow the warning.",
+            before: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\nparams = { component = 0 }",
+            after: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = [0, 0]\n\n[diagnostics]\nallow = [\"plan.free_motion\"]    # only if it is meant to be free",
+            related: &["linalg.singular"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::PLAN_IDLE_PARAMS,
+        category: None,
+        meaning: "Params of a module that this problem never runs",
+        from: "D-141",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "The settings of a module for a kind of problem that this one is not, such as [linalg.eigen] without [eigen]",
+            ],
+            fix: "Take the params out, or the whole table.",
+            before: "",
+            after: "",
+            related: &["plan.unused_key"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
         code: warnings::PLAN_INITIAL_EXTRA,
         category: None,
         meaning: "More initial-data entries than the time order needs",
@@ -2930,6 +3205,38 @@ pub const WARNINGS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &["output.snapped"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::PLAN_STATE_KEPT,
+        category: None,
+        meaning: "A formulation module has qp_state fields that nothing updates",
+        from: "D-141",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "The module writes qp_state fields, but the kernel asks it for new values only together with the term `rest`",
+            ],
+            fix: "As the author of the module: give it the term `rest`. Otherwise nothing, if the values are meant to stay.",
+            before: "",
+            after: "",
+            related: &["plan.unused_key"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::PLAN_UNCHECKED_PARAMS,
+        category: None,
+        meaning: "A module's manifest says nothing of the params it was given",
+        from: "D-141",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &["The module has no [parameters] in its fem-module.toml"],
+            fix: "Compare the params with the module's own text. As its author: list them in [parameters], then a misspelled one is found here.",
+            before: "",
+            after: "",
+            related: &["schema.unknown_key"],
             details: &[],
         },
     },

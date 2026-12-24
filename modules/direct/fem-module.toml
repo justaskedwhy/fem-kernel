@@ -29,6 +29,7 @@ type = "object"
 additionalProperties = false
 
 [parameters.properties.method]
-description = "auto (default): Cholesky for symmetric matrices with a positive diagonal, LU when that fails and for all others"
+description = "auto: Cholesky for symmetric matrices with a positive diagonal, LU when that fails and for all others"
+default = "auto"
 type = "string"
 enum = ["auto", "lu", "cholesky"]

@@ -30,37 +30,44 @@ type = "object"
 additionalProperties = false
 
 [parameters.properties.method]
-description = "auto (default): CG for symmetric matrices, GMRES when that fails and for all others"
+description = "auto: CG for symmetric matrices, GMRES when that fails and for all others"
+default = "auto"
 type = "string"
 enum = ["auto", "cg", "gmres"]
 
 [parameters.properties.preconditioner]
-description = "auto (default): AMG with CG, ILU(0) with GMRES"
+description = "auto: AMG with CG, ILU(0) with GMRES"
+default = "auto"
 type = "string"
 enum = ["auto", "amg", "ilu0", "jacobi", "none"]
 
 [parameters.properties.rtol]
-description = "Residual norm to reach, relative to the right-hand side; default 1e-10"
+description = "Residual norm to reach, relative to the right-hand side"
+default = 1e-10
 type = "number"
 exclusiveMinimum = 0
 
 [parameters.properties.atol]
-description = "Residual norm that is always small enough; default 0"
+description = "Residual norm that is always small enough"
+default = 0
 type = "number"
 minimum = 0
 
 [parameters.properties.max_iterations]
-description = "Default 1000"
+description = "Most iterations of one solve"
+default = 1000
 type = "integer"
 minimum = 1
 
 [parameters.properties.restart]
-description = "GMRES iterations between restarts; default 50"
+description = "GMRES iterations between restarts"
+default = 50
 type = "integer"
 minimum = 1
 
 [parameters.properties.strength]
-description = "AMG: a neighbour is strong when |a_ij| > strength * sqrt(a_ii a_jj); default 0.08, halved on every level"
+description = "AMG: a neighbour is strong when |a_ij| > strength * sqrt(a_ii a_jj); halved on every level"
+default = 0.08
 type = "number"
 minimum = 0
 maximum = 1

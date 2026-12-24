@@ -37,7 +37,7 @@ impl Call<'_> {
         a.and_then(|a| a.to_vec()).map_err(|e| fail(e.to_string()))
     }
 
-    fn indices(&self, port: &str, path: &str) -> Res<Vec<i32>> {
+    pub fn indices(&self, port: &str, path: &str) -> Res<Vec<i32>> {
         let a = self.input(port)?.array(path);
         a.and_then(|a| a.to_vec()).map_err(|e| fail(e.to_string()))
     }
@@ -118,11 +118,11 @@ impl<'a> Make<'a> {
         self.with(path, shape, Data::F64(unit, v.to_vec()))
     }
 
-    fn i32(self, path: &str, shape: &[usize], v: &[i32]) -> Make<'a> {
+    pub fn i32(self, path: &str, shape: &[usize], v: &[i32]) -> Make<'a> {
         self.with(path, shape, Data::I32(v.to_vec()))
     }
 
-    fn i64(self, path: &str, shape: &[usize], v: &[i64]) -> Make<'a> {
+    pub fn i64(self, path: &str, shape: &[usize], v: &[i64]) -> Make<'a> {
         self.with(path, shape, Data::I64(v.to_vec()))
     }
 
@@ -181,7 +181,7 @@ pub fn run(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Option<Res<(Value, Ou
         "values" => one("values", bc_values(a, c)),
         "constraints" => one("constraints", bc_rows(a, c)),
         "compile" => one("library", compile(a, c)),
-        "local" | "local_facets" | "action" => Some(formulation::run(a, c)),
+        "local" | "local_facets" | "action" | "assemble" => Some(formulation::run(a, c)),
         "run" if c.module.starts_with("test.whole") => Some(whole(a, m, c)),
         "apply" if c.module.starts_with("test.cells") => one("mesh", own_cells(a, c)),
         "describe" | "tabulate" | "rule" if c.module.starts_with("test.big") => big(a, c),

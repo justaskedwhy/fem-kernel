@@ -1048,6 +1048,53 @@ fn formulation_modules_take_the_place_of_the_weak_form() {
     assert!(e.contains("FAIL convergence"), "{e}");
 }
 
+/// `assemble` (D-138): the module makes the global system, the kernel folds
+/// the constraints in, runs Newton and the time steps.
+#[test]
+fn a_formulation_module_may_assemble_the_global_system() {
+    let caps =
+        |terms: &str| format!("[capabilities]\nassembles_global = true\nterms = [{terms}]\n");
+    let p = Project::new()
+        .module("test.global", "formulation", &caps("\"dt\", \"linear\""))
+        .module("test.global_rest", "formulation", &caps("\"rest\""));
+    // The matrices of a time problem.
+    let e6 = example("E06_heat/problem.toml");
+    let e6 = with(&e6, "degree = 4", "degree = 1");
+    let e6 = with(&e6, "levels = 4", "levels = 2");
+    let e6 = &e6[..e6.find("[expect.convergence]").unwrap()];
+    let own = formulated(e6, "test.global", "");
+    p.run("e6", e6);
+    p.run("e6_own", &own);
+    let same = |a: &str, b: &str| {
+        let (a, b) = (p.field(a, "u"), p.field(b, "u"));
+        assert!(a.len() == b.len() && !a.is_empty());
+        for (x, y) in a.iter().zip(&b) {
+            assert!((x - y).abs() < 1e-12, "{x} {y}");
+        }
+    };
+    same("e6", "e6_own");
+
+    // Residual and tangent, a coefficient, and boundary values that are not 0.
+    let e1 = example("E01_poisson/problem.toml");
+    let e1 = &e1[..e1.find("[expect.exact]").unwrap()];
+    let e1 = with(e1, "cell = \"tri\"", "cell = \"quad\"");
+    let e1 = with(
+        &e1,
+        "f = { expr = \"2*pi^2*sin(pi*x)*sin(pi*y)\" }",
+        "f = 3",
+    );
+    let e1 = with(&e1, "value = 0", "value = { expr = \"1 + x*y\" }");
+    let own = formulated(&e1, "test.global_rest", "");
+    p.run("e1", &e1);
+    p.run("e1_own", &own);
+    same("e1", "e1_own");
+    assert!(p.field("e1", "u").iter().any(|x| *x > 1.5));
+
+    let wrong = formulated(&e1, "test.global_rest", "bad = \"entry\"");
+    let e = p.refused("entry", &wrong);
+    assert!(e.contains("couples the dofs 0 and"), "{e}");
+}
+
 #[test]
 fn a_formulation_module_keeps_state_at_the_quadrature_points() {
     let state = "[[storage]]\nname = \"n\"\nkind = \"qp_state\"\nunits = \"1\"\n\

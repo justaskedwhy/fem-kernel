@@ -163,9 +163,16 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 
 # ---------- Planning, runtime and time stepping ----------
 "plan.problem"                = { category = "invalid_params", from = "D-091", meaning = "Problem file fails a plan-time rule" }
+"plan.missing_key"            = { category = "invalid_params", from = "D-141", meaning = "A key or table that this problem needs is not there" }
+"plan.bad_value"              = { category = "invalid_params", from = "D-141", meaning = "A value cannot be read, or is outside of what the key can be" }
+"plan.unused_key"             = { category = "invalid_params", from = "D-141", meaning = "A key that does nothing in this problem" }
+"plan.unknown_field"          = { category = "invalid_params", from = "D-141", meaning = "A name that is not a field of the problem" }
+"plan.unknown_tag"            = { category = "invalid_params", from = "D-141", meaning = "A tag that the mesh does not have" }
+"plan.file"                   = { category = "invalid_params", from = "D-141", meaning = "A file named in the problem cannot be used" }
 "plan.not_supported"          = { category = "unsupported", from = "D-136", meaning = "Something the design has and this kernel does not do yet; docs/deferred.md lists each case" }
 "plan.module_missing"         = { category = "invalid_params", from = "D-087", meaning = "use does not resolve to an installed module" }
 "plan.port_mismatch"          = { category = "invalid_input", from = "D-014", meaning = "Ports cannot be wired" }
+"plan.operator_ambiguous"     = { category = "invalid_params", from = "D-139", meaning = "A weak form names an operator that more than one module provides" }
 "plan.span"                   = { category = "invalid_input", from = "D-014", meaning = "Span overlaps or is not contiguous" }
 "plan.service_missing"        = { category = "unsupported", from = "D-029", meaning = "A [requires.services] entry has no provider" }
 "plan.time_system"            = { category = "unsupported", from = "D-033", meaning = "Integrator does not accept the TimeSystem" }
@@ -178,6 +185,10 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "step.past_end"               = { category = "invalid_output", from = "D-103", meaning = "Integrator stepped past t_end" }
 "step.output_time_missed"     = { category = "invalid_output", from = "D-103", meaning = "An exact integrator did not land on a requested output time" }
 "step.bad_status"             = { category = "invalid_output", from = "D-101", meaning = "Step result status not accepted, rejected or stop" }
+"step.nonfinite"              = { category = "numerical", from = "D-141", meaning = "A new solution has NaN or infinity in it; says who gave it first" }
+"step.unstable"               = { category = "numerical", from = "D-141", meaning = "The solution blows up because the time step is too large for the integrator" }
+"linalg.residual"             = { category = "invalid_output", from = "D-137", meaning = "With --validate strict: the solution of a linear solver does not solve the system" }
+"replay.differs"              = { category = "invalid_output", from = "D-141", meaning = "A replayed call does something else than it did in the run" }
 "nonlinear.not_converged"     = { category = "numerical", from = "D-101", meaning = "core.nonlinear.solve hit max iterations" }
 "nonlinear.diverged"          = { category = "numerical", from = "D-101", meaning = "Residual grew past the divergence limit" }
 "runtime.invalid_config"      = { category = "invalid_params", from = "D-071", meaning = "Bad thread settings" }
@@ -211,6 +222,10 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "units.mismatch"              = { from = "D-015", meaning = "Same check as the error, when [units] check = \"warn\"" }
 "plan.initial_extra"          = { from = "D-036", meaning = "More initial-data entries than the time order needs" }
 "plan.output_dt_mismatch"     = { from = "D-103", meaning = "Fixed dt of a grid integrator does not divide the output interval" }
+"plan.free_motion"            = { from = "D-141", meaning = "Nothing holds a component of a field: the solution is not unique and the matrix is singular" }
+"plan.idle_params"            = { from = "D-141", meaning = "Params of a module that this problem never runs" }
+"plan.unchecked_params"       = { from = "D-141", meaning = "A module's manifest says nothing of the params it was given" }
+"plan.state_kept"             = { from = "D-141", meaning = "A formulation module has qp_state fields that nothing updates" }
 "output.snapped"              = { from = "D-103", meaning = "An output was written at the nearest step instead of the requested time" }
 "linalg.fallback"             = { from = "D-104", meaning = "A linalg module failed and its fallback took over" }
 "store.high_usage"            = { from = "D-066", meaning = "Memory use above the warning threshold, or growing like a leak" }
@@ -890,6 +905,67 @@ causes = ["Two parts of the problem file do not fit each other, or a value makes
 fix = "Do what the help line says. `fem check` finds all of these without running anything."
 related = ["schema.invalid"]
 
+[explain."plan.missing_key"]
+causes = ["The key or table was forgotten", "It is in another table than the one it belongs to"]
+fix = "Add what the message names. `fem keys <table>` shows what a table can have, `fem new problem` writes a file that has everything."
+before = '''
+[[bc]]
+field = "u"
+on = "left"
+'''
+after = '''
+[[bc]]
+field = "u"
+on = "left"
+value = 0
+'''
+related = ["plan.bad_value"]
+
+[explain."plan.bad_value"]
+causes = ["A number outside of what makes sense, such as a negative tolerance", "A component that the field does not have", "An expression with a mistake, or with a name it cannot use"]
+fix = "The message says what the value can be; `fem keys <table>` shows it for every key."
+before = '''
+[nonlinear]
+rtol = -1e-8
+'''
+after = '''
+[nonlinear]
+rtol = 1e-8
+'''
+related = ["schema.invalid", "units.mismatch"]
+
+[explain."plan.unused_key"]
+causes = ["The key belongs to another kind of problem, such as [nonlinear] in one with time steps", "A `timeout` where no module is called"]
+fix = "Take the key out, or put it where the message says."
+related = ["plan.idle_params"]
+
+[explain."plan.unknown_field"]
+causes = ["A misspelled name", "The field has no [fields.<name>] table"]
+fix = "Use one of the names in the message, or add the field."
+before = '''
+[fields.u]
+space = { degree = 1 }
+[[bc]]
+field = "v"
+'''
+after = '''
+[fields.u]
+space = { degree = 1 }
+[[bc]]
+field = "u"
+'''
+related = ["plan.unknown_tag"]
+
+[explain."plan.unknown_tag"]
+causes = ["A misspelled tag", "The mesher names its sides in another way", "The mesh file has no physical group of this name"]
+fix = "Use one of the tags in the message. `fem modules show <mesher>` says how a mesher names them; a mesh from a file has the names of its physical groups."
+related = ["plan.unknown_field"]
+
+[explain."plan.file"]
+causes = ["A wrong path: paths are relative to the file that names them", "The file does not have the table the problem asks for"]
+fix = "Check the path and the content of the file that the message names."
+related = ["schema.syntax"]
+
 [explain."plan.not_supported"]
 causes = ["The design has the feature, this version does not"]
 fix = "Use the other way that the message names, if there is one. docs/deferred.md in the repository says which release brings the feature."
@@ -912,6 +988,15 @@ causes = ["A module of the wrong type in a slot", "Cells or a degree that a modu
 fix = "Choose a module that fits: `fem modules show <id>` lists what each one can do."
 related = ["plan.module_missing"]
 details = ["cells: how many cells the mesh has, when that is the reason", "max_cells: how many the module takes"]
+
+[explain."plan.operator_ambiguous"]
+causes = ["Two installed modules provide an operator of the same name, and the weak form uses it"]
+fix = "Say in [operators] which one each name means. An entry may be written before there is a second one."
+after = '''
+[operators]
+tempered = "mylab.fracops:tempered"
+'''
+related = ["form.unknown_op"]
 
 [explain."plan.span"]
 causes = ["Two modules replace the same stage", "The stages a module replaces have a gap"]
@@ -971,6 +1056,36 @@ related = ["output.snapped"]
 [explain."step.bad_status"]
 causes = ["An integrator returned a status that is none of accepted, rejected and stop"]
 fix = "In the module: return one of the three."
+
+[explain."step.nonfinite"]
+causes = ["A division by zero, a root of a negative number or an overflow in the weak form, a coefficient or a module", "The time step is so large that the solution blew up"]
+fix = "The message says what gave the first number that is not finite: look there. Then try a smaller dt0 in [time]."
+details = ["first: who gave the first number that is not finite, when the step was made again to find out", "t: the time of the step"]
+related = ["step.unstable", "assembly.nonfinite"]
+
+[explain."step.unstable"]
+causes = ["dt0 is larger than an explicit integrator can take: the limit goes with the size of the smallest cell, and for a diffusion with its square"]
+fix = "Take a smaller dt0, the message has an estimate, or an implicit integrator. A few very small cells may be what makes the limit so small."
+before = '''
+[time]
+dt0 = 0.1
+'''
+after = '''
+[time]
+dt0 = 0.01
+'''
+details = ["dt_stable: an estimate of the largest stable time step", "growth: by how much the change per step grows in one step", "smallest_cell: the length of the shortest edge of the mesh"]
+related = ["step.nonfinite"]
+
+[explain."linalg.residual"]
+causes = ["The matrix is close to singular", "An iterative solver stopped at a tolerance that is too loose for this problem", "A fault in the solver module"]
+fix = "Give an iterative solver a smaller rtol, or try fem.ref.direct. As the author of the solver: run `fem conform` on it."
+details = ["residual: the norm of b - A x over that of b", "limit: what it may be"]
+related = ["linalg.singular", "linalg.not_converged"]
+
+[explain."replay.differs"]
+causes = ["The module changed since the run", "The module uses random numbers, the time or files of its own", "Only the inputs of the call were kept, not the answers of the kernel"]
+fix = "Run the problem again with --keep-intermediates and replay that run."
 
 [explain."nonlinear.not_converged"]
 causes = ["The start is too far from the solution", "The load comes all at once", "A tolerance that rounding does not allow"]
@@ -1090,6 +1205,42 @@ related = ["plan.initial_conditions"]
 causes = ["Output times that are not multiples of dt0, with an integrator that keeps its own steps"]
 fix = "Choose dt0 so that it divides the output times, or set off_grid = \"interpolate\" in [output]."
 related = ["output.snapped"]
+
+[explain."plan.free_motion"]
+causes = ["A field without [[bc]] in a problem that only sees its gradient, such as a body that nothing holds", "A [[bc]] with `component` that holds one direction and leaves another free"]
+fix = "Hold the component the message names with a [[bc]], on one side at least. If the module you use fixes it in another way, allow the warning."
+before = '''
+[[bc]]
+field = "u"
+on = "left"
+value = 0
+params = { component = 0 }
+'''
+after = '''
+[[bc]]
+field = "u"
+on = "left"
+value = [0, 0]
+
+[diagnostics]
+allow = ["plan.free_motion"]    # only if it is meant to be free
+'''
+related = ["linalg.singular"]
+
+[explain."plan.idle_params"]
+causes = ["The settings of a module for a kind of problem that this one is not, such as [linalg.eigen] without [eigen]"]
+fix = "Take the params out, or the whole table."
+related = ["plan.unused_key"]
+
+[explain."plan.unchecked_params"]
+causes = ["The module has no [parameters] in its fem-module.toml"]
+fix = "Compare the params with the module's own text. As its author: list them in [parameters], then a misspelled one is found here."
+related = ["schema.unknown_key"]
+
+[explain."plan.state_kept"]
+causes = ["The module writes qp_state fields, but the kernel asks it for new values only together with the term `rest`"]
+fix = "As the author of the module: give it the term `rest`. Otherwise nothing, if the values are meant to stay."
+related = ["plan.unused_key"]
 
 [explain."output.snapped"]
 causes = ["No step ended at the requested time, so the output is that of the nearest step"]

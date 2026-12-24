@@ -61,7 +61,7 @@ fn numbers(ctx: &TaskCtx, store: &Mutex<Store>, f: &FileValues) -> Res<Numbers> 
             bin::map(&f.path, &alloc)?.array("values")?.to_vec()
         }
     };
-    let bad = |m: String| ErrorObject::new(codes::PLAN_PROBLEM, format!("{}: {m}", f.label));
+    let bad = |m: String| ErrorObject::new(codes::PLAN_FILE, format!("{}: {m}", f.label));
     let v = read().map_err(|e| bad(e.to_string()))?;
     if v.len() != f.len {
         return Err(bad("the file changed while the problem was planned".into()));
@@ -90,7 +90,7 @@ impl Data {
         fields: &[FieldSpace],
         f: &FileValues,
     ) -> Res<Data> {
-        let bad = |m: String| ErrorObject::new(codes::PLAN_PROBLEM, format!("{}: {m}", f.label));
+        let bad = |m: String| ErrorObject::new(codes::PLAN_FILE, format!("{}: {m}", f.label));
         let Some(first) = fields.first() else {
             return Err(bad("there is no field to use it with".into()));
         };

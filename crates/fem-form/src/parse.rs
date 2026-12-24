@@ -5,6 +5,12 @@
 //! Binding powers, loosest first: `+ -` 10, `* /` 20, unary `-` 30,
 //! `^` 40 (right associative), postfix 50. So `-a^2` is `-(a^2)` and
 //! `a^b^c` is `a^(b^c)`.
+//!
+//! Some operators also have a sign (D-137): `∇u` is `grad(u)`, `∇·u` is
+//! `div(u)`, `∇×u` is `curl(u)`; between two expressions `·`, `×`, `⊗` and
+//! `:` are `dot`, `cross`, `outer` and `inner`, as strong as `*`. Any other
+//! single sign is a name that `[operators]` can give to an operator; before
+//! an expression it needs no parentheses.
 
 use crate::error::{FormError, Result, Span};
 
@@ -66,6 +72,10 @@ pub enum AstKind {
 enum Tok {
     Num(f64),
     Name(String),
+    /// A sign in front of its one argument, as the name of its operator.
+    Prefix(String),
+    /// A sign between two arguments, as the name of its operator.
+    Infix(&'static str),
     Str(String),
     Plus,
     Minus,
@@ -83,7 +93,8 @@ enum Tok {
 fn describe(t: &Tok) -> String {
     match t {
         Tok::Num(x) => format!("number {x}"),
-        Tok::Name(n) => format!("'{n}'"),
+        Tok::Name(n) | Tok::Prefix(n) => format!("'{n}'"),
+        Tok::Infix(n) => format!("'{n}'"),
         Tok::Str(s) => format!("string '{s}'"),
         Tok::Plus => "'+'".into(),
         Tok::Minus => "'-'".into(),
@@ -96,6 +107,35 @@ fn describe(t: &Tok) -> String {
         Tok::Dot => "'.'".into(),
         Tok::Eq => "'='".into(),
         Tok::Eof => "end of input".into(),
+    }
+}
+
+/// The operator a sign between two expressions stands for.
+fn infix(c: char) -> Option<&'static str> {
+    Some(match c {
+        '·' | '⋅' => "dot",
+        '×' => "cross",
+        '⊗' => "outer",
+        ':' => "inner",
+        _ => return None,
+    })
+}
+
+/// True for a sign that may name an operator: one character that is neither
+/// ASCII nor part of a word or a number. Greek capitals such as Δ count.
+pub fn is_sign(name: &str) -> bool {
+    let mut c = name.chars();
+    match (c.next(), c.next()) {
+        (Some(c), None) => {
+            let word = c.is_alphanumeric() && !c.is_uppercase();
+            !c.is_ascii()
+                && c != '∇'
+                && !c.is_whitespace()
+                && !c.is_control()
+                && !word
+                && infix(c).is_none()
+        }
+        _ => false,
     }
 }
 
@@ -182,8 +222,31 @@ fn lex(src: &str) -> Result<Vec<(Tok, Span)>> {
                 b'.' => Tok::Dot,
                 b'=' => Tok::Eq,
                 _ => {
-                    let ch = src[start..].chars().next().unwrap_or('?');
+                    let mut chars = src[start..].chars();
+                    let ch = chars.next().unwrap_or('?');
                     let end = start + ch.len_utf8();
+                    if let Some(op) = infix(ch) {
+                        i = end;
+                        out.push((Tok::Infix(op), Span::new(start, i)));
+                        continue;
+                    }
+                    if ch == '∇' {
+                        let next = chars.next();
+                        let op = match next.and_then(infix) {
+                            Some("dot") => "div",
+                            Some("cross") => "curl",
+                            _ => "grad",
+                        };
+                        let two = next.filter(|_| op != "grad").map_or(0, char::len_utf8);
+                        i = end + two;
+                        out.push((Tok::Prefix(op.into()), Span::new(start, i)));
+                        continue;
+                    }
+                    if is_sign(&src[start..end]) {
+                        i = end;
+                        out.push((Tok::Prefix(ch.into()), Span::new(start, i)));
+                        continue;
+                    }
                     return Err(FormError::Parse(
                         Span::new(start, end).render(src, &format!("unexpected character '{ch}'")),
                     ));
@@ -284,6 +347,23 @@ impl Parser<'_> {
                     }
                 }
             }
+            Tok::Prefix(name) => {
+                let (args, end) = if *self.peek() == Tok::LParen {
+                    self.args()?
+                } else {
+                    let arg = self.expr(51)?;
+                    let end = arg.span;
+                    (vec![arg], end)
+                };
+                Ast {
+                    kind: AstKind::Call {
+                        name,
+                        name_span: span,
+                        args,
+                    },
+                    span: span.to(end),
+                }
+            }
             Tok::LParen => {
                 let inner = self.expr(0)?;
                 let end = self.expect(Tok::RParen)?;
@@ -339,6 +419,23 @@ impl Parser<'_> {
                 let sp = lhs.span.to(end);
                 lhs = Ast {
                     kind: AstKind::Apply(Box::new(lhs), args),
+                    span: sp,
+                };
+                continue;
+            }
+            if let Tok::Infix(name) = tok {
+                if 20 < min_bp {
+                    break;
+                }
+                let at = self.next().1;
+                let rhs = self.expr(21)?;
+                let sp = lhs.span.to(rhs.span);
+                lhs = Ast {
+                    kind: AstKind::Call {
+                        name: name.into(),
+                        name_span: at,
+                        args: vec![lhs, rhs],
+                    },
                     span: sp,
                 };
                 continue;

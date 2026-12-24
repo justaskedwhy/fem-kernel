@@ -1137,6 +1137,7 @@ dependencies = [
  "fem-units",
  "serde_json",
  "toml 1.2.3+spec-1.1.0",
+ "tracing",
 ]
 
 [[package]]
@@ -1385,7 +1386,9 @@ dependencies = [
  "fem-host",
  "fem-ids",
  "fem-pxf",
+ "fem-runtime",
  "fem-schema",
+ "fem-shm",
  "gix",
  "serde_json",
  "tempfile",

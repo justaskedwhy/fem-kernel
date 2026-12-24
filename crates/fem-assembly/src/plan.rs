@@ -17,6 +17,16 @@ use crate::{AssemblyError, Block, Result};
 /// Default cells (or facets) per block of work.
 pub const DEFAULT_BLOCK: usize = 256;
 
+/// Cells (or facets) per block for kernels with `dofs` rows, so that the
+/// local matrices of 32 blocks at once take no more than an eighth of the
+/// memory budget. It does not depend on the cores or on what else is in
+/// memory: the order of the sums, and so the last digits, stay the same.
+pub fn block_for(budget: u64, dofs: usize) -> usize {
+    let each = (dofs * dofs * 8).max(1) as u64;
+    let n = budget / 8 / 32 / each;
+    usize::try_from(n).map_or(DEFAULT_BLOCK, |n| n.clamp(1, DEFAULT_BLOCK))
+}
+
 /// The '-' side of a block of interior facets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MinusSide {
@@ -424,4 +434,17 @@ pub(crate) fn sparsity(
         indices,
         key: fem_ids::Hash256(*h.finalize().as_bytes()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DEFAULT_BLOCK, block_for};
+
+    #[test]
+    fn blocks_shrink_only_when_memory_is_short() {
+        assert_eq!(block_for(8 << 30, 24), DEFAULT_BLOCK);
+        // 32 blocks of 28 cells with 24 x 24 numbers: an eighth of 32 MiB.
+        assert_eq!(block_for(32 << 20, 24), 28);
+        assert_eq!(block_for(1 << 10, 24), 1);
+    }
 }

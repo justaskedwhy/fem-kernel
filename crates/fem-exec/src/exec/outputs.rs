@@ -202,6 +202,7 @@ impl Run {
     pub(super) fn postprocess(&mut self, p: &SlotUse) -> Res<Flow> {
         let sys = self.eng.system()?;
         let id = self.slot_instance(p)?;
+        let alloc = self.host.allocator_for(id);
         let needs_space = p.record.capability("needs_space").and_then(Value::as_bool) == Some(true);
         for k in 0..self.written.len() {
             let w = &self.written[k];
@@ -210,7 +211,7 @@ impl Run {
             let mut found = BTreeMap::new();
             for (i, f) in sys.fields.iter().enumerate() {
                 let u = self.values_of(&self.written[k], i)?;
-                let v = crate::output::solution(&self.eng.alloc, &u, f.def.unit, t, step)?;
+                let v = crate::output::solution(&alloc, &u, f.def.unit, t, step)?;
                 let mut spec = CallSpec::run("run")
                     .param("field", json!(f.def.name))
                     .param("t", json!(t))
@@ -221,7 +222,7 @@ impl Run {
                     let d = f
                         .space
                         .dofmap()
-                        .to_pxf(&self.eng.alloc, sys.mesh.length_unit())
+                        .to_pxf(&alloc, sys.mesh.length_unit())
                         .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
                     spec = spec.input("space", Arc::new(d));
                 }
@@ -285,7 +286,7 @@ impl Run {
         }
         let failed = |e: fem_mesh::MeshError| ErrorObject::new(e.code(), e.to_string());
         let sys = self.eng.system()?;
-        let alloc = self.eng.alloc.clone();
+        let alloc = self.eng.alloc_of("output_mesh");
         let src = sys.mesh.source();
         // Files name the built-in cells: other programs read them.
         let own = fem_mesh::rename_cells(src, fem_mesh::Rename::BuiltIn, &self.pipe.cells, &alloc)
@@ -313,6 +314,7 @@ impl Run {
         // `[expect]`, the postprocessors and `--resume` read them there.
         let only = order.map(|o| o.fields.clone()).unwrap_or_default();
         self.now_holds("node_fields", vec![]);
+        let alloc = self.eng.alloc_of("node_fields");
         let mut written = std::mem::take(&mut self.written);
         for w in &mut written {
             let (t, step, n) = (w.t, w.step, w.n);
@@ -322,7 +324,7 @@ impl Run {
                     continue;
                 }
                 let u = self.values_of(w, i)?;
-                let obj = crate::output::node_field(&self.eng.alloc, f, &u)?;
+                let obj = crate::output::node_field(&alloc, f, &u)?;
                 let name = format!("{}_nodes_{n:06}", f.def.name);
                 let id = self.keep_output(name.clone(), None, t, step, obj)?;
                 self.objects.entry("node_fields").or_default().push(id);

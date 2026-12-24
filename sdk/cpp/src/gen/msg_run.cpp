@@ -6,7 +6,7 @@ namespace fem::msg::run {
 using namespace detail;
 
 CallRecord CallRecord::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"bytes_in", "bytes_out", "call", "duration_s", "inputs", "manifest_hash", "method", "metrics", "module", "ok", "params", "parent", "peak_memory", "seeds", "stage"}, true);
+    const Fields f(j, at, {"bytes_in", "bytes_out", "call", "duration_s", "inputs", "manifest_hash", "method", "metrics", "module", "ok", "params", "parent", "peak_memory", "provider", "seeds", "stage", "version"}, true);
     CallRecord o;
     f.maybe("bytes_in", o.bytes_in, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("bytes_out", o.bytes_out, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
@@ -21,8 +21,10 @@ CallRecord CallRecord::parse(const json& j, const std::string& at) {
     f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
     f.maybe("parent", o.parent, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("peak_memory", o.peak_memory, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.maybe("provider", o.provider, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("seeds", o.seeds, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
     f.maybe("stage", o.stage, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("version", o.version, [](const json& j, const std::string& at) { return get_text(j, at); });
     return o;
 }
 
@@ -41,8 +43,10 @@ json CallRecord::to_json() const {
     put(o, "params", params);
     put(o, "parent", parent);
     put(o, "peak_memory", peak_memory);
+    put(o, "provider", provider);
     put(o, "seeds", seeds);
     put(o, "stage", stage);
+    put(o, "version", version);
     return o;
 }
 
@@ -95,19 +99,29 @@ json ModuleUse::to_json() const {
 }
 
 Note Note::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"code", "message", "module"}, true);
+    const Fields f(j, at, {"at", "causes", "code", "details", "hint", "message", "module", "stage"}, true);
     Note o;
+    f.maybe("at", o.at, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("causes", o.causes, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Box<Note>(Note::parse(j, at)); }); });
     f.need("code", o.code, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("details", o.details, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("hint", o.hint, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("message", o.message, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("module", o.module, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("stage", o.stage, [](const json& j, const std::string& at) { return get_text(j, at); });
     return o;
 }
 
 json Note::to_json() const {
     json o = json::object();
+    put(o, "at", at);
+    put(o, "causes", causes);
     put(o, "code", code);
+    put(o, "details", details);
+    put(o, "hint", hint);
     put(o, "message", message);
     put(o, "module", module);
+    put(o, "stage", stage);
     return o;
 }
 

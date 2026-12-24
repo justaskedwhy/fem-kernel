@@ -29,12 +29,14 @@ type = "object"
 additionalProperties = false
 
 [parameters.properties.nev]
-description = "Eigenvalues wanted; default 6"
+description = "Eigenvalues wanted"
+default = 6
 type = "integer"
 minimum = 1
 
 [parameters.properties.which]
-description = "smallest (default), largest, or target: the ones closest to target"
+description = "smallest, largest, or target: the ones closest to target"
+default = "smallest"
 type = "string"
 enum = ["smallest", "largest", "target"]
 
@@ -42,7 +44,8 @@ enum = ["smallest", "largest", "target"]
 type = "number"
 
 [parameters.properties.rtol]
-description = "Residual |A x - lambda B x| to reach, relative to |A x| + |lambda B x|; default 1e-9"
+description = "Residual |A x - lambda B x| to reach, relative to |A x| + |lambda B x|"
+default = 1e-9
 type = "number"
 exclusiveMinimum = 0
 

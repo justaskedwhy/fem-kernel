@@ -39,9 +39,13 @@ struct CallRecord {
     std::optional<std::int64_t> parent{};
     /// Most memory the process of the module held so far, in bytes. T2 modules are in the kernel's process; not known for T0
     std::optional<std::int64_t> peak_memory{};
+    /// Of a service call: kernel, or the module that answered
+    std::optional<std::string> provider{};
     /// The params named seed or <name>_seed, those of the module's slot too: what a rerun needs for the same random numbers
     std::optional<std::map<std::string, json>> seeds{};
     std::optional<std::string> stage{};
+    /// Of a service call: the version of the service
+    std::optional<std::string> version{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static CallRecord parse(const json& j, const std::string& at = "CallRecord");
@@ -78,9 +82,19 @@ struct ModuleUse {
 };
 
 struct Note {
+    /// The key of the problem file it is about
+    std::optional<std::string> at{};
+    /// What led to it, the first cause last
+    std::optional<std::vector<Box<Note>>> causes{};
     std::string code{};
+    /// The numbers behind it, by name
+    std::optional<std::map<std::string, json>> details{};
+    /// How to fix it
+    std::optional<std::string> hint{};
     std::string message{};
     std::optional<std::string> module{};
+    /// The stage that failed
+    std::optional<std::string> stage{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static Note parse(const json& j, const std::string& at = "Note");

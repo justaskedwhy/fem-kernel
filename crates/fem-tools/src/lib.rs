@@ -7,16 +7,20 @@
 #![allow(clippy::result_large_err)]
 
 mod conformance;
+mod diagnose;
 mod doctor;
 mod explain;
 mod git;
 pub mod problem;
+mod replay;
 pub mod scaffold;
 mod show;
 mod tools;
 
 pub use conformance::*;
+pub use diagnose::*;
 pub use doctor::*;
 pub use explain::*;
+pub use replay::*;
 pub use show::*;
 pub use tools::*;

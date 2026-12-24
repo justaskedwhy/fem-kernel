@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
-use fem_ids::{CallId, ModuleId, StageId, codes, warnings};
+use fem_ids::{CallId, LeaseId, ModuleId, StageId, codes, warnings};
 use fem_pxf::PxfObject;
 use fem_runtime::Runtime;
 use fem_schema::ErrorObject;
@@ -19,6 +19,7 @@ use crate::abi::T2Handle;
 use crate::arbiter::ModuleArbiter;
 use crate::batch::{BatchExecutor, DEFAULT_MAX_ENTRIES};
 use crate::handle::{CallbackReply, Callbacks, ModuleHandle, Request, T0Handle, T1Handle, Tier};
+use crate::record::{Answers, Asked, Kept, Recorder};
 use crate::registry::{
     GivenModule, LockState, ModuleRecord, ModulesLock, Origin, Registry, UpdatePolicy, check_lock,
 };
@@ -87,6 +88,12 @@ pub struct HostConfig {
     pub given: Vec<GivenModule>,
     /// Sees every call to a module when it is over.
     pub observer: Option<Observer>,
+    /// Codes of warnings that only the log gets (`[diagnostics] allow`).
+    pub allow: Vec<String>,
+    /// Keep every call in `objects/` of the run folder.
+    pub keep: bool,
+    /// Answers for services instead of the kernel's own (`fem replay`).
+    pub replay: Option<Arc<Answers>>,
 }
 
 /// One finished call, as an [`Observer`] sees it.
@@ -134,6 +141,9 @@ impl HostConfig {
             threads: 1,
             given: Vec::new(),
             observer: None,
+            allow: Vec::new(),
+            keep: false,
+            replay: None,
         }
     }
 }
@@ -152,7 +162,9 @@ pub struct Instance {
     requires: ServiceSet,
     /// Longest time a call may take: of its slot, else of its manifest.
     timeout: Option<Duration>,
-    /// The seeds among the params of its slot.
+    /// The params of its slot.
+    config: Map<String, Value>,
+    /// The seeds among them.
     seeds: Map<String, Value>,
     /// The capabilities it took back in the handshake.
     narrowed: OnceLock<Map<String, Value>>,
@@ -279,8 +291,10 @@ pub struct CallLog {
     pub parent: Option<CallId>,
     /// Inputs: port = content hash.
     pub inputs: Vec<(String, String)>,
-    /// Manifest of the module that ran.
+    /// Manifest of the module that ran, or asked for the service.
     pub manifest: String,
+    /// Of a service: its version and who provides it, `kernel` or a module.
+    pub service: Option<(String, String)>,
     /// Params; long ones as hash and size.
     pub params: Map<String, Value>,
     /// The seeds of random numbers among the params of the call and of the
@@ -316,6 +330,11 @@ pub struct Host {
     unverified: Mutex<BTreeSet<String>>,
     /// Timeouts of the problem file, by slot.
     timeouts: Mutex<BTreeMap<String, Duration>>,
+    /// Where all calls go, if they are kept.
+    kept: Option<Recorder>,
+    /// While a failed step is made again: the first thing that was not
+    /// finite.
+    watch: Mutex<Option<Option<String>>>,
 }
 
 impl std::fmt::Debug for Host {
@@ -433,6 +452,7 @@ impl Host {
         let batch = BatchExecutor {
             max_entries: cfg.batch_max_entries,
         };
+        let kept = cfg.keep.then(|| Recorder::new(cfg.run_dir.join("objects")));
         Host {
             cfg,
             registry,
@@ -448,6 +468,8 @@ impl Host {
             warnings: Mutex::new(Vec::new()),
             unverified: Mutex::new(BTreeSet::new()),
             timeouts: Mutex::default(),
+            kept,
+            watch: Mutex::default(),
         }
     }
 
@@ -480,6 +502,26 @@ impl Host {
     /// The allocator modules' segments come from.
     pub fn allocator(&self) -> &Arc<Allocator> {
         &self.alloc
+    }
+
+    /// The allocator for what the kernel makes to hand to this module: a
+    /// process gets shared memory at once, so that nothing is copied for it.
+    pub fn allocator_for(&self, id: InstanceId) -> Allocator {
+        let tier = self.instance(id).map(|i| i.tier());
+        self.alloc.placed(tier == Some(Tier::T1))
+    }
+
+    /// How a module will be called, before it is started.
+    pub fn planned_tier(&self, rec: &ModuleRecord) -> Option<Tier> {
+        use fem_schema::generated::manifest::DriverTier;
+        rec.drivers().iter().find_map(|d| match d.tier {
+            DriverTier::T2 => {
+                let lib = rec.root.join(d.library.as_deref()?);
+                lib.exists().then_some(Tier::T2)
+            }
+            DriverTier::T1 => (!d.command.is_empty()).then_some(Tier::T1),
+            DriverTier::T0 => (!d.command.is_empty()).then_some(Tier::T0),
+        })
     }
 
     /// The runtime.
@@ -529,6 +571,10 @@ impl Host {
 
     /// Records a warning (it also goes to the log).
     pub fn warn(&self, w: ErrorObject) {
+        if self.cfg.allow.iter().any(|c| c == w.code.as_str()) {
+            tracing::info!(target: "host", code = %w.code.as_str(), "allowed: {}", w.message);
+            return;
+        }
         tracing::warn!(target: "host", code = %w.code.as_str(), "{}", w.message);
         self.warnings
             .lock()
@@ -553,6 +599,30 @@ impl Host {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// From here on every result of a module or a service is looked at.
+    pub fn watch(&self) {
+        *self.watch.lock().unwrap_or_else(|e| e.into_inner()) = Some(None);
+    }
+
+    /// Ends [`Host::watch`]: who first gave something that is not finite.
+    pub fn watched(&self) -> Option<String> {
+        let mut w = self.watch.lock().unwrap_or_else(|e| e.into_inner());
+        w.take().flatten()
+    }
+
+    fn look_at(&self, who: &str, objects: &[(String, Arc<PxfObject>)]) {
+        let mut w = self.watch.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(*w, Some(None)) {
+            return;
+        }
+        for (port, o) in objects {
+            if let Some((array, k, v)) = first_nonfinite(o) {
+                *w = Some(Some(format!("{who} gave {v} in {port} ({array}[{k}])")));
+                return;
+            }
+        }
     }
 
     /// The call log so far.
@@ -666,6 +736,7 @@ impl Host {
             handle,
             busy: AtomicBool::new(false),
             timeout: self.timeout_of(&rec, name),
+            config: config.as_object().cloned().unwrap_or_default(),
             seeds: config.as_object().map(seeds).unwrap_or_default(),
             narrowed: OnceLock::new(),
         });
@@ -841,6 +912,7 @@ impl Host {
                 by: by.clone(),
                 inputs: s.inputs.keys().cloned().collect(),
                 outputs: outputs.into_iter().collect(),
+                module: rec.label(),
             }))?;
             names.push(name);
         }
@@ -1067,6 +1139,7 @@ impl Host {
                 }
             }
         }
+        let leases = self.lease_inputs(call, &what, &spec.inputs)?;
         let hashes = self.hash_inputs(&spec.inputs);
         let mut params = spec.params.clone();
         if let Some(op) = &spec.operation {
@@ -1101,6 +1174,8 @@ impl Host {
                 .collect(),
             allocated: Vec::new(),
             undeclared: Vec::new(),
+            asked: Vec::new(),
+            served: false,
         };
         let req = Request {
             method: &spec.method,
@@ -1111,7 +1186,11 @@ impl Host {
         };
         let r = inst.handle.request(req, &mut cb);
         let undeclared = std::mem::take(&mut cb.undeclared);
+        let (asked, served) = (std::mem::take(&mut cb.asked), cb.served);
         drop(cb);
+        for l in leases {
+            self.arbiter.release(call.0, l);
+        }
         // Safety net (D-064, D-107): whatever route the call took.
         let left = self.arbiter.release_all(call.0);
         if left > 0 {
@@ -1176,6 +1255,10 @@ impl Host {
                 outputs,
             })
         });
+        if let Ok(o) = &out {
+            let op = spec.operation.as_deref().unwrap_or(&spec.method);
+            self.look_at(&format!("{op} of {}", inst.record.label()), &o.outputs);
+        }
         let out = out.map_err(|e| {
             let e = if e.module.is_none() {
                 e.with_module(inst.record.id.as_str())
@@ -1189,6 +1272,7 @@ impl Host {
             }
         });
         let seconds = t0.elapsed().as_secs_f64();
+        let out = self.keep(&inst, &spec, call, tree.parent, asked, served, out);
         let size = |l: &[(String, Arc<PxfObject>)]| l.iter().map(|(_, o)| o.nbytes() as u64).sum();
         let bytes_out = out.as_ref().map_or(0, |o| size(&o.outputs));
         if let Some(o) = &self.cfg.observer {
@@ -1219,6 +1303,7 @@ impl Host {
                     .map(|(p, o)| (p.clone(), o.content_hash().to_hex()))
                     .collect(),
                 manifest: inst.record.manifest_hash.to_hex(),
+                service: None,
                 params: brief(&spec.params),
                 seeds: inst
                     .seeds
@@ -1233,6 +1318,103 @@ impl Host {
                 ok: out.is_ok(),
             });
         out
+    }
+
+    /// Writes the call down: always when all are kept, and in `bad/` when
+    /// the module stopped in it, with how to make it again.
+    #[allow(clippy::too_many_arguments)]
+    fn keep(
+        &self,
+        inst: &Instance,
+        spec: &CallSpec,
+        call: CallId,
+        parent: Option<CallId>,
+        services: Vec<Asked>,
+        served: bool,
+        out: Result<CallOutput, ErrorObject>,
+    ) -> Result<CallOutput, ErrorObject> {
+        let gone = |e: &ErrorObject| {
+            let c = e.code.as_str();
+            [
+                codes::TRANSPORT_CLOSED,
+                codes::TRANSPORT_TIMEOUT,
+                codes::TRANSPORT_T0_FAILED,
+            ]
+            .iter()
+            .any(|k| k.as_str() == c)
+        };
+        let died = out.as_ref().is_err_and(gone) && self.cfg.replay.is_none();
+        let bad;
+        let to = match &self.kept {
+            Some(r) => r,
+            None if died => {
+                bad = Recorder::new(self.cfg.run_dir.join("bad"));
+                &bad
+            }
+            None => return out,
+        };
+        let done = || -> Result<(), ErrorObject> {
+            let mut k = Kept {
+                call: call.0,
+                parent: parent.map(|p| p.0),
+                instance: inst.id.0,
+                module: inst.record.label(),
+                slot: inst.name.clone(),
+                stage: spec.stage.as_ref().map(|s| s.as_str().to_string()),
+                method: spec.method.clone(),
+                operation: spec.operation.clone(),
+                params: spec.params.clone(),
+                cores: spec.cores,
+                inputs: to.ports(&spec.inputs)?,
+                ports: spec.outputs.clone(),
+                services,
+                whole: self.kept.is_some() || !served,
+                ..Kept::default()
+            };
+            if self.kept.is_none() {
+                // How it was started, for the calls that came before.
+                to.call(&Kept {
+                    call: 0,
+                    method: "configure".into(),
+                    params: inst.config.clone(),
+                    whole: true,
+                    services: vec![],
+                    inputs: vec![],
+                    ports: vec![],
+                    operation: None,
+                    ..k.clone()
+                })?;
+            }
+            match &out {
+                Ok(o) => {
+                    k.outputs = to.ports(&o.outputs)?;
+                    k.result = o.result.clone();
+                }
+                Err(e) => k.error = Some(e.clone()),
+            }
+            to.call(&k)
+        };
+        if let Err(e) = done() {
+            tracing::warn!(target: "host", "call {} is not kept: {}", call.0, e.message);
+            return out;
+        }
+        if !died {
+            return out;
+        }
+        let run = self.cfg.run_dir.display();
+        out.map_err(|e| {
+            let again = format!(
+                "its inputs are in {}; make the call again with: fem replay {run} --call {}",
+                to.dir().display(),
+                call.0
+            );
+            let hint = match &e.hint {
+                Some(h) => format!("{h}\n{again}"),
+                None => again,
+            };
+            e.with_hint(hint)
+                .with_detail("saved", to.dir().display().to_string())
+        })
     }
 
     // ------------------------------------------------------ checks
@@ -1536,6 +1718,36 @@ impl Host {
         v
     }
 
+    /// Read leases on the inputs for as long as the call runs, taken in the
+    /// order of the calls, which is that of the graph (D-064): nobody writes
+    /// to them meanwhile.
+    fn lease_inputs(
+        &self,
+        call: CallId,
+        what: &str,
+        inputs: &[(String, Arc<PxfObject>)],
+    ) -> Result<Vec<LeaseId>, ErrorObject> {
+        let mut seen = Vec::new();
+        let mut leases = Vec::new();
+        for (port, o) in inputs {
+            for s in fem_pxf::shm::segments(o) {
+                if seen.contains(&s.id()) {
+                    continue;
+                }
+                seen.push(s.id());
+                match self.arbiter.acquire(call.0, call.0, &s, LeaseMode::Read) {
+                    Some(l) => leases.push(l),
+                    None => {
+                        self.arbiter.release_all(call.0);
+                        let m = format!("input {port} of {what} is still being written");
+                        return Err(ErrorObject::new(codes::SHM_BUSY, m));
+                    }
+                }
+            }
+        }
+        Ok(leases)
+    }
+
     fn check_hashes(
         &self,
         inst: &Instance,
@@ -1603,6 +1815,16 @@ fn op_is_ext(spec: &CallSpec) -> bool {
     spec.operation
         .as_deref()
         .is_some_and(|o| o.starts_with("ext."))
+}
+
+/// The first number of an object that is not finite, with its place.
+fn first_nonfinite(o: &PxfObject) -> Option<(String, usize, f64)> {
+    let floats = |a: &fem_pxf::PxfArray| a.to_vec::<f64>().ok();
+    o.arrays().iter().find_map(|(name, a)| {
+        let v = floats(a)?;
+        let k = v.iter().position(|x| !x.is_finite())?;
+        Some((name.to_string(), k, v[k]))
+    })
 }
 
 struct BusyGuard<'a>(&'a AtomicBool);
@@ -1683,6 +1905,38 @@ fn collect_refs(v: &Value, f: &mut dyn FnMut(&str)) {
     }
 }
 
+/// Calls `f` with every text in `v`.
+fn any_text(v: &Value, f: &mut dyn FnMut(&str)) {
+    match v {
+        Value::String(s) => f(s),
+        Value::Array(a) => a.iter().for_each(|x| any_text(x, f)),
+        Value::Object(m) => m.values().for_each(|x| any_text(x, f)),
+        _ => {}
+    }
+}
+
+/// A request for the list of kept calls.
+fn asked_of(
+    to: &Recorder,
+    service: &str,
+    r: &Result<Value, ErrorObject>,
+    got: &[(String, Arc<PxfObject>)],
+) -> Asked {
+    let mut a = Asked {
+        service: service.into(),
+        ..Asked::default()
+    };
+    match r {
+        Ok(v) => a.result = v.clone(),
+        Err(e) => a.error = Some(e.clone()),
+    }
+    match to.ports(got) {
+        Ok(l) => a.objects = l.into_iter().collect(),
+        Err(e) => tracing::warn!(target: "host", "{service}: {}", e.message),
+    }
+    a
+}
+
 // ---------------------------------------------------------- callbacks
 
 /// Serves one call's requests.
@@ -1695,6 +1949,10 @@ struct HostCallbacks<'h> {
     inputs: Vec<Segment>,
     allocated: Vec<Segment>,
     undeclared: Vec<String>,
+    /// Requests and their answers, if calls are kept.
+    asked: Vec<Asked>,
+    /// Whether there was a request at all.
+    served: bool,
 }
 
 impl HostCallbacks<'_> {
@@ -1749,6 +2007,18 @@ impl HostCallbacks<'_> {
             }
             _ => Ok(()),
         }
+    }
+
+    /// The objects that params or a result name.
+    fn objects_in(&self, v: &Value) -> Vec<(String, Arc<PxfObject>)> {
+        let table = self.tree.objects.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all: Vec<(String, Arc<PxfObject>)> = Vec::new();
+        any_text(v, &mut |s| {
+            if s.starts_with("obj:") && !all.iter().any(|(id, _)| id == s) {
+                all.extend(table.get(s).map(|o| (s.to_string(), o)));
+            }
+        });
+        all
     }
 
     /// Adds headers to every `{"ref": "obj:<n>"}` of a result and lists
@@ -1867,7 +2137,18 @@ impl HostCallbacks<'_> {
                 return Err(e);
             }
         }
-        let p = self.host.provider(method);
+        let p = match self.host.cfg.replay {
+            Some(_) => Ok(None),
+            None => self.host.provider(method).map(Some),
+        };
+        let by = match &p {
+            Ok(Some(p)) => {
+                let core = || fem_schema::services::spec(method).map(|s| s.version.as_str());
+                let v = p.version().or_else(core).map(str::to_string);
+                (v, p.provided_by())
+            }
+            _ => (None, None),
+        };
         let cx = ServiceCtx {
             host: self.host,
             call: self.call,
@@ -1880,7 +2161,25 @@ impl HostCallbacks<'_> {
         };
         let t0 = Instant::now();
         let asked = params.as_object().map(brief).unwrap_or_default();
-        let r = p.and_then(|p| p.call(&cx, params));
+        let sent = self.objects_in(&params);
+        let r = match (p, &self.host.cfg.replay) {
+            (_, Some(a)) => a.answer(method, self.call, &self.host.alloc, &self.tree.objects),
+            (Ok(Some(p)), _) => p.call(&cx, params),
+            (Ok(None), None) => unreachable!("a provider was looked up"),
+            (Err(e), _) => Err(e),
+        };
+        self.served = true;
+        let got = r.as_ref().map(|v| self.objects_in(v)).unwrap_or_default();
+        self.host.look_at(method, &got);
+        if let Some(to) = &self.host.kept {
+            self.asked.push(asked_of(to, method, &r, &got));
+        }
+        let hashes = |l: &[(String, Arc<PxfObject>)]| -> Vec<(String, String)> {
+            l.iter()
+                .map(|(p, o)| (p.clone(), o.content_hash().to_hex()))
+                .collect()
+        };
+        let size = |l: &[(String, Arc<PxfObject>)]| l.iter().map(|(_, o)| o.nbytes() as u64).sum();
         self.host
             .log
             .lock()
@@ -1891,11 +2190,17 @@ impl HostCallbacks<'_> {
                 method: method.to_string(),
                 stage: self.stage.as_ref().map(|s| s.as_str().to_string()),
                 parent: Some(self.call),
-                inputs: vec![],
+                // Hashes cost a pass over the data: only for a run that is
+                // meant to be made again.
+                inputs: match self.host.kept {
+                    Some(_) => hashes(&sent),
+                    None => vec![],
+                },
                 manifest: self.inst.record.manifest_hash.to_hex(),
+                service: Some((by.0.unwrap_or_default(), by.1.unwrap_or("kernel".into()))),
                 params: asked,
                 seeds: Map::new(),
-                bytes: (0, 0),
+                bytes: (size(&sent), size(&got)),
                 peak_memory: None,
                 duration_s: t0.elapsed().as_secs_f64(),
                 metrics: Map::new(),
@@ -2154,9 +2459,15 @@ struct ModuleService {
     by: Provider,
     inputs: Vec<String>,
     outputs: Vec<(String, String)>,
+    /// `id@version` of the module.
+    module: String,
 }
 
 impl ServiceProvider for ModuleService {
+    fn provided_by(&self) -> Option<String> {
+        Some(self.module.clone())
+    }
+
     fn name(&self) -> &fem_ids::ServiceName {
         &self.name
     }

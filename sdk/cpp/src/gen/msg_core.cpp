@@ -231,6 +231,34 @@ json HistoryReadParams::to_json() const {
     return o;
 }
 
+HistoryTimesParams HistoryTimesParams::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"handle"}, true);
+    HistoryTimesParams o;
+    f.need("handle", o.handle, [](const json& j, const std::string& at) { return parse_Handle(j, at); });
+    return o;
+}
+
+json HistoryTimesParams::to_json() const {
+    json o = json::object();
+    put(o, "handle", handle);
+    return o;
+}
+
+HistoryTimesResult HistoryTimesResult::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"steps", "times"}, true);
+    HistoryTimesResult o;
+    f.need("steps", o.steps, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); }); });
+    f.need("times", o.times, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); }); });
+    return o;
+}
+
+json HistoryTimesResult::to_json() const {
+    json o = json::object();
+    put(o, "steps", steps);
+    put(o, "times", times);
+    return o;
+}
+
 LinalgFactorizeResult LinalgFactorizeResult::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"handle"}, true);
     LinalgFactorizeResult o;

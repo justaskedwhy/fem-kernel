@@ -7,6 +7,7 @@
 //! columns, `T^T (b - K g)` into the free entries of the right-hand side,
 //! and an identity row with value `g_c` for each constrained dof.
 
+use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use fem_space::Constraints;
@@ -272,6 +273,34 @@ pub(crate) fn scatter_action(
             add(&y[rr as usize], s * wr);
         }
     }
+}
+
+/// `T^T A T` for a matrix assembled without constraints, over a pattern with
+/// the constraints folded in, and identity rows for the constrained dofs:
+/// what [`crate::assemble_matrix`] gives with these constraints.
+pub fn fold_matrix(
+    constraints: &Constraints,
+    a: &CsrMatrix,
+    pattern: &Arc<Pattern>,
+) -> Result<CsrMatrix> {
+    let (p, n) = (&a.pattern, a.pattern.rows);
+    let cmap = ConstraintMap::new(Some(constraints), n)?;
+    let mut out = CsrMatrix::zeros(pattern.clone());
+    for r in 0..n {
+        for k in p.indptr[r] as usize..p.indptr[r + 1] as usize {
+            // An entry that is only stored need not have a place.
+            if a.data[k] == 0.0 {
+                continue;
+            }
+            for (row, x) in cmap.expand(r as i32) {
+                for (col, y) in cmap.expand(p.indices[k]) {
+                    out.data[pattern.pos(row, col)?] += x * y * a.data[k];
+                }
+            }
+        }
+    }
+    cmap.identity_rows(&mut out)?;
+    Ok(out)
 }
 
 /// `T^T v` for a vector assembled without constraints (a residual or an

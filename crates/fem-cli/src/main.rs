@@ -91,6 +91,12 @@ enum Command {
     Schema(SchemaArgs),
     /// Print a run's report in readable form.
     Report(RunFolderArg),
+    /// What became of a run, why, and what to do next.
+    Diagnose(RunFolderArg),
+    /// Make calls of a run again with what it kept, and compare the results:
+    /// all of a run with --keep-intermediates, or the one in which a module
+    /// stopped. Ends with exit code 5 when something else comes out.
+    Replay(ReplayArgs),
     /// What an error or warning code means, and how to fix it.
     Explain(ExplainArgs),
     /// The tables of a problem file, or the keys of one table.
@@ -133,6 +139,14 @@ struct PlanArgs {
     /// Plan warnings fail the plan (D-106).
     #[arg(long)]
     deny_warnings: bool,
+    /// What the run checks of its own results: basic (default), or strict
+    /// for the residuals of all linear solves and for compiled kernels too.
+    #[arg(long, value_name = "LEVEL", value_parser = ["off", "basic", "strict"])]
+    validate: Option<String>,
+    /// Write the inputs and outputs of every module call to objects/ of the
+    /// run folder, for `fem replay`.
+    #[arg(long)]
+    keep_intermediates: bool,
     /// Show every error of the problem file, not just the first 20.
     #[arg(long)]
     all: bool,
@@ -147,6 +161,24 @@ struct RunFolderArg {
     run: PathBuf,
 }
 
+#[derive(Args, Debug)]
+struct ReplayArgs {
+    /// The run folder (runs/<name>).
+    run: PathBuf,
+    /// Only the calls of this stage, e.g. mesh or solve.
+    #[arg(long, value_name = "ID")]
+    stage: Option<String>,
+    /// Only the call with this number; run.json lists them.
+    #[arg(long, value_name = "N")]
+    call: Option<u64>,
+    /// Extra folder to search for modules first.
+    #[arg(long = "module-dir", value_name = "DIR")]
+    module_dir: Vec<PathBuf>,
+    /// Project folder (default: the one the run folder is in).
+    #[arg(long)]
+    project: Option<PathBuf>,
+}
+
 #[derive(Subcommand, Debug)]
 enum ModulesCmd {
     /// List installed modules with their lock state.
@@ -154,6 +186,10 @@ enum ModulesCmd {
         /// Only modules of this type, e.g. mesher, with what they do.
         #[arg(long = "type", value_name = "TYPE")]
         module_type: Option<String>,
+        /// The operators of this class that modules provide, e.g. time or
+        /// space.nonlocal, in place of the modules.
+        #[arg(long, value_name = "CLASS", conflicts_with = "module_type")]
+        class: Option<String>,
         #[command(flatten)]
         scope: ScopeArgs,
     },
@@ -441,6 +477,8 @@ fn plan_options(a: &PlanArgs, cancel: Option<Arc<AtomicU8>>) -> PlanOptions {
     o.dev = a.dev;
     o.module_dirs = from_here(&a.module_dir);
     o.deny_warnings = a.deny_warnings;
+    o.validate = a.validate.clone();
+    o.keep_intermediates = a.keep_intermediates;
     o.cancel = cancel;
     if let Some(home) = fem_host::registry::home_dir() {
         let c = home.join(".fem").join("config.toml");
@@ -480,6 +518,59 @@ fn fail(con: &Console, errs: &[ErrorObject]) -> i32 {
     1
 }
 
+/// Prints a line per call; 5 when a call gave something else.
+fn replay(con: &Console, a: &ReplayArgs) -> i32 {
+    let opts = tools::ReplayOptions {
+        stage: a.stage.clone(),
+        call: a.call,
+        extra: from_here(&a.module_dir),
+        project: a.project.clone(),
+    };
+    let r = match tools::replay(&a.run, &opts) {
+        Ok(r) => r,
+        Err(errs) => return fail(con, &errs),
+    };
+    let mut o = std::io::stdout().lock();
+    for n in r.notes.iter().filter(|_| !con.json) {
+        let _ = writeln!(o, "note: {n}");
+    }
+    let mut code = 0;
+    for c in &r.calls {
+        use tools::Outcome;
+        let (short, lines) = match &c.outcome {
+            Outcome::Same => ("same", vec![]),
+            Outcome::Rounding(x) => ("same", vec![format!("up to rounding ({x:.0e})")]),
+            Outcome::FailsAgain(_) => ("fails", vec!["as in the run".to_string()]),
+            Outcome::Differs(l) => {
+                code = 5;
+                ("DIFFERS", l.clone())
+            }
+        };
+        let k = &c.kept;
+        let what = k.operation.as_deref().unwrap_or(&k.method);
+        if con.json {
+            let line = json!({"call": k.call, "module": k.module, "operation": what, "stage": k.stage, "outcome": short.to_lowercase(), "details": lines});
+            let _ = writeln!(o, "{line}");
+            continue;
+        }
+        let _ = write!(o, "{short:<8} call {:<5} {what} of {}", k.call, k.module);
+        let _ = match lines.as_slice() {
+            [] => writeln!(o),
+            [one] => writeln!(o, ": {one}"),
+            all => writeln!(o, ":\n           {}", all.join("\n           ")),
+        };
+        if let Outcome::FailsAgain(e) = &c.outcome {
+            con.error(e);
+        }
+    }
+    if !con.json {
+        let bad = r.calls.iter();
+        let bad = bad.filter(|c| matches!(c.outcome, tools::Outcome::Differs(_)));
+        let _ = writeln!(o, "{} of {} calls differ", bad.count(), r.calls.len());
+    }
+    code
+}
+
 fn scope(s: &ScopeArgs) -> ModulesScope {
     ModulesScope {
         project: s.project.clone(),
@@ -513,10 +604,47 @@ fn print_rows(con: &Console, rows: &[tools::ModuleRow], about: bool) {
     }
 }
 
+fn print_operators(con: &Console, rows: &[tools::OperatorRow], class: &str) {
+    let mut o = std::io::stdout().lock();
+    let wide = |f: fn(&tools::OperatorRow) -> &str| {
+        let all = rows.iter().map(|r| f(r).len());
+        all.max().unwrap_or(0)
+    };
+    let (id, of) = (wide(|r| &r.id), wide(|r| &r.class));
+    for r in rows {
+        let _ = match con.json {
+            true => writeln!(
+                o,
+                "{}",
+                json!({"operator": r.id, "class": r.class, "usage": r.usage})
+            ),
+            false => writeln!(o, "{:id$}  {:of$}  {}", r.id, r.class, r.usage),
+        };
+    }
+    if rows.is_empty() && !con.json {
+        let _ = writeln!(
+            o,
+            "no installed module provides an operator of the class {class}"
+        );
+    }
+}
+
 fn modules(con: &Console, cmd: &ModulesCmd) -> i32 {
     match cmd {
         ModulesCmd::List {
+            class: Some(class),
+            scope: s,
+            ..
+        } => match tools::operators_list(&scope(s), class) {
+            Ok(rows) => {
+                print_operators(con, &rows, class);
+                0
+            }
+            Err(e) => fail(con, &e),
+        },
+        ModulesCmd::List {
             module_type,
+            class: None,
             scope: s,
         } => match tools::modules_list(&scope(s), module_type.as_deref()) {
             Ok(rows) => {
@@ -733,6 +861,18 @@ fn main() {
             }
             Err(e) => fail(&con, &[e]),
         },
+        Command::Diagnose(a) => match tools::diagnose(&a.run) {
+            Ok(d) if con.json => {
+                println!("{}", d.json());
+                0
+            }
+            Ok(d) => {
+                print!("{}", d.text(&a.run));
+                0
+            }
+            Err(e) => fail(&con, &[e]),
+        },
+        Command::Replay(a) => replay(&con, a),
         Command::Explain(a) => explain(&con, a),
         Command::Keys { table } => match con.json {
             true => print_json(&con, tools::keys_json(table.as_deref())),

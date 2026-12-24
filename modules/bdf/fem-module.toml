@@ -42,36 +42,43 @@ type = "object"
 additionalProperties = false
 
 [parameters.properties.order]
-description = "1 = backward Euler (default), 2 = BDF2 with variable steps"
+description = "1 = backward Euler, 2 = BDF2 with variable steps"
+default = 1
 type = "integer"
 minimum = 1
 maximum = 2
 
 [parameters.properties.adaptive]
-description = "Choose dt from an error estimate; default false (dt0 throughout)"
+description = "Choose dt from an error estimate; without it dt0 throughout"
+default = false
 type = "boolean"
 
 [parameters.properties.rtol]
-description = "Adaptive steps: error allowed per step, relative to the state; default 1e-4"
+description = "Adaptive steps: error allowed per step, relative to the state"
+default = 1e-4
 type = "number"
 minimum = 0
 
 [parameters.properties.atol]
-description = "Adaptive steps: error always allowed, in the field's unit; default 1e-6"
+description = "Adaptive steps: error always allowed, in the field's unit"
+default = 1e-6
 oneOf = [{ type = "number", minimum = 0 }, { type = "string" }]
 
 [parameters.properties.output]
-description = "exact (default): shorten steps to end on output times; grid: let the kernel interpolate or snap"
+description = "exact: shorten steps to end on output times; grid: let the kernel interpolate or snap"
+default = "exact"
 type = "string"
 enum = ["exact", "grid"]
 
 [parameters.properties.newton_rtol]
-description = "Nonlinear problems: size of the last Newton update relative to the state; default 1e-10"
+description = "Nonlinear problems: size of the last Newton update relative to the state"
+default = 1e-10
 type = "number"
 exclusiveMinimum = 0
 
 [parameters.properties.max_newton]
-description = "Newton iterations before the step is rejected and halved; default 12"
+description = "Newton iterations before the step is rejected and halved"
+default = 12
 type = "integer"
 minimum = 1
 

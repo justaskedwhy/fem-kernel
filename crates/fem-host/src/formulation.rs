@@ -214,7 +214,7 @@ impl ModuleKernel {
             "arguments": args.into_iter().flatten().collect::<Vec<Value>>(),
             "coefficients": names.filter(mine).collect::<Vec<_>>(),
         });
-        let alloc = self.host.allocator();
+        let alloc = &self.host.allocator_for(self.id);
         let b0 = if facets {
             meta["interior"] = json!(b.minus.is_some());
             PxfBuilder::of::<types::FacetBatch>(alloc, meta)
@@ -438,7 +438,7 @@ impl LocalKernel for ModuleKernel {
 
     fn eval_action(&self, b: &CellBatch<'_>, u: &[f64], out: &mut [f64]) -> Result<()> {
         out.fill(0.0);
-        let u = Arc::new(vector(self.host.allocator(), u).map_err(form_err)?);
+        let u = Arc::new(vector(&self.host.allocator_for(self.id), u).map_err(form_err)?);
         let batch = Arc::new(self.batch(b).map_err(form_err)?);
         let spec = CallSpec::run("action")
             .input("block", batch)

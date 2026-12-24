@@ -8,13 +8,37 @@ use std::path::{Path, PathBuf};
 use fem_ids::{Hash256, codes};
 use fem_schema::diag::locate;
 use fem_schema::generated::problem::ProblemFile;
-use fem_schema::{Diagnostic, Diagnostics, Schema, Severity, check_toml, check_value};
+use fem_schema::{Diagnostic, Diagnostics, Schema, Severity, check_toml, check_value, suggest};
 use serde_json::{Value as Json, json};
 use toml::{Table, Value as Toml};
 
 use crate::PlanOptions;
 use crate::diag::{Diags, Sources};
 use crate::mixed;
+
+/// What a run checks of its own results (D-137).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Validate {
+    /// Only what it needs to go on.
+    Off,
+    /// The cheap checks of every solution.
+    #[default]
+    Basic,
+    /// Also the residual of every linear solve, and compiled kernels against
+    /// the reference evaluator.
+    Strict,
+}
+
+impl Validate {
+    /// As in the problem file, whose schema has checked the word.
+    pub fn parse(s: &str) -> Validate {
+        match s {
+            "off" => Validate::Off,
+            "strict" => Validate::Strict,
+            _ => Validate::Basic,
+        }
+    }
+}
 
 /// Where a setting's value came from (D-104).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -99,6 +123,10 @@ pub struct Settings {
     /// Build the topology the modules declare up front (D-077), not only
     /// when something asks for it.
     pub topology_declared: bool,
+    /// `[diagnostics] validate` (D-137).
+    pub validate: Validate,
+    /// `[diagnostics] keep_intermediates`.
+    pub keep_intermediates: bool,
     /// Go on with half the time step after a numerical failure.
     pub retry_smaller_dt: bool,
     /// Extra module folders from `[modules] search_path` and `[dev]
@@ -144,7 +172,7 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
         Err(e) => {
             let mut d = Diags::new(Sources::one(&file, ""));
             d.error(
-                codes::PLAN_PROBLEM,
+                codes::PLAN_FILE,
                 "",
                 format!("cannot read {}: {e}", opts.problem.display()),
             );
@@ -243,13 +271,14 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
                 Ok(p) => *f = p.display().to_string().into(),
                 Err(e) => {
                     let key = format!("geometry.files[{k}]");
-                    d.error(codes::PLAN_PROBLEM, &key, format!("{}: {e}", p.display()));
+                    d.error(codes::PLAN_FILE, &key, format!("{}: {e}", p.display()));
                 }
             }
         }
     }
     let merged: Table = text.parse().unwrap_or_default();
     let settings = settings(opts, &merged, &dir, &mut d);
+    allowed(&doc, &mut d);
     if d.has_errors() {
         return Err(d);
     }
@@ -264,6 +293,31 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
         settings,
         resume: opts.resume.is_some(),
     })
+}
+
+/// `[diagnostics] allow` takes codes of warnings: an error stays one.
+fn allowed(doc: &ProblemFile, d: &mut Diags) {
+    let codes = doc.diagnostics.iter().flat_map(|x| &x.allow);
+    for (k, code) in codes.enumerate() {
+        if fem_ids::WARNINGS.iter().any(|w| w.code.as_str() == code) {
+            continue;
+        }
+        let at = format!("diagnostics.allow[{k}]");
+        if fem_ids::ERRORS.iter().any(|e| e.code.as_str() == code) {
+            let m = format!("{code} is an error; only warnings can be allowed");
+            d.error(codes::PLAN_BAD_VALUE, &at, m);
+            continue;
+        }
+        let known: Vec<String> = fem_ids::WARNINGS
+            .iter()
+            .map(|w| w.code.to_string())
+            .collect();
+        let m = format!("there is no warning {code}");
+        let x = d.error(codes::PLAN_BAD_VALUE, &at, m);
+        x.suggestion = suggest(code, &known).map(|s| format!("did you mean \"{s}\"?"));
+        x.help =
+            Some("the code is in brackets after `warning`; `fem explain` lists them all".into());
+    }
 }
 
 /// The `include` list of a file.
@@ -419,7 +473,7 @@ fn add(dst: &mut Table, src: Table, at: &str, same: &mut Vec<String>) {
 /// It says nothing about a problem: no table but settings of the run. One
 /// error then stands for the many about what is missing.
 fn is_empty(text: &str) -> bool {
-    const SETTINGS: [&str; 13] = [
+    const SETTINGS: [&str; 14] = [
         "schema",
         "include",
         "meta",
@@ -427,6 +481,7 @@ fn is_empty(text: &str) -> bool {
         "output",
         "checkpoint",
         "failure",
+        "diagnostics",
         "runtime",
         "memory",
         "modules",
@@ -632,12 +687,20 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
     let renumber = pick("space.renumber", None, false, json!(true));
     let topology = pick("mesh.topology", None, false, json!("declared"));
     let on_numerical = pick("failure.on_numerical", None, false, json!("stop"));
+    let validate = opts.validate.as_ref().map(|v| json!(v));
+    let validate = pick("diagnostics.validate", validate, false, json!("basic"));
+    let keep = pick(
+        "diagnostics.keep_intermediates",
+        opts.keep_intermediates.then_some(json!(true)),
+        false,
+        json!(false),
+    );
     let threads = match &threads {
         Json::String(s) if s == "auto" => None,
         v => v.as_u64().map(|n| n.max(1) as usize),
     };
     let mut bad = |key: &str, e: String| {
-        d.error(codes::PLAN_PROBLEM, key, e);
+        d.error(codes::PLAN_BAD_VALUE, key, e);
     };
     let budget = parse_limit(&budget).unwrap_or_else(|e| {
         bad("memory.budget", e);
@@ -698,6 +761,8 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
             .unwrap_or(u32::MAX),
+        validate: Validate::parse(validate.as_str().unwrap_or_default()),
+        keep_intermediates: keep.as_bool().unwrap_or(false),
         renumber: renumber.as_bool().unwrap_or(true),
         topology_declared: topology != "on_demand",
         retry_smaller_dt: on_numerical == "retry_smaller_dt",

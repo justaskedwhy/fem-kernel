@@ -8,6 +8,7 @@ namespace fem::msg::problem {
 struct CheckpointEvery2;
 struct Constraint;
 struct Dev;
+struct Diagnostics;
 struct Failure;
 struct Memory;
 struct Mesh;
@@ -74,6 +75,20 @@ struct Dev {
 
     /// Reads and checks it; throws `schema.invalid`.
     static Dev parse(const json& j, const std::string& at = "Dev");
+    json to_json() const;
+};
+
+/// Checks and warnings
+struct Diagnostics {
+    /// Codes of warnings that are meant to be so, such as plan.free_motion: they are not shown or counted, and only the log has them
+    std::optional<std::vector<std::string>> allow{};
+    /// Write what goes into and out of every module call to objects/ of the run folder, so that `fem replay` can make the calls again. This can be large
+    std::optional<bool> keep_intermediates{};
+    /// What a run checks of its own results (--validate). off: only what it needs to go on. basic: every solution is finite and does not blow up. strict: also the residual of every linear solve, and compiled kernels against the reference evaluator on cells of the run
+    std::optional<std::string> validate{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Diagnostics parse(const json& j, const std::string& at = "Diagnostics");
     json to_json() const;
 };
 
@@ -600,6 +615,8 @@ struct ProblemFile {
     std::optional<std::vector<Constraint>> constraint{};
     /// Dev mode: run modules that are not pinned or tested
     std::optional<Dev> dev{};
+    /// How much a run checks and what it warns about
+    std::optional<Diagnostics> diagnostics{};
     /// An eigenvalue problem, in place of [equations]
     std::optional<Eigen> eigen{};
     /// The weak form to solve, or a formulation module in its place
@@ -640,6 +657,8 @@ struct ProblemFile {
     std::optional<Span> monolithic{};
     /// When Newton's method stops
     std::optional<Nonlinear> nonlinear{};
+    /// Other names for operators in the weak form: name = "<module id>:<operator>" or a built-in one. A name is a word or a single sign such as Δ (D-137, D-139)
+    std::optional<std::map<std::string, std::string>> operators{};
     /// When results are written, and which
     std::optional<Output> output{};
     /// Modules that compute values and fields from the solution

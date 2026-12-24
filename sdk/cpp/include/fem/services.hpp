@@ -348,6 +348,13 @@ public:
         return c_->template call<Vector>(r);
     }
 
+    /// Times and steps of the stored entries, the newest first, without their vectors.
+    typename C::template result<msg::core::HistoryTimesResult> times(const std::string& handle) const {
+        Request r("core.history.times");
+        r.add("handle", handle);
+        return c_->template call<msg::core::HistoryTimesResult>(r);
+    }
+
 private:
     C* c_;
 };

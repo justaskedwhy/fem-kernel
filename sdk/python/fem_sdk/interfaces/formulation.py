@@ -30,7 +30,7 @@ class Formulation(Interface):
     OPERATIONS = {
         "local": Operation(
             "local",
-            required=True,
+            required=False,
             params=[],
             inputs=(Port("block", ("CellBatch",), False, False, True),),
             outputs=(Port("matrices", ("LocalMatrices",), False, True, True), Port("qp_state", ("Field",), True, True, True), Port("vectors", ("LocalVectors",), False, True, True),),
@@ -49,12 +49,19 @@ class Formulation(Interface):
             inputs=(Port("block", ("CellBatch",), False, False, True), Port("u", ("Vector",), False, False, True),),
             outputs=(Port("vectors", ("LocalVectors",), False, False, True),),
         ),
+        "assemble": Operation(
+            "assemble",
+            required=False,
+            params=["fields", "out", "t", "term"],
+            inputs=(Port("coefficients", ("Field",), True, True, True), Port("mesh", ("Mesh",), False, False, True), Port("pattern", ("CsrMatrix",), False, True, True), Port("space", ("DofMap",), True, False, True), Port("state", ("Vector",), False, True, True),),
+            outputs=(Port("matrix", ("CsrMatrix",), False, True, True), Port("vector", ("Vector",), False, True, True),),
+        ),
     }
 
     def local(self, fn: F) -> F:
-        """One pair of a test and a trial field on one block of cells; the block's meta says which term and whether the kernel wants the matrix or the vector. All terms are on the left side of `... = 0`: the vector of `rest` is the residual at the given state (coefficients named like the unknowns), its matrix the derivative. A missing matrix is 0 between two fields. After a solution is accepted, out = qp_state asks once for the new values of the qp_state fields of the module's [[storage]]: a Field per field, with its name, location qp and values (cells, points, ...); a missing one keeps its values. Only the term rest is asked.
+        """What a module needs unless it has assemble. One pair of a test and a trial field on one block of cells; the block's meta says which term and whether the kernel wants the matrix or the vector. All terms are on the left side of `... = 0`: the vector of `rest` is the residual at the given state (coefficients named like the unknowns), its matrix the derivative. A missing matrix is 0 between two fields. After a solution is accepted, out = qp_state asks once for the new values of the qp_state fields of the module's [[storage]]: a Field per field, with its name, location qp and values (cells, points, ...); a missing one keeps its values. Only the term rest is asked.
 
-        Required.
+        Optional.
         Inputs: block (CellBatch).
         Outputs: matrices (LocalMatrices?), qp_state (Field[]?), vectors (LocalVectors?).
         """
@@ -77,3 +84,13 @@ class Formulation(Interface):
         Outputs: vectors (LocalVectors).
         """
         return self._operation("action", fn)
+
+    def assemble(self, fn: F) -> F:
+        """In place of the others with the capability assembles_global (D-138): the matrix or vector (out) of one term of the whole system at time t, every row and column as assembled: the kernel folds the constraints in. fields has the name, the components and the first dof of each field, in the order of space; state holds all dofs in that numbering. coefficients are Fields with their name: at the mesh nodes, the cells or the dofs of the field they are read into. A matrix may have the entries of pattern, a zero matrix, or fewer.
+
+        Optional.
+        Params: fields (object[]), out (string), t (number), term (string).
+        Inputs: coefficients (Field[]?), mesh (Mesh), pattern (CsrMatrix?), space (DofMap[]), state (Vector?).
+        Outputs: matrix (CsrMatrix?), vector (Vector?).
+        """
+        return self._operation("assemble", fn)

@@ -111,6 +111,8 @@ inline constexpr Code breakdown{"linalg.breakdown", Category::numerical};
 inline constexpr Code eigen_not_converged{"linalg.eigen_not_converged", Category::numerical};
 /// Iterative linear solve hit its limit
 inline constexpr Code not_converged{"linalg.not_converged", Category::numerical};
+/// With --validate strict: the solution of a linear solver does not solve the system
+inline constexpr Code residual{"linalg.residual", Category::invalid_output};
 /// Matrix singular or factorization broke down
 inline constexpr Code singular{"linalg.singular", Category::numerical};
 }  // namespace linalg
@@ -160,16 +162,24 @@ inline constexpr Code not_converged{"nonlinear.not_converged", Category::numeric
 }  // namespace nonlinear
 
 namespace plan {
+/// A value cannot be read, or is outside of what the key can be
+inline constexpr Code bad_value{"plan.bad_value", Category::invalid_params};
 /// Plan-time buffers do not fit the budget
 inline constexpr Code budget{"plan.budget", Category::invalid_input};
+/// A file named in the problem cannot be used
+inline constexpr Code file{"plan.file", Category::invalid_params};
 /// Initial data missing for the time order, or not matching constraints
 inline constexpr Code initial_conditions{"plan.initial_conditions", Category::invalid_input};
 /// Writing plan.json failed
 inline constexpr Code json{"plan.json", Category::internal};
+/// A key or table that this problem needs is not there
+inline constexpr Code missing_key{"plan.missing_key", Category::invalid_params};
 /// use does not resolve to an installed module
 inline constexpr Code module_missing{"plan.module_missing", Category::invalid_params};
 /// Something the design has and this kernel does not do yet; docs/deferred.md lists each case
 inline constexpr Code not_supported{"plan.not_supported", Category::unsupported};
+/// A weak form names an operator that more than one module provides
+inline constexpr Code operator_ambiguous{"plan.operator_ambiguous", Category::invalid_params};
 /// Ports cannot be wired
 inline constexpr Code port_mismatch{"plan.port_mismatch", Category::invalid_input};
 /// Problem file fails a plan-time rule
@@ -180,6 +190,12 @@ inline constexpr Code service_missing{"plan.service_missing", Category::unsuppor
 inline constexpr Code span{"plan.span", Category::invalid_input};
 /// Integrator does not accept the TimeSystem
 inline constexpr Code time_system{"plan.time_system", Category::unsupported};
+/// A name that is not a field of the problem
+inline constexpr Code unknown_field{"plan.unknown_field", Category::invalid_params};
+/// A tag that the mesh does not have
+inline constexpr Code unknown_tag{"plan.unknown_tag", Category::invalid_params};
+/// A key that does nothing in this problem
+inline constexpr Code unused_key{"plan.unused_key", Category::invalid_params};
 }  // namespace plan
 
 namespace problem {
@@ -232,6 +248,11 @@ inline constexpr Code update_blocked{"registry.update_blocked", Category::invali
 /// Same id@version, different content hash
 inline constexpr Code version_reused{"registry.version_reused", Category::invalid_input};
 }  // namespace registry
+
+namespace replay {
+/// A replayed call does something else than it did in the run
+inline constexpr Code differs{"replay.differs", Category::invalid_output};
+}  // namespace replay
 
 namespace runtime {
 /// A task asked for more cores than the budget holds
@@ -298,12 +319,16 @@ inline constexpr Code units{"space.units", Category::invalid_input};
 namespace step {
 /// Step result status not accepted, rejected or stop
 inline constexpr Code bad_status{"step.bad_status", Category::invalid_output};
+/// A new solution has NaN or infinity in it; says who gave it first
+inline constexpr Code nonfinite{"step.nonfinite", Category::numerical};
 /// An exact integrator did not land on a requested output time
 inline constexpr Code output_time_missed{"step.output_time_missed", Category::invalid_output};
 /// Integrator stepped past t_end
 inline constexpr Code past_end{"step.past_end", Category::invalid_output};
 /// More than [time] max_rejects rejections in a row
 inline constexpr Code rejected_too_often{"step.rejected_too_often", Category::numerical};
+/// The solution blows up because the time step is too large for the integrator
+inline constexpr Code unstable{"step.unstable", Category::numerical};
 }  // namespace step
 
 namespace store {
@@ -410,10 +435,18 @@ inline constexpr Code snapped{"output.snapped"};
 }  // namespace output
 
 namespace plan {
+/// Nothing holds a component of a field: the solution is not unique and the matrix is singular
+inline constexpr Code free_motion{"plan.free_motion"};
+/// Params of a module that this problem never runs
+inline constexpr Code idle_params{"plan.idle_params"};
 /// More initial-data entries than the time order needs
 inline constexpr Code initial_extra{"plan.initial_extra"};
 /// Fixed dt of a grid integrator does not divide the output interval
 inline constexpr Code output_dt_mismatch{"plan.output_dt_mismatch"};
+/// A formulation module has qp_state fields that nothing updates
+inline constexpr Code state_kept{"plan.state_kept"};
+/// A module's manifest says nothing of the params it was given
+inline constexpr Code unchecked_params{"plan.unchecked_params"};
 }  // namespace plan
 
 namespace registry {

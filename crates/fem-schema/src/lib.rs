@@ -55,7 +55,7 @@ mod version;
 
 pub use diag::{Diagnostic, Diagnostics, Severity, Span, check_toml};
 pub use load::{claimed_version, from_json, from_toml, from_value, to_json};
-pub use validate::{Problem, check_value, suggest};
+pub use validate::{Problem, check_value, closest, is_cut, suggest};
 pub use version::{Schema, SchemaId, Strictness, negotiate};
 
 /// Shared ids, defined in fem-ids (D-069) and re-exported here.

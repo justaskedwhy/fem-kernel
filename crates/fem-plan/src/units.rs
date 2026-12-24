@@ -390,7 +390,7 @@ impl UnitCtx {
         let (v, u) = match self.quantity(q) {
             Ok(q) => q,
             Err(e) => {
-                d.error(codes::PLAN_PROBLEM, path, e);
+                d.error(codes::PLAN_BAD_VALUE, path, e);
                 return None;
             }
         };

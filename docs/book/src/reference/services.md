@@ -48,6 +48,7 @@ What a module can ask of the kernel while one of its operations runs. The manife
 | `core.history.info` | `handle` | Stored entry count, bytes in RAM and on disk |
 | `core.history.open` | `name`, `capacity?`, `len?` | Open a history series, optionally reserving capacity in steps |
 | `core.history.read` | `handle`, `k`, `count?`, `names?` | Read entry k (0 = newest), or count entries from k on; never changes anything |
+| `core.history.times` | `handle` | Times and steps of the stored entries, the newest first, without their vectors |
 
 ## `core.linalg`
 

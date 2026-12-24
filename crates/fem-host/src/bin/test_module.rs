@@ -17,6 +17,7 @@
 //! - `chain` / `ext.*.next`: calls `params.next` (if any) with the rest of
 //!   the chain;
 //! - `ext.*.double`: `y = 2 x`; `ext.*.square.eval`: squares `args[0]`;
+//!   `ext.*.past`: a time operator, the integral of `exp(-c (t - s)) u(s)`;
 //! - `leak`: takes a lease on its input and returns without releasing it;
 //! - `crash_with_lease`: takes a lease and exits with code 3;
 //! - `tamper`: writes into its input `x` and returns.
@@ -344,7 +345,14 @@ fn run(
                 }
                 _ => return Err(fail("solve before setup")),
             };
-            let x = lu_solve(n, m, values(input("rhs")?, "values"))?;
+            let mut x = lu_solve(n, m, values(input("rhs")?, "values"))?;
+            // A solver that is wrong, on purpose.
+            if let Some(f) = st.config["times"].as_f64() {
+                x.iter_mut().for_each(|x| *x *= f);
+            }
+            if st.config["nan"] == true {
+                x[n / 2] = f64::NAN;
+            }
             (
                 json!({}),
                 vec![
@@ -499,6 +507,37 @@ fn run(
                 .map(|x| 2.0 * x)
                 .collect();
             (json!({}), vec![("y".into(), vector(&a, &y))])
+        }
+        (_, "past") => {
+            let t = params["t"].as_f64().unwrap_or(f64::NAN);
+            let c = params["args"][0].as_f64().unwrap_or(0.0);
+            let h = params["history"].clone();
+            let times = env.service("core.history.times", json!({"handle": h}))?;
+            let times: Vec<f64> = serde_json::from_value(times["times"].clone())
+                .map_err(|e| fail(format!("times: {e}")))?;
+            // Trapezoidal rule over the entries, the newest first, and now.
+            let mut at = vec![t];
+            at.extend(times.iter().filter(|s| **s < t));
+            let skip = times.len() + 1 - at.len();
+            let mut w = vec![0.0; at.len()];
+            for k in 1..at.len() {
+                let half = 0.5 * (at[k - 1] - at[k]);
+                w[k - 1] += half * (-c * (t - at[k - 1])).exp();
+                w[k] += half * (-c * (t - at[k])).exp();
+            }
+            let answer = json!({"weight": w[0]});
+            if w.len() == 1 {
+                return Ok((answer, vec![]));
+            }
+            let past = json!({"handle": h, "first": skip, "weights": w[1..]});
+            let sum = env.service("core.history.combine", past)?;
+            let refused = env.service("core.history.close", json!({"handle": h}));
+            if refused.is_ok() {
+                return Err(fail("a module closed the history of the kernel"));
+            }
+            let mut answer = answer;
+            answer["outputs"] = json!({"memory": {"ref": sum["ref"]}});
+            (answer, vec![])
         }
         (_, "eval") => {
             let x = values(input("args")?, "values");

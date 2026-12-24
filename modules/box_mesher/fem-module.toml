@@ -43,7 +43,8 @@ type = "string"
 enum = ["tri", "quad", "tet", "hex"]
 
 [parameters.properties.order]
-description = "Order of the geometry (nodes per cell); default 1"
+description = "Order of the geometry (nodes per cell)"
+default = 1
 type = "integer"
 minimum = 1
 maximum = 2
@@ -99,6 +100,13 @@ square = ["left", "right", "bottom", "top"]
 rectangle = ["left", "right", "bottom", "top"]
 cube = ["left", "right", "bottom", "top", "back", "front"]
 box = ["left", "right", "bottom", "top", "back", "front"]
+
+# The number of cells, for the memory estimate of `fem check`.
+[geometry.x-cells]
+count = "cells"
+cell = "cell"
+default = { 2 = "quad", 3 = "hex" }
+order = "order"
 
 # What `fem conform` makes: the unit square and cube with these.
 [[conformance.cases]]

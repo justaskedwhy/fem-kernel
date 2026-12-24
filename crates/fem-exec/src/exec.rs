@@ -10,6 +10,7 @@ mod points;
 mod solve;
 mod span;
 mod stages;
+mod watch;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -190,6 +191,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         Ok(s) => s,
         Err(e) => {
             let st = Status::of_error(&e);
+            let e = run.bad_coefficient(e);
             run.errors.push(e);
             st
         }
@@ -348,6 +350,14 @@ fn begin(
     hc.cancel = opts.cancel.clone();
     hc.given = opts.given.clone();
     hc.observer = opts.observer.clone();
+    hc.allow = problem
+        .doc
+        .diagnostics
+        .iter()
+        .flat_map(|x| x.allow.clone())
+        .collect();
+    hc.keep = s.keep_intermediates && !dry;
+    d.allow(&hc.allow);
     hc.units_check = match ucx.check {
         fem_plan::units::Check::Error => UnitsCheck::Error,
         fem_plan::units::Check::Warn => UnitsCheck::Warn,
@@ -355,6 +365,7 @@ fn begin(
     };
     // Rates and times in the run's time unit.
     eng.time_unit = ucx.time_unit();
+    eng.validate = s.validate;
     let eng = Arc::new(eng);
     let host = Arc::new(Host::new(hc, registry, rt, eng.alloc.clone()));
     if let Err(e) = crate::services::register(&host, &eng) {
@@ -375,9 +386,26 @@ fn begin(
         nonlinear,
         expect,
         graph,
-        json: plan,
+        estimate,
+        shared,
+        json: mut plan,
     } = plan;
+    // Check 14: the solve must have a chance to fit.
+    let limit = eng.store().budget().limit();
+    plan["memory"]["budget_bytes"] = json!(limit);
+    if let Some(e) = estimate.filter(|e| e.least > limit) {
+        let bytes = fem_plan::estimate::bytes;
+        let m = format!(
+            "the solve needs at least {} for its {} unknowns, the budget is {}",
+            bytes(e.least),
+            e.dofs,
+            bytes(limit)
+        );
+        let x = d.error(codes::PLAN_BUDGET, "memory.budget", m);
+        x.help = Some("raise --mem or [memory] budget, or take fewer cells".into());
+    }
     let _ = eng.nonlinear.set(nonlinear);
+    let _ = eng.shared.set(shared);
     {
         let mut g = eng.linalg.lock().unwrap_or_else(|e| e.into_inner());
         for (n, u) in &pipe.linalg {
@@ -471,6 +499,7 @@ fn begin(
         plan,
         stats: BTreeMap::new(),
     };
+    run.d.sift();
     let deny = run.opts.deny_warnings && run.d.list.counts().1 > 0;
     if run.d.has_errors() || deny {
         if deny {
@@ -480,9 +509,60 @@ fn begin(
                 "warnings are errors (--deny-warnings)",
             );
         }
-        return Err(Box::new(run.finish(Status::PlanFailed, dry)));
+        // Too little memory has its own exit code.
+        let mut all = run.d.of(fem_schema::Severity::Error);
+        let memory = all.all(|e| e.code == codes::PLAN_BUDGET) && !deny;
+        drop(all);
+        let status = match memory {
+            true => Status::OutOfMemory,
+            false => Status::PlanFailed,
+        };
+        return Err(Box::new(run.finish(status, dry)));
     }
     Ok(run)
+}
+
+/// A finding of the plan phase, for run.json.
+fn plan_note(d: &fem_schema::Diagnostic) -> Value {
+    let mut v = json!({"code": d.code.as_str(), "message": d.message});
+    if !d.path.is_empty() {
+        v["at"] = json!(d.path);
+    }
+    let hints = [&d.suggestion, &d.help];
+    let hints: Vec<&str> = hints.into_iter().flatten().map(String::as_str).collect();
+    if !hints.is_empty() {
+        v["hint"] = json!(hints.join("\n"));
+    }
+    v
+}
+
+/// An error or a warning of the run, for run.json.
+fn note(e: &ErrorObject) -> Value {
+    let mut v = json!({"code": e.code.as_str(), "message": e.message});
+    let texts = [
+        ("module", &e.module),
+        ("stage", &e.stage),
+        ("hint", &e.hint),
+    ];
+    for (k, t) in texts {
+        if let Some(t) = t {
+            v[k] = json!(t);
+        }
+    }
+    if !e.details.is_empty() {
+        v["details"] = json!(e.details);
+    }
+    let causes: Vec<Value> = std::iter::successors(e.cause.as_deref(), |e| e.cause.as_deref())
+        .map(|c| {
+            let mut v = note(c);
+            v.as_object_mut().map(|m| m.remove("causes"));
+            v
+        })
+        .collect();
+    if !causes.is_empty() {
+        v["causes"] = json!(causes);
+    }
+    v
 }
 
 fn finish_failed(
@@ -503,8 +583,8 @@ fn finish_failed(
         "status": "plan_failed",
         "exit_code": 1,
         "dry_run": dry,
-        "errors": d.notes(fem_schema::Severity::Error).iter().map(|(c, m)| json!({"code": c, "message": m})).collect::<Vec<_>>(),
-        "warnings": d.notes(fem_schema::Severity::Warning).iter().map(|(c, m)| json!({"code": c, "message": m})).collect::<Vec<_>>(),
+        "errors": d.of(fem_schema::Severity::Error).map(plan_note).collect::<Vec<_>>(),
+        "warnings": d.of(fem_schema::Severity::Warning).map(plan_note).collect::<Vec<_>>(),
     });
     let _ = folder.write(
         "run.json",
@@ -830,35 +910,11 @@ impl Run {
                     .unwrap_or_default(),
             })
             .collect();
-        let note = |c: &str, m: &str, module: Option<&String>| {
-            let mut v = json!({"code": c, "message": m});
-            if let Some(m) = module {
-                v["module"] = json!(m);
-            }
-            v
-        };
-        let mut errs: Vec<Value> = self
-            .d
-            .notes(fem_schema::Severity::Error)
-            .iter()
-            .map(|(c, m)| note(c, m, None))
-            .collect();
-        errs.extend(
-            self.errors
-                .iter()
-                .map(|e| note(e.code.as_str(), &e.message, e.module.as_ref())),
-        );
-        let mut warns: Vec<Value> = self
-            .d
-            .notes(fem_schema::Severity::Warning)
-            .iter()
-            .map(|(c, m)| note(c, m, None))
-            .collect();
-        warns.extend(
-            warnings
-                .iter()
-                .map(|e| note(e.code.as_str(), &e.message, e.module.as_ref())),
-        );
+        let found = |severity| self.d.of(severity).map(plan_note);
+        let mut errs: Vec<Value> = found(fem_schema::Severity::Error).collect();
+        errs.extend(self.errors.iter().map(note));
+        let mut warns: Vec<Value> = found(fem_schema::Severity::Warning).collect();
+        warns.extend(warnings.iter().map(note));
         let (budget, peak, spills) = {
             let st = self.eng.store();
             let named = |id| self.kept.iter().find(|k| k.id == id);
@@ -916,6 +972,10 @@ impl Run {
                 }
                 if let Some(s) = &c.stage {
                     v["stage"] = json!(s);
+                }
+                if let Some((version, by)) = &c.service {
+                    v["version"] = json!(version);
+                    v["provider"] = json!(by);
                 }
                 if let Some(p) = c.parent {
                     v["parent"] = json!(p.0);

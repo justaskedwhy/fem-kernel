@@ -49,7 +49,7 @@ impl Project {
     }
 
     /// `fem` with these arguments in the project, whose settings are its own.
-    fn command(&self, args: &[&str]) -> Command {
+    pub fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_fem"));
         c.env("FEM_BUILTIN_MODULES", modules())
             .env("HOME", self.path())

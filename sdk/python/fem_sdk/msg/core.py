@@ -172,6 +172,15 @@ class HistoryReadResult(Closed):
     ref: ObjId
 
 
+class HistoryTimesParams(Closed):
+    handle: Handle
+
+
+class HistoryTimesResult(Closed):
+    steps: list[Annotated[int, _F(ge=0)]] = _F(description="Step of each entry")
+    times: list[float] = _F(description="Time of each entry, the newest first, as the weights of core.history.combine")
+
+
 class LinalgEigenParams(Closed):
     a: ObjId
     b: ObjId | None = None

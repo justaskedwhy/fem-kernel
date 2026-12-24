@@ -150,6 +150,9 @@ impl<'a> Block<'a> {
 
 /// Answers `local`, `local_facets` and `action`.
 pub fn run(a: &Allocator, c: &Call<'_>) -> Res<(serde_json::Value, Outs)> {
+    if c.op == "assemble" {
+        return whole(a, c);
+    }
     let b = Block::new(c)?;
     let meta = c.input("block")?.meta();
     if meta["out"] == "qp_state" && c.module == "test.counter" {
@@ -394,4 +397,63 @@ fn dg(b: &Block<'_>, matrix: bool, facet: bool) -> Res<Vec<f64>> {
         });
         form(p, u, v)
     }))
+}
+
+/// `dt(u) - div(grad(u)) = f` as a global system on bilinear quads whose
+/// sides are parallel to the axes; `f` is taken at the nodes.
+fn whole(a: &Allocator, c: &Call<'_>) -> Res<(serde_json::Value, Outs)> {
+    let x = c.numbers("mesh", "points")?;
+    let cells = c.indices("mesh", "blocks/0/connectivity")?;
+    let dofs = c.indices("space", "cell_dofs")?;
+    let n = c.input("space")?.meta()["num_dofs"].as_u64().unwrap_or(0) as usize;
+    let matrix = c.params["out"] == "matrix";
+    let mass = c.params["term"] == "dt";
+    let f = match c.inputs.get("coefficients") {
+        Some(_) => c.numbers("coefficients", "values")?,
+        None => vec![0.0; x.len() / 3],
+    };
+    let u = match c.inputs.get("state") {
+        Some(_) => c.numbers("state", "values")?,
+        None => vec![0.0; n],
+    };
+    let (mut v, mut rows) = (vec![0.0; n], vec![std::collections::BTreeMap::new(); n]);
+    for (nodes, dofs) in cells.chunks(4).zip(dofs.chunks(4)) {
+        let at = |i: usize, k: usize| x[3 * nodes[i] as usize + k];
+        let (hx, hy) = (at(1, 0) - at(0, 0), at(2, 1) - at(0, 1));
+        // Integrals over one side: of two functions, and of two slopes.
+        let m = |i: usize, j: usize| if i == j { 1.0 / 3.0 } else { 1.0 / 6.0 };
+        let k = |i: usize, j: usize| if i == j { 1.0 } else { -1.0 };
+        for i in 0..4 {
+            for j in 0..4 {
+                let (mx, my) = (m(i % 2, j % 2), m(i / 2, j / 2));
+                let (kx, ky) = (k(i % 2, j % 2), k(i / 2, j / 2));
+                let both = hx * hy * mx * my;
+                let stiff = hy / hx * kx * my + hx / hy * mx * ky;
+                let (r, s) = (dofs[i] as usize, dofs[j] as usize);
+                *rows[r].entry(s as i32).or_insert(0.0) += if mass { both } else { stiff };
+                v[r] += stiff * u[s] - both * f[nodes[j] as usize];
+            }
+        }
+    }
+    let bad = c.params["config"]["bad"].as_str().unwrap_or_default();
+    if bad == "entry" {
+        rows[0].insert(n as i32 - 1, 1.0);
+        rows[n - 1].insert(0, 1.0);
+    }
+    if !matrix {
+        let o = Make::new::<types::Vector>(a, json!({})).f64("values", &[n], Unit::ONE, &v);
+        return Ok((json!({}), vec![("vector".into(), o.done())]));
+    }
+    let mut ptr = vec![0i64];
+    ptr.extend(rows.iter().scan(0, |s, r| {
+        *s += r.len() as i64;
+        Some(*s)
+    }));
+    let ix: Vec<i32> = rows.iter().flat_map(|r| r.keys().copied()).collect();
+    let data: Vec<f64> = rows.iter().flat_map(|r| r.values().copied()).collect();
+    let o = Make::new::<types::CsrMatrix>(a, json!({"shape": [n, n]}))
+        .i64("indptr", &[ptr.len()], &ptr)
+        .i32("indices", &[ix.len()], &ix)
+        .f64("data", &[data.len()], Unit::ONE, &data);
+    Ok((json!({}), vec![("matrix".into(), o.done())]))
 }

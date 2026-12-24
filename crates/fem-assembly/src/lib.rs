@@ -40,8 +40,8 @@ use fem_space::{Constraints, FunctionSpace};
 
 pub use crate::batch::{CoeffSource, PointFn, Points};
 pub use crate::csr::{CsrMatrix, Pattern, vector_from_pxf, vector_to_pxf};
-pub use crate::fold::{ConstraintMap, distribute, fold_vector};
-pub use crate::plan::{AssemblyPlan, Work, facet_needs};
+pub use crate::fold::{ConstraintMap, distribute, fold_matrix, fold_vector};
+pub use crate::plan::{AssemblyPlan, Work, block_for, facet_needs};
 
 /// Errors of this crate.
 #[derive(Debug, thiserror::Error)]

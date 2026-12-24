@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use fem_host::{CallSpec, Host, InstanceId, ServiceCtx};
 use fem_ids::{Hash256, HistoryId, IdGen, ObjectId, TaskId, codes};
+use fem_plan::load::Validate;
 use fem_plan::resolve::NewtonSettings;
 use fem_pxf::PxfObject;
 use fem_runtime::{Runtime, TaskCtx, TaskMode, TaskSpec};
@@ -23,6 +24,8 @@ use crate::system::{At, System};
 const PART: &str = "\u{1f}values.";
 /// After the name of a history: the steps and times of its entries.
 const STAMPS: &str = "\u{1f}stamps";
+/// In place of the module: the kernel's histories for time operators.
+const PAST: &str = "\u{1f}past";
 /// How often a step of Newton's method may be halved (`line_search`).
 const HALVINGS: u32 = 10;
 /// A residual this much larger than the smallest one so far has diverged.
@@ -66,6 +69,9 @@ pub struct LinalgSlot {
 pub enum Handle {
     /// A history series.
     History(HistoryId),
+    /// The kernel's own history of a field, for time operators: to read
+    /// (D-139).
+    Past(HistoryId),
     /// A factorization: slot and matrix hash.
     Factor(String, Arc<PxfObject>),
 }
@@ -101,6 +107,10 @@ pub struct Engine {
     /// States a module emitted (`core.output.emit`), with their times;
     /// the scheduler writes them after the call.
     pub emitted: Mutex<Vec<(f64, Vec<f64>)>>,
+    /// What is checked of the results (D-137).
+    pub validate: Validate,
+    /// Objects of the graph that a process reads (D-055).
+    pub shared: std::sync::OnceLock<std::collections::BTreeSet<String>>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -130,7 +140,15 @@ impl Engine {
             nonlinear: std::sync::OnceLock::new(),
             time_unit: Unit::ONE,
             emitted: Mutex::new(Vec::new()),
+            validate: Validate::Basic,
+            shared: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The allocator for an object of the graph, by who reads it.
+    pub fn alloc_of(&self, object: &str) -> fem_shm::Allocator {
+        let shared = self.shared.get().is_some_and(|s| s.contains(object));
+        self.alloc.placed(shared)
     }
 
     /// When Newton stops.
@@ -451,7 +469,7 @@ impl Engine {
         x0: Option<Arc<PxfObject>>,
     ) -> Res<(Arc<PxfObject>, Value)> {
         let id = self.linalg_setup(host, cx, slot, a)?;
-        let mut spec = staged(CallSpec::run("solve").input("rhs", b));
+        let mut spec = staged(CallSpec::run("solve").input("rhs", b.clone()));
         if let Some(x) = x0 {
             spec = spec.input("x0", x);
         }
@@ -473,6 +491,7 @@ impl Engine {
             )
             .with_stage("solve"));
         }
+        self.check_solution(slot, a, &b, &x)?;
         let mut g = self.linalg.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(s) = g.get_mut(slot) {
             s.solves += 1;
@@ -483,6 +502,63 @@ impl Engine {
             s.fell_back += u64::from(report["fell_back"] == true);
         }
         Ok((x, report))
+    }
+
+    /// The solution is finite and, with `--validate strict`, solves the
+    /// system.
+    fn check_solution(&self, slot: &str, a: &PxfObject, b: &PxfObject, x: &PxfObject) -> Res<()> {
+        if self.validate == Validate::Off {
+            return Ok(());
+        }
+        let bad = |e: fem_assembly::AssemblyError| ErrorObject::new(e.code(), e.to_string());
+        let x = fem_assembly::vector_from_pxf(x).map_err(bad)?;
+        if let Some(k) = x.iter().position(|v| !v.is_finite()) {
+            let m = format!(
+                "linalg.{slot} gave {} for unknown {k}, so the matrix has no usable inverse",
+                x[k]
+            );
+            return Err(ErrorObject::new(codes::LINALG_SINGULAR, m).with_stage("solve"));
+        }
+        if self.validate < Validate::Strict {
+            return Ok(());
+        }
+        let (a, b) = (
+            fem_assembly::CsrMatrix::from_pxf(a).map_err(bad)?,
+            fem_assembly::vector_from_pxf(b).map_err(bad)?,
+        );
+        let ax = a.matvec(&x);
+        let size = |v: &mut dyn Iterator<Item = f64>| v.map(|x| x * x).sum::<f64>().sqrt();
+        let off = size(&mut ax.iter().zip(&b).map(|(p, q)| p - q));
+        // Rounding in A x, which is all that a stiff system leaves.
+        let rows = a.pattern.indptr.windows(2);
+        let widest = rows
+            .map(|w| {
+                a.data[w[0] as usize..w[1] as usize]
+                    .iter()
+                    .map(|v| v.abs())
+                    .sum::<f64>()
+            })
+            .fold(0.0, f64::max);
+        let round = 1e-12 * widest * size(&mut x.iter().copied());
+        let norm = size(&mut b.iter().copied());
+        // What the solver was asked for, with some room.
+        let g = self.linalg.lock().unwrap_or_else(|e| e.into_inner());
+        let asked = g
+            .get(slot)
+            .and_then(|s| s.params.get("rtol"))
+            .and_then(Value::as_f64);
+        let limit = (10.0 * asked.unwrap_or(0.0)).max(1e-7);
+        if off <= limit * norm + round {
+            return Ok(());
+        }
+        let residual = off / norm.max(f64::MIN_POSITIVE);
+        let m = format!(
+            "the solution of linalg.{slot} leaves a residual of {residual:.1e} of the right-hand side; at most {limit:.1e} is allowed (--validate strict)"
+        );
+        Err(ErrorObject::new(codes::LINALG_RESIDUAL, m)
+            .with_stage("solve")
+            .with_detail("residual", residual)
+            .with_detail("limit", limit))
     }
 
     /// Eigenpairs of `a x = lambda b x` from `slot` (D-118): the
@@ -605,6 +681,94 @@ impl Engine {
         }
     }
 
+    /// Asks the time operators of the equations for their values at `t`
+    /// (D-139). Every assembly at `t` until the next accepted step uses
+    /// them. Not to be called from a task.
+    pub fn time_operators(&self, host: &Host, sys: &System, t: f64) -> Res<()> {
+        let all = &sys.forms.time_operators;
+        if all.is_empty() || sys.time_values(t).is_some() {
+            return Ok(());
+        }
+        let mut out = BTreeMap::new();
+        for o in all {
+            let u = &o.used;
+            let none = || {
+                let m = format!("{}: there is no history of {}", u.op, u.field);
+                ErrorObject::new(codes::STORE_HISTORY_UNKNOWN, m)
+            };
+            let h = self.named_history(PAST, &u.field).ok_or_else(none)?;
+            let n = sys.field(&u.field).ok_or_else(none)?.space.num_dofs();
+            let h = self.past_handle(h);
+            let v = fem_host::plugs::time_value(host, &u.op, t, &h, n, &o.args)?;
+            out.insert(u.weight.clone(), vec![v.weight]);
+            out.insert(u.memory.clone(), v.memory.unwrap_or_else(|| vec![0.0; n]));
+        }
+        sys.set_time_values(t, Arc::new(out));
+        Ok(())
+    }
+
+    /// The handle time operators read `h` with.
+    fn past_handle(&self, h: HistoryId) -> String {
+        let known = {
+            let all = self.handles.lock().unwrap_or_else(|e| e.into_inner());
+            let mut all = all.iter();
+            all.find(|(_, x)| matches!(x, Handle::Past(id) if *id == h))
+                .map(|(n, _)| *n)
+        };
+        match known {
+            Some(n) => format!("h:{n}"),
+            // Takes the lock again.
+            None => self.handle(Handle::Past(h)),
+        }
+    }
+
+    /// Adds an accepted state to the histories that time operators read.
+    pub fn remember(&self, sys: &System, u: &[f64], t: f64, step: u64) -> Res<()> {
+        let mut done: Vec<&str> = Vec::new();
+        for o in &sys.forms.time_operators {
+            let name = o.used.field.as_str();
+            let Some(f) = sys.field(name).filter(|_| !done.contains(&name)) else {
+                continue;
+            };
+            done.push(name);
+            let own = u[f.range()].to_vec();
+            let h = match self.named_history(PAST, name) {
+                Some(h) => h,
+                None => {
+                    let h = self.open_past(own.len(), f.def.unit)?;
+                    self.name_history(PAST, name, h);
+                    let stamps = self.open_past(2, Unit::ONE)?;
+                    self.add_history_part(h, None, stamps);
+                    h
+                }
+            };
+            let stamps = self.history_stamps(h);
+            self.with_store_ctx("history.append", move |st, ctx| {
+                st.history_append(ctx, h, &own).map_err(store_err)?;
+                match stamps {
+                    Some(s) => st
+                        .history_append(ctx, s, &[step as f64, t])
+                        .map_err(store_err),
+                    None => Ok(()),
+                }
+            })?;
+        }
+        sys.forget_time_values();
+        Ok(())
+    }
+
+    fn open_past(&self, len: usize, unit: Unit) -> Res<HistoryId> {
+        let meta = fem_pxf::ArrayMeta {
+            dtype: fem_pxf::DType::F64,
+            shape: [len].into_iter().collect(),
+            unit: Some(unit),
+        };
+        let owner = Owner::Kernel("operators");
+        self.store()
+            .history_open(meta, None, owner)
+            .map_err(store_err)
+    }
+
     /// Closes every history (between the levels of a study).
     pub fn close_histories(&self) {
         let mut st = self.store();
@@ -647,7 +811,9 @@ impl Engine {
         t: f64,
         limits: NewtonSettings,
     ) -> Res<(Newton, bool)> {
-        let mut n = Newton::new(self.system()?, u0, t, limits)?;
+        let sys = self.system()?;
+        self.time_operators(host, &sys, t)?;
+        let mut n = Newton::new(sys, u0, t, limits)?;
         loop {
             let r = self.par("residual", n.residual())?;
             match n.check(r)? {
@@ -828,12 +994,14 @@ impl Newton {
             return Err(ErrorObject::new(
                 codes::NONLINEAR_DIVERGED,
                 format!(
-                    "Newton diverged in iteration {k} at t = {}: the residual went from {least:e} to {n:e}",
-                    self.t
+                    "Newton diverged in iteration {k} at t = {}: the residual went from {least:.1e} to {n:.1e} ({})",
+                    self.t,
+                    history(&self.norms)
                 ),
             )
+            .with_detail("residuals", json!(self.norms))
             .with_stage("solve")
-            .with_hint("start closer with [initial] or load steps, or set [nonlinear] line_search = true"));
+            .with_hint("set [nonlinear] line_search = true, start closer with [initial], or raise the load in steps with [time] end and dt0; in a problem with time steps take a smaller dt0"));
         }
         Ok(if n <= self.enough() || (k > 0 && n == 0.0) {
             NewtonStep::Converged
@@ -902,6 +1070,55 @@ impl Newton {
             self.last = Some(Arc::new((Arc::unwrap_or_clone(old), du)));
         }
         Ok(())
+    }
+}
+
+/// The residuals of all iterations, short.
+fn history(norms: &[f64]) -> String {
+    let all: Vec<String> = norms.iter().map(|n| format!("{n:.1e}")).collect();
+    match all.len() {
+        0..=12 => all.join(", "),
+        n => format!("{}, ..., {}", all[..3].join(", "), all[n - 8..].join(", ")),
+    }
+}
+
+impl Newton {
+    /// The error when the iterations are used up: what the residuals did,
+    /// and what helps then.
+    pub fn gave_up(&self, t: f64) -> ErrorObject {
+        let (n, k) = (&self.norms, self.iterations());
+        let last = n.last().copied().unwrap_or(0.0);
+        // The mean factor per iteration at the end.
+        let back = n.len().saturating_sub(1).min(4);
+        let before = n[n.len() - 1 - back];
+        let factor = (last / before).powf(1.0 / back.max(1) as f64);
+        let (what, hint) = if factor > 1.05 {
+            (
+                "grow".to_string(),
+                "it diverges: set [nonlinear] line_search = true, start closer with [initial], or raise the load in steps with [time] end and dt0",
+            )
+        } else if factor > 0.9 {
+            (
+                format!("stay near {last:.1e}"),
+                "it stagnates: when that is small enough, loosen [nonlinear] rtol or atol; when not, set its line_search = true, and check a derivative that a module gives by hand",
+            )
+        } else {
+            (
+                format!("still shrink, {factor:.2} times per iteration"),
+                "it is on its way: raise [nonlinear] max_iterations, or start closer with [initial] or load steps",
+            )
+        };
+        ErrorObject::new(
+            codes::NONLINEAR_NOT_CONVERGED,
+            format!(
+                "Newton did not converge in {k} iterations at t = {t}: the residuals {what} ({}); {:.1e} is enough",
+                history(n),
+                self.enough()
+            ),
+        )
+        .with_stage("solve")
+        .with_detail("residuals", json!(n))
+        .with_hint(hint)
     }
 }
 

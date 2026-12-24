@@ -550,7 +550,7 @@ fn nonlinear_settings() {
     }
     fails_with(
         &format!("{HEAT}\n[nonlinear]\nrtol = 1e-8\n"),
-        "plan.problem",
+        "plan.unused_key",
         "stationary",
     );
 }
@@ -654,7 +654,7 @@ fn eigen_tables_are_checked() {
     // A target without the choice, or in another unit than K over M.
     bad(
         &eigen(&format!("{both}\ntarget = 3"), SLOT),
-        "plan.problem",
+        "plan.bad_value",
         "only used with",
     );
     let wrong = format!("{both}\n{}", target.replace("m^-2", "s"));

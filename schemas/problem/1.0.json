@@ -35,6 +35,13 @@
       },
       "description": "name = expression (D-032)"
     },
+    "operators": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Other names for operators in the weak form: name = \"<module id>:<operator>\" or a built-in one. A name is a word or a single sign such as Δ (D-137, D-139)"
+    },
     "geometry": {
       "type": "object",
       "description": "Free-form, passed to the mesher as JSON params (D-097)"
@@ -203,6 +210,10 @@
     "failure": {
       "$ref": "#/$defs/Failure",
       "description": "What a failed time step does"
+    },
+    "diagnostics": {
+      "$ref": "#/$defs/Diagnostics",
+      "description": "How much a run checks and what it warns about"
     },
     "runtime": {
       "$ref": "#/$defs/Runtime",
@@ -1216,6 +1227,36 @@
           "type": "boolean",
           "description": "Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use. The numbering of a function_space module is never changed (D-083)",
           "default": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "Diagnostics": {
+      "type": "object",
+      "description": "Checks and warnings",
+      "properties": {
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Codes of warnings that are meant to be so, such as plan.free_motion: they are not shown or counted, and only the log has them",
+          "default": []
+        },
+        "validate": {
+          "type": "string",
+          "enum": [
+            "off",
+            "basic",
+            "strict"
+          ],
+          "description": "What a run checks of its own results (--validate). off: only what it needs to go on. basic: every solution is finite and does not blow up. strict: also the residual of every linear solve, and compiled kernels against the reference evaluator on cells of the run",
+          "default": "basic"
+        },
+        "keep_intermediates": {
+          "type": "boolean",
+          "description": "Write what goes into and out of every module call to objects/ of the run folder, so that `fem replay` can make the calls again. This can be large",
+          "default": false
         }
       },
       "additionalProperties": false

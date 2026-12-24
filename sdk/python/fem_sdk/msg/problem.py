@@ -56,6 +56,14 @@ class Dev(Closed):
     modules: list[str] | None = _F(default=None, description="Local module folders run unpinned")
 
 
+class Diagnostics(Closed):
+    """Checks and warnings"""
+
+    allow: list[str] | None = _F(default=None, description="Codes of warnings that are meant to be so, such as plan.free_motion: they are not shown or counted, and only the log has them")
+    keep_intermediates: bool | None = _F(default=None, description="Write what goes into and out of every module call to objects/ of the run folder, so that `fem replay` can make the calls again. This can be large")
+    validate_: Literal["off", "basic", "strict"] | None = _F(default=None, alias="validate", description="What a run checks of its own results (--validate). off: only what it needs to go on. basic: every solution is finite and does not blow up. strict: also the residual of every linear solve, and compiled kernels against the reference evaluator on cells of the run")
+
+
 class Eigen(Closed):
     """An eigenvalue problem K x = lambda M x, in place of [equations]; the module in [linalg.eigen] solves it (D-117, D-126)"""
 
@@ -189,6 +197,7 @@ class ProblemFile(Closed):
     coefficients: dict[str, Union[Value, ProblemFileCoefficientsValue2]] | None = _F(default=None, description="name = value (D-031, D-033)")
     constraint: list[Constraint] | None = _F(default=None, description="Periodic boundaries")
     dev: Dev | None = _F(default=None, description="Dev mode: run modules that are not pinned or tested")
+    diagnostics: Diagnostics | None = _F(default=None, description="How much a run checks and what it warns about")
     eigen: Eigen | None = _F(default=None, description="An eigenvalue problem, in place of [equations]")
     equations: Equations | None = _F(default=None, description="The weak form to solve, or a formulation module in its place")
     expect: ProblemFileExpect | None = _F(default=None, description="Checked after the run; for examples and tests (D-050)")
@@ -209,6 +218,7 @@ class ProblemFile(Closed):
     modules: Modules | None = _F(default=None, description="Where modules are searched, and how they are updated")
     monolithic: Span | None = _F(default=None, description="One module that does the whole solve")
     nonlinear: Nonlinear | None = _F(default=None, description="When Newton's method stops")
+    operators: dict[str, str] | None = _F(default=None, description="Other names for operators in the weak form: name = \"<module id>:<operator>\" or a built-in one. A name is a word or a single sign such as Δ (D-137, D-139)")
     output: Output | None = _F(default=None, description="When results are written, and which")
     postprocessor: list[Slot] | None = _F(default=None, description="Modules that compute values and fields from the solution")
     runtime: Runtime | None = _F(default=None, description="Threads and other settings of the machine")

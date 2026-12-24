@@ -42,39 +42,46 @@ type = "object"
 additionalProperties = false
 
 [parameters.properties.method]
-description = "newmark (default, implicit) or central_difference (explicit, lumped mass; the step must stay below the stability limit)"
+description = "newmark (implicit) or central_difference (explicit, lumped mass; the step must stay below the stability limit)"
+default = "newmark"
 type = "string"
 enum = ["newmark", "central_difference"]
 
 [parameters.properties.beta]
-description = "Newmark beta; default 0.25 (average acceleration)"
+description = "Newmark beta; 0.25 is average acceleration"
+default = 0.25
 type = "number"
 exclusiveMinimum = 0
 maximum = 0.5
 
 [parameters.properties.gamma]
-description = "Newmark gamma; default 0.5 (no numerical damping)"
+description = "Newmark gamma; 0.5 has no numerical damping"
+default = 0.5
 type = "number"
 minimum = 0
 maximum = 1
 
 [parameters.properties.lumping]
-description = "central_difference: hrz (default, positive for every order) or row_sum"
+description = "central_difference: hrz (positive for every order) or row_sum"
+default = "hrz"
 type = "string"
 enum = ["hrz", "row_sum"]
 
 [parameters.properties.output]
-description = "exact (default): shorten steps to end on output times; grid: let the kernel interpolate or snap"
+description = "exact: shorten steps to end on output times; grid: let the kernel interpolate or snap"
+default = "exact"
 type = "string"
 enum = ["exact", "grid"]
 
 [parameters.properties.newton_rtol]
-description = "Nonlinear problems: size of the last Newton update relative to the state; default 1e-10"
+description = "Nonlinear problems: size of the last Newton update relative to the state"
+default = 1e-10
 type = "number"
 exclusiveMinimum = 0
 
 [parameters.properties.max_newton]
-description = "Newton iterations before the step is rejected and halved; default 12"
+description = "Newton iterations before the step is rejected and halved"
+default = 12
 type = "integer"
 minimum = 1
 

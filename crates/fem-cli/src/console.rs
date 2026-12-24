@@ -200,14 +200,19 @@ pub fn outcome(con: &Console, out: &Outcome, all: bool) {
         ),
         s => format!("{}: {dir}", s.name()),
     };
+    let memory = out.plan.as_ref().map(|p| &p["memory"]);
+    let memory = memory.filter(|_| out.status == Status::Planned);
     let errors = out.diags.list.counts().0 + out.errors.len();
     let warnings = warning_counts(out);
     if con.json {
         println!(
             "{}",
-            json!({"status": out.status.name(), "exit_code": out.status.exit_code(), "run_dir": dir, "steps": out.steps, "outputs": out.outputs.len(), "validated": out.unverified.is_empty(), "expect": out.expect.iter().map(|r| r.to_json()).collect::<Vec<_>>(), "errors": errors, "warnings": warnings})
+            json!({"status": out.status.name(), "exit_code": out.status.exit_code(), "run_dir": dir, "steps": out.steps, "outputs": out.outputs.len(), "validated": out.unverified.is_empty(), "expect": out.expect.iter().map(|r| r.to_json()).collect::<Vec<_>>(), "errors": errors, "warnings": warnings, "memory": memory})
         );
     } else if con.level > -2 {
+        if let Some(m) = memory {
+            println!("{}", fem_exec::memory_line(m));
+        }
         for r in &out.expect {
             println!("expect {r}");
         }

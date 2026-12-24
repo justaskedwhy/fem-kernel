@@ -5,17 +5,17 @@
 
 use std::collections::BTreeMap;
 
-use fem_form::{NodeKind, Op, derivative};
-use fem_host::ModuleRecord;
+use fem_form::{ExprId, NodeKind, Op, WeakForm, derivative};
+use fem_host::{Host, ModuleRecord};
 use fem_ids::{codes, warnings};
 use fem_schema::generated::problem::{BcOn, ProblemFile};
-use fem_schema::{check_value, suggest};
+use fem_schema::{check_value, closest, is_cut, suggest};
 use serde_json::{Map, Value as Json, json};
 
 use crate::diag::Diags;
 use crate::lower::Forms;
 use crate::resolve::{Pipeline, SlotUse};
-use crate::units::UnitCtx;
+use crate::units::{UnitCtx, Val};
 
 /// `params` of every slot against the `[parameters]` of its module, and
 /// `[geometry]` against that of the mesher.
@@ -55,7 +55,7 @@ fn against(
             let m = format!(
                 "{who} declares no [{table}] in its manifest, so {what} not checked; the module may ignore keys of it"
             );
-            d.warn(codes::PLAN_PROBLEM, at, m);
+            d.warn(warnings::PLAN_UNCHECKED_PARAMS, at, m);
         }
         return;
     }
@@ -65,12 +65,64 @@ fn against(
             for p in list {
                 let x = d.error(p.code, &p.path, format!("{who}: {}", p.message));
                 x.suggestion = p.suggestion;
-                x.help = p.help;
+                x.help = p.help.map(|h| match is_cut(&h) {
+                    true => format!("{h} (fem modules show {} lists them)", rec.id),
+                    false => h,
+                });
             }
         }
         // The registry refuses such a manifest, unless the caller made it.
         Err(e) => {
             d.error(codes::HOST_MANIFEST, at, format!("{who}: {e}"));
+        }
+    }
+}
+
+/// Initial values that contradict the boundary values at the start (Check
+/// 10, D-036), as far as both are the same everywhere; where a boundary is,
+/// and so the rest, only the mesh can say: the run compares those.
+pub fn start(doc: &ProblemFile, ucx: &UnitCtx, forms: &Forms, t: f64, d: &mut Diags) {
+    // Values that no point changes.
+    let fixed = |v: &Val| {
+        let at = |x: [f64; 3]| v.at(&x, t);
+        let a = at([0.0; 3]);
+        let same = [[0.31, 0.72, 0.53], [-1.3, 2.9, 0.17], [7.1, -0.4, -3.7]];
+        (a.is_finite() && same.into_iter().all(|x| at(x) == a)).then_some(a)
+    };
+    for (k, bc) in doc.bc.iter().enumerate() {
+        let field = forms.fields.iter().find(|f| f.name == bc.field);
+        let (None, Some(f), Some(v)) = (&bc.use_, field, &bc.value) else {
+            continue;
+        };
+        let start = doc.initial.get(&f.name).and_then(|g| g.extra.get("value"));
+        let Some(Ok(start)) = start.map(|v| ucx.values(v, f.ncomp)) else {
+            continue;
+        };
+        let one = bc.params.get("component").and_then(Json::as_u64);
+        let given = match one {
+            None => ucx.values(v, f.ncomp),
+            Some(_) => ucx.value(v).map(|v| vec![v]),
+        };
+        let Ok(given) = given else { continue };
+        let first = one.unwrap_or(0) as usize;
+        for (i, b) in given.iter().enumerate() {
+            let Some((a, b)) = start.get(first + i).and_then(fixed).zip(fixed(b)) else {
+                continue;
+            };
+            if (a - b).abs() <= 1e-9 * (1.0 + a.abs().max(b.abs())) {
+                continue;
+            }
+            let name = match f.ncomp {
+                1 => f.name.clone(),
+                _ => format!("component {} of {}", first + i, f.name),
+            };
+            let m = format!("{name} is {b} here at the start, t = {t}, but [initial] says {a}");
+            let x = d.error(codes::PLAN_INITIAL_CONDITIONS, &format!("bc[{k}].value"), m);
+            x.help = Some(
+                "make the two equal at the start; a boundary value may change from there with t"
+                    .into(),
+            );
+            break;
         }
     }
 }
@@ -97,12 +149,7 @@ pub fn conditions(doc: &ProblemFile, ucx: &UnitCtx, pipe: &Pipeline, forms: &For
             tags.check(t, &at, d);
         }
         let Some(f) = forms.fields.iter().find(|f| f.name == bc.field) else {
-            d.no_field(
-                codes::PLAN_PROBLEM,
-                &format!("{p}.field"),
-                &bc.field,
-                &names,
-            );
+            d.no_field(&format!("{p}.field"), &bc.field, &names);
             continue;
         };
         // A module's own business; the kernel checks what it answers.
@@ -118,7 +165,7 @@ pub fn conditions(doc: &ProblemFile, ucx: &UnitCtx, pipe: &Pipeline, forms: &For
         }
         let Some(v) = &bc.value else {
             let m = "a bc entry needs a value, or a module in `use`";
-            d.error(codes::PLAN_PROBLEM, &p, m);
+            d.error(codes::PLAN_MISSING_KEY, &p, m);
             continue;
         };
         let given = match bc.params.get("component") {
@@ -129,7 +176,7 @@ pub fn conditions(doc: &ProblemFile, ucx: &UnitCtx, pipe: &Pipeline, forms: &For
             Some(_) => {
                 let at = format!("{p}.params.component");
                 let m = format!("component must be 0 to {}", f.ncomp - 1);
-                d.error(codes::PLAN_PROBLEM, &at, m);
+                d.error(codes::PLAN_BAD_VALUE, &at, m);
                 continue;
             }
         };
@@ -139,7 +186,7 @@ pub fn conditions(doc: &ProblemFile, ucx: &UnitCtx, pipe: &Pipeline, forms: &For
                 ucx.same("the boundary value", v[0].unit(), f.unit, &at, d);
             }
             Err(e) => {
-                d.error(codes::PLAN_PROBLEM, &at, e);
+                d.error(codes::PLAN_BAD_VALUE, &at, e);
             }
         }
     }
@@ -160,6 +207,112 @@ pub fn conditions(doc: &ProblemFile, ucx: &UnitCtx, pipe: &Pipeline, forms: &For
     for t in asked {
         tags.check(t, at, d);
     }
+}
+
+/// Warns about a component that nothing holds: the equations see the field
+/// only through its derivatives, so they do not change when a constant is
+/// added to it, and no `[[bc]]` fixes the constant.
+pub fn free_motion(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
+    // The rigid motions of an eigenproblem are solutions like any other, and
+    // what a module integrates by itself cannot be seen here.
+    if forms.eigen || forms.module.is_some() || pipe.spans.iter().any(|s| s.replaces("bc")) {
+        return;
+    }
+    for f in &forms.fields {
+        let used = forms.eqs.iter().any(|e| e.form.trial.contains(&f.name));
+        let sees = |e: &crate::lower::Equation| sees_value(&e.form, &f.name);
+        if !used || forms.time_order(&f.name) > 0.0 || forms.eqs.iter().any(sees) {
+            continue;
+        }
+        let mut free = vec![true; f.ncomp];
+        let mut any = false;
+        for bc in doc.bc.iter().filter(|bc| bc.field == f.name) {
+            any = true;
+            let one = bc.params.get("component").and_then(Json::as_u64);
+            match one.filter(|_| bc.use_.is_none()) {
+                Some(c) => free
+                    .iter_mut()
+                    .skip(c as usize)
+                    .take(1)
+                    .for_each(|x| *x = false),
+                None => free.fill(false),
+            }
+        }
+        let free: Vec<usize> = (0..f.ncomp).filter(|c| free[*c]).collect();
+        if free.is_empty() {
+            continue;
+        }
+        let name = &f.name;
+        let axis = |c: &usize| match "xyz".chars().nth(*c) {
+            Some(x) if f.ncomp <= 3 => format!("{x} (component {c})"),
+            _ => format!("component {c}"),
+        };
+        let (what, hold) = if f.ncomp == 1 {
+            (format!("a constant added to {name}"), name.clone())
+        } else {
+            let list = free.iter().map(axis).collect::<Vec<_>>().join(" and ");
+            (
+                format!("a shift of {name} in {list}"),
+                format!("{name} there"),
+            )
+        };
+        let m = format!(
+            "nothing holds {name}: {what} changes no equation, so the solution is not unique and the matrix is singular"
+        );
+        let at = if any { "bc" } else { "equations.weak_form" };
+        d.warn(warnings::PLAN_FREE_MOTION, at, m).help =
+            Some(format!("fix {hold} on some boundary with a [[bc]]"));
+    }
+}
+
+/// Does some term change when a constant is added to `field`? In doubt yes.
+fn sees_value(form: &WeakForm, field: &str) -> bool {
+    /// What a node is to the field.
+    #[derive(Copy, Clone, PartialEq)]
+    enum Of {
+        /// It does not have the field in it.
+        None,
+        /// The field times a number: its derivatives do not see a constant.
+        Plain,
+        /// Only derivatives of the field.
+        Slope,
+        /// Its value depends on the value of the field.
+        Value,
+    }
+    let g = &form.graph;
+    // Arguments come before the nodes that use them.
+    let mut of: Vec<Of> = Vec::with_capacity(g.len());
+    for n in g.nodes() {
+        let at = |a: &ExprId| of[a.index()];
+        let is = match &n.kind {
+            NodeKind::Trial(name) if name == field => Of::Plain,
+            NodeKind::Op(op, args) => {
+                let most = |k: Of| args.iter().any(|a| at(a) == k);
+                let number = |a: &ExprId| matches!(g.node(*a).kind, NodeKind::Const(_));
+                let linear = match op {
+                    Op::Neg | Op::Restrict(_) => true,
+                    Op::Mul => args.iter().any(number),
+                    _ => false,
+                };
+                if most(Of::Value) {
+                    Of::Value
+                } else if !most(Of::Plain) {
+                    if most(Of::Slope) { Of::Slope } else { Of::None }
+                } else {
+                    match op {
+                        Op::Grad | Op::Div | Op::Curl | Op::Jump => Of::Slope,
+                        _ if linear => Of::Plain,
+                        _ => Of::Value,
+                    }
+                }
+            }
+            NodeKind::Time(_, a) if at(a) != Of::None => Of::Value,
+            _ => Of::None,
+        };
+        of.push(is);
+    }
+    let seen = |t: &fem_form::Term| matches!(of[t.expr.index()], Of::Plain | Of::Value);
+    form.terms.iter().any(seen)
 }
 
 /// The tags the mesh will have, when the mesher's manifest says so.
@@ -217,11 +370,11 @@ impl Tags {
             return;
         }
         let m = format!("tag \"{tag}\" is not one that {} makes here", self.who);
-        let x = d.error(codes::PLAN_PROBLEM, at, m);
+        let x = d.error(codes::PLAN_UNKNOWN_TAG, at, m);
         x.suggestion = suggest(tag, known).map(|s| format!("did you mean \"{s}\"?"));
         x.help = Some(match known.is_empty() {
             true => "it makes no tags".into(),
-            false => format!("its tags are {}", known.join(", ")),
+            false => format!("its tags are {}", closest(tag, known)),
         });
     }
 }
@@ -242,23 +395,11 @@ pub fn settings(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags
             x.help = Some("leave the key out: every writer then gets the ordering it takes".into());
         }
     }
-    if let Some(u) = &pipe.formulation {
-        if u.record.capability("assembles_global") == Some(&Json::Bool(true)) {
-            d.error(
-                codes::PLAN_NOT_SUPPORTED,
-                "equations.use",
-                format!(
-                    "{} assembles the global system itself (capability assembles_global), which is not supported yet: formulation/1 has no operation for it",
-                    u.record.label()
-                ),
-            );
-        }
-    }
     let on = doc.failure.as_ref().and_then(|f| f.on_numerical);
     let retry = on.is_some_and(|o| o.to_string() == "retry_smaller_dt");
     if retry && pipe.integrator.is_none() {
         let m = "retry_smaller_dt needs a [time_integrator], whose steps can be repeated with a smaller dt";
-        d.error(codes::PLAN_PROBLEM, "failure.on_numerical", m);
+        d.error(codes::PLAN_UNUSED_KEY, "failure.on_numerical", m);
     }
     // A timeout is for the calls of a module (D-081).
     let no_module = |t: bool, u: bool| t && !u;
@@ -274,7 +415,7 @@ pub fn settings(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags
     }
     for at in alone {
         let m = "timeout limits the calls of a module, and there is no module in `use` here";
-        d.error(codes::PLAN_PROBLEM, &format!("{at}.timeout"), m);
+        d.error(codes::PLAN_UNUSED_KEY, &format!("{at}.timeout"), m);
     }
     // Slots by name: which others a module asks for shows only in the run.
     let idle = [
@@ -289,7 +430,7 @@ pub fn settings(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags
                 "this problem never runs {}, so its params do nothing",
                 u.record.label()
             );
-            d.warn(codes::PLAN_PROBLEM, &format!("{}.params", u.slot), m);
+            d.warn(warnings::PLAN_IDLE_PARAMS, &format!("{}.params", u.slot), m);
         }
     }
 }
@@ -461,5 +602,42 @@ pub fn finite_differences(forms: &Forms, d: &mut Diags) {
             "the operator {name} has no derivative, so the Jacobian uses finite differences for it (allow_fd in its manifest); Newton may converge more slowly"
         );
         d.warn(warnings::FORM_FINITE_DIFFERENCE, "equations.weak_form", m);
+    }
+}
+
+/// The operators of the equations (D-032, D-139): the modules that provide
+/// them take part in the run, and those on the history of a field have one.
+pub fn operators(host: &Host, pipe: &Pipeline, forms: &Forms, steps: bool, d: &mut Diags) {
+    let at = "equations.weak_form";
+    let used = forms.operators();
+    let modules = host.registry().modules();
+    let all = modules.flat_map(|m| m.operators().map(move |o| (m, o)));
+    for (m, o) in all.filter(|(_, o)| used.contains(&o.name)) {
+        let there = pipe.providers.iter().any(|u| u.record.id == m.id);
+        if o.entry.eval_service.is_some() && !there {
+            let e = d.error(
+                codes::PLAN_SERVICE_MISSING,
+                at,
+                format!(
+                    "the operator {} is used, but its module takes no part in the problem",
+                    o.id
+                ),
+            );
+            e.help = Some(format!(
+                "add\n[[service_provider]]\nuse = \"{}@^{}.{}\"",
+                m.id, m.version.major, m.version.minor
+            ));
+        }
+        if o.in_time() && !steps {
+            d.error(
+                codes::PLAN_TIME_SYSTEM,
+                at,
+                format!(
+                    "the operator {} acts on the history of a field, and this problem has no time steps",
+                    o.id
+                ),
+            )
+            .help = Some("give [time] an end and a dt0".into());
+        }
     }
 }

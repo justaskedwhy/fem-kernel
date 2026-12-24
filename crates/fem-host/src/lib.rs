@@ -33,6 +33,7 @@ pub mod handle;
 pub mod host;
 pub mod negotiate;
 pub mod plugs;
+pub mod record;
 pub mod registry;
 pub mod services;
 pub mod space;
