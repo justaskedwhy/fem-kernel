@@ -185,8 +185,8 @@ pub struct System {
     time_values: Mutex<Vec<(u64, TimeValues)>>,
     /// The formulation module that assembles the global system itself.
     whole: Option<Whole>,
-    /// Cells per block of the assembly at most.
-    block: usize,
+    /// Cells a kernel gets at once, by the memory budget.
+    batch: usize,
 }
 
 /// Memory and weight of the time operators at one time, by the names the
@@ -599,7 +599,7 @@ impl System {
             all.map(|e| e.ndofs() * e.block_size()).max().unwrap_or(0)
         });
         let mut sys = System {
-            block: fem_assembly::block_for(budget, sizes.max().unwrap_or(0)),
+            batch: fem_assembly::batch_for(budget, sizes.max().unwrap_or(0)),
             mesh,
             fields,
             forms,
@@ -709,7 +709,7 @@ impl System {
             let space = &self.fields[*f].space;
             let plan =
                 AssemblyPlan::new(ctx, space, *kind, tags, Some(&local[*f]), size).map_err(asm)?;
-            plans.insert(p.key.clone(), plan);
+            plans.insert(p.key.clone(), plan.batched(self.batch));
         }
         let mut blocks: BTreeMap<(&PlanKey, usize), Block<'_>> = BTreeMap::new();
         for p in self.ops().flat_map(|o| &o.parts) {
@@ -781,6 +781,7 @@ impl System {
                 measure: p.measure,
                 colours: (0..work.len() as u32).map(|k| vec![k]).collect(),
                 work,
+                at_once: p.at_once,
                 scratch: p.scratch,
             }
         };
@@ -1082,7 +1083,7 @@ impl System {
                 let plan =
                     AssemblyPlan::new(ctx, space, *kind, tags, Some(&cons), self.block_size())
                         .map_err(asm)?;
-                out.insert(p.key.clone(), plan);
+                out.insert(p.key.clone(), plan.batched(self.batch));
             }
         }
         Ok(out)
@@ -1249,12 +1250,9 @@ impl System {
         Ok(m)
     }
 
-    /// Cells per block; a module may take fewer at once (0: any number).
+    /// Cells per block; a module may take fewer than usual (0: any number).
     fn block_size(&self) -> usize {
-        match self.forms.module.as_ref().map_or(0, |m| m.block) {
-            0 => self.block,
-            n => n.min(self.block),
-        }
+        self.forms.module.as_ref().map_or(0, |m| m.block)
     }
 
     /// Whether a module makes the global matrices: then there is another

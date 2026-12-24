@@ -41,7 +41,7 @@ use fem_space::{Constraints, FunctionSpace};
 pub use crate::batch::{CoeffSource, PointFn, Points};
 pub use crate::csr::{CsrMatrix, Pattern, vector_from_pxf, vector_to_pxf};
 pub use crate::fold::{ConstraintMap, distribute, fold_matrix, fold_vector};
-pub use crate::plan::{AssemblyPlan, Work, block_for, facet_needs};
+pub use crate::plan::{AssemblyPlan, Work, batch_for, facet_needs};
 
 /// Errors of this crate.
 #[derive(Debug, thiserror::Error)]
@@ -300,7 +300,13 @@ fn run_plan(
         ctx.par_for(colour.len(), |r| {
             for k in r {
                 let i = colour[k] as usize;
-                if let Err(e) = f(i, &plan.work[i]) {
+                let w = &plan.work[i];
+                let done = match w.cells.len() <= plan.at_once {
+                    true => f(i, w),
+                    // One after the other: the sums stay in their order.
+                    false => w.pieces(plan.at_once).try_for_each(|w| f(i, &w)),
+                };
+                if let Err(e) = done {
                     let mut g = err.lock().unwrap_or_else(|e| e.into_inner());
                     if g.as_ref().is_none_or(|(j, _)| i < *j) {
                         *g = Some((i, e));

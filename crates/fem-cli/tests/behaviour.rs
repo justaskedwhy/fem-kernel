@@ -781,7 +781,7 @@ fn the_memory_is_estimated_before_the_run() {
     let (a, b) = (p.field("one", "u"), p.field("tight", "u"));
     assert_eq!(a.len(), b.len());
     for (a, b) in a.iter().zip(&b) {
-        assert!((a - b).abs() < 1e-12, "{a} {b}");
+        assert_eq!(a.to_bits(), b.to_bits(), "{a} {b}");
     }
 }
 

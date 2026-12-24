@@ -121,8 +121,9 @@ impl Run {
             let v = fem_assembly::vector_from_pxf(o).unwrap_or_default();
             if let Some(k) = v.iter().position(|x| !x.is_finite()) {
                 let e = format!(
-                    "the step of {} from t = {t} gave {} in {port}[{k}]",
+                    "the step of {} from t = {} gave {} in {port}[{k}]",
                     m.record.label(),
+                    short(t),
                     v[k]
                 );
                 let e = ErrorObject::new(codes::STEP_NONFINITE, e).with_detail("t", t);
@@ -193,8 +194,9 @@ impl Run {
                     let bad = v.iter().map(|v| v.at(&at, *t)).find(|x| !x.is_finite());
                     if let Some(b) = bad {
                         found = Some(format!(
-                            "the coefficient {name} is {b} at x = {:.4?}, t = {t}",
-                            &at[..gdim]
+                            "the coefficient {name} is {b} at x = {:.4?}, t = {}",
+                            &at[..gdim],
+                            short(*t)
                         ));
                         return;
                     }
@@ -236,7 +238,8 @@ impl Run {
         let mesh = self.eng.system().ok().map(|s| s.mesh.clone());
         let edge = mesh.as_deref().and_then(smallest_edge);
         let e = format!(
-            "the solution blows up at t = {t}: the change per step turns around and grows {growth:.3} times in every step, as it does when dt is above the limit of {}",
+            "the solution blows up at t = {}: the change per step turns around and grows {growth:.1} times in every step, as it does when dt is above the limit of {}",
+            short(t),
             m.record.label()
         );
         let mut hint = format!(
@@ -279,6 +282,11 @@ impl Run {
 
 fn blame_on(e: ErrorObject, m: &SlotUse) -> ErrorObject {
     e.with_module(m.record.id.as_str()).with_stage("solve")
+}
+
+/// A time as people write it: 0.72, not 0.7200000000000002.
+fn short(t: f64) -> f64 {
+    format!("{t:.8e}").parse().unwrap_or(t)
 }
 
 #[cfg(test)]

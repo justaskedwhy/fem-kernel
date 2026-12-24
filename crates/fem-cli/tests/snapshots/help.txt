@@ -4,20 +4,22 @@ The FEM kernel: plan and run finite element problems built from modules
 Usage: fem [OPTIONS] <COMMAND>
 
 Commands:
-  run      Plan and run a problem file
-  check    Dry run: load, resolve, lower, check and plan, then stop (D-091)
-  view     Open a run's VTKHDF output in ParaView (D-084)
-  modules  Installed modules and modules.lock (D-016, D-087, D-105)
-  new      Start a problem file (`fem new problem DIR`), or a module: a small working project with a test, from the templates of an SDK
-  conform  Test a module against its interface (D-050, D-116)
-  test     Test a module the way its CI does: the conformance tests, or the standard examples with the module in them (D-050, D-104)
-  schema   Export the JSON Schemas and interface descriptors (editors, SDKs)
-  report   Print a run's report in readable form
-  explain  What an error or warning code means, and how to fix it
-  keys     The tables of a problem file, or the keys of one table
-  doctor   Check the installation and say what to fix
-  version  Kernel, protocol, PXF, ABI and schema versions
-  help     Print this message or the help of the given subcommand(s)
+  run       Plan and run a problem file
+  check     Dry run: load, resolve, lower, check and plan, then stop (D-091)
+  view      Open a run's VTKHDF output in ParaView (D-084)
+  modules   Installed modules and modules.lock (D-016, D-087, D-105)
+  new       Start a problem file (`fem new problem DIR`), or a module: a small working project with a test, from the templates of an SDK
+  conform   Test a module against its interface (D-050, D-116)
+  test      Test a module the way its CI does: the conformance tests, or the standard examples with the module in them (D-050, D-104)
+  schema    Export the JSON Schemas and interface descriptors (editors, SDKs)
+  report    Print a run's report in readable form
+  diagnose  What became of a run, why, and what to do next
+  replay    Make calls of a run again with what it kept, and compare the results: all of a run with --keep-intermediates, or the one in which a module stopped. Ends with exit code 5 when something else comes out
+  explain   What an error or warning code means, and how to fix it
+  keys      The tables of a problem file, or the keys of one table
+  doctor    Check the installation and say what to fix
+  version   Kernel, protocol, PXF, ABI and schema versions
+  help      Print this message or the help of the given subcommand(s)
 
 Options:
       --log <LOG>      Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
@@ -35,22 +37,24 @@ Arguments:
   <PROBLEM>  The problem file
 
 Options:
-      --out <OUT>          Name of the run folder under runs/ (default: a time stamp)
-      --mem <MEM>          Memory budget, e.g. 32G, 512M or a byte count (default 60% of RAM)
-      --threads <THREADS>  Worker threads (default: physical cores minus one)
-      --deterministic      Bit-identical results for any thread count (D-054)
-      --dev                Development mode: run modules that are not pinned or conformance checked, with a warning
-      --set <KEY=VALUE>    Override a problem-file value: --set time.dt0="0.1 s" (D-104)
-      --module-dir <DIR>   Extra folder to search for modules first
-      --deny-warnings      Plan warnings fail the plan (D-106)
-      --all                Show every error of the problem file, not just the first 20
-      --project <PROJECT>  Project folder (default: the problem file's folder)
-      --resume [<RUN>]     Go on from the last checkpoint of an earlier run: its name under runs/ or its folder (default: the latest run of this problem that has one). The results go to a new run folder
-      --log <LOG>          Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
-  -v, --verbose...         More console output: the log too (-v info, -vv debug, -vvv trace)
-  -q, --quiet...           Less console output (-q errors only, -qq nothing but the result)
-      --color <COLOR>      Colors on the console [default: auto] [possible values: auto, always, never]
-  -h, --help               Print help
+      --out <OUT>           Name of the run folder under runs/ (default: a time stamp)
+      --mem <MEM>           Memory budget, e.g. 32G, 512M or a byte count (default 60% of RAM)
+      --threads <THREADS>   Worker threads (default: physical cores minus one)
+      --deterministic       Bit-identical results for any thread count (D-054)
+      --dev                 Development mode: run modules that are not pinned or conformance checked, with a warning
+      --set <KEY=VALUE>     Override a problem-file value: --set time.dt0="0.1 s" (D-104)
+      --module-dir <DIR>    Extra folder to search for modules first
+      --deny-warnings       Plan warnings fail the plan (D-106)
+      --validate <LEVEL>    What the run checks of its own results: basic (default), or strict for the residuals of all linear solves and for compiled kernels too [possible values: off, basic, strict]
+      --keep-intermediates  Write the inputs and outputs of every module call to objects/ of the run folder, for `fem replay`
+      --all                 Show every error of the problem file, not just the first 20
+      --project <PROJECT>   Project folder (default: the problem file's folder)
+      --resume [<RUN>]      Go on from the last checkpoint of an earlier run: its name under runs/ or its folder (default: the latest run of this problem that has one). The results go to a new run folder
+      --log <LOG>           Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
+  -v, --verbose...          More console output: the log too (-v info, -vv debug, -vvv trace)
+  -q, --quiet...            Less console output (-q errors only, -qq nothing but the result)
+      --color <COLOR>       Colors on the console [default: auto] [possible values: auto, always, never]
+  -h, --help                Print help
 ==== fem check --help
 Dry run: load, resolve, lower, check and plan, then stop (D-091)
 
@@ -60,21 +64,23 @@ Arguments:
   <PROBLEM>  The problem file
 
 Options:
-      --out <OUT>          Name of the run folder under runs/ (default: a time stamp)
-      --mem <MEM>          Memory budget, e.g. 32G, 512M or a byte count (default 60% of RAM)
-      --threads <THREADS>  Worker threads (default: physical cores minus one)
-      --deterministic      Bit-identical results for any thread count (D-054)
-      --dev                Development mode: run modules that are not pinned or conformance checked, with a warning
-      --set <KEY=VALUE>    Override a problem-file value: --set time.dt0="0.1 s" (D-104)
-      --module-dir <DIR>   Extra folder to search for modules first
-      --deny-warnings      Plan warnings fail the plan (D-106)
-      --all                Show every error of the problem file, not just the first 20
-      --project <PROJECT>  Project folder (default: the problem file's folder)
-      --log <LOG>          Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
-  -v, --verbose...         More console output: the log too (-v info, -vv debug, -vvv trace)
-  -q, --quiet...           Less console output (-q errors only, -qq nothing but the result)
-      --color <COLOR>      Colors on the console [default: auto] [possible values: auto, always, never]
-  -h, --help               Print help
+      --out <OUT>           Name of the run folder under runs/ (default: a time stamp)
+      --mem <MEM>           Memory budget, e.g. 32G, 512M or a byte count (default 60% of RAM)
+      --threads <THREADS>   Worker threads (default: physical cores minus one)
+      --deterministic       Bit-identical results for any thread count (D-054)
+      --dev                 Development mode: run modules that are not pinned or conformance checked, with a warning
+      --set <KEY=VALUE>     Override a problem-file value: --set time.dt0="0.1 s" (D-104)
+      --module-dir <DIR>    Extra folder to search for modules first
+      --deny-warnings       Plan warnings fail the plan (D-106)
+      --validate <LEVEL>    What the run checks of its own results: basic (default), or strict for the residuals of all linear solves and for compiled kernels too [possible values: off, basic, strict]
+      --keep-intermediates  Write the inputs and outputs of every module call to objects/ of the run folder, for `fem replay`
+      --all                 Show every error of the problem file, not just the first 20
+      --project <PROJECT>   Project folder (default: the problem file's folder)
+      --log <LOG>           Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
+  -v, --verbose...          More console output: the log too (-v info, -vv debug, -vvv trace)
+  -q, --quiet...            Less console output (-q errors only, -qq nothing but the result)
+      --color <COLOR>       Colors on the console [default: auto] [possible values: auto, always, never]
+  -h, --help                Print help
 ==== fem view --help
 Open a run's VTKHDF output in ParaView (D-084)
 
@@ -116,6 +122,7 @@ Usage: fem modules list [OPTIONS]
 
 Options:
       --type <TYPE>        Only modules of this type, e.g. mesher, with what they do
+      --class <CLASS>      The operators of this class that modules provide, e.g. time or space.nonlocal, in place of the modules
       --project <PROJECT>  Project folder (default: the current folder) [default: .]
       --module-dir <DIR>   Extra folder to search for modules first
       --log <LOG>          Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
@@ -341,6 +348,38 @@ Options:
   -q, --quiet...       Less console output (-q errors only, -qq nothing but the result)
       --color <COLOR>  Colors on the console [default: auto] [possible values: auto, always, never]
   -h, --help           Print help
+==== fem diagnose --help
+What became of a run, why, and what to do next
+
+Usage: fem diagnose [OPTIONS] <RUN>
+
+Arguments:
+  <RUN>  The run folder (runs/<name>)
+
+Options:
+      --log <LOG>      Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
+  -v, --verbose...     More console output: the log too (-v info, -vv debug, -vvv trace)
+  -q, --quiet...       Less console output (-q errors only, -qq nothing but the result)
+      --color <COLOR>  Colors on the console [default: auto] [possible values: auto, always, never]
+  -h, --help           Print help
+==== fem replay --help
+Make calls of a run again with what it kept, and compare the results: all of a run with --keep-intermediates, or the one in which a module stopped. Ends with exit code 5 when something else comes out
+
+Usage: fem replay [OPTIONS] <RUN>
+
+Arguments:
+  <RUN>  The run folder (runs/<name>)
+
+Options:
+      --stage <ID>         Only the calls of this stage, e.g. mesh or solve
+      --call <N>           Only the call with this number; run.json lists them
+      --module-dir <DIR>   Extra folder to search for modules first
+      --project <PROJECT>  Project folder (default: the one the run folder is in)
+      --log <LOG>          Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
+  -v, --verbose...         More console output: the log too (-v info, -vv debug, -vvv trace)
+  -q, --quiet...           Less console output (-q errors only, -qq nothing but the result)
+      --color <COLOR>      Colors on the console [default: auto] [possible values: auto, always, never]
+  -h, --help               Print help
 ==== fem explain --help
 What an error or warning code means, and how to fix it
 

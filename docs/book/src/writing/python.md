@@ -67,6 +67,61 @@ with ctx.batch() as b:
 Inside a batch, a result can go into the next call before it is there. The whole batch is
 one message, which matters when steps are short.
 
+## Operators for weak forms
+
+A module of any type may add operators to the language of weak forms. Such an operator is a
+service of the module and a table that describes it:
+
+```toml
+[[provides.service]]
+name = "ext.mylab.memory.past"
+version = "1.0"
+outputs = { weight = "number", memory = "Vector?" }
+
+[[provides.operator]]
+name = "past"
+class = "time.memory.exponential"
+args = [{ shape = "scalar", units = "1" }, { shape = "scalar", units = "s^-1" }]
+result = { shape = "scalar", units = "s" }
+eval_service = "ext.mylab.memory.past"
+```
+
+The first word of `class` says what the operator acts on, and what the service gets:
+
+- `space`, also without a class: the values of the arguments at a batch of points. It returns
+  the values of the result there. With `derivative` or `allow_fd` the kernel can put it into a
+  Jacobian.
+- `time`: the history of the unknown that is its first argument. The kernel keeps every accepted
+  solution and passes `history`, a handle, the time `t` and the other arguments, which are
+  constants, in `args`. The operator must be linear in the history: the service returns the
+  `weight` of the solution at `t`, which is not known yet, and in `memory` the part that is
+  known, one number for each dof.
+
+This one is the integral of exp(-c (t - s)) u(s) over the past, with the trapezoidal rule:
+
+```python
+import numpy as np
+
+
+@mod.service("ext.mylab.memory.past")
+def past(ctx, call):
+    t, c, history = call.t, call.args[0], call.history
+    times = ctx.core.history.times(history).times  # the newest first
+    first = sum(s >= t for s in times)
+    at = np.array([t, *times[first:]])
+    half = 0.5 * -np.diff(at)
+    w = np.append(half, 0) + np.insert(half, 0, 0)
+    w *= np.exp(-c * (t - at))
+    if len(w) == 1:
+        return {"weight": w[0]}
+    memory = ctx.core.history.combine(history, list(w[1:]), first=first)
+    return {"weight": w[0], "memory": memory}
+```
+
+The manifest also lists `core.history.times` and `core.history.combine` under
+`[requires.services]`. [Equations](../problem/equations.md#operators-of-modules) shows how a
+problem uses an operator.
+
 ## Testing without the kernel
 
 `FakeKernel` plays the kernel in the test, checks every message, and has small versions of

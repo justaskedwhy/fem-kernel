@@ -7,7 +7,7 @@ given with `--out`. Nothing in it is changed later. It says what ran and what ca
 |---|---|
 | `problem.toml` | the problem as it ran: `include` and `--set` worked in |
 | `modules.lock` | the lock of the project, when it has one. `run.json` has the versions and hashes in any case |
-| `plan.json` | the plan: the equations as the kernel read them, and the tasks |
+| `plan.json` | the plan: the equations as the kernel read them, the tasks, and an estimate of the memory |
 | `run.json` | how it went: status, settings, module calls, steps, `[expect]`, errors, memory |
 | `log.jsonl` | the log, one JSON object per line |
 | `results.h5` | the solution at each output time |
@@ -15,11 +15,16 @@ given with `--out`. Nothing in it is changed later. It says what ran and what ca
 | `report.json` | where the time and the memory went, and which methods the solvers used |
 | `checkpoints/` | for `--resume` |
 | `calls/` | the files that T0 modules get and give |
+| `objects/` | what went into and came out of every module call, with `--keep-intermediates` |
+| `bad/` | the call in which a module failed or returned something wrong, for `fem replay` |
 | `spill/` | memory that did not fit; empty after the run |
 
 `calls` in `run.json` has one entry per call of a module: which one, its version and manifest,
 the params and seeds it got, the hashes of its inputs, how long it took, and how many bytes went
 in and out. `peak_memory` is the most its process has held so far.
+
+Calls of modules to services of the kernel are there too, each with the version of the service
+and who provided it.
 
 The checks of `[expect]` that need more than one mesh run their own problems, whose results
 are not kept.

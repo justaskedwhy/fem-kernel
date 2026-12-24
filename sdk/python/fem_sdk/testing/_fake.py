@@ -826,6 +826,13 @@ class FakeKernel:
         n = len(h.entries)
         return {"entries": n, "len": h.size, "bytes_ram": 8 * n * h.size, "bytes_disk": 0}
 
+    def _core_history_times(self, handle: str) -> Any:
+        newest = self._history(handle).entries[::-1]
+        return {
+            "times": [0.0 if e.t is None else e.t for e in newest],
+            "steps": [e.step or 0 for e in newest],
+        }
+
     def _core_history_close(self, handle: str) -> None:
         self._history(handle)
         del self._histories[handle]

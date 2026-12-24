@@ -2492,7 +2492,7 @@ impl ServiceProvider for ModuleService {
         spec.outputs = self
             .outputs
             .iter()
-            .map(|(p, t)| (p.clone(), format!("{t}?")))
+            .map(|(p, t)| (p.clone(), format!("{}?", t.trim_end_matches('?'))))
             .collect();
         spec.stage = cx.stage.clone();
         let id = match &self.by {
