@@ -33,6 +33,7 @@ struct Slot;
 struct SlotOptional;
 struct Space;
 struct Field;
+struct SpaceSettings;
 struct Span;
 struct Time;
 struct Units;
@@ -76,7 +77,7 @@ struct Dev {
 
 /// Failure policy
 struct Failure {
-    /// default stop
+    /// What a numerical failure in a time step does. stop (default): the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row
     std::optional<std::string> on_numerical{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -100,7 +101,7 @@ struct Memory {
 
 /// Mesh settings
 struct Mesh {
-    /// D-077
+    /// When edges, faces and their neighbours are found. declared (default): before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)
     std::optional<std::string> topology{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -170,6 +171,10 @@ struct Modules {
 struct Nonlinear {
     /// Residual norm that is always small enough, in the unit of the weak form; default 0
     std::optional<double> atol{};
+    /// Assemble the Jacobian in every k-th iteration only and reuse it in between; default 1 (D-101)
+    std::optional<std::int64_t> jacobian_every{};
+    /// Halve a step that does not make the residual smaller; default false (D-101)
+    std::optional<bool> line_search{};
     /// Default 25
     std::optional<std::int64_t> max_iterations{};
     /// Relative to the residual of the start; default 1e-10
@@ -339,6 +344,8 @@ struct Runtime {
     std::optional<std::int64_t> deterministic_chunk{};
     /// default 2 (D-071)
     std::optional<std::int64_t> io_threads{};
+    /// How deep service calls may nest, module to module; default 8 (D-098)
+    std::optional<std::int64_t> max_service_depth{};
     /// cores kept back for modules (D-094); default 0
     std::optional<std::int64_t> module_reserve{};
     /// "auto" = physical cores minus one (D-072), or a number
@@ -399,6 +406,16 @@ struct Field {
 
     /// Reads and checks it; throws `schema.invalid`.
     static Field parse(const json& j, const std::string& at = "Field");
+    json to_json() const;
+};
+
+/// Settings of the function spaces of all fields
+struct SpaceSettings {
+    /// Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use; default true. The numbering of a function_space module is never changed (D-083)
+    std::optional<bool> renumber{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static SpaceSettings parse(const json& j, const std::string& at = "SpaceSettings");
     json to_json() const;
 };
 
@@ -565,6 +582,7 @@ struct ProblemFile {
     std::string schema{};
     /// Modules providing ext.* services (D-029)
     std::optional<std::vector<Slot>> service_provider{};
+    std::optional<SpaceSettings> space{};
     std::optional<std::vector<Span>> span{};
     std::optional<Time> time{};
     std::optional<Slot> time_integrator{};

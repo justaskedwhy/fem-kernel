@@ -115,6 +115,13 @@ pub struct ErrorObject {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub module: ::std::option::Option<::std::string::String>,
+    #[doc = "Whether a smaller time step may help ([failure] on_numerical = \"retry_smaller_dt\"); without it, errors of the category numerical may"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub recoverable: ::std::option::Option<bool>,
     #[doc = "Pipeline stage, e.g. assemble"]
     #[serde(
         default,

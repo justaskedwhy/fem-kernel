@@ -241,7 +241,7 @@ fn cell_type_names() {
     assert_eq!(reg.resolve("hex64").unwrap(), (CellTypeId::HEX, 3, 64));
     assert_eq!(reg.resolve("prism6").unwrap(), (CellTypeId::WEDGE, 1, 6));
     let e = reg.resolve("quad8").unwrap_err();
-    assert_eq!(e.code(), codes::MESH_UNKNOWN_CELL_TYPE);
+    assert_eq!(e.code(), codes::PLAN_NOT_SUPPORTED);
     assert!(e.to_string().contains("serendipity"), "{e}");
     assert!(
         reg.resolve("qaud4")
@@ -981,4 +981,48 @@ impl fem_shm::ReleaseHook for Count {
             .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
     }
     fn released(&self, _: fem_ids::SegmentId, _: usize, _: fem_shm::BackingKind) {}
+}
+
+/// The diagnostic of L-24: every bad cell with its block, vertices, signed
+/// volume and a hint.
+#[test]
+fn inverted_cells_are_all_listed() {
+    let mut s = quad_grid(3, 1);
+    if let Some((_, _, c)) = s.blocks.first_mut() {
+        // Cells 0 and 2 the wrong way round.
+        for k in [0, 8] {
+            c.swap(k, k + 1);
+            c.swap(k + 2, k + 3);
+        }
+    }
+    let e = mesh(&s).unwrap_err();
+    let MeshError::InvertedCells { cells, count: 2 } = &e else {
+        panic!("{e}");
+    };
+    assert_eq!([cells[0].cell, cells[1].cell], [0, 2]);
+    assert_eq!(cells[0].vertices, [1, 0, 5, 4]);
+    assert_eq!(cells[1].volume, -1.0);
+    assert_eq!(cells[1].at, [2.5, 0.5, 0.0]);
+    let s = e.to_string();
+    assert!(s.starts_with("2 cells are inverted:"), "{s}");
+    assert!(s.contains("vertices [1, 0, 5, 4]") && s.contains("wrong order"));
+
+    // Volumes in 3D, and the list ends somewhere.
+    for (tets, volume, all) in [(false, -1.0, 27), (true, -1.0 / 6.0, 162)] {
+        let mut s = cube_grid(3, tets);
+        for p in &mut s.points {
+            p[0] = -p[0];
+        }
+        let e = mesh(&s).unwrap_err();
+        let MeshError::InvertedCells { cells, count } = &e else {
+            panic!("{e}");
+        };
+        assert_eq!((*count, cells.len()), (all, InvertedCell::MAX_LISTED));
+        assert!(
+            (cells[3].volume - volume).abs() < 1e-14,
+            "{}",
+            cells[3].volume
+        );
+        assert!(e.to_string().contains(&format!("and {} more", all - 20)));
+    }
 }

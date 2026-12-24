@@ -102,7 +102,7 @@ bool check_service(const std::string& name, const json* params, const json* resu
     }
     if (name == "core.history.read") {
         if (params != nullptr) core::HistoryReadParams::parse(*params, "core.history.read");
-        if (result != nullptr) core::Ref::parse(*result, "core.history.read");
+        if (result != nullptr) core::HistoryReadResult::parse(*result, "core.history.read");
         return true;
     }
     if (name == "core.linalg.eigen") {

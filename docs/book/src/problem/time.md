@@ -28,6 +28,20 @@ every = 0.1
 `fem.ref.newmark` for `dt2(u)`. Steps end on the output times, unless
 `off_grid = "interpolate"` allows values in between.
 
+The times in a problem file carry units when the problem has them (`end = "2 s"`), and
+they must be times: `fem check` refuses `dt0 = "1 m"`.
+
+When a step fails in the numbers, for example because the linear solver does not converge,
+the run ends with the last accepted step saved. It can try again with half the step
+instead, at most `max_rejects` times in a row:
+
+```toml
+[failure]
+on_numerical = "retry_smaller_dt"
+```
+
+An integrator that takes a step in several parts asks for smaller steps on its own as well.
+
 Ctrl-C finishes the running step, writes a checkpoint and stops. A second one stops right
 away. `fem run problem.toml --resume` goes on from the last checkpoint, in a new run
 folder, and gives the same numbers as a run without a stop.
@@ -67,6 +81,12 @@ rtol = 1e-10
 atol = 0
 max_iterations = 25
 ```
+
+Far from the solution a full Newton step can make things worse. `line_search = true` then
+halves the step until the residual goes down. `jacobian_every = 3` builds a new matrix only
+in every third iteration: more iterations, each much cheaper with a direct solver.
+
+A residual that grows without end stops the run with the error `nonlinear.diverged`.
 
 A load that is too much for one go can grow with `t`: give the problem a `[time]` range,
 and each step starts from the answer of the last. [E10](../examples/E10_neo_hookean.md)

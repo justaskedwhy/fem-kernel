@@ -8,6 +8,7 @@ use fem_host::CallSpec;
 use fem_host::plugs::vector;
 use fem_ids::{Category, codes};
 use fem_pxf::PxfObject;
+use fem_schema::ErrorObject;
 use fem_units::Unit;
 use serde_json::json;
 
@@ -159,9 +160,11 @@ fn reuses(cx: &Ctx) -> Result<(), String> {
 fn matrix_free(cx: &Ctx) -> Result<(), String> {
     solves(cx)?;
     match cx.can("accepts_operator") {
-        true => Err(
-            "matrix-free solves are not supported yet: the kernel always sends the matrix".into(),
-        ),
+        true => Err(ErrorObject::new(
+            codes::PLAN_NOT_SUPPORTED,
+            "matrix-free solves are not supported yet: the kernel always sends the matrix",
+        )
+        .message),
         false => Err("accepts_operator is false".into()),
     }
 }

@@ -51,7 +51,7 @@ SERVICES: dict[str, Service] = {
     "core.history.drop_oldest": Service(m.HistoryDropOldestParams, m.NoResult, "nothing", None, {}),
     "core.history.info": Service(m.HistoryInfoParams, m.HistoryInfoResult, "struct", None, {}),
     "core.history.open": Service(m.HistoryOpenParams, m.HistoryOpenResult, "handle", None, {}),
-    "core.history.read": Service(m.HistoryReadParams, m.Ref, "object", "Vector", {}),
+    "core.history.read": Service(m.HistoryReadParams, m.HistoryReadResult, "object", "Vector", {}),
     "core.linalg.eigen": Service(m.LinalgEigenParams, m.LinalgEigenResult, "object", "EigenResult", {"a": "CsrMatrix", "b": "CsrMatrix"}),
     "core.linalg.factorize": Service(m.LinalgFactorizeParams, m.LinalgFactorizeResult, "handle", None, {"a": "CsrMatrix"}),
     "core.linalg.matvec": Service(m.LinalgMatvecParams, m.Ref, "object", "Vector", {"a": "CsrMatrix", "x": "Vector"}),
@@ -63,7 +63,7 @@ SERVICES: dict[str, Service] = {
     "core.output.emit": Service(m.OutputEmitParams, m.NoResult, "nothing", None, {"u": "Vector"}),
     "core.vector.combine": Service(m.VectorCombineParams, m.Ref, "object", "Vector", {"out": "Vector"}),
     "core.vector.dot": Service(m.VectorDotParams, m.VectorDotResult, "scalar", None, {"x": "Vector", "y": "Vector"}),
-    "core.vector.norm": Service(m.VectorNormParams, m.VectorNormResult, "scalar", None, {"x": "Vector", "ref": "Vector"}),
+    "core.vector.norm": Service(m.VectorNormParams, m.VectorNormResult, "scalar", None, {"x": "Vector", "atol_dofs": "Vector", "ref": "Vector", "rtol_dofs": "Vector"}),
 }
 
 
@@ -146,25 +146,37 @@ class ConstraintsServices(_Group):
 class FormServices(_Group):
     """core.form.* services."""
 
-    def eval(self, expr: str, at: Sequence[float] | None = None, *, of: str | None = None) -> np.ndarray:
-        """Evaluate an expression of the weak form at given values of its variables (e.g. alpha points)."""
-        return self._call("core.form.eval", {"expr": expr, "at": at, "of": of})
+    def eval(self, expr: str, at: Sequence[float] | None = None, *, of: str | None = None, t: float | None = None, vars: Mapping[str, Sequence[float]] | None = None) -> np.ndarray:
+        """Evaluate an expression of the weak form at given values of its variables (e.g. alpha points).
+
+        of: The variable that at gives values for
+        t: The time, for coefficients that depend on t
+        vars: Values of several variables, name = list; every list has the same length, or length 1
+        """
+        return self._call("core.form.eval", {"expr": expr, "at": at, "of": of, "t": t, "vars": vars})
 
 
 class HistoryServices(_Group):
     """core.history.* services."""
 
-    def append(self, handle: str, x: VectorLike, *, step: int | None = None, t: float | None = None) -> None:
-        """Append one entry (staged until the step commits, D-099)."""
-        return self._call("core.history.append", {"handle": handle, "x": x, "step": step, "t": t})
+    def append(self, handle: str, x: VectorLike | None = None, *, step: int | None = None, t: float | None = None, values: Mapping[str, VectorLike] | None = None) -> None:
+        """Append one entry (staged until the step commits, D-099).
+
+        values: Several named vectors in one entry, instead of x; every entry of a history has the same names
+        """
+        return self._call("core.history.append", {"handle": handle, "x": x, "step": step, "t": t, "values": values})
 
     def close(self, handle: str) -> None:
         """End a history's lifetime."""
         return self._call("core.history.close", {"handle": handle})
 
-    def combine(self, handle: str, weights: Sequence[float], *, first: int | None = None) -> Vector:
-        """sum c_j u_j over stored entries, streamed from RAM or disk, Kahan summation in fixed order (D-080)."""
-        return self._call("core.history.combine", {"handle": handle, "weights": weights, "first": first})
+    def combine(self, handle: str, weights: Sequence[float], *, first: int | None = None, name: str | None = None) -> Vector:
+        """sum c_j u_j over stored entries, streamed from RAM or disk, Kahan summation in fixed order (D-080).
+
+        weights: One per entry, the newest first
+        name: Which vector of an entry with named vectors
+        """
+        return self._call("core.history.combine", {"handle": handle, "weights": weights, "first": first, "name": name})
 
     def drop_newest(self, handle: str, n: int) -> None:
         """Drop the n newest entries."""
@@ -182,9 +194,14 @@ class HistoryServices(_Group):
         """Open a history series, optionally reserving capacity in steps."""
         return self._call("core.history.open", {"name": name, "capacity": capacity, "len": len})
 
-    def read(self, handle: str, k: int) -> Vector:
-        """Read entry k (0 = oldest); never changes anything."""
-        return self._call("core.history.read", {"handle": handle, "k": k})
+    def read(self, handle: str, k: int, *, count: int | None = None, names: Sequence[str] | None = None) -> Vector:
+        """Read entry k (0 = newest), or count entries from k on; never changes anything.
+
+        k: The entry, or the first of a range; 0 = newest, 1 = the one before it
+        count: Entries to read, default 1; the result lists them under entries
+        names: Of an entry with named vectors, the ones to read; default all
+        """
+        return self._call("core.history.read", {"handle": handle, "k": k, "count": count, "names": names})
 
 
 class LinalgServices(_Group):
@@ -232,7 +249,12 @@ class MemoryServices(_Group):
     """core.memory.* services."""
 
     def alloc(self, bytes: int, *, dtype: Literal["f64", "f32", "i64", "i32", "u8", "c64", "c128"] | None = None, shape: Sequence[int] | None = None, tag: str | None = None) -> m.MemoryAllocResult:
-        """Allocate a buffer from the kernel budget; it is shared with the caller before the reply."""
+        """Allocate a buffer from the kernel budget; it is shared with the caller before the reply.
+
+        bytes: Size; 0 takes it from shape and dtype
+        shape: With dtype (default f64), the array the buffer must hold; bytes may not be less
+        tag: What the buffer is for, shown in messages about memory
+        """
         return self._call("core.memory.alloc", {"bytes": bytes, "dtype": dtype, "shape": shape, "tag": tag})
 
 
@@ -266,9 +288,13 @@ class VectorServices(_Group):
         """Dot product over free dofs, fixed reduction order (D-054)."""
         return self._call("core.vector.dot", {"x": x, "y": y})
 
-    def norm(self, x: VectorLike, kind: Literal["l2", "max", "wrms"] | None = None, *, atol: float | None = None, ref: VectorLike | None = None, rtol: float | None = None) -> float:
-        """Norm over free dofs: l2, max or wrms with per-dof atol and rtol."""
-        return self._call("core.vector.norm", {"x": x, "kind": kind, "atol": atol, "ref": ref, "rtol": rtol})
+    def norm(self, x: VectorLike, kind: Literal["l2", "max", "wrms"] | None = None, *, atol: float | None = None, atol_dofs: VectorLike | None = None, ref: VectorLike | None = None, rtol: float | None = None, rtol_dofs: VectorLike | None = None) -> float:
+        """Norm over free dofs: l2, max or wrms with per-dof atol and rtol.
+
+        atol_dofs: wrms: one absolute tolerance per dof, instead of atol
+        rtol_dofs: wrms: one relative tolerance per dof, instead of rtol
+        """
+        return self._call("core.vector.norm", {"x": x, "kind": kind, "atol": atol, "atol_dofs": atol_dofs, "ref": ref, "rtol": rtol, "rtol_dofs": rtol_dofs})
 
 
 class Core:

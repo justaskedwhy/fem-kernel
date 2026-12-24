@@ -7,7 +7,7 @@ use std::process::Command;
 
 use fem_host::{ModuleRecord, Origin, registry};
 use fem_ids::{Category, category_of, codes};
-use fem_schema::ErrorObject;
+use fem_schema::{ErrorObject, check_value};
 use serde_json::{Map, Value as Json};
 use toml::{Table, Value};
 
@@ -138,9 +138,30 @@ impl Module<'_> {
         self.m.capability(capability).and_then(Json::as_bool) == Some(true)
     }
 
+    /// Whether a mesh transform refines what it gets.
+    fn refines(&self) -> bool {
+        let kinds = self.m.capability("kinds").and_then(Json::as_array);
+        kinds.is_none_or(|k| k.iter().any(|k| k == "refine"))
+    }
+
     fn is(&self, entry: &Value) -> bool {
         let used = entry.get("use").and_then(Value::as_str);
         used.and_then(|u| u.split('@').next()) == Some(self.id)
+    }
+
+    /// Whether a mesher knows the geometry, by the schema in its manifest.
+    fn takes(&self, geometry: Option<&Value>) -> Result<(), String> {
+        let schema = &self.m.manifest.geometry;
+        if schema.is_empty() {
+            return Ok(());
+        }
+        let given = geometry.map_or(Ok(Json::Object(Map::new())), serde_json::to_value);
+        let given = given.map_err(|e| e.to_string())?;
+        let wrong = check_value(&Json::Object(schema.clone()), &given, "geometry")?;
+        match wrong.first() {
+            Some(w) => Err(format!("it does not make this geometry: {}", w.message)),
+            None => Ok(()),
+        }
     }
 
     /// Fills the slots of the problem; the error says why it has none.
@@ -156,6 +177,7 @@ impl Module<'_> {
         let none = |what: &str| Err(format!("it has no {what}"));
         match ty.as_str() {
             "mesher" => {
+                self.takes(p.get("geometry"))?;
                 let s = self.slot(p.get("mesher"));
                 p.insert(ty, s.into());
             }
@@ -207,7 +229,7 @@ impl Module<'_> {
                 if ty == "postprocessor" && !p.contains_key(&ty) {
                     return none("postprocessor");
                 }
-                if ty == "mesh_transform" {
+                if ty == "mesh_transform" && self.refines() {
                     fewer_levels(p);
                 }
                 let list = p.entry(ty).or_insert_with(|| Value::Array(vec![]));

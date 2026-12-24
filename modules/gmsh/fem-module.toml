@@ -29,6 +29,24 @@ node_ordering = "gmsh"
 type = "object"
 additionalProperties = false
 
+# The problem file's [geometry] table (D-097). The tags are the physical
+# groups of the file, so only the mesh can tell them.
+[geometry]
+type = "object"
+additionalProperties = false
+required = ["files"]
+
+[geometry.properties.files]
+description = "The mesh file, as a list of one path relative to the problem file"
+type = "array"
+items = { type = "string" }
+minItems = 1
+maxItems = 1
+
+[geometry.properties.unit]
+description = "Unit of the coordinates in the file; default \"1\""
+type = "string"
+
 # What `fem conform` reads: second order triangles, quads and tetrahedra.
 [[conformance.cases]]
 problem = "conformance/plate.toml"

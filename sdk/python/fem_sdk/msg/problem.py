@@ -87,7 +87,7 @@ class Expect(Closed):
 class Failure(Closed):
     """Failure policy"""
 
-    on_numerical: Literal["stop"] | None = _F(default=None, description="default stop")
+    on_numerical: Literal["stop", "retry_smaller_dt"] | None = _F(default=None, description="What a numerical failure in a time step does. stop (default): the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row")
 
 
 class Field(Closed):
@@ -117,7 +117,7 @@ class Memory(Closed):
 class Mesh(Closed):
     """Mesh settings"""
 
-    topology: Literal["declared"] | None = _F(default=None, description="D-077")
+    topology: Literal["declared", "on_demand"] | None = _F(default=None, description="When edges, faces and their neighbours are found. declared (default): before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)")
 
 
 class Meta(Closed):
@@ -151,6 +151,8 @@ class Nonlinear(Closed):
     """When Newton stops, in stationary problems and core.nonlinear.solve: |R| <= atol + rtol |R_0| (D-128)"""
 
     atol: Annotated[float, _F(ge=0)] | None = _F(default=None, description="Residual norm that is always small enough, in the unit of the weak form; default 0")
+    jacobian_every: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Assemble the Jacobian in every k-th iteration only and reuse it in between; default 1 (D-101)")
+    line_search: bool | None = _F(default=None, description="Halve a step that does not make the residual smaller; default false (D-101)")
     max_iterations: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Default 25")
     rtol: float | None = _F(default=None, description="Relative to the residual of the start; default 1e-10")
 
@@ -210,6 +212,7 @@ class ProblemFile(Closed):
     runtime: Runtime | None = None
     schema_: Annotated[str, _F(pattern="^fem\\.problem/1\\.[0-9]+$")] = _F(alias="schema", description="Which problem schema the file follows, e.g. \"fem.problem/1.0\"")
     service_provider: list[Slot] | None = _F(default=None, description="Modules providing ext.* services (D-029)")
+    space: SpaceSettings | None = None
     span: list[Span] | None = None
     time: Time | None = None
     time_integrator: Slot | None = None
@@ -262,6 +265,7 @@ class Runtime(Closed):
     deterministic: bool | None = _F(default=None, description="same result for any thread count (D-054)")
     deterministic_chunk: Annotated[int, _F(ge=1)] | None = _F(default=None, description="alias kept from the LLD: chunk used with --deterministic")
     io_threads: Annotated[int, _F(ge=1)] | None = _F(default=None, description="default 2 (D-071)")
+    max_service_depth: Annotated[int, _F(ge=1)] | None = _F(default=None, description="How deep service calls may nest, module to module; default 8 (D-098)")
     module_reserve: Annotated[int, _F(ge=0)] | None = _F(default=None, description="cores kept back for modules (D-094); default 0")
     threads: Union[Annotated[int, _F(ge=1)], Literal["auto"]] | None = _F(default=None, description="\"auto\" = physical cores minus one (D-072), or a number")
 
@@ -291,6 +295,12 @@ class Space(Closed):
     function_space: ModuleRef | None = None
     mixed: list[MixedPart] | None = _F(default=None, description="Sub-spaces of a mixed space, e.g. Taylor-Hood")
     quadrature: ModuleRef | None = None
+
+
+class SpaceSettings(Closed):
+    """Settings of the function spaces of all fields"""
+
+    renumber: bool | None = _F(default=None, description="Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use; default true. The numbering of a function_space module is never changed (D-083)")
 
 
 class Span(Closed):

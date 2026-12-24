@@ -9,6 +9,7 @@ pub type Result<T> = std::result::Result<T, TransportError>;
 
 /// Everything that can go wrong talking to a module process.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum TransportError {
     /// The command would not start.
     #[error("module {module}: command {command:?} would not start: {msg}")]

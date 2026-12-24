@@ -90,9 +90,13 @@ pub enum FormError {
     /// A compiled kernel disagrees with the reference evaluator.
     #[error("{0}")]
     KernelMismatch(String),
-    /// Something the reference evaluator does not handle yet.
+    /// Something the reference evaluator cannot do.
     #[error("{0}")]
     Unsupported(String),
+    /// Part of the design that this kernel refuses to run
+    /// (docs/deferred.md).
+    #[error("{0}")]
+    NotSupported(String),
 }
 
 impl FormError {
@@ -109,6 +113,7 @@ impl FormError {
             FormError::NoDerivative(_) => codes::FORM_NO_DERIVATIVE,
             FormError::KernelMismatch(_) => codes::FORM_KERNEL_MISMATCH,
             FormError::Unsupported(_) => codes::FORM_UNSUPPORTED,
+            FormError::NotSupported(_) => codes::PLAN_NOT_SUPPORTED,
         }
     }
 
@@ -129,7 +134,8 @@ impl FormError {
             | FormError::TimeTerm(m)
             | FormError::NoDerivative(m)
             | FormError::KernelMismatch(m)
-            | FormError::Unsupported(m) => m,
+            | FormError::Unsupported(m)
+            | FormError::NotSupported(m) => m,
         }
     }
 
@@ -146,6 +152,7 @@ impl FormError {
             FormError::NoDerivative(_) => FormError::NoDerivative(msg),
             FormError::KernelMismatch(_) => FormError::KernelMismatch(msg),
             FormError::Unsupported(_) => FormError::Unsupported(msg),
+            FormError::NotSupported(_) => FormError::NotSupported(msg),
         }
     }
 }

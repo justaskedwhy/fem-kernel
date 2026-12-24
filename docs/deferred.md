@@ -2,9 +2,8 @@
 
 Every feature of the design that this kernel answers with an error, with the
 decision that defines it and the release that brings it. `cargo xtask check`
-compares the first column with the sources: an error message with the words
-"not run by this kernel build" or "not supported yet" must have a row here,
-and a row must have its message.
+compares the first column with the sources: a message with the error code
+`plan.not_supported` must have a row here, and a row must have its message.
 
 "fix-up 2" is the pull request "Fix-up 2: complete the pipeline"; it comes
 before the first release.
@@ -17,6 +16,7 @@ before the first release.
 | `functionals (scalar output) are not supported yet by the reference evaluator` | scalar forms; no problem file asks for one, a caller of fem-form can | D-086 | v1.1 (D-133) |
 | `serendipity cells are not supported yet; use quad9 or hex27` | quad8 and hex20 meshes | D-017 | v1.1 (D-133) |
 | `{family} elements with vector values or the {map} map are not supported yet by the assembly` | element modules for H(div) and H(curl): Piola maps in the assembly, signs of shared dofs | D-024, D-043 | v1.1 (D-135) |
+| `{} assembles the global system itself (capability assembles_global), which is not supported yet: formulation/1 has no operation for it` | formulations that assemble the global system themselves; `formulation/1` gets the optional operation `assemble` | D-138 | v1.0 (fix-up 5) |
 | `matrix-free solves are not supported yet: the kernel always sends the matrix` | an `Operator` instead of the matrix for modules with `accepts_operator` | D-089 | v1.1 (D-135) |
 
 Also for v1.1 (D-135), a clean-up without a message: fem-exec still reads some tables

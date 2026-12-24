@@ -20,6 +20,8 @@ class FemError(Exception):
 
     A code of your own starts with your module's id and needs a category:
     ``FemError("mylab.dg.bad_penalty", "...", category="invalid_params")``.
+    ``recoverable`` says whether a smaller time step may help; left out, errors
+    of the category numerical may.
     """
 
     def __init__(
@@ -30,6 +32,7 @@ class FemError(Exception):
         category: str | None = None,
         hint: str | None = None,
         details: Mapping[str, Any] | None = None,
+        recoverable: bool | None = None,
     ) -> None:
         known = code.category if isinstance(code, Code) else None
         if known is None and code in codes.ALL:
@@ -44,6 +47,7 @@ class FemError(Exception):
         self.category = category
         self.message = message or str(code)
         self.hint = hint
+        self.recoverable = recoverable
         self.details = dict(details or {})
 
     def __str__(self) -> str:
@@ -58,6 +62,8 @@ class FemError(Exception):
         }
         if self.hint:
             o["hint"] = self.hint
+        if self.recoverable is not None:
+            o["recoverable"] = self.recoverable
         if self.details:
             o["details"] = {k: _plain(v) for k, v in self.details.items()}
         cause = self.__cause__
@@ -80,6 +86,7 @@ class ServiceError(FemError):
             category=inner.get("category", "internal"),
             hint=inner.get("hint"),
             details=inner.get("details"),
+            recoverable=inner.get("recoverable"),
         )
         self.error = dict(error)
 

@@ -47,6 +47,8 @@ struct AssembleLumpedParams;
 struct AssembleMatrixParams;
 struct OutputEmitParams;
 struct Ref;
+struct HistoryEntry;
+struct HistoryReadResult;
 struct AssembleCombinationParams;
 struct VectorCombineParams;
 struct VectorDotParams;
@@ -79,7 +81,12 @@ struct ConstraintsValuesParams {
 struct FormEvalParams {
     std::optional<std::vector<double>> at{};
     std::string expr{};
+    /// The variable that at gives values for
     std::optional<std::string> of{};
+    /// The time, for coefficients that depend on t
+    std::optional<double> t{};
+    /// Values of several variables, name = list; every list has the same length, or length 1
+    std::optional<std::map<std::string, std::vector<double>>> vars{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static FormEvalParams parse(const json& j, const std::string& at = "FormEvalParams");
@@ -117,6 +124,9 @@ struct HistoryCloseParams {
 struct HistoryCombineParams {
     std::optional<std::int64_t> first{};
     Handle handle{};
+    /// Which vector of an entry with named vectors
+    std::optional<std::string> name{};
+    /// One per entry, the newest first
     std::vector<double> weights{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -180,8 +190,13 @@ struct HistoryOpenResult {
 };
 
 struct HistoryReadParams {
+    /// Entries to read, default 1; the result lists them under entries
+    std::optional<std::int64_t> count{};
     Handle handle{};
+    /// The entry, or the first of a range; 0 = newest, 1 = the one before it
     std::int64_t k{};
+    /// Of an entry with named vectors, the ones to read; default all
+    std::optional<std::vector<std::string>> names{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static HistoryReadParams parse(const json& j, const std::string& at = "HistoryReadParams");
@@ -215,9 +230,12 @@ struct LogProgressParams {
 };
 
 struct MemoryAllocParams {
+    /// Size; 0 takes it from shape and dtype
     std::int64_t bytes{};
     std::optional<std::string> dtype{};
+    /// With dtype (default f64), the array the buffer must hold; bytes may not be less
     std::optional<std::vector<std::int64_t>> shape{};
+    /// What the buffer is for, shown in messages about memory
     std::optional<std::string> tag{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -331,7 +349,9 @@ struct HistoryAppendParams {
     Handle handle{};
     std::optional<std::int64_t> step{};
     std::optional<double> t{};
-    ObjId x{};
+    /// Several named vectors in one entry, instead of x; every entry of a history has the same names
+    std::optional<std::map<std::string, ObjId>> values{};
+    std::optional<ObjId> x{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static HistoryAppendParams parse(const json& j, const std::string& at = "HistoryAppendParams");
@@ -485,6 +505,29 @@ struct Ref {
     json to_json() const;
 };
 
+struct HistoryEntry {
+    std::int64_t k{};
+    std::optional<std::int64_t> step{};
+    std::optional<double> t{};
+    /// name = {ref}; an entry given as x has the name x
+    std::map<std::string, Ref> values{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static HistoryEntry parse(const json& j, const std::string& at = "HistoryEntry");
+    json to_json() const;
+};
+
+/// ref is the first vector of the first entry
+struct HistoryReadResult {
+    /// Every entry of the range, newest first
+    std::vector<HistoryEntry> entries{};
+    ObjId ref{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static HistoryReadResult parse(const json& j, const std::string& at = "HistoryReadResult");
+    json to_json() const;
+};
+
 /// [c_k, op_k]
 using Term = std::tuple<double, Operator>;
 Term parse_Term(const json& j, const std::string& at = "Term");
@@ -532,9 +575,13 @@ struct VectorDotResult {
 
 struct VectorNormParams {
     std::optional<double> atol{};
+    /// wrms: one absolute tolerance per dof, instead of atol
+    std::optional<ObjId> atol_dofs{};
     std::optional<std::string> kind{};
     std::optional<ObjId> ref{};
     std::optional<double> rtol{};
+    /// wrms: one relative tolerance per dof, instead of rtol
+    std::optional<ObjId> rtol_dofs{};
     ObjId x{};
 
     /// Reads and checks it; throws `schema.invalid`.

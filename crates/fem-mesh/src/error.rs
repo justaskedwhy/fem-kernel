@@ -7,18 +7,6 @@ use fem_pxf::PxfError;
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum MeshError {
-    /// A connectivity entry is not a valid point index.
-    #[error("block {block}, cell {cell}: node {value} is not a point index (0..{points})")]
-    BadIndex {
-        /// Block number.
-        block: usize,
-        /// Cell number in the block.
-        cell: usize,
-        /// The bad value.
-        value: i64,
-        /// Number of points.
-        points: usize,
-    },
     /// A cell lists the same point twice.
     #[error("block {block}, cell {cell}: point {point} appears twice")]
     DuplicateVertex {
@@ -55,21 +43,13 @@ pub enum MeshError {
         /// Facet dimension.
         dim: u8,
     },
-    /// A cell has non-positive measure (D-077).
-    #[error(
-        "block {block}, cell {cell} is inverted (Jacobian determinant {det:.3e} at vertex {vertex}, near {at:?})"
-    )]
-    InvertedCell {
-        /// Block number.
-        block: usize,
-        /// Cell number in the block.
-        cell: usize,
-        /// Local vertex where the determinant is not positive.
-        vertex: usize,
-        /// The determinant.
-        det: f64,
-        /// The cell's centroid.
-        at: [f64; 3],
+    /// Cells with a non-positive Jacobian at a vertex (D-077).
+    #[error("{}", inverted(.cells, *.count))]
+    InvertedCells {
+        /// The first [`InvertedCell::MAX_LISTED`] of them.
+        cells: Vec<InvertedCell>,
+        /// How many there are.
+        count: usize,
     },
     /// No converter between these node orderings.
     #[error("no node-ordering converter for `{cell}` from `{from}` to `{to}`")]
@@ -91,6 +71,10 @@ pub enum MeshError {
     /// block arrays).
     #[error("{0}")]
     Array(String),
+    /// Part of the design that this kernel refuses to run
+    /// (docs/deferred.md).
+    #[error("{0}")]
+    NotSupported(String),
     /// Another mesh check failed (non-finite coordinates, dimensions, ...).
     #[error("{0}")]
     Check(String),
@@ -103,15 +87,15 @@ impl MeshError {
     /// The catalog code.
     pub fn code(&self) -> ErrorCode {
         match self {
-            MeshError::BadIndex { .. } => codes::MESH_BAD_INDEX,
             MeshError::DuplicateVertex { .. } => codes::MESH_DUPLICATE_VERTEX,
             MeshError::UnknownCellType { .. } => codes::MESH_UNKNOWN_CELL_TYPE,
             MeshError::RefCellInvalid { .. } => codes::MESH_REFCELL_INVALID,
             MeshError::FacetNotFound { .. } => codes::MESH_FACET_NOT_FOUND,
-            MeshError::InvertedCell { .. } => codes::MESH_INVERTED_CELL,
+            MeshError::InvertedCells { .. } => codes::MESH_INVERTED_CELL,
             MeshError::OrderingUnknown { .. } => codes::MESH_ORDERING_UNKNOWN,
             MeshError::Units { .. } => codes::MESH_UNITS,
             MeshError::Array(_) => codes::MESH_ARRAY,
+            MeshError::NotSupported(_) => codes::PLAN_NOT_SUPPORTED,
             MeshError::Check(_) => codes::MESH_CHECK,
             MeshError::Pxf(e) => e.code(),
         }
@@ -130,3 +114,51 @@ impl MeshError {
 
 /// Result with [`MeshError`].
 pub type Result<T, E = MeshError> = std::result::Result<T, E>;
+
+/// One inverted cell, as the diagnostic shows it (L-24).
+#[derive(Clone, Debug, PartialEq)]
+pub struct InvertedCell {
+    /// Block number.
+    pub block: usize,
+    /// Cell number in the block.
+    pub cell: usize,
+    /// Its cell type.
+    pub cell_type: String,
+    /// The mesh points of its vertices, in the order the mesh lists them.
+    pub vertices: Vec<i32>,
+    /// Signed length, area or volume.
+    pub volume: f64,
+    /// Local vertex where the Jacobian determinant is smallest.
+    pub vertex: usize,
+    /// That determinant.
+    pub det: f64,
+    /// The cell's centroid.
+    pub at: [f64; 3],
+}
+
+impl InvertedCell {
+    /// The cells an error lists; the others are only counted.
+    pub const MAX_LISTED: usize = 20;
+}
+
+fn inverted(cells: &[InvertedCell], count: usize) -> String {
+    let mut s = match count {
+        1 => "1 cell is inverted:".to_string(),
+        n => format!("{n} cells are inverted:"),
+    };
+    for c in cells {
+        let what = if c.volume > 0.0 {
+            "it is folded over at a corner"
+        } else {
+            "its vertices are listed in the wrong order"
+        };
+        s += &format!(
+            "\n  block {}, cell {} ({}), vertices {:?}, near {:?}: signed volume {:.3e}, Jacobian determinant {:.3e} at vertex {}; {what}",
+            c.block, c.cell, c.cell_type, c.vertices, c.at, c.volume, c.det, c.vertex
+        );
+    }
+    if count > cells.len() {
+        s += &format!("\n  and {} more", count - cells.len());
+    }
+    s + "\nThe kernel does not reorder cells: list the vertices as pxf-1 does (positive Jacobian), or repair the mesh"
+}

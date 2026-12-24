@@ -34,20 +34,20 @@ What a module can ask of the kernel while one of its operations runs. The manife
 
 | Service | Arguments | |
 |---|---|---|
-| `core.form.eval` | `expr`, `at?`, `of?` | Evaluate an expression of the weak form at given values of its variables (e.g. alpha points) |
+| `core.form.eval` | `expr`, `at?`, `of?`, `t?`, `vars?` | Evaluate an expression of the weak form at given values of its variables (e.g. alpha points) |
 
 ## `core.history`
 
 | Service | Arguments | |
 |---|---|---|
-| `core.history.append` | `handle`, `x`, `step?`, `t?` | Append one entry (staged until the step commits) |
+| `core.history.append` | `handle`, `x?`, `step?`, `t?`, `values?` | Append one entry (staged until the step commits) |
 | `core.history.close` | `handle` | End a history's lifetime |
-| `core.history.combine` | `handle`, `weights`, `first?` | sum c_j u_j over stored entries, streamed from RAM or disk, Kahan summation in fixed order |
+| `core.history.combine` | `handle`, `weights`, `first?`, `name?` | sum c_j u_j over stored entries, streamed from RAM or disk, Kahan summation in fixed order |
 | `core.history.drop_newest` | `handle`, `n` | Drop the n newest entries |
 | `core.history.drop_oldest` | `handle`, `n` | Drop the n oldest entries |
 | `core.history.info` | `handle` | Stored entry count, bytes in RAM and on disk |
 | `core.history.open` | `name`, `capacity?`, `len?` | Open a history series, optionally reserving capacity in steps |
-| `core.history.read` | `handle`, `k` | Read entry k (0 = oldest); never changes anything |
+| `core.history.read` | `handle`, `k`, `count?`, `names?` | Read entry k (0 = newest), or count entries from k on; never changes anything |
 
 ## `core.linalg`
 
@@ -89,4 +89,4 @@ What a module can ask of the kernel while one of its operations runs. The manife
 |---|---|---|
 | `core.vector.combine` | `terms`, `out?` | y = sum c_k x_k over kernel vectors |
 | `core.vector.dot` | `x`, `y` | Dot product over free dofs, fixed reduction order |
-| `core.vector.norm` | `x`, `kind?`, `atol?`, `ref?`, `rtol?` | Norm over free dofs: l2, max or wrms with per-dof atol and rtol |
+| `core.vector.norm` | `x`, `kind?`, `atol?`, `atol_dofs?`, `ref?`, `rtol?`, `rtol_dofs?` | Norm over free dofs: l2, max or wrms with per-dof atol and rtol |

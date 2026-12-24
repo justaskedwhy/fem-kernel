@@ -125,7 +125,157 @@ fn check_len(sys: &System, x: &[f64], what: &str) -> Res<()> {
     Ok(())
 }
 
+fn unit_of(o: &PxfObject) -> Option<Unit> {
+    o.array("values").ok().and_then(|a| a.meta().unit)
+}
+
+/// Relative and absolute tolerance per dof for the wrms norm.
+fn tolerance(cx: &ServiceCtx<'_>, a: &Value, key: &str, n: usize) -> Res<Vec<f64>> {
+    let per_dof = format!("{key}_dofs");
+    let Some(v) = opt_values(cx, &a[per_dof.as_str()])? else {
+        return Ok(vec![a[key].as_f64().unwrap_or(0.0); n]);
+    };
+    if v.len() != n {
+        return Err(bad(
+            codes::BATCH_TYPE_MISMATCH,
+            format!("{per_dof} has {} values, x has {n}", v.len()),
+        ));
+    }
+    Ok(v)
+}
+
+/// The vectors of an entry to append, by name: `values`, or `x` alone.
+fn entry(cx: &ServiceCtx<'_>, a: &Value) -> Res<Vec<(String, Vec<f64>, Unit)>> {
+    let one = |name: &str, v: &Value| -> Res<(String, Vec<f64>, Unit)> {
+        let o = cx.object(v)?;
+        let unit = unit_of(&o).unwrap_or(Unit::ONE);
+        Ok((name.into(), vector_from_pxf(&o).map_err(pxf_err)?, unit))
+    };
+    match (a["x"].is_null(), a["values"].as_object()) {
+        (false, None) => Ok(vec![one("x", &a["x"])?]),
+        (true, Some(m)) if !m.is_empty() => m.iter().map(|(k, v)| one(k, v)).collect(),
+        _ => Err(bad(
+            codes::BATCH_TYPE_MISMATCH,
+            "core.history.append needs either x or values",
+        )),
+    }
+}
+
 impl Engine {
+    /// Where the named vectors of an entry go. The first entry says which
+    /// names a history has; the first vector as long as the history says
+    /// lives in the history itself.
+    fn history_targets(
+        &self,
+        cx: &ServiceCtx<'_>,
+        h: HistoryId,
+        given: &[(String, Vec<f64>, Unit)],
+    ) -> Res<Vec<HistoryId>> {
+        let info = self.store().history_info(h).map_err(store_err)?;
+        let parts = self.history_parts(h);
+        let plain = matches!(given, [(n, ..)] if n == "x");
+        let known: Vec<&str> = parts.iter().map(|p| p.0.as_str()).collect();
+        let names: Vec<&str> = given.iter().map(|g| g.0.as_str()).collect();
+        if parts.is_empty() && (plain || info.len > 0) {
+            if !plain {
+                return Err(bad(
+                    codes::BATCH_TYPE_MISMATCH,
+                    format!("the entries of this history are single vectors, not {names:?}"),
+                ));
+            }
+            return Ok(vec![h]);
+        }
+        if !parts.is_empty() {
+            let mut sorted = names.clone();
+            sorted.sort_unstable();
+            if sorted != known {
+                return Err(bad(
+                    codes::BATCH_TYPE_MISMATCH,
+                    format!("the entries of this history hold {known:?}, this one {names:?}"),
+                ));
+            }
+            let id = |n: &str| parts.iter().find(|p| p.0 == n).expect("same names").1;
+            return Ok(names.iter().map(|n| id(n)).collect());
+        }
+        let own = given.iter().position(|g| g.1.len() == info.entry_len);
+        let mut out = Vec::new();
+        for (k, (name, v, unit)) in given.iter().enumerate() {
+            let id = match own == Some(k) {
+                true => h,
+                false => self.open_part(cx, info.capacity, v.len(), *unit)?,
+            };
+            out.push(id);
+            self.add_history_part(h, Some(name), id);
+        }
+        Ok(out)
+    }
+
+    fn open_part(
+        &self,
+        cx: &ServiceCtx<'_>,
+        capacity: Option<usize>,
+        len: usize,
+        unit: Unit,
+    ) -> Res<HistoryId> {
+        let meta = ArrayMeta {
+            dtype: DType::F64,
+            shape: [len].into_iter().collect(),
+            unit: Some(unit),
+        };
+        let owner = Owner::Module(cx.module.clone());
+        let mut st = self.store();
+        st.history_open(meta, capacity, owner).map_err(store_err)
+    }
+
+    /// Appends step and time of an entry, when the history keeps them: from
+    /// its first entry on, or not at all.
+    fn append_stamp(&self, cx: &ServiceCtx<'_>, h: HistoryId, a: &Value, first: bool) -> Res<()> {
+        let (step, t) = (a["step"].as_f64(), a["t"].as_f64());
+        let given = step.is_some() || t.is_some();
+        let id = match (self.history_stamps(h), given, first) {
+            (Some(id), ..) => id,
+            (None, false, _) => return Ok(()),
+            (None, true, true) => {
+                let cap = self.store().history_info(h).map_err(store_err)?.capacity;
+                let id = self.open_part(cx, cap, 2, Unit::ONE)?;
+                self.add_history_part(h, None, id);
+                id
+            }
+            (None, true, false) => {
+                return Err(bad(
+                    codes::BATCH_TYPE_MISMATCH,
+                    "give step and t with every entry of a history from its first on, or with none",
+                ));
+            }
+        };
+        let v = [step.unwrap_or(f64::NAN), t.unwrap_or(f64::NAN)];
+        self.with_store_ctx("history.append", move |st, ctx| {
+            st.history_append(ctx, id, &v).map_err(store_err)
+        })
+    }
+
+    /// The vector `name` of the entries of `h`; without a name the only one,
+    /// or an error when there are more.
+    fn history_part(&self, h: HistoryId, name: Option<&str>) -> Res<HistoryId> {
+        let parts = self.history_parts(h);
+        let names: Vec<&str> = parts.iter().map(|p| p.0.as_str()).collect();
+        match name {
+            None | Some("x") if parts.is_empty() => Ok(h),
+            None if parts.len() == 1 => Ok(parts[0].1),
+            None => Err(bad(
+                codes::BATCH_TYPE_MISMATCH,
+                format!("the entries of this history hold {names:?}: say which one with name"),
+            )),
+            Some(n) => match parts.iter().find(|p| p.0 == n) {
+                Some(p) => Ok(p.1),
+                None => Err(bad(
+                    codes::BATCH_TYPE_MISMATCH,
+                    format!("no vector {n} in the entries of this history; it has {names:?}"),
+                )),
+            },
+        }
+    }
+
     fn reply_vec(&self, cx: &ServiceCtx<'_>, v: &[f64], unit: Unit) -> Res<Value> {
         Ok(cx.reply_obj(self.vector(v, unit)?))
     }
@@ -247,22 +397,33 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         Box::new(|e, cx, a| {
             let op = op_ref(cx, &a["op"])?;
             let u = opt_values(cx, &a["u"])?;
-            if a["constraints"] == "none" {
-                let OpRef::Named(n) = op else {
+            let raw = a["constraints"] == "none";
+            let n = match op {
+                OpRef::Named(n) => n,
+                OpRef::Matrix(_) if raw || u.is_some() => {
                     return Err(bad(
                         codes::BATCH_TYPE_MISMATCH,
-                        "constraints = \"none\" needs an operator name: a matrix object is already assembled",
+                        "constraints = \"none\" and u need an operator name: a matrix object is already assembled",
                     ));
-                };
-                let sys = e.system()?;
-                sys.named(&n)?;
-                let (s, t) = (sys.clone(), t_of(&a));
-                let m = e.par("assemble.matrix", move |ctx| {
-                    s.raw_matrix(ctx, &[(1.0, &s.named[&n])], At::new(t, u.as_deref()))
-                })?;
-                return e.reply_mat(cx, &m, sys.forms.unit());
+                }
+                op => return e.combination(cx, &[(1.0, op)], None, t_of(&a)),
+            };
+            let sys = e.system()?;
+            sys.named(&n)?;
+            if let Some(u) = &u {
+                check_len(&sys, u, "u")?;
+            } else if !raw {
+                return e.combination(cx, &[(1.0, OpRef::Named(n))], None, t_of(&a));
             }
-            e.combination(cx, &[(1.0, op)], None, t_of(&a))
+            let (s, t) = (sys.clone(), t_of(&a));
+            let m = e.par("assemble.matrix", move |ctx| {
+                let (terms, at) = ([(1.0, &s.named[&n])], At::new(t, u.as_deref()));
+                match raw {
+                    true => s.raw_matrix(ctx, &terms, at),
+                    false => s.matrix(ctx, &terms, at),
+                }
+            })?;
+            e.reply_mat(cx, &m, sys.forms.unit())
         }),
     )?;
     add(
@@ -272,7 +433,9 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             let u = opt_values(cx, &a["u"])?;
             let t = t_of(&a);
             let s = sys.clone();
+            let raw = a["constraints"] == "none";
             let y = e.par("assemble.rhs", move |ctx| match &s.rhs {
+                Some(op) if raw => s.raw_vector(ctx, op, At::new(t, u.as_deref())),
                 Some(op) => s.vector(ctx, op, At::new(t, u.as_deref())),
                 None => Ok(vec![0.0; s.n()]),
             })?;
@@ -442,21 +605,27 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
                 Some(cx.object(&a["x0"])?)
             };
             let (x, report) = e.linalg_solve(cx.host, Some(cx), &s, &m, b, x0)?;
-            Ok(json!({"ref": cx.put(x), "report": report}))
+            Ok(json!({"ref": cx.put_as(&a["out"], x)?, "report": report}))
         }),
     )?;
     add(
         "core.linalg.matvec",
         Box::new(|e, cx, a| {
-            let m = CsrMatrix::from_pxf(&*cx.object(&a["a"])?).map_err(pxf_err)?;
-            let x = values(cx, &a["x"])?;
+            let (ao, xo) = (cx.object(&a["a"])?, cx.object(&a["x"])?);
+            let m = CsrMatrix::from_pxf(&ao).map_err(pxf_err)?;
+            let x = vector_from_pxf(&xo).map_err(pxf_err)?;
             if x.len() != m.pattern.cols {
                 return Err(bad(
                     codes::BATCH_TYPE_MISMATCH,
                     "x does not match the matrix",
                 ));
             }
-            e.reply_vec(cx, &m.matvec(&x), Unit::ONE)
+            // The unit of A x: that of the data times that of x.
+            let data = ao.array("data").ok().and_then(|a| a.meta().unit);
+            let units = data.unwrap_or(Unit::ONE);
+            let unit = units.mul(unit_of(&xo).unwrap_or(Unit::ONE));
+            let unit = unit.map_err(|e| bad(e.code(), e.to_string()))?;
+            e.reply_vec(cx, &m.matvec(&x), unit)
         }),
     )?;
     add(
@@ -491,8 +660,12 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             if let Some(n) = a["max_iters"].as_u64() {
                 limits.max_iterations = u32::try_from(n).unwrap_or(u32::MAX);
             }
+            limits.line_search = a["line_search"].as_bool().unwrap_or(limits.line_search);
+            if let Some(n) = a["jacobian_every"].as_u64() {
+                limits.jacobian_every = u32::try_from(n).unwrap_or(u32::MAX);
+            }
             let (n, ok) = e.newton(cx.host, Some(cx), &slot(&a), &u, t_of(&a), limits)?;
-            let r = cx.put(e.vector(&n.u, sys.forms.state_unit())?);
+            let r = cx.put_as(&a["out"], e.vector(&n.u, sys.forms.state_unit())?)?;
             Ok(
                 json!({"ref": r, "converged": ok, "iterations": n.iterations(), "residuals": n.norms}),
             )
@@ -532,7 +705,8 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
                     }
                 }
             }
-            e.reply_vec(cx, &y.unwrap_or_default(), unit)
+            let y = e.vector(&y.unwrap_or_default(), unit)?;
+            Ok(json!({"ref": cx.put_as(&a["out"], y)?}))
         }),
     )?;
     add(
@@ -560,13 +734,13 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             let v = match a["kind"].as_str().unwrap_or("l2") {
                 "max" => it.fold(0.0f64, |m, v| m.max(v.abs())),
                 "wrms" => {
-                    let atol = a["atol"].as_f64().unwrap_or(0.0);
-                    let rtol = a["rtol"].as_f64().unwrap_or(0.0);
+                    let atol = tolerance(cx, &a, "atol", x.len())?;
+                    let rtol = tolerance(cx, &a, "rtol", x.len())?;
                     let r = opt_values(cx, &a["ref"])?.unwrap_or_else(|| vec![0.0; x.len()]);
                     let (mut s, mut n) = (0.0, 0usize);
                     for (i, v) in x.iter().enumerate() {
                         if free[i] {
-                            let w = atol + rtol * r.get(i).copied().unwrap_or(0.0).abs();
+                            let w = atol[i] + rtol[i] * r.get(i).copied().unwrap_or(0.0).abs();
                             let q = if w > 0.0 { v / w } else { *v };
                             s += q * q;
                             n += 1;
@@ -612,7 +786,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
                 .ok()
                 .and_then(|a| a.meta().unit)
                 .unwrap_or(sys.forms.state_unit());
-            e.reply_vec(cx, &y, unit)
+            Ok(json!({"ref": cx.put_as(&a["out"], e.vector(&y, unit)?)?}))
         }),
     )?;
 
@@ -645,10 +819,28 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         "core.history.append",
         Box::new(|e, cx, a| {
             let h = history(e, &a["handle"])?;
-            let x = values(cx, &a["x"])?;
-            e.with_store_ctx("history.append", move |st, ctx| {
-                st.history_append(ctx, h, &x).map_err(store_err)
-            })?;
+            let given = entry(cx, &a)?;
+            let targets = e.history_targets(cx, h, &given)?;
+            let first = targets.first().copied().unwrap_or(h);
+            let first = e.store().history_info(first).map_err(store_err)?.len == 0;
+            // All of them can take it, or none does.
+            for (id, (name, v, _)) in targets.iter().zip(&given) {
+                let i = e.store().history_info(*id).map_err(store_err)?;
+                if i.entry_len != v.len() {
+                    let m = format!(
+                        "{name} has {} values, the entries before {}",
+                        v.len(),
+                        i.entry_len
+                    );
+                    return Err(bad(codes::STORE_HISTORY_SHAPE, m));
+                }
+            }
+            e.append_stamp(cx, h, &a, first)?;
+            for (id, (_, v, _)) in targets.into_iter().zip(given) {
+                e.with_store_ctx("history.append", move |st, ctx| {
+                    st.history_append(ctx, id, &v).map_err(store_err)
+                })?;
+            }
             Ok(json!({}))
         }),
     )?;
@@ -656,23 +848,57 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         "core.history.read",
         Box::new(|e, cx, a| {
             let h = history(e, &a["handle"])?;
-            let k = a["k"].as_u64().unwrap_or(0) as usize;
-            let v = e.with_store_ctx("history.read", move |st, ctx| {
-                st.history_read(ctx, h, k).map_err(store_err)
-            })?;
-            let unit = e
-                .store()
-                .history_info(h)
-                .ok()
-                .and_then(|i| i.unit)
-                .unwrap_or(Unit::ONE);
-            e.reply_vec(cx, &v, unit)
+            let first = a["k"].as_u64().unwrap_or(0);
+            let count = a["count"].as_u64().unwrap_or(1).max(1);
+            let names: Vec<&str> = a["names"]
+                .as_array()
+                .map_or(vec![], |l| l.iter().filter_map(Value::as_str).collect());
+            let mut parts = e.history_parts(h);
+            if parts.is_empty() {
+                parts.push(("x".into(), h));
+            }
+            if !names.is_empty() {
+                parts = names
+                    .iter()
+                    .map(|n| Ok((n.to_string(), e.history_part(h, Some(n))?)))
+                    .collect::<Res<_>>()?;
+            }
+            let read = |id: HistoryId, k: u64| {
+                e.with_store_ctx("history.read", move |st, ctx| {
+                    st.history_read(ctx, id, k as usize).map_err(store_err)
+                })
+            };
+            let stamps = e.history_stamps(h);
+            let mut entries = Vec::new();
+            for k in first..first + count {
+                let mut values = serde_json::Map::new();
+                for (name, id) in &parts {
+                    let v = read(*id, k)?;
+                    let unit = e.store().history_info(*id).ok().and_then(|i| i.unit);
+                    let v = e.vector(&v, unit.unwrap_or(Unit::ONE))?;
+                    values.insert(name.clone(), json!({"ref": cx.put(v)}));
+                }
+                let mut one = json!({"k": k, "values": values});
+                if let Some(id) = stamps {
+                    let s = read(id, k)?;
+                    if s[0].is_finite() {
+                        one["step"] = json!(s[0] as u64);
+                    }
+                    if s[1].is_finite() {
+                        one["t"] = json!(s[1]);
+                    }
+                }
+                entries.push(one);
+            }
+            let newest = entries[0]["values"][parts[0].0.as_str()]["ref"].clone();
+            Ok(json!({"ref": newest, "entries": entries}))
         }),
     )?;
     add(
         "core.history.combine",
         Box::new(|e, cx, a| {
             let h = history(e, &a["handle"])?;
+            let h = e.history_part(h, a["name"].as_str())?;
             let first = a["first"].as_u64().unwrap_or(0) as usize;
             let mut w = vec![0.0; first];
             w.extend(
@@ -696,9 +922,10 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         "core.history.drop_oldest",
         Box::new(|e, _, a| {
             let h = history(e, &a["handle"])?;
-            e.store()
-                .history_drop_oldest(h, a["n"].as_u64().unwrap_or(0) as usize)
-                .map_err(store_err)?;
+            let n = a["n"].as_u64().unwrap_or(0) as usize;
+            for id in e.history_group(h) {
+                e.store().history_drop_oldest(id, n).map_err(store_err)?;
+            }
             Ok(json!({}))
         }),
     )?;
@@ -706,9 +933,10 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         "core.history.drop_newest",
         Box::new(|e, _, a| {
             let h = history(e, &a["handle"])?;
-            e.store()
-                .history_drop_newest(h, a["n"].as_u64().unwrap_or(0) as usize)
-                .map_err(store_err)?;
+            let n = a["n"].as_u64().unwrap_or(0) as usize;
+            for id in e.history_group(h) {
+                e.store().history_drop_newest(id, n).map_err(store_err)?;
+            }
             Ok(json!({}))
         }),
     )?;
@@ -716,19 +944,36 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         "core.history.info",
         Box::new(|e, _, a| {
             let h = history(e, &a["handle"])?;
-            let i = e.store().history_info(h).map_err(store_err)?;
-            let per = (i.entry_len * 8) as u64 * i.per_chunk as u64;
-            Ok(
-                json!({"entries": i.len, "len": i.entry_len, "bytes_ram": per * i.chunks_ram as u64, "bytes_disk": per * i.chunks_disk as u64}),
-            )
+            let group = e.history_group(h);
+            let st = e.store();
+            let one = |id: &HistoryId| st.history_info(*id).map_err(store_err);
+            let all = group.iter().map(one).collect::<Res<Vec<_>>>()?;
+            let bytes = |chunks: &dyn Fn(&fem_store::HistoryInfo) -> usize| -> u64 {
+                let one = |i| (chunks(i) * i.entry_len * 8 * i.per_chunk) as u64;
+                all.iter().map(one).sum()
+            };
+            // The stamps are the kernel's own; the length is that of all
+            // named vectors together.
+            let own = all.len() - usize::from(e.history_stamps(h).is_some());
+            let len: usize = all[..own].iter().map(|i| i.entry_len).sum();
+            Ok(json!({
+                "entries": all[0].len, "len": len,
+                "bytes_ram": bytes(&|i| i.chunks_ram), "bytes_disk": bytes(&|i| i.chunks_disk),
+            }))
         }),
     )?;
     add(
         "core.history.close",
         Box::new(|e, _, a| {
             let h = history(e, &a["handle"])?;
-            e.store().history_close(h).map_err(store_err)?;
-            e.forget_history(h);
+            let mut all = e.history_group(h);
+            if !all.contains(&h) {
+                all.push(h);
+            }
+            for id in all {
+                e.store().history_close(id).map_err(store_err)?;
+                e.forget_history(id);
+            }
             Ok(json!({}))
         }),
     )?;
@@ -781,26 +1026,76 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         "core.form.eval",
         Box::new(|e, _, a| {
             let sys = e.system()?;
-            let mut names: Vec<(String, Expr)> = Vec::new();
+            let mut vars: Vec<(String, Vec<f64>)> = Vec::new();
+            let list = |v: &Value| -> Vec<f64> {
+                let l = v.as_array().into_iter().flatten();
+                l.map(|x| x.as_f64().unwrap_or(f64::NAN)).collect()
+            };
             if let Some(v) = a["of"].as_str() {
-                names.push((v.into(), Expr::X(0)));
+                vars.push((v.into(), list(&a["at"])));
+            }
+            for (n, v) in a["vars"].as_object().into_iter().flatten() {
+                vars.push((n.clone(), list(v)));
+            }
+            let n = vars.iter().map(|v| v.1.len()).max().unwrap_or(1).max(1);
+            if let Some((name, v)) = vars.iter().find(|v| v.1.len() != 1 && v.1.len() != n) {
+                return Err(bad(
+                    codes::BATCH_TYPE_MISMATCH,
+                    format!("{name} has {} values, others have {n}", v.len()),
+                ));
+            }
+            // Position is not given: x, y and z are variables like others.
+            // Coefficients of the problem may depend on it and on t.
+            let xyz = ["x", "y", "z"];
+            let place = |name: &str| xyz.iter().position(|x| *x == name);
+            let mut slots = xyz.len();
+            let mut names: Vec<(String, Expr)> = Vec::new();
+            let mut at: Vec<usize> = Vec::new();
+            for (name, _) in &vars {
+                let slot = place(name).unwrap_or_else(|| {
+                    slots += 1;
+                    slots - 1
+                });
+                at.push(slot);
+                names.push((name.clone(), Expr::X(slot)));
             }
             for (n, (_, v)) in &sys.forms.coeffs {
-                if let [Val::Const(c, _)] = v[..] {
-                    names.push((n.clone(), Expr::Num(c)));
+                if names.iter().any(|x| x.0 == *n) {
+                    continue;
+                }
+                match &v[..] {
+                    [Val::Const(c, _)] => names.push((n.clone(), Expr::Num(*c))),
+                    [Val::Expr(e, _)] => names.push((n.clone(), e.clone())),
+                    // Vectors and tensors have no place in a scalar one.
+                    _ => {}
                 }
             }
             let text = a["expr"].as_str().unwrap_or_default();
             let f = Expr::parse_with(text, &names)
                 .map_err(|e| bad(codes::FORM_PARSE, format!("\"{text}\": {e}")))?;
-            let at = a["at"].as_array().cloned().unwrap_or_default();
-            let out: Vec<f64> = if at.is_empty() {
-                vec![f.eval(&[0.0], 0.0)]
-            } else {
-                at.iter()
-                    .map(|x| f.eval(&[x.as_f64().unwrap_or(f64::NAN)], 0.0))
-                    .collect()
-            };
+            let given = |k: usize| at.contains(&k);
+            if let Some(k) = (0..xyz.len()).find(|&k| f.depends_on_x(k) && !given(k)) {
+                return Err(bad(
+                    codes::BATCH_TYPE_MISMATCH,
+                    format!("\"{text}\" depends on {}: give its values in vars", xyz[k]),
+                ));
+            }
+            let t = a["t"].as_f64();
+            if f.depends_on_t() && t.is_none() {
+                return Err(bad(
+                    codes::BATCH_TYPE_MISMATCH,
+                    format!("\"{text}\" depends on the time: give t"),
+                ));
+            }
+            let mut x = vec![0.0; slots];
+            let out: Vec<f64> = (0..n)
+                .map(|i| {
+                    for (slot, (_, v)) in at.iter().zip(&vars) {
+                        x[*slot] = v[if v.len() == 1 { 0 } else { i }];
+                    }
+                    f.eval(&x, t.unwrap_or(0.0))
+                })
+                .collect();
             Ok(json!({"values": out}))
         }),
     )?;

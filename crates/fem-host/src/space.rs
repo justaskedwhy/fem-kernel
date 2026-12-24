@@ -162,7 +162,7 @@ impl SpaceBuilder for ModuleSpace {
             .ok_or_else(|| self.module.wrong("the module returned no parts".into()))?;
         if o.get("weights").is_some() {
             let e = ErrorObject::new(
-                codes::FORM_UNSUPPORTED,
+                codes::PLAN_NOT_SUPPORTED,
                 "rational (NURBS) weights of a function_space module are not supported yet",
             );
             return Err(space_err(e.with_module(self.module.name.as_str())));

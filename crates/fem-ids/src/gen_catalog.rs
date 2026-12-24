@@ -15,8 +15,6 @@ pub mod codes {
     pub const ASSEMBLY_NONFINITE: ErrorCode = ErrorCode("assembly.nonfinite");
     /// Entry outside the sparsity pattern
     pub const ASSEMBLY_PATTERN_MISS: ErrorCode = ErrorCode("assembly.pattern_miss");
-    /// Scratch buffer too small
-    pub const ASSEMBLY_SCRATCH: ErrorCode = ErrorCode("assembly.scratch");
     /// Operator and space disagree
     pub const ASSEMBLY_SPACE_MISMATCH: ErrorCode = ErrorCode("assembly.space_mismatch");
     /// $ref to a later or unknown entry
@@ -93,14 +91,10 @@ pub mod codes {
     pub const LINALG_SINGULAR: ErrorCode = ErrorCode("linalg.singular");
     /// Mesh array invalid
     pub const MESH_ARRAY: ErrorCode = ErrorCode("mesh.array");
-    /// Mesh index out of range
-    pub const MESH_BAD_INDEX: ErrorCode = ErrorCode("mesh.bad_index");
     /// Refining or coarsening transform returned no CellMap
     pub const MESH_CELLMAP_MISSING: ErrorCode = ErrorCode("mesh.cellmap_missing");
     /// Mesh fails stage-2 checks
     pub const MESH_CHECK: ErrorCode = ErrorCode("mesh.check");
-    /// Mesh content hash mismatch
-    pub const MESH_CONTENT_HASH: ErrorCode = ErrorCode("mesh.content_hash");
     /// Duplicate points
     pub const MESH_DUPLICATE_VERTEX: ErrorCode = ErrorCode("mesh.duplicate_vertex");
     /// Tagged facet not in the mesh
@@ -129,16 +123,14 @@ pub mod codes {
     pub const NONLINEAR_NOT_CONVERGED: ErrorCode = ErrorCode("nonlinear.not_converged");
     /// Plan-time buffers do not fit the budget
     pub const PLAN_BUDGET: ErrorCode = ErrorCode("plan.budget");
-    /// Task graph has a cycle
-    pub const PLAN_CYCLE: ErrorCode = ErrorCode("plan.cycle");
     /// Initial data missing for the time order, or not matching constraints
     pub const PLAN_INITIAL_CONDITIONS: ErrorCode = ErrorCode("plan.initial_conditions");
     /// Writing plan.json failed
     pub const PLAN_JSON: ErrorCode = ErrorCode("plan.json");
-    /// Malformed loop node
-    pub const PLAN_LOOP_CONTROL: ErrorCode = ErrorCode("plan.loop_control");
     /// use does not resolve to an installed module
     pub const PLAN_MODULE_MISSING: ErrorCode = ErrorCode("plan.module_missing");
+    /// Something the design has and this kernel does not do yet; docs/deferred.md lists each case
+    pub const PLAN_NOT_SUPPORTED: ErrorCode = ErrorCode("plan.not_supported");
     /// Ports cannot be wired
     pub const PLAN_PORT_MISMATCH: ErrorCode = ErrorCode("plan.port_mismatch");
     /// Problem file fails a plan-time rule
@@ -273,12 +265,6 @@ pub mod codes {
     pub const STORE_RESTORE: ErrorCode = ErrorCode("store.restore");
     /// Spill write failed
     pub const STORE_SPILL_IO: ErrorCode = ErrorCode("store.spill_io");
-    /// Topology connectivity build failed
-    pub const TOPO_CONNECTIVITY: ErrorCode = ErrorCode("topo.connectivity");
-    /// Facet map build failed
-    pub const TOPO_FACET_MAP: ErrorCode = ErrorCode("topo.facet_map");
-    /// Topology orientation build failed
-    pub const TOPO_ORIENTATIONS: ErrorCode = ErrorCode("topo.orientations");
     /// Frame is not JSON or has the wrong shape
     pub const TRANSPORT_BAD_MESSAGE: ErrorCode = ErrorCode("transport.bad_message");
     /// Process died (exit code, signal, last stderr lines)
@@ -331,12 +317,6 @@ pub const ERRORS: &[CatalogEntry] = &[
         code: codes::ASSEMBLY_PATTERN_MISS,
         category: Some(Category::Internal),
         meaning: "Entry outside the sparsity pattern",
-        from: "D-089",
-    },
-    CatalogEntry {
-        code: codes::ASSEMBLY_SCRATCH,
-        category: Some(Category::Internal),
-        meaning: "Scratch buffer too small",
         from: "D-089",
     },
     CatalogEntry {
@@ -568,12 +548,6 @@ pub const ERRORS: &[CatalogEntry] = &[
         from: "D-077",
     },
     CatalogEntry {
-        code: codes::MESH_BAD_INDEX,
-        category: Some(Category::InvalidInput),
-        meaning: "Mesh index out of range",
-        from: "D-076",
-    },
-    CatalogEntry {
         code: codes::MESH_CELLMAP_MISSING,
         category: Some(Category::InvalidOutput),
         meaning: "Refining or coarsening transform returned no CellMap",
@@ -584,12 +558,6 @@ pub const ERRORS: &[CatalogEntry] = &[
         category: Some(Category::InvalidInput),
         meaning: "Mesh fails stage-2 checks",
         from: "D-077",
-    },
-    CatalogEntry {
-        code: codes::MESH_CONTENT_HASH,
-        category: Some(Category::InvalidInput),
-        meaning: "Mesh content hash mismatch",
-        from: "D-067",
     },
     CatalogEntry {
         code: codes::MESH_DUPLICATE_VERTEX,
@@ -676,12 +644,6 @@ pub const ERRORS: &[CatalogEntry] = &[
         from: "D-055",
     },
     CatalogEntry {
-        code: codes::PLAN_CYCLE,
-        category: Some(Category::Internal),
-        meaning: "Task graph has a cycle",
-        from: "D-091",
-    },
-    CatalogEntry {
         code: codes::PLAN_INITIAL_CONDITIONS,
         category: Some(Category::InvalidInput),
         meaning: "Initial data missing for the time order, or not matching constraints",
@@ -694,16 +656,16 @@ pub const ERRORS: &[CatalogEntry] = &[
         from: "D-091",
     },
     CatalogEntry {
-        code: codes::PLAN_LOOP_CONTROL,
-        category: Some(Category::Internal),
-        meaning: "Malformed loop node",
-        from: "D-091",
-    },
-    CatalogEntry {
         code: codes::PLAN_MODULE_MISSING,
         category: Some(Category::InvalidParams),
         meaning: "use does not resolve to an installed module",
         from: "D-087",
+    },
+    CatalogEntry {
+        code: codes::PLAN_NOT_SUPPORTED,
+        category: Some(Category::Unsupported),
+        meaning: "Something the design has and this kernel does not do yet; docs/deferred.md lists each case",
+        from: "D-136",
     },
     CatalogEntry {
         code: codes::PLAN_PORT_MISMATCH,
@@ -1108,24 +1070,6 @@ pub const ERRORS: &[CatalogEntry] = &[
         from: "D-079",
     },
     CatalogEntry {
-        code: codes::TOPO_CONNECTIVITY,
-        category: Some(Category::Internal),
-        meaning: "Topology connectivity build failed",
-        from: "D-077",
-    },
-    CatalogEntry {
-        code: codes::TOPO_FACET_MAP,
-        category: Some(Category::Internal),
-        meaning: "Facet map build failed",
-        from: "D-077",
-    },
-    CatalogEntry {
-        code: codes::TOPO_ORIENTATIONS,
-        category: Some(Category::Internal),
-        meaning: "Topology orientation build failed",
-        from: "D-024",
-    },
-    CatalogEntry {
         code: codes::TRANSPORT_BAD_MESSAGE,
         category: Some(Category::InvalidParams),
         meaning: "Frame is not JSON or has the wrong shape",
@@ -1231,8 +1175,12 @@ pub mod warnings {
     pub const FORM_COMPILER_FALLBACK: ErrorCode = ErrorCode("form.compiler_fallback");
     /// An opaque operator's derivative uses finite differences
     pub const FORM_FINITE_DIFFERENCE: ErrorCode = ErrorCode("form.finite_difference");
+    /// A module failed and the fallback of its slot took over
+    pub const HOST_FALLBACK: ErrorCode = ErrorCode("host.fallback");
     /// Leases still held at call end were ended by the kernel
     pub const HOST_LEASE_LEAK: ErrorCode = ErrorCode("host.lease_leak");
+    /// A warning a module gave with its result
+    pub const HOST_MODULE_WARNING: ErrorCode = ErrorCode("host.module_warning");
     /// Service nesting reached three quarters of the limit
     pub const HOST_NESTING_DEEP: ErrorCode = ErrorCode("host.nesting_deep");
     /// A linalg module failed and its fallback took over
@@ -1280,10 +1228,22 @@ pub const WARNINGS: &[CatalogEntry] = &[
         from: "D-086",
     },
     CatalogEntry {
+        code: warnings::HOST_FALLBACK,
+        category: None,
+        meaning: "A module failed and the fallback of its slot took over",
+        from: "D-104",
+    },
+    CatalogEntry {
         code: warnings::HOST_LEASE_LEAK,
         category: None,
         meaning: "Leases still held at call end were ended by the kernel",
         from: "D-107",
+    },
+    CatalogEntry {
+        code: warnings::HOST_MODULE_WARNING,
+        category: None,
+        meaning: "A warning a module gave with its result",
+        from: "D-096",
     },
     CatalogEntry {
         code: warnings::HOST_NESTING_DEEP,

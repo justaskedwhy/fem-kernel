@@ -16,7 +16,7 @@ use fem_ids::codes;
 use fem_mesh::Mesh;
 use fem_plan::diag::Diags;
 use fem_plan::resolve::SlotUse;
-use fem_plan::units::{Check, UnitCtx, Val};
+use fem_plan::units::{UnitCtx, Val};
 use fem_pxf::{DType, PxfBuilder, PxfObject};
 use fem_runtime::TaskCtx;
 use fem_schema::ErrorObject;
@@ -344,16 +344,16 @@ impl ModuleBc {
                 .output("values")
                 .ok_or_else(|| self.wrong("values: the module returned none".into()))?;
             let a = o.array("values").map_err(pxf)?;
-            if k == 0 && a.unit().is_some_and(|u| u != self.unit && u != Unit::ONE) {
-                return Err(ErrorObject::new(
-                    codes::UNITS_MISMATCH,
-                    format!(
-                        "values in {}, the field has {}",
-                        a.unit().unwrap_or(Unit::ONE).canonical(),
-                        self.unit.canonical()
-                    ),
-                )
-                .with_stage("bc"));
+            let unit = a.unit().filter(|u| k == 0 && *u != Unit::ONE);
+            if let Some(hint) = unit.and_then(|u| fem_units::check(self.unit, u).hint()) {
+                let (have, want) = (unit.unwrap_or(Unit::ONE), self.unit);
+                let m = format!(
+                    "values in {}, the field has {}",
+                    have.canonical(),
+                    want.canonical()
+                );
+                let e = ErrorObject::new(codes::UNITS_MISMATCH, m).with_hint(hint);
+                self.host.unit_mismatch(e.with_stage("bc"))?;
             }
             let v: Vec<f64> = a.to_vec().map_err(pxf)?;
             if v.len() != self.nodes * self.ncomp {
@@ -597,18 +597,6 @@ pub fn given(
             return None;
         }
     };
-    let u = values[0].unit();
-    if u != def.unit && ucx.check == Check::Error {
-        d.error(
-            codes::UNITS_MISMATCH,
-            &format!("{p}.value"),
-            format!(
-                "value has unit {}, the field has {}",
-                u.canonical(),
-                def.unit.canonical()
-            ),
-        );
-    }
     let space = &fields[i].space;
     if space.extraction().is_some() && values.iter().any(|v| !matches!(v, Val::Const(..))) {
         let m = "the unknowns of this space are not values at points, so only a constant can be given; a bc module can set the rest";

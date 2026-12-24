@@ -8,6 +8,7 @@
 // Errors are fem-schema ErrorObjects (the wire type, D-096) throughout.
 #![allow(clippy::result_large_err)]
 
+pub mod checks;
 pub mod diag;
 pub mod expect;
 pub mod expr;

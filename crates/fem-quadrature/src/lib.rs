@@ -204,17 +204,44 @@ mod tests {
                     assert!((got - want).abs() < 1e-14, "tet {a} {b} {c}");
                 }
             }
-            for (cell, vol) in [
-                ("quad", 1.0),
-                ("hex", 1.0),
-                ("wedge", 0.5),
-                ("pyramid", 1.0 / 3.0),
-            ] {
-                let r = rule(cell, deg).unwrap();
-                assert!(
-                    (r.weights.iter().sum::<f64>() - vol).abs() < 1e-14,
-                    "{cell}"
-                );
+        }
+    }
+
+    /// The other cells: every monomial up to the degree in each direction,
+    /// and for the cells with a triangle or an apex up to it in total.
+    #[test]
+    fn products_and_the_pyramid_are_exact_for_their_degree() {
+        let fact = |n: u32| (1..=n).map(f64::from).product::<f64>();
+        // Of x^k over [0, 1].
+        let line = |k: u32| 1.0 / f64::from(k + 1);
+        for deg in 0..8u8 {
+            let n = u32::from(deg);
+            let all =
+                (0..=n).flat_map(|a| (0..=n).flat_map(move |b| (0..=n).map(move |c| [a, b, c])));
+            for e in all {
+                let [a, b, c] = e;
+                let want = |cell: &str| match cell {
+                    "line" => (b + c == 0).then(|| line(a)),
+                    "quad" => (c == 0).then(|| line(a) * line(b)),
+                    "hex" => Some(line(a) * line(b) * line(c)),
+                    "wedge" => (a + b <= n).then(|| fact(a) * fact(b) / fact(a + b + 2) * line(c)),
+                    // The cross-section at height z has the side 1 - z.
+                    _ => (a + b + c <= n).then(|| {
+                        let m = a + b + 2;
+                        line(a) * line(b) * fact(c) * fact(m) / fact(c + m + 1)
+                    }),
+                };
+                for cell in ["line", "quad", "hex", "wedge", "pyramid"] {
+                    let Some(want) = want(cell) else { continue };
+                    let r = rule(cell, deg).unwrap();
+                    let got = integrate(&r, |p| {
+                        p.iter().zip(e).map(|(x, k)| x.powi(k as i32)).product()
+                    });
+                    assert!(
+                        (got - want).abs() < 1e-14,
+                        "{cell} degree {deg}: {e:?} {got} {want}"
+                    );
+                }
             }
         }
     }

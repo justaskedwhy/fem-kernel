@@ -7,7 +7,7 @@ are generated from these files.
 | File | What it describes | Rust type (fem-schema) |
 |---|---|---|
 | `problem/1.0.json` | `problem.toml`, what a user writes to run a simulation | `ProblemFile` |
-| `manifest/1.0.json` | `fem-module.toml`, a module's manifest | `Manifest` |
+| `manifest/1.1.json` | `fem-module.toml`, a module's manifest | `Manifest` |
 | `lock/1.0.json` | `modules.lock`, pinned module versions and hashes | `Lock` |
 | `error/1.0.json` | the error object every boundary emits (D-096, D-106) | `ErrorObject` |
 | `msg/envelope/1.0.json` | one JSON-RPC message between kernel and module, including `batch` (D-101) | `Message` (+ typed params, `BatchParams`) |

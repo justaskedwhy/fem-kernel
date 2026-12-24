@@ -85,7 +85,8 @@ fn map_kind(s: &str) -> MapKind {
     match s {
         "covariant_piola" => MapKind::CovariantPiola,
         "contravariant_piola" => MapKind::ContravariantPiola,
-        "double_piola" => MapKind::DoublePiola,
+        "double_covariant_piola" => MapKind::DoubleCovariantPiola,
+        "double_contravariant_piola" => MapKind::DoubleContravariantPiola,
         _ => MapKind::Identity,
     }
 }
@@ -102,9 +103,7 @@ impl ModuleElement {
         // A module that does not list a registered cell can still have an
         // element for the built-in cell it is another name for (D-042).
         let known = host.instance(instance);
-        let known = known
-            .as_ref()
-            .and_then(|i| i.record.capability("cell_types"));
+        let known = known.as_ref().and_then(|i| i.capability("cell_types"));
         let known = known.and_then(Value::as_array).cloned().unwrap_or_default();
         let lists = |name: &str| known.iter().any(|k| k == name);
         let mut order_kept = refcell

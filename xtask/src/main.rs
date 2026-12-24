@@ -20,6 +20,7 @@
 //! (D-070, L-07).
 
 mod book;
+mod codes;
 mod deferred;
 mod modules;
 mod sdk;
@@ -50,7 +51,7 @@ const SCHEMAS: &[SchemaSpec] = &[
         module: "problem",
     },
     SchemaSpec {
-        file: "manifest/1.0.json",
+        file: "manifest/1.1.json",
         module: "manifest",
     },
     SchemaSpec {
@@ -124,13 +125,15 @@ fn main() -> ExitCode {
                     );
                 }
             }
-            let missing = deferred::check(&root);
+            let mut missing = deferred::check(&root);
+            missing.extend(codes::check(&root).unwrap_or_else(|e| vec![e]));
             for m in &missing {
                 eprintln!("{m}");
             }
             if stale.is_empty() && missing.is_empty() {
                 println!("generated code is up to date");
                 println!("docs/deferred.md is up to date");
+                println!("every error code is raised");
                 ExitCode::SUCCESS
             } else if stale.is_empty() {
                 ExitCode::FAILURE
@@ -217,7 +220,8 @@ fn gen_catalog(root: &Path) -> Result<String, String> {
             .and_then(|v| v.as_table())
             .ok_or(format!("catalog: no [{section}]"))?;
         // BTreeMap order = sorted by code, which the binary search relies on.
-        let entries: BTreeMap<&String, &toml::Value> = table.iter().collect();
+        let kept = table.iter().filter(|(_, v)| !retired(v));
+        let entries: BTreeMap<&String, &toml::Value> = kept.collect();
         let module = if is_error { "codes" } else { "warnings" };
         writeln!(
             src,
@@ -275,6 +279,12 @@ fn gen_catalog(root: &Path) -> Result<String, String> {
         src.push_str("];\n\n");
     }
     rustfmt(root, &src)
+}
+
+/// The code stays in the catalog so that nobody uses it again, and nowhere
+/// else.
+fn retired(entry: &toml::Value) -> bool {
+    entry.get("retired").and_then(|r| r.as_bool()) == Some(true)
 }
 
 fn check_code(code: &str) -> Result<(), String> {

@@ -114,6 +114,10 @@ ny = 2
 [mesher]
 use = "test.mesher@^0.1"
 
+# The tests read values by the number of their node.
+[space]
+renumber = false
+
 [fields.u]
 space = { degree = 1 }
 units = "1"
@@ -480,6 +484,10 @@ ny = 2
 
 [mesher]
 use = "test.mesher@^0.1"
+
+# The tests read values by the number of their node.
+[space]
+renumber = false
 
 [fields.u]
 space = { degree = 1 }

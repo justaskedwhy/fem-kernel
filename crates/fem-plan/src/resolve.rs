@@ -8,6 +8,7 @@ use std::sync::Arc;
 use fem_host::{Host, ModuleRecord};
 use fem_ids::{codes, warnings};
 use fem_mesh::{RefCell, RefCellRegistry};
+use fem_schema::ErrorObject;
 use fem_schema::generated::problem::{
     ConstraintKind, ConvergenceVary, Eigen, OutputTimes, ProblemFile, Slot,
 };
@@ -16,7 +17,7 @@ use serde_json::{Map, Value as Json, json};
 use crate::diag::Diags;
 use crate::files::Place;
 use crate::lower::Forms;
-use crate::units::{Check, UnitCtx};
+use crate::units::UnitCtx;
 
 /// The stages of a pipeline, in order (spec "Pipeline").
 pub const STAGES: [&str; 10] = [
@@ -181,6 +182,32 @@ impl Pipeline {
         v.extend(self.cell_types.iter());
         v.extend(self.cell_rules.values());
         v
+    }
+
+    /// The module of a slot, to put its fallback there.
+    pub fn slot_mut(&mut self, slot: &str) -> Option<&mut SlotUse> {
+        let one = [
+            &mut self.mesher,
+            &mut self.refine,
+            &mut self.formulation,
+            &mut self.form_compiler,
+            &mut self.integrator,
+        ];
+        let spaces = self.spaces.values_mut();
+        let spaces = spaces.flat_map(|s| {
+            let own = s.element.iter_mut().chain(&mut s.quadrature);
+            own.chain(&mut s.function_space)
+        });
+        one.into_iter()
+            .flatten()
+            .chain(&mut self.transforms)
+            .chain(spaces)
+            .chain(&mut self.bcs)
+            .chain(&mut self.postprocessors)
+            .chain(&mut self.writers)
+            .chain(self.spans.iter_mut().map(|s| &mut s.slot))
+            .chain(self.cell_rules.values_mut())
+            .find(|u| u.slot == slot)
     }
 }
 
@@ -384,12 +411,9 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             quadrature: one(&def.space.quadrature, "quadrature"),
             function_space: one(&def.space.function_space, "function_space"),
         };
-        if let Some(m) = s.element.as_ref().and_then(vector_element) {
-            d.error(
-                codes::FORM_UNSUPPORTED,
-                &format!("fields.{f}.space.element"),
-                m,
-            );
+        if let Some(e) = s.element.as_ref().and_then(vector_element) {
+            let at = format!("fields.{f}.space.element");
+            d.error(crate::diag::static_code(e.code.as_str()), &at, e.message);
         }
         spaces.insert(f.clone(), s);
     }
@@ -419,10 +443,13 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             }
             ConstraintKind::Periodic => {}
             kind => {
-                let msg = format!(
-                    "[[constraint]] tables of kind {kind} are not supported yet: a bc module can give such rows"
+                d.error(
+                    codes::PLAN_NOT_SUPPORTED,
+                    &format!("{name}.kind"),
+                    format!(
+                        "[[constraint]] tables of kind {kind} are not supported yet: a bc module can give such rows"
+                    ),
                 );
-                d.error(codes::PLAN_PROBLEM, &format!("{name}.kind"), msg);
             }
         }
     }
@@ -700,36 +727,22 @@ fn range(list: &[String]) -> Result<(usize, usize), String> {
 /// solved step after step, each from the last (load stepping).
 pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -> Option<Times> {
     let mut t_unit = None;
+    let second = fem_units::Unit::parse("s").expect("s");
     let mut time = |q: Option<&fem_schema::generated::problem::Quantity>,
                     path: &str,
                     d: &mut Diags|
      -> Option<f64> {
-        let q = q?;
-        match ucx.time(q) {
-            Ok((v, u)) => {
-                match t_unit {
-                    None => t_unit = Some(u),
-                    Some(w) if w != u && ucx.check != crate::units::Check::Off => {
-                        let msg = format!(
-                            "time unit {} differs from {} used for [time] (the kernel converts no values, D-015)",
-                            u.canonical(),
-                            w.canonical()
-                        );
-                        if ucx.check == crate::units::Check::Error {
-                            d.error(codes::UNITS_MISMATCH, path, msg);
-                        } else {
-                            d.warn(warnings::UNITS_MISMATCH, path, msg);
-                        }
-                    }
-                    _ => {}
-                }
-                Some(v)
-            }
-            Err(e) => {
-                d.error(codes::PLAN_PROBLEM, path, e);
-                None
-            }
-        }
+        let (v, u) = ucx.time(q?, path, d)?;
+        // With time derivatives the unit is that of the weak form. A load
+        // parameter may also be a plain number, but the same everywhere.
+        let want = match (transient, t_unit) {
+            (true, _) => ucx.time_unit(),
+            (false, Some(w)) => w,
+            (false, None) if u.is_dimensionless() || u.dim == second.dim => u,
+            (false, None) => second,
+        };
+        t_unit = Some(want);
+        ucx.same("the time", u, want, path, d).then_some(v)
     };
     let tt = doc.time.as_ref();
     let end = time(tt.and_then(|t| t.end.as_ref()), "time.end", d);
@@ -820,7 +833,7 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
 }
 
 /// Why the assembly cannot use the elements of a module, by its manifest.
-fn vector_element(u: &SlotUse) -> Option<String> {
+fn vector_element(u: &SlotUse) -> Option<ErrorObject> {
     let map = u.record.capability("mapping").and_then(Json::as_str);
     let map = map.unwrap_or("identity");
     let shapes = u.record.capability("value_shapes").and_then(Json::as_array);
@@ -830,9 +843,12 @@ fn vector_element(u: &SlotUse) -> Option<String> {
 
 /// Assembly takes values as they are on the reference cell and has no signs
 /// for the dofs of shared edges and faces.
-pub fn unsupported_element(family: &str, map: &str) -> String {
-    format!(
-        "{family} elements with vector values or the {map} map are not supported yet by the assembly"
+pub fn unsupported_element(family: &str, map: &str) -> ErrorObject {
+    ErrorObject::new(
+        codes::PLAN_NOT_SUPPORTED,
+        format!(
+            "{family} elements with vector values or the {map} map are not supported yet by the assembly"
+        ),
     )
 }
 
@@ -840,7 +856,10 @@ pub fn unsupported_element(family: &str, map: &str) -> String {
 #[derive(Clone, Debug)]
 struct Accepts {
     max_order: f64,
-    densities: bool,
+    /// Distributed orders whose weight does not depend on x: a matrix each.
+    separable: bool,
+    /// The others, which the integrator assembles term by term.
+    term: bool,
     nonlinear_rhs: bool,
     time_varying_constraints: bool,
 }
@@ -850,7 +869,8 @@ fn accepts(rec: &ModuleRecord) -> Accepts {
     // constraints (filled detail).
     let mut a = Accepts {
         max_order: 2.0,
-        densities: false,
+        separable: false,
+        term: false,
         nonlinear_rhs: true,
         time_varying_constraints: true,
     };
@@ -859,7 +879,14 @@ fn accepts(rec: &ModuleRecord) -> Accepts {
             a.max_order = v;
         }
         let flag = |k: &str, d: bool| m.get(k).and_then(Json::as_bool).unwrap_or(d);
-        a.densities = flag("densities", false);
+        // A list of kinds, or true for both.
+        let kinds = m.get("densities").and_then(Json::as_array);
+        let has = |k: &str| match kinds {
+            Some(l) => l.iter().any(|x| x == k),
+            None => flag("densities", false),
+        };
+        a.separable = has("separable");
+        a.term = has("term");
         a.nonlinear_rhs = flag("nonlinear_rhs", true);
         a.time_varying_constraints = flag("time_varying_constraints", true);
     }
@@ -955,12 +982,30 @@ pub fn check_forms(
                     ),
                 );
             }
-            let points = a.densities || a.max_order.fract() != 0.0;
-            if fractional && !points || forms.has_densities() && !a.densities {
+            let points = a.separable || a.term || a.max_order.fract() != 0.0;
+            let refused = |separable: bool| {
+                let ok = if separable { a.separable } else { a.term };
+                let kinds = forms.densities();
+                !ok && kinds.iter().any(|(_, name)| name.is_some() == separable)
+            };
+            let what = if fractional && !points {
+                Some("fractional or distributed-order terms")
+            } else if refused(true) {
+                Some(
+                    "distributed orders whose weight does not depend on x (\"separable\" in its accepts.densities)",
+                )
+            } else if refused(false) {
+                Some(
+                    "distributed orders whose weight depends on x (\"term\" in its accepts.densities)",
+                )
+            } else {
+                None
+            };
+            if let Some(what) = what {
                 d.error(
                     codes::PLAN_TIME_SYSTEM,
                     "time_integrator.use",
-                    format!("{lbl} does not accept fractional or distributed-order terms"),
+                    format!("{lbl} does not accept {what}"),
                 );
             }
             if forms.nonlinear && !a.nonlinear_rhs {
@@ -1023,12 +1068,12 @@ pub fn check_forms(
             continue;
         };
         for (k, v) in &g.extra {
+            let at = format!("initial.{}.{k}", f.name);
             let e = match k.as_str() {
-                "value" => wrong_value(ucx, v, f.ncomp, Some(f.unit), true),
-                _ => Some("a qp_state field has only a value".into()),
+                "value" => check_initial(ucx, v, f.ncomp, f.unit, true, &at, d),
+                _ => Err("a qp_state field has only a value".into()),
             };
-            if let Some(e) = e {
-                let at = format!("initial.{}.{k}", f.name);
+            if let Err(e) = e {
                 d.error(codes::PLAN_INITIAL_CONDITIONS, &at, e);
             }
         }
@@ -1084,10 +1129,10 @@ pub fn check_forms(
                         ),
                     );
                 }
-                _ => {
-                    // Rates carry a unit of their own.
-                    let unit = (k == "value").then_some(f.unit);
-                    if let Some(e) = wrong_value(ucx, &g.extra[k], f.ncomp, unit, false) {
+                Some(p) => {
+                    let unit = ucx.rate(f.unit, ucx.time_unit(), p);
+                    let v = &g.extra[k];
+                    if let Err(e) = check_initial(ucx, v, f.ncomp, unit, false, &at, d) {
                         d.error(codes::PLAN_INITIAL_CONDITIONS, &at, e);
                     }
                 }
@@ -1096,34 +1141,36 @@ pub fn check_forms(
     }
 }
 
-/// What is wrong with an initial value of `n` components. The unit of a file
-/// must be `unit`; `points`: the values are at quadrature points.
-fn wrong_value(
+/// Checks an initial value of `n` components in `unit`; `points`: the values
+/// are at quadrature points. `Err`: what is wrong, except for the unit.
+fn check_initial(
     ucx: &UnitCtx,
     v: &fem_schema::generated::problem::Value,
     n: usize,
-    unit: Option<fem_units::Unit>,
+    unit: fem_units::Unit,
     points: bool,
-) -> Option<String> {
-    let f = match ucx.file(v) {
-        None => return ucx.values(v, n).err(),
-        Some(Err(e)) => return Some(e),
-        Some(Ok(f)) => f,
+    at: &str,
+    d: &mut Diags,
+) -> Result<(), String> {
+    let Some(f) = ucx.file(v) else {
+        let v = ucx.values(v, n)?;
+        ucx.same("the initial value", v[0].unit(), unit, at, d);
+        return Ok(());
     };
+    let f = f?;
     let label = &f.label;
     if points != (f.place == Place::Points) {
         let at = "values at quadrature points are for qp_state fields, and those take no others";
-        return Some(format!("{label}: {at}"));
+        return Err(format!("{label}: {at}"));
     }
     let row = f.shape.size();
     if f.place != Place::Dofs && row != n {
-        return Some(format!(
+        return Err(format!(
             "{label} has {row} number(s) in a row, the field {n} component(s)"
         ));
     }
-    let unit = unit.filter(|u| *u != f.unit && ucx.check == Check::Error)?;
-    let (a, b) = (f.unit.canonical(), unit.canonical());
-    Some(format!("{label} is in {a}, the field in {b}"))
+    ucx.same(label, f.unit, unit, at, d);
+    Ok(())
 }
 
 /// Entries of `[initial.<field>]`: the field and its time derivatives.
@@ -1139,6 +1186,10 @@ pub struct NewtonSettings {
     pub rtol: f64,
     /// Most iterations.
     pub max_iterations: u32,
+    /// Shorten a step that does not make the residual smaller.
+    pub line_search: bool,
+    /// Assemble the Jacobian in every k-th iteration only.
+    pub jacobian_every: u32,
 }
 
 impl Default for NewtonSettings {
@@ -1147,6 +1198,8 @@ impl Default for NewtonSettings {
             atol: 0.0,
             rtol: 1e-10,
             max_iterations: 25,
+            line_search: false,
+            jacobian_every: 1,
         }
     }
 }
@@ -1183,6 +1236,13 @@ pub fn newton(doc: &ProblemFile, forms: &Forms, d: &mut Diags) -> NewtonSettings
         match u32::try_from(v.get()) {
             Ok(v) => s.max_iterations = v,
             Err(_) => bad("max_iterations", "max_iterations is too large"),
+        }
+    }
+    s.line_search = n.line_search.unwrap_or(false);
+    if let Some(v) = n.jacobian_every {
+        match u32::try_from(v.get()) {
+            Ok(v) => s.jacobian_every = v,
+            Err(_) => bad("jacobian_every", "jacobian_every is too large"),
         }
     }
     s
@@ -1283,16 +1343,8 @@ fn check_eigen(
         ),
         (Some(q), true) => match (ucx.quantity(q), forms.eigen_unit()) {
             (Err(m), _) => bad("eigen.target", &m),
-            (Ok((_, u)), Some(want)) if u != want && ucx.check == crate::units::Check::Error => {
-                d.error(
-                    codes::UNITS_MISMATCH,
-                    "eigen.target",
-                    format!(
-                        "target has unit {}, the eigenvalues have {}",
-                        u.canonical(),
-                        want.canonical()
-                    ),
-                );
+            (Ok((_, u)), Some(want)) => {
+                ucx.same("the target", u, want, "eigen.target", d);
             }
             _ => {}
         },

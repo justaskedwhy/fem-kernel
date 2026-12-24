@@ -111,7 +111,6 @@ struct Run {
     u: Vec<f64>,
     t: f64,
     newton: Option<Newton>,
-    jac: Option<Arc<PxfObject>>,
     loads: Loads,
     /// K, M and the free dofs of an eigenvalue problem, then its modes.
     matrices: Option<(Arc<PxfObject>, Arc<PxfObject>, Vec<i32>)>,
@@ -282,7 +281,7 @@ fn begin(
     let mut ucx = match UnitCtx::new(problem.doc.units.as_ref()) {
         Ok(u) => u,
         Err(e) => {
-            d.error(codes::UNITS_SYNTAX, "units", e);
+            d.error(e.code, e.path, e.message);
             return Err(Box::new(finish_failed(
                 opts, problem, folder, d, started, dry,
             )));
@@ -347,6 +346,7 @@ fn begin(
     hc.lock = lock;
     hc.update = UpdatePolicy::parse(&s.update).unwrap_or(UpdatePolicy::Locked);
     hc.batch_max_entries = s.batch_max_entries;
+    hc.max_depth = s.max_service_depth;
     // While a module computes the kernel waits, so it may use every core,
     // the ones kept back for it included (D-094).
     hc.threads = rt.config().cores as u32;
@@ -359,11 +359,7 @@ fn begin(
         fem_plan::units::Check::Off => UnitsCheck::Off,
     };
     // Rates and times in the run's time unit.
-    if let Some(e) = problem.doc.time.as_ref().and_then(|t| t.end.as_ref()) {
-        if let Ok((_, u)) = ucx.time(e) {
-            eng.time_unit = u;
-        }
-    }
+    eng.time_unit = ucx.time_unit();
     let eng = Arc::new(eng);
     let host = Arc::new(Host::new(hc, registry, rt, eng.alloc.clone()));
     if let Err(e) = crate::services::register(&host, &eng) {
@@ -407,6 +403,20 @@ fn begin(
             );
         }
     }
+    for u in pipe.uses() {
+        // What the module says it needs, for the warnings about memory
+        // (D-066). The manifest was checked when it was read.
+        let hint = u
+            .record
+            .manifest
+            .memory
+            .as_ref()
+            .and_then(|m| m.hint.as_ref());
+        let hint = hint.and_then(|h| serde_json::to_value(h).ok());
+        if let Some(b) = hint.and_then(|h| fem_plan::load::parse_bytes(&h).ok()) {
+            eng.store().set_hint(Owner::Module(u.record.id.clone()), b);
+        }
+    }
     let _ = folder.write(
         "plan.json",
         serde_json::to_string_pretty(&plan)
@@ -446,7 +456,6 @@ fn begin(
         u: vec![],
         t: 0.0,
         newton: None,
-        jac: None,
         loads: Loads::default(),
         matrices: None,
         modes: None,
@@ -865,6 +874,9 @@ impl Run {
                 }
                 if let Some(p) = c.parent {
                     v["parent"] = json!(p.0);
+                }
+                if !c.metrics.is_empty() {
+                    v["metrics"] = json!(c.metrics);
                 }
                 v
             })

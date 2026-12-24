@@ -131,6 +131,12 @@ impl<'a> Frame<'a> {
 pub(crate) trait Stages: Sized + 'static {
     /// The work of a node. Called when everything it reads is there.
     fn begin(&mut self, node: &Node) -> Res<Work<Self>>;
+    /// The work of a node failed. `Ok`: something else was put in its place
+    /// (the fallback of a slot), so the node begins again.
+    fn failed(&mut self, node: &Node, why: ErrorObject) -> Res<()> {
+        let _ = node;
+        Err(why)
+    }
     /// Whether a guard holds.
     fn holds(&self, guard: &Guard) -> bool;
     /// A loop begins.
@@ -256,7 +262,7 @@ impl Scheduler {
                         _ => continue,
                     }
                 }
-                _ => s.begin(node)?,
+                _ => self.start(s, node)?,
             };
             match work {
                 Work::Pool(job) => {
@@ -287,7 +293,13 @@ impl Scheduler {
                     s.starts(&f, now);
                     tracing::debug!(target: "sched", id = %node.id, name = %node.name, grant = node.grant, "start");
                     let since = Instant::now();
-                    let flow = job(s)?;
+                    let flow = match job(s) {
+                        Ok(f) => f,
+                        Err(e) => {
+                            s.failed(node, e)?;
+                            self.again(s, node)?
+                        }
+                    };
                     s.ended(&f, now, since.elapsed());
                     if flow != Flow::Next {
                         return Ok(flow);
@@ -314,10 +326,52 @@ impl Scheduler {
         let Some(x) = flying.pop_front() else {
             return Ok(Flow::Next);
         };
-        let finish = task_result(x.handle.wait())?;
-        let flow = finish(s)?;
+        let done = task_result(x.handle.wait()).and_then(|finish| finish(s));
+        let flow = match done {
+            Ok(f) => f,
+            Err(e) => {
+                let f = frame(x.at);
+                s.failed(f.node(), e)?;
+                self.again(s, f.node())?
+            }
+        };
         s.ended(&frame(x.at), x.now, x.since.elapsed());
         Ok(flow)
+    }
+
+    /// The work of a node, of the first module that starts.
+    fn start<S: Stages>(&mut self, s: &mut S, node: &Node) -> Res<Work<S>> {
+        loop {
+            match s.begin(node) {
+                Ok(w) => return Ok(w),
+                Err(e) => s.failed(node, e)?,
+            }
+        }
+    }
+
+    /// Runs a node that failed again, to its end, until it works or there is
+    /// nothing left to put in its place.
+    fn again<S: Stages>(&mut self, s: &mut S, node: &Node) -> Res<Flow> {
+        loop {
+            let done = match self.start(s, node)? {
+                Work::Here(job) => job(s),
+                Work::Pool(job) => {
+                    let spec = TaskSpec {
+                        id: self.tasks.next(),
+                        name: "node",
+                        mode: TaskMode::Parallel {
+                            max_cores: node.grant,
+                        },
+                    };
+                    let r = self.rt.submit(spec, move |ctx| Ok(job(ctx))).wait();
+                    task_result(r).and_then(|finish| finish(s))
+                }
+            };
+            match done {
+                Ok(f) => return Ok(f),
+                Err(e) => s.failed(node, e)?,
+            }
+        }
     }
 
     fn repeat<S: Stages>(

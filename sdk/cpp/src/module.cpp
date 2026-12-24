@@ -224,7 +224,8 @@ json Session::initialize(const json& p) {
     if (api.substr(0, api.find('.')) != kernel_api.substr(0, kernel_api.find('.')))
         throw Error(codes::schema::unsupported_version, "the kernel speaks API " + api + ", this module's SDK " +
                                                             std::string(sdk_version) + " speaks " +
-                                                            std::string(kernel_api));
+                                                            std::string(kernel_api))
+            .hint("rebuild the module with version " + api.substr(0, api.find('.')) + " of the C++ SDK");
     ctx_->threads_ = std::max(1, p.value("threads", 1));
     ctx_->dev_ = p.value("dev", false);
     std::vector<std::string> operations = info_.operations();

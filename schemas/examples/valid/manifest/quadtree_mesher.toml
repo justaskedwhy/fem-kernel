@@ -40,6 +40,15 @@ minimum = 1
 maximum = 20
 description = "Deepest refinement level"
 
+[geometry]
+type = "object"
+required = ["outline"]
+additionalProperties = false
+
+[geometry.properties.outline]
+type = "string"
+description = "File with the outline of the domain"
+
 [tests]
 conformance = "mesher/1"
 extra = ["tests/run_tests.sh"]

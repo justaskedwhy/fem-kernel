@@ -44,6 +44,8 @@ struct ErrorObject {
     std::string message{};
     /// Module id and version that raised it; absent for kernel errors
     std::optional<std::string> module{};
+    /// Whether a smaller time step may help ([failure] on_numerical = "retry_smaller_dt"); without it, errors of the category numerical may
+    std::optional<bool> recoverable{};
     /// Pipeline stage, e.g. assemble
     std::optional<std::string> stage{};
 

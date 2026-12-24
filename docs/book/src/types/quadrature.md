@@ -48,20 +48,27 @@ What `[capabilities]` in the manifest can say:
 What `fem new --lang python quadrature mylab.my_quadrature` starts with. It works as it is.
 
 ```python
-"""TODO: what these rules are. For now: one point in the middle of the cell."""
+"""TODO: what these rules are. For now: Gauss points, squeezed for triangles and tets."""
 
+import numpy as np
 from fem_sdk import FemError, Module, codes, pxf
 
 mod = Module.from_manifest(__file__)
 
-# Cell type = its middle and its size.
+# Cell type = its dimension, and whether it is a simplex.
 CELLS = {
-    "line": ([1 / 2], 1.0),
-    "tri": ([1 / 3] * 2, 1 / 2),
-    "quad": ([1 / 2] * 2, 1.0),
-    "tet": ([1 / 4] * 3, 1 / 6),
-    "hex": ([1 / 2] * 3, 1.0),
+    "line": (1, False),
+    "tri": (2, True),
+    "quad": (2, False),
+    "tet": (3, True),
+    "hex": (3, False),
 }
+
+
+def gauss(n):
+    """n points and weights on [0, 1], exact up to degree 2n - 1."""
+    x, w = np.polynomial.legendre.leggauss(n)
+    return (x + 1) / 2, w / 2
 
 
 @mod.rule
@@ -72,13 +79,23 @@ def rule(ctx, call):
     call.degree: polynomials up to this degree must be integrated exactly.
     Returns rule: points (Q, dim) and weights (Q), which add up to the cell's size.
     """
-    if call.cell_type not in CELLS or call.degree > 1:
+    if call.cell_type not in CELLS:
         why = f"no rule of degree {call.degree} on {call.cell_type!r}"
         raise FemError(codes.element.unsupported_degree, why)
-    # TODO: your rules.
-    middle, size = CELLS[call.cell_type]
+    # TODO: your rules. These start as a grid of points on the unit line, square or cube.
+    dim, simplex = CELLS[call.cell_type]
+    n = call.degree // 2 + 1
+    axes = [gauss(n + k if simplex else n) for k in range(dim)]
+    points = np.stack(np.meshgrid(*[x for x, _ in axes], indexing="ij"), axis=-1).reshape(-1, dim)
+    weights = np.stack(np.meshgrid(*[w for _, w in axes], indexing="ij")).prod(axis=0).ravel()
+    if simplex:
+        # Direction k squeezes the ones before it into a corner.
+        for k in range(1, dim):
+            left = 1 - points[:, k]
+            points[:, :k] *= left[:, None]
+            weights *= left**k
     r = pxf.QuadratureRule(
-        {"points": [middle], "weights": [size]},
+        {"points": points, "weights": weights},
         {"cell_type": call.cell_type, "degree": call.degree},
     )
     return {"rule": r}
@@ -87,10 +104,44 @@ def rule(ctx, call):
 The same in C++, from `fem new --lang cpp quadrature mylab.my_quadrature`:
 
 ```cpp
-// TODO: what these rules are. For now: one point in the middle of the cell.
+// TODO: what these rules are. For now: Gauss points, squeezed for triangles and tets.
+#include <cmath>
 #include <map>
+#include <numbers>
 
 #include <fem/sdk.hpp>
+
+namespace {
+
+struct Line {
+    std::vector<double> x, w;
+};
+
+// n points and weights on [0, 1], exact up to degree 2n - 1: the zeros of the
+// Legendre polynomial, by Newton's method.
+Line gauss(int n) {
+    Line r;
+    for (int i = 0; i < n; ++i) {
+        double x = std::cos(std::numbers::pi * (i + 0.75) / (n + 0.5)), slope = 0;
+        for (int step = 0; step < 100; ++step) {
+            double p = 1, before = 0;
+            for (int k = 1; k <= n; ++k) {
+                const double next = ((2 * k - 1) * x * p - (k - 1) * before) / k;
+                before = p;
+                p = next;
+            }
+            slope = n * (x * p - before) / (x * x - 1);
+            const double dx = p / slope;
+            x -= dx;
+            if (std::abs(dx) < 1e-15) break;
+        }
+        r.x.push_back((1 - x) / 2);
+        r.w.push_back(1 / ((1 - x * x) * slope * slope));
+    }
+    return r;
+}
+
+}  // namespace
 
 class MyQuadrature : public fem::Quadrature {
 public:
@@ -101,25 +152,39 @@ public:
     // Set out.rule: points (Q, dim) and weights (Q), which add up to the cell's size.
     void rule(fem::Ctx&, const fem::quadrature::RuleIn& in, fem::quadrature::RuleOut& out) override {
         struct Cell {
-            std::vector<double> middle;
-            double size;
+            std::size_t dim;
+            bool simplex;
         };
         static const std::map<std::string, Cell> cells{
-            {"line", {{0.5}, 1.0}},
-            {"tri", {{1.0 / 3, 1.0 / 3}, 0.5}},
-            {"quad", {{0.5, 0.5}, 1.0}},
-            {"tet", {{0.25, 0.25, 0.25}, 1.0 / 6}},
-            {"hex", {{0.5, 0.5, 0.5}, 1.0}},
+            {"line", {1, false}}, {"tri", {2, true}},  {"quad", {2, false}},
+            {"tet", {3, true}},   {"hex", {3, false}},
         };
         const auto cell = cells.find(in.cell_type());
-        if (cell == cells.end() || in.degree() > 1)
+        if (cell == cells.end())
             throw fem::Error(fem::codes::element::unsupported_degree,
                              "no rule of degree " + std::to_string(in.degree()) + " on " + in.cell_type());
-        // TODO: your rules.
-        const auto& [middle, size] = cell->second;
+        // TODO: your rules. These are a grid of points on the unit line, square or cube;
+        // for a simplex, direction k squeezes the ones before it into a corner.
+        const auto [dim, simplex] = cell->second;
+        const int n = static_cast<int>(in.degree()) / 2 + 1;
+        std::vector<double> points{}, weights{1.0};
+        for (std::size_t k = 0; k < dim; ++k) {
+            const Line line = gauss(simplex ? n + static_cast<int>(k) : n);
+            std::vector<double> p, w;
+            for (std::size_t i = 0; i < weights.size(); ++i) {
+                for (std::size_t j = 0; j < line.x.size(); ++j) {
+                    const double left = simplex ? 1 - line.x[j] : 1;
+                    for (std::size_t a = 0; a < k; ++a) p.push_back(points[i * k + a] * left);
+                    p.push_back(line.x[j]);
+                    w.push_back(weights[i] * line.w[j] * std::pow(left, static_cast<double>(k)));
+                }
+            }
+            points = std::move(p);
+            weights = std::move(w);
+        }
         auto r = fem::QuadratureRule::with_meta({{"cell_type", in.cell_type()}, {"degree", in.degree()}});
-        r.set("points", fem::Array(middle, "1", {1, middle.size()}));
-        r.set("weights", fem::Array({size}, "1"));
+        r.set("points", fem::Array(points, "1", {weights.size(), dim}));
+        r.set("weights", fem::Array(weights, "1"));
         out.rule(std::move(r));
     }
 };

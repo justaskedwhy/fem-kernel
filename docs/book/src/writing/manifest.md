@@ -14,6 +14,8 @@
 | `entry` (required) | `{ driver }` |  |
 | `capabilities` | table | Keys defined per interface; unknown keys are kept and ignored |
 | `parameters` | table | JSON Schema (as TOML) for the module's params table |
+| `geometry` | table | Meshers: JSON Schema (as TOML) for the problem file's [geometry] table. `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key |
+| `memory` | `{ hint }` | What the module expects to use; nothing is reserved for it |
 | `tests` | `{ conformance, extra }` |  |
 | `conformance` | `{ cases, not_for, tolerances }` | What `fem conform` needs to know about this module |
 | `ports` | `{ inputs, outputs }` |  |
@@ -51,6 +53,14 @@
 | Key | Value | |
 |---|---|---|
 | `driver` (required) | list of [Driver](#driver) |  |
+
+## `[memory]`
+
+What the module expects to use; nothing is reserved for it.
+
+| Key | Value | |
+|---|---|---|
+| `hint` | whole number or text | Bytes, or a size such as "2 GiB". The run warns when the module holds more than twice as much |
 
 ## `[tests]`
 
@@ -186,7 +196,7 @@ An opaque weak-form operator.
 | `name` (required) | text | ext.&lt;module id>.&lt;op> |
 | `args` (required) | list of [OperatorArg](#operatorarg) |  |
 | `result` (required) | [OperatorArg](#operatorarg) |  |
-| `class` | `"space"`, `"time"` | Default space |
+| `class` | `"space"` | What the operator acts on. Only space: it is evaluated at the points of a cell |
 | `linear` | `true` or `false` | Linear in all arguments jointly |
 | `derivative` | text | Operator giving the derivative, called as d(args..., d_arg) |
 | `allow_fd` | `true` or `false` | Without a derivative, the kernel may take central differences of the operator for a Jacobian; without either, form.no_derivative at plan time |

@@ -1407,3 +1407,47 @@ fn run_try(
     k.eval(&batch, LocalOut::Vector(&mut out))?;
     Ok(out)
 }
+
+#[test]
+fn symmetry_is_seen_in_the_integrand() {
+    let mut s = Symbols::new(2, 2);
+    s.dimensionless_time();
+    s.length_unit = Unit::ONE;
+    s.trial("u", 2, Unit::ONE).test("v", "u");
+    s.trial("p", 1, Unit::ONE).test("q", "p");
+    s.coefficient("b", 2, Unit::ONE);
+    s.coefficient_shape("k", Shape::Matrix(2, 2), Unit::ONE);
+    let fields = [("u".to_string(), 2), ("p".to_string(), 1)];
+    let check = |text: &str, k: [f64; 4]| {
+        let f = parse_form(text, &s).unwrap();
+        let value = |n: &str, _: &[f64], out: &mut [f64]| {
+            match n {
+                "k" => out.copy_from_slice(&k),
+                "b" => out.copy_from_slice(&[1.0, 2.0]),
+                _ => return false,
+            }
+            true
+        };
+        crate::symmetric(&[&f], &fields, (2, 2), &value)
+    };
+    let id = [2.0, 0.5, 0.5, 1.0];
+    let stokes = "inner(grad(u), grad(v))*dx - p*div(v)*dx";
+    // The signs of the two coupling blocks decide.
+    assert_eq!(check(&format!("{stokes} - q*div(u)*dx"), id), Some(true));
+    assert_eq!(check(&format!("{stokes} + q*div(u)*dx"), id), Some(false));
+    let diffusion = "dot(dot(k, grad(p)), grad(q))*dx";
+    assert_eq!(check(diffusion, id), Some(true));
+    assert_eq!(check(diffusion, [1.0, 1.0, 0.0, 1.0]), Some(false));
+    assert_eq!(check("dot(b, grad(p))*q*dx", id), Some(false));
+    // The matrix of a nonlinear form at a state: it has a potential or not.
+    assert_eq!(check("p^3*q*dx", id), Some(true));
+    assert_eq!(check("(1 + p^2)*dot(grad(p), grad(q))*dx", id), Some(false));
+    // Interior penalty, symmetric and not.
+    let jump = |sign: &str| {
+        format!(
+            "-dot(avg(grad(p)), n('+'))*jump(q)*dS {sign} dot(avg(grad(q)), n('+'))*jump(p)*dS + jump(p)*jump(q)*dS"
+        )
+    };
+    assert_eq!(check(&jump("-"), id), Some(true));
+    assert_eq!(check(&jump("+"), id), Some(false));
+}

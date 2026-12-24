@@ -504,7 +504,7 @@ pub fn generate(root: &Path, s: &Schemas) -> Result<BTreeMap<PathBuf, String>, S
         "writing/manifest.md",
         schema_page(
             root,
-            "manifest/1.0.json",
+            "manifest/1.1.json",
             "The manifest",
             "`fem-module.toml` says what a module is. `fem new` writes one that works; this page \
              lists everything it can hold.",

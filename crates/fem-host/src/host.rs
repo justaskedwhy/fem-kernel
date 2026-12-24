@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use fem_ids::{CallId, ModuleId, StageId, codes, warnings};
@@ -149,9 +149,25 @@ pub struct Instance {
     handle: Box<dyn ModuleHandle>,
     busy: AtomicBool,
     requires: ServiceSet,
+    /// The capabilities it took back in the handshake.
+    narrowed: OnceLock<Map<String, Value>>,
 }
 
 impl Instance {
+    /// A capability: what the module said when it started, else what its
+    /// manifest says.
+    pub fn capability(&self, key: &str) -> Option<&Value> {
+        let own = self.narrowed.get().and_then(|c| c.get(key));
+        own.or_else(|| self.record.capability(key))
+    }
+
+    /// Whether a list capability has `item`. A list that is not there or
+    /// empty says nothing, so it has everything.
+    pub fn takes(&self, key: &str, item: &str) -> bool {
+        let l = self.capability(key).and_then(Value::as_array);
+        l.is_none_or(|l| l.is_empty() || l.iter().any(|x| x == item))
+    }
+
     /// Its tier.
     pub fn tier(&self) -> Tier {
         self.handle.tier()
@@ -160,7 +176,7 @@ impl Instance {
     /// Whether it may keep something between calls: what the manifest says,
     /// else its interface.
     pub fn stateful(&self) -> bool {
-        let own = self.record.capability("stateful").and_then(Value::as_bool);
+        let own = self.capability("stateful").and_then(Value::as_bool);
         own.unwrap_or_else(|| {
             let iface = fem_schema::iface::descriptor(&self.record.module_type());
             iface.and_then(|i| i.stateful).unwrap_or(false)
@@ -192,6 +208,8 @@ pub struct CallSpec {
     pub stage: Option<StageId>,
     /// Optional deadline (D-081).
     pub deadline: Option<Duration>,
+    /// Cores the plan granted; `None` = [`HostConfig::threads`].
+    pub cores: Option<u32>,
 }
 
 impl CallSpec {
@@ -258,6 +276,8 @@ pub struct CallLog {
     pub inputs: Vec<(String, String)>,
     /// Seconds.
     pub duration_s: f64,
+    /// What the module measured itself (`metrics` of its result).
+    pub metrics: Map<String, Value>,
     /// Succeeded.
     pub ok: bool,
 }
@@ -411,7 +431,7 @@ impl Host {
 
     /// What `units_check` makes of a wrong unit: nothing, a warning, or
     /// the error (D-015).
-    pub(crate) fn unit_mismatch(&self, e: ErrorObject) -> Result<(), ErrorObject> {
+    pub fn unit_mismatch(&self, e: ErrorObject) -> Result<(), ErrorObject> {
         match self.cfg.units_check {
             UnitsCheck::Off => {}
             UnitsCheck::Error => return Err(e),
@@ -448,6 +468,7 @@ impl Host {
     /// Admits a module: lock, hash and conformance (D-016, D-105, D-116).
     /// Built-in modules (`fem.*`) are part of the kernel and always admitted.
     pub fn admit(&self, rec: &ModuleRecord) -> Result<(), ErrorObject> {
+        crate::negotiate::check_versions(rec)?;
         if rec.origin == Origin::Builtin {
             return Ok(());
         }
@@ -535,26 +556,28 @@ impl Host {
             name: name.to_string(),
             handle,
             busy: AtomicBool::new(false),
+            narrowed: OnceLock::new(),
         });
         self.instances
             .write()
             .unwrap_or_else(|e| e.into_inner())
-            .push(inst);
+            .push(inst.clone());
+        let run = self.cfg.run_dir.file_name().unwrap_or_default();
+        let run = run.to_string_lossy();
+        let mut offer = crate::negotiate::offer(&rec, &run, self.cfg.threads);
+        offer["module"] = json!(rec.id.as_str());
+        offer["instance"] = json!(name);
+        offer["threads"] = json!(self.cfg.threads);
+        offer["dev"] = json!(self.cfg.dev);
         let init = CallSpec {
             method: "initialize".into(),
-            params: json!({
-                "kernel_api": KERNEL_API,
-                "module": rec.id.as_str(),
-                "instance": name,
-                "threads": self.cfg.threads,
-                "dev": self.cfg.dev,
-            })
-            .as_object()
-            .cloned()
-            .unwrap_or_default(),
+            params: offer.as_object().cloned().unwrap_or_default(),
             ..CallSpec::default()
         };
-        self.call(id, init)?;
+        let answer = self.call(id, init)?;
+        let _ = inst
+            .narrowed
+            .set(crate::negotiate::accept(&rec, &answer.result)?);
         let mut conf = CallSpec {
             method: "configure".into(),
             ..CallSpec::default()
@@ -577,6 +600,8 @@ impl Host {
             return Ok(open());
         }
         let calls_dir = self.cfg.run_dir.join("modules").join(sanitize(name));
+        // Absolute: a module process has another working folder.
+        let root = std::path::absolute(&rec.root).unwrap_or_else(|_| rec.root.clone());
         let mut tried = Vec::new();
         for d in rec.drivers() {
             let tier = match d.tier {
@@ -606,7 +631,7 @@ impl Host {
                         continue;
                     }
                     let command = resolve_command(&rec.root, &d.command);
-                    let mut env = vec![("FEM_MODULE_ROOT".into(), rec.root.display().to_string())];
+                    let mut env = vec![("FEM_MODULE_ROOT".into(), root.display().to_string())];
                     env.extend(python_path(&rec.root, &d.command));
                     if tier == Tier::T1 {
                         let grace =
@@ -909,6 +934,7 @@ impl Host {
         let t0 = Instant::now();
         if spec.method == "run" {
             self.check_ports(&inst, &spec)?;
+            self.check_cells(&inst, &spec)?;
         }
         let mut spec = spec;
         if inst.tier() == Tier::T0 && spec.method == "run" && spec.outputs.is_empty() {
@@ -935,7 +961,11 @@ impl Host {
         if let Some(op) = &spec.operation {
             params.insert("operation".into(), json!(op));
             params.insert("call".into(), json!(call.0));
-            params.insert("cores".into(), json!(self.cfg.threads));
+            // Not more than the module can use.
+            let cores = spec.cores.unwrap_or(self.cfg.threads);
+            let max = inst.capability("max_threads").and_then(Value::as_u64);
+            let max = max.filter(|n| *n > 0).and_then(|n| u32::try_from(n).ok());
+            params.insert("cores".into(), json!(max.map_or(cores, |m| m.min(cores))));
             if let Some(s) = &spec.stage {
                 params.insert("stage".into(), json!(s.as_str()));
             }
@@ -989,6 +1019,7 @@ impl Host {
                 r = Err(e);
             }
         }
+        let mut metrics = Map::new();
         let out = r.and_then(|(mut result, mut outs)| {
             // An output may name a kernel object the module got from a
             // service during this call (`{"ref": "obj:<n>"}`), so a result
@@ -1020,6 +1051,12 @@ impl Host {
             }
             if let Value::Object(m) = &mut result {
                 m.remove("outputs");
+                if let Some(Value::Object(x)) = m.remove("metrics") {
+                    metrics = x;
+                }
+                if let Some(Value::Array(l)) = m.remove("warnings") {
+                    l.iter().for_each(|w| self.module_warning(&inst, w));
+                }
             }
             let outputs = self.check_outputs(&inst, &spec, outs)?;
             Ok(CallOutput {
@@ -1068,12 +1105,58 @@ impl Host {
                     .map(|(p, o)| (p.clone(), o.content_hash().to_hex()))
                     .collect(),
                 duration_s: seconds,
+                metrics,
                 ok: out.is_ok(),
             });
         out
     }
 
     // ------------------------------------------------------ checks
+
+    /// A warning a module returned: an object like an error, or a text.
+    fn module_warning(&self, inst: &Instance, w: &Value) {
+        let text = |k: &str| w.get(k).and_then(Value::as_str);
+        let m = text("message").or(w.as_str()).map(str::to_string);
+        let m = m.unwrap_or_else(|| w.to_string());
+        let mut e = ErrorObject::new(warnings::HOST_MODULE_WARNING, format!("{}: {m}", inst.name))
+            .with_module(inst.record.id.as_str());
+        if let Some(c) = text("code") {
+            e = e.with_detail("code", c.to_string());
+        }
+        if let Some(h) = text("hint") {
+            e = e.with_hint(h);
+        }
+        self.warn(e);
+    }
+
+    /// The `max_cells` capability: a mesh is one block, which the kernel
+    /// cannot divide for the module.
+    fn check_cells(&self, inst: &Instance, spec: &CallSpec) -> Result<(), ErrorObject> {
+        let max = inst.capability("max_cells").and_then(Value::as_u64);
+        let Some(max) = max.filter(|n| *n > 0) else {
+            return Ok(());
+        };
+        for (port, o) in &spec.inputs {
+            if o.object_type().split('/').next() != Some("Mesh") {
+                continue;
+            }
+            let n = crate::negotiate::cells(o);
+            if n > max {
+                return Err(ErrorObject::new(
+                    codes::PLAN_PORT_MISMATCH,
+                    format!(
+                        "the {port} for {} has {n} cells; {} takes at most {max} (capability max_cells)",
+                        inst.name,
+                        inst.record.label()
+                    ),
+                )
+                .with_module(inst.record.id.as_str())
+                .with_detail("cells", n)
+                .with_detail("max_cells", max));
+            }
+        }
+        Ok(())
+    }
 
     fn port_decl(
         &self,
@@ -1169,38 +1252,56 @@ impl Host {
                 }
             }
         }
-        // Units declared per array in the manifest's [ports] (D-015).
+        for (port, obj) in &spec.inputs {
+            self.check_port_units(inst, ("input", "wants", port), obj)?;
+        }
+        Ok(())
+    }
+
+    /// The units a manifest's `[ports]` declare for the arrays of a port
+    /// (D-015), written with the manifest's own aliases if it likes. The
+    /// registry has checked that they parse.
+    fn check_port_units(
+        &self,
+        inst: &Instance,
+        (side, says, port): (&str, &str, &str),
+        obj: &PxfObject,
+    ) -> Result<(), ErrorObject> {
         if self.cfg.units_check == UnitsCheck::Off {
             return Ok(());
         }
         let Some(ports) = inst.record.manifest.ports.as_ref() else {
             return Ok(());
         };
-        for (port, obj) in &spec.inputs {
-            let Some(p) = ports.inputs.get(port) else {
+        let list = match side {
+            "input" => &ports.inputs,
+            _ => &ports.outputs,
+        };
+        let base = port.split('[').next().unwrap_or(port);
+        let Some(p) = list.get(base).filter(|p| !p.units.is_empty()) else {
+            return Ok(());
+        };
+        let table = crate::negotiate::unit_table(&inst.record.manifest)
+            .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
+        for (path, want) in &p.units {
+            let have = obj.get(path).and_then(|a| a.unit());
+            let (Some(have), Ok(w)) = (have, table.parse(want)) else {
                 continue;
             };
-            for (path, want) in &p.units {
-                let Some(arr) = obj.get(path) else {
-                    continue;
-                };
-                let Some(have) = arr.unit() else {
-                    continue;
-                };
-                let want_u = fem_units::Unit::parse(want).ok();
-                if want_u.is_some_and(|w| w != have) {
-                    let e = ErrorObject::new(
-                        codes::HOST_PORT_UNITS,
-                        format!(
-                            "input {port}/{path} of {} wants {want}, got {have}",
-                            inst.name
-                        ),
-                    )
-                    .with_module(module)
-                    .with_detail("port", port.clone());
-                    self.unit_mismatch(e)?;
-                }
-            }
+            let Some(hint) = fem_units::check(w, have).hint() else {
+                continue;
+            };
+            let e = ErrorObject::new(
+                codes::HOST_PORT_UNITS,
+                format!(
+                    "{side} {port}/{path} of {} {says} {want}, got {have}",
+                    inst.name
+                ),
+            )
+            .with_module(inst.record.id.as_str())
+            .with_detail("port", port.to_string())
+            .with_hint(hint);
+            self.unit_mismatch(e)?;
         }
         Ok(())
     }
@@ -1212,37 +1313,79 @@ impl Host {
         outs: Vec<(String, PxfObject)>,
     ) -> Result<Vec<(String, Arc<PxfObject>)>, ErrorObject> {
         let module = inst.record.id.as_str();
-        let mut v = Vec::with_capacity(outs.len());
-        for (port, obj) in outs {
-            if let Some((_, ty)) = spec.outputs.iter().find(|(p, _)| *p == port) {
-                let pt = fem_schema::iface::PortType::parse(ty);
-                if !pt.accepts(obj.object_type()) {
-                    return Err(ErrorObject::new(
-                        codes::HOST_PORT_TYPE,
-                        format!(
-                            "output {port} of {} should be {ty}, the module wrote {}",
-                            inst.name,
-                            obj.object_type()
-                        ),
-                    )
-                    .with_module(module)
-                    .with_detail("port", port.clone()));
+        let wrong = |port: &str, m: String| {
+            ErrorObject::new(codes::HOST_PORT_TYPE, m)
+                .with_module(module)
+                .with_detail("port", port.to_string())
+        };
+        // What the caller asked for, then what the interface or the service
+        // declares: the kernel must not have to look for a wrong object.
+        let mut want = spec.outputs.clone();
+        for (port, ty) in self.port_decl(inst, spec).into_iter().flat_map(|d| d.1) {
+            if !want.iter().any(|w| w.0 == port) {
+                let list = fem_schema::iface::PortType::parse(&ty).alternatives;
+                let object = |t: &str| fem_pxf::spec_for(&format!("{t}/1.0")).is_some();
+                // Only objects are sent as outputs; the rest is in the result.
+                if list.iter().any(|(t, _)| object(t)) {
+                    want.push((port, ty));
                 }
             }
+        }
+        let base = |port: &str| port.split('[').next().unwrap_or(port).to_string();
+        let mut v = Vec::with_capacity(outs.len());
+        for (port, obj) in outs {
+            let decl = want.iter().find(|(p, _)| *p == port).or_else(|| {
+                let mut lists = want.iter().filter(|(_, ty)| ty.contains("[]"));
+                lists.find(|(p, _)| *p == base(&port))
+            });
+            if let Some((_, ty)) = decl {
+                let pt = fem_schema::iface::PortType::parse(ty);
+                if !pt.accepts(obj.object_type()) {
+                    let m = format!(
+                        "output {port} of {} should be {ty}, the module wrote {}",
+                        inst.name,
+                        obj.object_type()
+                    );
+                    return Err(self.save_bad(&port, &obj, wrong(&port, m)));
+                }
+            }
+            self.check_port_units(inst, ("output", "is declared in", &port), &obj)?;
             v.push((port, Arc::new(obj)));
         }
-        for (port, ty) in &spec.outputs {
+        for (port, ty) in &want {
             let pt = fem_schema::iface::PortType::parse(ty);
-            if !pt.optional && !v.iter().any(|(p, _)| p == port) {
-                return Err(ErrorObject::new(
-                    codes::HOST_PORT_TYPE,
-                    format!("{} wrote no output {port} ({ty})", inst.name),
-                )
-                .with_module(module)
-                .with_detail("port", port.clone()));
+            let list = ty.contains("[]");
+            if !pt.optional && !list && !v.iter().any(|(p, _)| p == port) {
+                let m = format!("{} wrote no output {port} ({ty})", inst.name);
+                return Err(wrong(port, m));
             }
         }
         Ok(v)
+    }
+
+    /// Keeps an object that broke a contract in `bad/` of the run folder and
+    /// names the file in `e` (spec, category invalid_output).
+    pub fn save_bad(&self, port: &str, obj: &PxfObject, e: ErrorObject) -> ErrorObject {
+        let dir = self.cfg.run_dir.join("bad");
+        let n = self.next_call.load(Ordering::Relaxed);
+        let port: String = port
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let path = dir.join(format!("{n:06}_{port}.h5"));
+        let saved = std::fs::create_dir_all(&dir)
+            .map_err(|e| e.to_string())
+            .and_then(|()| {
+                let opts = fem_pxf::hdf5::H5Options::default();
+                fem_pxf::hdf5::write(obj, &path, &opts).map_err(|e| e.to_string())
+            });
+        match saved {
+            Ok(()) => e.with_detail("saved", path.display().to_string()),
+            Err(why) => {
+                tracing::warn!(target: "host", "{}: {why}", path.display());
+                e
+            }
+        }
     }
 
     /// BLAKE3 of every input segment the OS does not protect (D-065).
@@ -1361,6 +1504,7 @@ fn sanitize(name: &str) -> String {
 /// A command's program, relative to the module folder when it names a
 /// file there; `{root}` in any argument is the module folder.
 fn resolve_command(root: &Path, cmd: &[String]) -> Vec<String> {
+    let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
     let r = root.display().to_string();
     let mut v: Vec<String> = cmd.iter().map(|a| a.replace("{root}", &r)).collect();
     if let Some(p) = v.first_mut() {
@@ -1381,7 +1525,9 @@ fn python_path(root: &Path, cmd: &[String]) -> Option<(String, String)> {
         return None;
     }
     let old = std::env::var_os("PYTHONPATH").unwrap_or_default();
-    let dirs = std::iter::once(root.to_path_buf())
+    // Absolute: the process has another working folder than the kernel.
+    let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+    let dirs = std::iter::once(root)
         .chain(std::env::split_paths(&old).filter(|p| !p.as_os_str().is_empty()));
     let joined = std::env::join_paths(dirs).ok()?;
     Some(("PYTHONPATH".into(), joined.into_string().ok()?))
@@ -1622,6 +1768,7 @@ impl HostCallbacks<'_> {
                 parent: Some(self.call),
                 inputs: vec![],
                 duration_s: t0.elapsed().as_secs_f64(),
+                metrics: Map::new(),
                 ok: r.is_ok(),
             });
         r.map_err(|inner| {
@@ -1640,15 +1787,56 @@ impl HostCallbacks<'_> {
     }
 
     fn alloc(&mut self, params: &Value) -> Result<(Value, Segment), ErrorObject> {
-        let bytes = params.get("bytes").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let tag = params.get("tag").and_then(Value::as_str);
+        let what = tag.map_or(String::new(), |t| format!(" for {t}"));
+        let bad = |m: String| {
+            let mut e = ErrorObject::new(codes::TRANSPORT_BAD_MESSAGE, m);
+            e.category = fem_ids::Category::InvalidParams.into();
+            e.with_detail("tag", tag.unwrap_or_default().to_string())
+        };
+        if let Err(errs) = fem_schema::services::check_params("core.memory.alloc", params) {
+            return Err(bad(format!("core.memory.alloc: {}", errs.join("; "))));
+        }
+        let given = params.get("bytes").and_then(Value::as_u64).unwrap_or(0);
+        // The size of the array the buffer is for, when the module says it.
+        let shape = params.get("shape").and_then(Value::as_array);
+        let dtype = params.get("dtype").and_then(Value::as_str);
+        let size = |name: &str| {
+            let d = fem_pxf::DType::ALL.into_iter().find(|d| d.name() == name);
+            d.map_or(8, |d| d.size() as u64)
+        };
+        let need = shape.map(|s| {
+            let one = size(dtype.unwrap_or("f64"));
+            let mut n = s.iter().filter_map(Value::as_u64);
+            n.try_fold(one, u64::checked_mul)
+        });
+        let bytes = match need {
+            Some(None) => return Err(bad(format!("core.memory.alloc{what}: shape is too large"))),
+            Some(Some(n)) if given > 0 && given < n => {
+                return Err(bad(format!(
+                    "core.memory.alloc{what}: {given} bytes are too few for shape {} of {}, which needs {n}",
+                    params["shape"],
+                    dtype.unwrap_or("f64")
+                )));
+            }
+            Some(Some(n)) => given.max(n),
+            None => given,
+        };
         let seg = self
             .host
             .alloc
             .alloc(SegmentSpec {
-                bytes: bytes.max(1),
+                bytes: (bytes as usize).max(1),
                 backing: Backing::Shared,
             })
-            .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
+            .map_err(|e| {
+                let m = format!("core.memory.alloc{what}, {bytes} bytes: {e}");
+                ErrorObject::new(e.code(), m)
+            })?;
+        tracing::debug!(
+            target: "host", module = self.inst.record.id.as_str(), bytes,
+            tag = tag.unwrap_or_default(), "memory for a module"
+        );
         self.allocated.push(seg.clone());
         Ok((
             json!({"segment": fem_pxf::shm::segment_name(&seg), "offset": 0, "len": bytes}),
@@ -1752,6 +1940,7 @@ impl Callbacks for HostCallbacks<'_> {
             (_, Some("error")) => tracing::error!(target: "module", module, "{msg}"),
             (_, Some("warn")) => tracing::warn!(target: "module", module, "{msg}"),
             (_, Some("debug")) => tracing::debug!(target: "module", module, "{msg}"),
+            (_, Some("trace")) => tracing::trace!(target: "module", module, "{msg}"),
             ("progress" | "core.log.progress", _) => {
                 tracing::info!(target: "module", module, progress = %params, "progress")
             }

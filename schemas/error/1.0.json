@@ -34,6 +34,10 @@
       "type": "string",
       "description": "How to fix it"
     },
+    "recoverable": {
+      "type": "boolean",
+      "description": "Whether a smaller time step may help ([failure] on_numerical = \"retry_smaller_dt\"); without it, errors of the category numerical may"
+    },
     "details": {
       "type": "object",
       "description": "Numbers behind the error; expected fields are listed per code in the catalog"

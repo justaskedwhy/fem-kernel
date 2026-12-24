@@ -43,9 +43,67 @@ pub(super) struct Written {
     t: f64,
     step: u64,
     ids: Vec<ObjectId>,
-    /// Objects for the writers with their names in results.h5: the mesh,
-    /// then every field at the mesh nodes.
+    /// What the postprocessors derived from the unknown `.0`, with its name
+    /// in results.h5.
+    derived: Vec<(usize, String, ObjectId)>,
+    /// Objects for the writers with their names in results.h5: every field
+    /// at the mesh nodes, then what was derived from it.
     nodes: Vec<(String, ObjectId)>,
+}
+
+/// The node ordering a writer takes: `[output] node_ordering`, else what its
+/// manifest says (the plan checked that they agree).
+fn ordering(doc: &fem_schema::generated::problem::ProblemFile, w: &SlotUse) -> String {
+    let asked = doc.output.as_ref().and_then(|o| o.node_ordering);
+    let asked = asked.map(|o| o.to_string());
+    let own = || {
+        w.record
+            .capability("node_ordering")?
+            .as_str()
+            .map(str::to_string)
+    };
+    asked.or_else(own).unwrap_or_else(|| "vtk".into())
+}
+
+/// Checks a field of a postprocessor against the mesh and the space it says
+/// it lives on (stage 9).
+fn check_derived(p: &SlotUse, f: &crate::system::FieldSpace, o: &PxfObject) -> Res<()> {
+    let name = o.meta()["name"].as_str().unwrap_or("field");
+    let at = o.meta()["location"].as_str().unwrap_or("node");
+    let wrong = |m: String| {
+        ErrorObject::new(codes::HOST_PORT_TYPE, m)
+            .with_module(p.record.id.as_str())
+            .with_stage("postprocess")
+    };
+    let own = p.record.capability("locations").and_then(Value::as_array);
+    let declared = match own {
+        Some(l) => l.iter().any(|x| x == at),
+        None => at == "node",
+    };
+    if !declared {
+        let own = own.map_or("[\"node\"]".into(), |l| json!(l).to_string());
+        return Err(wrong(format!(
+            "{} returned the field {name} at \"{at}\"; its capability locations is {own}",
+            p.record.label()
+        )));
+    }
+    let mesh = f.space.mesh();
+    let want = match at {
+        "node" => mesh.num_points(),
+        "dof" => f.space.num_dofs(),
+        // Those at quadrature points come cell after cell.
+        _ => mesh.num_cells(),
+    };
+    let a = o.array("values").map_err(pxf_err)?;
+    let rows = a.shape().first().copied().unwrap_or(1);
+    if rows != want {
+        return Err(wrong(format!(
+            "{} returned the field {name} with {rows} rows; one per {} are {want}",
+            p.record.label(),
+            if at == "qp" { "cell" } else { at },
+        )));
+    }
+    Ok(())
 }
 
 impl Run {
@@ -54,6 +112,7 @@ impl Run {
         let sys = self.eng.system()?;
         self.written.clear();
         self.now_holds("fields", vec![]);
+        self.now_holds("derived", vec![]);
         for due in std::mem::take(&mut self.due) {
             let n = self.kept.iter().filter(|k| k.field == Some(0)).count();
             let (t, step) = (due.t, due.step);
@@ -82,6 +141,7 @@ impl Run {
                 t,
                 step,
                 ids,
+                derived: vec![],
                 nodes: vec![],
             });
         }
@@ -143,12 +203,13 @@ impl Run {
         let sys = self.eng.system()?;
         let id = self.slot_instance(p)?;
         let needs_space = p.record.capability("needs_space").and_then(Value::as_bool) == Some(true);
-        let written = std::mem::take(&mut self.written);
-        for w in &written {
+        for k in 0..self.written.len() {
+            let w = &self.written[k];
             let (t, step, n) = (w.t, w.step, w.n);
+            let mut made = Vec::new();
             let mut found = BTreeMap::new();
             for (i, f) in sys.fields.iter().enumerate() {
-                let u = self.values_of(w, i)?;
+                let u = self.values_of(&self.written[k], i)?;
                 let v = crate::output::solution(&self.eng.alloc, &u, f.def.unit, t, step)?;
                 let mut spec = CallSpec::run("run")
                     .param("field", json!(f.def.name))
@@ -175,11 +236,17 @@ impl Run {
                     let Some(o) = out.output(&list_item("fields", k)) else {
                         break;
                     };
+                    check_derived(p, f, o).map_err(|e| self.host.save_bad("fields", o, e))?;
                     let name = o.meta()["name"].as_str().unwrap_or("field");
-                    let name = format!("{}_{}_{name}_{n:06}", p.short(), f.def.name);
-                    let copy = PxfObject::assemble(o.header().clone(), o.arrays().clone())
-                        .map_err(pxf_err)?;
-                    self.keep_output(name, None, t, step, copy)?;
+                    let name = format!("{}_{}_{name}", p.short(), f.def.name);
+                    // Two fields, or two modules, may use one name.
+                    let mut header = o.header().clone();
+                    header.meta["name"] = json!(name);
+                    let copy = PxfObject::assemble(header, o.arrays().clone()).map_err(pxf_err)?;
+                    let name = format!("{name}_{n:06}");
+                    let id = self.keep_output(name.clone(), None, t, step, copy)?;
+                    self.objects.entry("derived").or_default().push(id);
+                    made.push((i, name, id));
                 }
             }
             if !found.is_empty() {
@@ -189,8 +256,8 @@ impl Run {
                     .1
                     .extend(found);
             }
+            self.written[k].derived.extend(made);
         }
-        self.written = written;
         if !self.scalars.is_empty() {
             let rows: Vec<Value> = self
                 .scalars
@@ -209,8 +276,35 @@ impl Run {
             .map_err(pxf_err)
     }
 
-    /// The mesh and every field, at the mesh nodes, for the writers. The
-    /// same objects go into results.h5, so that a writer can link them
+    /// The mesh in the ordering a writer takes, made once, with its name in
+    /// results.h5.
+    fn output_mesh(&mut self, order: &str, t: f64, step: u64) -> Res<(String, ObjectId)> {
+        let name = format!("mesh_{order}");
+        if let Some(k) = self.kept.iter().find(|k| k.name == name) {
+            return Ok((name, k.id));
+        }
+        let failed = |e: fem_mesh::MeshError| ErrorObject::new(e.code(), e.to_string());
+        let sys = self.eng.system()?;
+        let alloc = self.eng.alloc.clone();
+        let src = sys.mesh.source();
+        // Files name the built-in cells: other programs read them.
+        let own = fem_mesh::rename_cells(src, fem_mesh::Rename::BuiltIn, &self.pipe.cells, &alloc)
+            .map_err(failed)?;
+        let src = own.as_ref().unwrap_or(src);
+        let mesh = match order {
+            "pxf-1" => {
+                PxfObject::assemble(src.header().clone(), src.arrays().clone()).map_err(pxf_err)?
+            }
+            _ => fem_mesh::Orderings::builtin()
+                .convert(src, "pxf-1", order, &self.pipe.cells, &alloc)
+                .map_err(failed)?,
+        };
+        let id = self.keep_output(name.clone(), None, t, step, mesh)?;
+        self.objects.entry("output_mesh").or_default().push(id);
+        Ok((name, id))
+    }
+
+    /// Every field at the mesh nodes, for the writers. The same objects go into results.h5, so that a writer can link them
     /// instead of storing them again (D-084).
     pub(super) fn node_fields(&mut self) -> Res<Flow> {
         let sys = self.eng.system()?;
@@ -218,41 +312,11 @@ impl Run {
         // `[output] fields`; none named = all. results.h5 keeps every field:
         // `[expect]`, the postprocessors and `--resume` read them there.
         let only = order.map(|o| o.fields.clone()).unwrap_or_default();
-        let order = order.and_then(|o| serde_json::to_value(o.node_ordering).ok());
-        let order = order.and_then(|v| v.as_str().map(str::to_string));
-        let order = order.unwrap_or_else(|| "vtk".into());
-        let mesh_name = format!("mesh_{order}");
         self.now_holds("node_fields", vec![]);
         let mut written = std::mem::take(&mut self.written);
         for w in &mut written {
             let (t, step, n) = (w.t, w.step, w.n);
-            let mesh = match self.kept.iter().find(|k| k.name == mesh_name) {
-                Some(k) => k.id,
-                None => {
-                    // Files name the built-in cells: other programs read
-                    // them.
-                    let own = fem_mesh::rename_cells(
-                        sys.mesh.source(),
-                        fem_mesh::Rename::BuiltIn,
-                        &self.pipe.cells,
-                        &self.eng.alloc,
-                    )
-                    .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
-                    let mesh = fem_mesh::Orderings::builtin()
-                        .convert(
-                            own.as_ref().unwrap_or(sys.mesh.source()),
-                            "pxf-1",
-                            &order,
-                            &self.pipe.cells,
-                            &self.eng.alloc,
-                        )
-                        .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
-                    let id = self.keep_output(mesh_name.clone(), None, t, step, mesh)?;
-                    self.now_holds("output_mesh", vec![id]);
-                    id
-                }
-            };
-            w.nodes = vec![(mesh_name.clone(), mesh)];
+            w.nodes.clear();
             for (i, f) in sys.fields.iter().enumerate() {
                 if !only.is_empty() && !only.contains(&f.def.name) {
                     continue;
@@ -263,6 +327,8 @@ impl Run {
                 let id = self.keep_output(name.clone(), None, t, step, obj)?;
                 self.objects.entry("node_fields").or_default().push(id);
                 w.nodes.push((name, id));
+                let derived = w.derived.iter().filter(|d| d.0 == i);
+                w.nodes.extend(derived.map(|d| (d.1.clone(), d.2)));
             }
         }
         self.written = written;
@@ -275,25 +341,45 @@ impl Run {
         std::fs::create_dir_all(&dir)
             .map_err(|e| ErrorObject::new(codes::PXF_IO, format!("{}: {e}", dir.display())))?;
         let id = self.slot_instance(m)?;
-        for w in &self.written {
+        let is = |k: &str| m.record.capability(k) == Some(&Value::Bool(true));
+        let (links, series) = (is("links_run_file"), is("time_series"));
+        let order = ordering(&self.problem.doc, m);
+        for k in 0..self.written.len() {
+            let (t, step) = (self.written[k].t, self.written[k].step);
+            let mesh = self.output_mesh(&order, t, step)?;
+            let w = &self.written[k];
             let mut names = serde_json::Map::new();
             let mut spec = CallSpec::run("write")
                 .param("step", json!(w.step))
                 .param("t", json!(w.t))
                 .param("index", json!(w.n))
-                .param("out_dir", json!(dir.display().to_string()))
-                .param("run_file", json!("../results.h5"));
-            for (k, (name, oid)) in w.nodes.iter().enumerate() {
+                .param("out_dir", json!(dir.display().to_string()));
+            for (k, (name, oid)) in std::iter::once(&mesh).chain(&w.nodes).enumerate() {
                 let obj = self.stored("write", *oid)?;
                 names.insert(list_item("objects", k), json!(format!("/objects/{name}")));
                 spec = spec.input(&list_item("objects", k), obj);
             }
-            spec = spec.param("run_paths", Value::Object(names));
+            if links {
+                spec = spec
+                    .param("run_file", json!("../results.h5"))
+                    .param("run_paths", Value::Object(names));
+            }
             spec.stage = Some(fem_ids::StageId::new("write"));
             let out = self.host.call(id, spec)?;
             for f in out.result["files"].as_array().into_iter().flatten() {
-                if let Some(p) = f.as_str() {
-                    self.files.push(dir.join(p));
+                let Some(p) = f.as_str().map(|p| dir.join(p)) else {
+                    continue;
+                };
+                if !self.files.contains(&p) {
+                    self.files.push(p);
+                } else if !series {
+                    let m = format!(
+                        "{} wrote {} again at t = {t}, so what it held for an earlier output is lost; a writer that adds to its files declares time_series = true",
+                        m.record.label(),
+                        p.display()
+                    );
+                    let w = ErrorObject::new(warnings::HOST_MODULE_WARNING, m);
+                    self.host.warn(w.with_stage("write"));
                 }
             }
         }

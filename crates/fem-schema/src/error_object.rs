@@ -51,6 +51,7 @@ impl ErrorObject {
             stage: None,
             message: message.into(),
             hint: None,
+            recoverable: None,
             details: Default::default(),
             cause: None,
             location: None,
@@ -60,6 +61,12 @@ impl ErrorObject {
     /// Adds a hint.
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    /// Says whether a smaller time step may help.
+    pub fn with_recoverable(mut self, yes: bool) -> Self {
+        self.recoverable = Some(yes);
         self
     }
 

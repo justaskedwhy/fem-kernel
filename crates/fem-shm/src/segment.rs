@@ -24,6 +24,9 @@ pub(crate) enum Memory {
     Mapped {
         ptr: NonNull<u8>,
         len: usize,
+        /// Bytes mapped: more than `len` with reserved huge pages, which
+        /// come whole.
+        mapped: usize,
         /// The shared-memory or file descriptor, kept for sharing and sealing.
         /// On macOS the shm_open name is unlinked right after creation, so
         /// this descriptor is the only way to the memory (LLD fem-transport).

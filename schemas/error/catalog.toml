@@ -6,7 +6,10 @@
 # Rules (error catalog doc):
 # - Format <domain>.<name>, lower case, `_` between words.
 # - A code is never renamed or reused. A code no longer raised stays here with
-#   `retired = true`.
+#   `retired = true`, and no language has a constant for it.
+# - Every other code is raised somewhere: `cargo xtask check` looks for it in
+#   the sources. A code whose feature is not built yet says what brings it:
+#   `planned = "fix-up 6"`.
 # - The category is fixed per code. `inherit` is only for the two wrappers
 #   (host.service_failed, host.module_error), which take the category of the
 #   error they carry in `cause`.
@@ -37,7 +40,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "problem.include_conflict"    = { category = "invalid_params", from = "D-104", meaning = "Same key set in two included files" }
 "problem.include_missing"     = { category = "invalid_params", from = "D-104", meaning = "Included file not found" }
 "problem.override_invalid"    = { category = "invalid_params", from = "D-104", meaning = "--set path or value does not fit the schema" }
-"problem.scale_unrelated"     = { category = "invalid_input", from = "D-104", meaning = "Two time values in units with no exact scale between them" }
+"problem.scale_unrelated"     = { planned = "fix-up 4", category = "invalid_input", from = "D-104", meaning = "Two time values in units with no exact scale between them" }
 
 # ---------- Units ----------
 "units.syntax"                = { category = "invalid_params", from = "D-067", meaning = "Unit string does not parse" }
@@ -85,7 +88,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 # ---------- Mesh, topology and spaces ----------
 "mesh.check"                  = { category = "invalid_input", from = "D-077", meaning = "Mesh fails stage-2 checks" }
 "mesh.array"                  = { category = "invalid_input", from = "D-077", meaning = "Mesh array invalid" }
-"mesh.bad_index"              = { category = "invalid_input", from = "D-076", meaning = "Mesh index out of range" }
+"mesh.bad_index"              = { retired = true, category = "invalid_input", from = "D-076", meaning = "Mesh index out of range" }
 "mesh.inverted_cell"          = { category = "invalid_input", from = "D-077", meaning = "Cell with non-positive measure, with its id and location" }
 "mesh.duplicate_vertex"       = { category = "invalid_input", from = "D-077", meaning = "Duplicate points" }
 "mesh.facet_not_found"        = { category = "invalid_input", from = "D-077", meaning = "Tagged facet not in the mesh" }
@@ -93,11 +96,11 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "mesh.refcell_invalid"        = { category = "invalid_input", from = "D-042", meaning = "Bad RefCell descriptor" }
 "mesh.ordering_unknown"       = { category = "unsupported", from = "D-017", meaning = "Node ordering without a converter" }
 "mesh.units"                  = { category = "invalid_input", from = "D-015", meaning = "Coordinates without units" }
-"mesh.content_hash"           = { category = "invalid_input", from = "D-067", meaning = "Mesh content hash mismatch" }
+"mesh.content_hash"           = { retired = true, category = "invalid_input", from = "D-067", meaning = "Mesh content hash mismatch" }
 "mesh.cellmap_missing"        = { category = "invalid_output", from = "D-097", meaning = "Refining or coarsening transform returned no CellMap" }
-"topo.connectivity"           = { category = "internal", from = "D-077", meaning = "Topology connectivity build failed" }
-"topo.orientations"           = { category = "internal", from = "D-024", meaning = "Topology orientation build failed" }
-"topo.facet_map"              = { category = "internal", from = "D-077", meaning = "Facet map build failed" }
+"topo.connectivity"           = { retired = true, category = "internal", from = "D-077", meaning = "Topology connectivity build failed" }
+"topo.orientations"           = { retired = true, category = "internal", from = "D-024", meaning = "Topology orientation build failed" }
+"topo.facet_map"              = { retired = true, category = "internal", from = "D-077", meaning = "Facet map build failed" }
 "space.element_cell"          = { category = "invalid_input", from = "D-060", meaning = "Element does not support the cell" }
 "space.units"                 = { category = "invalid_input", from = "D-015", meaning = "Function space unit problem" }
 "space.dof_range"             = { category = "invalid_output", from = "D-076", meaning = "DofMap out of range" }
@@ -124,7 +127,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "assembly.nonfinite"          = { category = "numerical", from = "D-089", meaning = "NaN or infinity in a local result, with cell id" }
 "assembly.space_mismatch"     = { category = "internal", from = "D-089", meaning = "Operator and space disagree" }
 "assembly.pattern_miss"       = { category = "internal", from = "D-089", meaning = "Entry outside the sparsity pattern" }
-"assembly.scratch"            = { category = "internal", from = "D-089", meaning = "Scratch buffer too small" }
+"assembly.scratch"            = { retired = true, category = "internal", from = "D-089", meaning = "Scratch buffer too small" }
 
 # ---------- Modules, transport and services ----------
 "host.manifest"               = { category = "invalid_params", from = "D-016", meaning = "Module manifest invalid" }
@@ -159,14 +162,15 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 
 # ---------- Planning, runtime and time stepping ----------
 "plan.problem"                = { category = "invalid_params", from = "D-091", meaning = "Problem file fails a plan-time rule" }
+"plan.not_supported"          = { category = "unsupported", from = "D-136", meaning = "Something the design has and this kernel does not do yet; docs/deferred.md lists each case" }
 "plan.module_missing"         = { category = "invalid_params", from = "D-087", meaning = "use does not resolve to an installed module" }
 "plan.port_mismatch"          = { category = "invalid_input", from = "D-014", meaning = "Ports cannot be wired" }
 "plan.span"                   = { category = "invalid_input", from = "D-014", meaning = "Span overlaps or is not contiguous" }
 "plan.service_missing"        = { category = "unsupported", from = "D-029", meaning = "A [requires.services] entry has no provider" }
 "plan.time_system"            = { category = "unsupported", from = "D-033", meaning = "Integrator does not accept the TimeSystem" }
 "plan.initial_conditions"     = { category = "invalid_input", from = "D-036", meaning = "Initial data missing for the time order, or not matching constraints" }
-"plan.cycle"                  = { category = "internal", from = "D-091", meaning = "Task graph has a cycle" }
-"plan.loop_control"           = { category = "internal", from = "D-091", meaning = "Malformed loop node" }
+"plan.cycle"                  = { retired = true, category = "internal", from = "D-091", meaning = "Task graph has a cycle" }
+"plan.loop_control"           = { retired = true, category = "internal", from = "D-091", meaning = "Malformed loop node" }
 "plan.budget"                 = { category = "invalid_input", from = "D-055", meaning = "Plan-time buffers do not fit the budget" }
 "plan.json"                   = { category = "internal", from = "D-091", meaning = "Writing plan.json failed" }
 "step.rejected_too_often"     = { category = "numerical", from = "D-099", meaning = "More than [time] max_rejects rejections in a row" }
@@ -200,8 +204,8 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 
 # ---------- Warnings: never stop a run; --deny-warnings makes them errors ----------
 [warnings]
-"schema.deprecated"           = { from = "D-070", meaning = "A deprecated key or message field is used" }
-"schema.newer_minor"          = { from = "D-070", meaning = "A message from a newer minor schema version has fields this kernel ignores" }
+"schema.deprecated"           = { planned = "fix-up 6", from = "D-070", meaning = "A deprecated key or message field is used" }
+"schema.newer_minor"          = { planned = "fix-up 6", from = "D-070", meaning = "A message from a newer minor schema version has fields this kernel ignores" }
 "units.mismatch"              = { from = "D-015", meaning = "Same check as the error, when [units] check = \"warn\"" }
 "plan.initial_extra"          = { from = "D-036", meaning = "More initial-data entries than the time order needs" }
 "plan.output_dt_mismatch"     = { from = "D-103", meaning = "Fixed dt of a grid integrator does not divide the output interval" }
@@ -211,10 +215,12 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "store.spilling"              = { from = "D-079", meaning = "Objects are being spilled to disk" }
 "store.resume_outputs"        = { from = "D-102", meaning = "The run resumed from has no results.h5; its earlier outputs are missing in the new run" }
 "host.lease_leak"             = { from = "D-107", meaning = "Leases still held at call end were ended by the kernel" }
+"host.module_warning"         = { from = "D-096", meaning = "A warning a module gave with its result" }
+"host.fallback"               = { from = "D-104", meaning = "A module failed and the fallback of its slot took over" }
 "form.compiler_fallback"      = { from = "D-030", meaning = "Compiled kernel rejected; reference evaluator used" }
 "form.finite_difference"      = { from = "D-086", meaning = "An opaque operator's derivative uses finite differences" }
 "mesh.topology_jit"           = { from = "D-077", meaning = "Topology not declared, built during the run" }
 "registry.unpinned"           = { from = "D-105", meaning = "Dev-mode module run without a lock entry" }
-"registry.hash_changed"       = { from = "D-105", meaning = "A module's content hash changed since the last run of this problem" }
+"registry.hash_changed"       = { planned = "fix-up 6", from = "D-105", meaning = "A module's content hash changed since the last run of this problem" }
 "registry.suite_outdated"     = { from = "D-116", meaning = "The conformance record is from an older major version of the suites" }
 "host.nesting_deep"           = { from = "D-098", meaning = "Service nesting reached three quarters of the limit" }

@@ -19,6 +19,15 @@ use serde_json::{Map, Value, json};
 
 use crate::system::{At, System};
 
+/// Between the name of a history and that of one vector of its entries.
+const PART: &str = "\u{1f}values.";
+/// After the name of a history: the steps and times of its entries.
+const STAMPS: &str = "\u{1f}stamps";
+/// How often a step of Newton's method may be halved (`line_search`).
+const HALVINGS: u32 = 10;
+/// A residual this much larger than the smallest one so far has diverged.
+const DIVERGED: f64 = 1e10;
+
 /// Result alias.
 pub type Res<T> = Result<T, ErrorObject>;
 
@@ -310,6 +319,10 @@ impl Engine {
                 why.message
             ),
         ));
+        // It may not know every param of the first.
+        if let Ok(r) = host.registry().resolve(&next) {
+            s.params = known_params(r, &s.params);
+        }
         s.module_ref = next;
         s.instance = None;
         s.setup = None;
@@ -387,7 +400,15 @@ impl Engine {
             .unwrap_or_else(|e| e.into_inner())
             .get(slot)
             .is_some_and(|s| s.setup == Some(h));
-        if !same {
+        // Without this capability a setup serves one solve.
+        let inst = host.instance(id);
+        let reuses = inst
+            .as_ref()
+            .and_then(|i| i.capability("reuses_setup").cloned());
+        if !same || reuses != Some(json!(true)) {
+            if let Some(i) = &inst {
+                takes_matrix(i, slot, a)?;
+            }
             let mut spec = staged(CallSpec::run("setup").input("matrix", a.clone()));
             for (port, o) in self.aux_inputs(host, id, a)? {
                 spec = spec.input(&port, o);
@@ -475,7 +496,27 @@ impl Engine {
         b: Option<Arc<PxfObject>>,
         params: &Map<String, Value>,
     ) -> Res<(Arc<PxfObject>, Value)> {
+        loop {
+            match self.eigen_once(host, cx, slot, a.clone(), b.clone(), params) {
+                Err(e) => self.fall_back(host, slot, e)?,
+                ok => return ok,
+            }
+        }
+    }
+
+    fn eigen_once(
+        &self,
+        host: &Host,
+        cx: Option<&ServiceCtx<'_>>,
+        slot: &str,
+        a: Arc<PxfObject>,
+        b: Option<Arc<PxfObject>>,
+        params: &Map<String, Value>,
+    ) -> Res<(Arc<PxfObject>, Value)> {
         let id = self.slot_instance(host, slot)?;
+        if let Some(i) = host.instance(id) {
+            takes_matrix(&i, slot, &a)?;
+        }
         let mut spec = staged(CallSpec::run("eigen").input("a", a));
         if let Some(b) = b {
             spec = spec.input("b", b);
@@ -514,6 +555,54 @@ impl Engine {
     pub fn forget_history(&self, id: HistoryId) {
         let mut g = self.histories.lock().unwrap_or_else(|e| e.into_inner());
         g.retain(|_, h| *h != id);
+    }
+
+    /// Named vectors of the entries of a history (`core.history.append` with
+    /// `values`), each a history of its own in the store. The first may be
+    /// `id` itself. Empty for a history of single vectors.
+    pub fn history_parts(&self, id: HistoryId) -> Vec<(String, HistoryId)> {
+        self.parts(id, PART)
+    }
+
+    /// The history that keeps step and time of every entry of `id`.
+    pub fn history_stamps(&self, id: HistoryId) -> Option<HistoryId> {
+        self.parts(id, STAMPS).first().map(|p| p.1)
+    }
+
+    fn parts(&self, id: HistoryId, mark: &str) -> Vec<(String, HistoryId)> {
+        let g = self.histories.lock().unwrap_or_else(|e| e.into_inner());
+        let main = |k: &str| !k.contains(PART) && !k.contains(STAMPS);
+        let Some((name, _)) = g.iter().find(|(k, h)| **h == id && main(k)) else {
+            return vec![];
+        };
+        let prefix = format!("{name}{mark}");
+        g.iter()
+            .filter_map(|(k, h)| Some((k.strip_prefix(&prefix)?.to_string(), *h)))
+            .collect()
+    }
+
+    /// Everything the store keeps for the entries of `id`.
+    pub fn history_group(&self, id: HistoryId) -> Vec<HistoryId> {
+        let mut all: Vec<HistoryId> = self.history_parts(id).into_iter().map(|p| p.1).collect();
+        if all.is_empty() {
+            all.push(id);
+        }
+        all.extend(self.history_stamps(id));
+        all
+    }
+
+    /// Records a named vector of `id`, or its stamps when `name` is `None`.
+    pub fn add_history_part(&self, id: HistoryId, name: Option<&str>, part: HistoryId) {
+        let mut g = self.histories.lock().unwrap_or_else(|e| e.into_inner());
+        let main = |k: &str| !k.contains(PART) && !k.contains(STAMPS);
+        let found = g.iter().find(|(k, h)| **h == id && main(k));
+        if let Some(key) = found.map(|(k, _)| k.clone()) {
+            let key = match name {
+                Some(n) => format!("{key}{PART}{n}"),
+                None => format!("{key}{STAMPS}"),
+            };
+            g.insert(key, part);
+        }
     }
 
     /// Closes every history (between the levels of a study).
@@ -561,13 +650,16 @@ impl Engine {
         let mut n = Newton::new(self.system()?, u0, t, limits)?;
         loop {
             let r = self.par("residual", n.residual())?;
-            match n.check(r) {
+            match n.check(r)? {
                 NewtonStep::Converged => return Ok((n, true)),
                 NewtonStep::GivesUp => return Ok((n, false)),
                 NewtonStep::GoesOn => {}
             }
-            let a = self.par("jacobian", n.jacobian(&self.alloc))?;
-            n.update(self, host, cx, slot, a)?;
+            if n.wants_jacobian() {
+                let a = self.par("jacobian", n.jacobian(&self.alloc))?;
+                n.set_jacobian(a);
+            }
+            n.update(self, host, cx, slot)?;
         }
     }
 }
@@ -584,17 +676,24 @@ pub enum NewtonStep {
 }
 
 /// Newton on the stationary residual (D-101): `J(u) du = -R(u)`,
-/// `u += du`.
+/// `u += du`. With `line_search` the step is halved until the residual gets
+/// smaller; with `jacobian_every = k` the Jacobian, and so its setup in the
+/// solver, serves `k` steps.
 pub struct Newton {
     sys: Arc<System>,
     /// The iterate.
     pub u: Arc<Vec<f64>>,
     t: f64,
     limits: NewtonSettings,
-    free: Vec<bool>,
+    free: Arc<Vec<bool>>,
     r: Vec<f64>,
+    /// The iterate before the last step, and that step.
+    last: Option<Arc<(Vec<f64>, Vec<f64>)>>,
+    jac: Option<Arc<PxfObject>>,
     /// The residual norm of every iterate.
     pub norms: Vec<f64>,
+    /// Steps halved by the line search, all together.
+    pub halvings: u32,
 }
 
 impl std::fmt::Debug for Newton {
@@ -605,6 +704,21 @@ impl std::fmt::Debug for Newton {
             .field("norms", &self.norms)
             .finish()
     }
+}
+
+/// The residual at an iterate.
+#[derive(Debug)]
+pub struct Residual {
+    /// The iterate, when the line search moved it.
+    u: Option<Vec<f64>>,
+    r: Vec<f64>,
+    norm: f64,
+    halvings: u32,
+}
+
+fn norm(r: &[f64], free: &[bool]) -> f64 {
+    let own = r.iter().zip(free).filter(|(_, f)| **f);
+    own.map(|(v, _)| v * v).sum::<f64>().sqrt()
 }
 
 impl Newton {
@@ -620,9 +734,12 @@ impl Newton {
             u: Arc::new(u),
             t,
             limits,
-            free,
+            free: Arc::new(free),
             r: vec![],
+            last: None,
+            jac: None,
             norms: vec![],
+            halvings: 0,
         })
     }
 
@@ -631,26 +748,105 @@ impl Newton {
         self.norms.len().saturating_sub(1) as u32
     }
 
-    /// The residual at the iterate, as a task.
-    pub fn residual(&self) -> impl FnOnce(&TaskCtx) -> Res<Vec<f64>> + Send + 'static {
-        let (s, u, t) = (self.sys.clone(), self.u.clone(), self.t);
-        move |ctx| s.vector(ctx, &s.residual, At::state(t, &u))
+    /// The residual norm that is small enough.
+    fn enough(&self) -> f64 {
+        let first = self.norms.first().copied().unwrap_or(0.0);
+        self.limits.atol + self.limits.rtol * first
     }
 
-    /// Takes a residual and says what it means.
-    pub fn check(&mut self, r: Vec<f64>) -> NewtonStep {
-        let own = r.iter().zip(&self.free).filter(|(_, f)| **f);
-        let n = own.map(|(v, _)| v * v).sum::<f64>().sqrt();
-        self.r = r;
+    /// The residual at the iterate, as a task.
+    pub fn residual(&self) -> impl FnOnce(&TaskCtx) -> Res<Residual> + Send + 'static {
+        let (s, u, t) = (self.sys.clone(), self.u.clone(), self.t);
+        let free = self.free.clone();
+        let search = match self.limits.line_search {
+            true => self.last.clone().zip(self.norms.last().copied()),
+            false => None,
+        };
+        let (enough, later) = (self.enough(), !self.norms.is_empty());
+        move |ctx| {
+            let at = |u: &[f64]| -> Res<(Vec<f64>, f64)> {
+                match s.vector(ctx, &s.residual, At::state(t, u)) {
+                    Ok(r) => {
+                        let n = norm(&r, &free);
+                        Ok((r, n))
+                    }
+                    // A step too far, not a problem without a residual.
+                    Err(e) if later && e.code.as_str() == codes::ASSEMBLY_NONFINITE.as_str() => {
+                        Ok((vec![], f64::INFINITY))
+                    }
+                    Err(e) => Err(e),
+                }
+            };
+            let (r, n) = at(&u)?;
+            let mut best = Residual {
+                u: None,
+                r,
+                norm: n,
+                halvings: 0,
+            };
+            let Some((last, before)) = search else {
+                return Ok(best);
+            };
+            let (from, step) = &*last;
+            // Smaller by a little, for the length of the step (Armijo).
+            let good = |n: f64, w: f64| n <= enough || n <= (1.0 - 1e-4 * w) * before;
+            let mut w = 1.0;
+            for k in 1..=HALVINGS {
+                if good(best.norm, w) {
+                    break;
+                }
+                w *= 0.5;
+                let x: Vec<f64> = from.iter().zip(step).map(|(x, d)| x + w * d).collect();
+                let x = s.apply_constraints(&x, t, 0, false)?;
+                let (r, norm) = at(&x)?;
+                if norm < best.norm {
+                    best = Residual {
+                        u: Some(x),
+                        r,
+                        norm,
+                        halvings: k,
+                    };
+                }
+            }
+            Ok(best)
+        }
+    }
+
+    /// Takes a residual and says what it means. `nonlinear.diverged` when it
+    /// is not finite, or much larger than it was.
+    pub fn check(&mut self, r: Residual) -> Res<NewtonStep> {
+        let n = r.norm;
+        if let Some(u) = r.u {
+            self.u = Arc::new(u);
+        }
+        self.halvings += r.halvings;
+        self.r = r.r;
+        let least = self.norms.iter().copied().fold(f64::INFINITY, f64::min);
         self.norms.push(n);
-        let (k, l) = (self.iterations(), self.limits);
-        if n <= l.atol + l.rtol * self.norms[0] || (k > 0 && n == 0.0) {
+        let (k, max) = (self.iterations(), self.limits.max_iterations);
+        if !n.is_finite() || (n > DIVERGED * least && n > self.limits.atol && least > 0.0) {
+            return Err(ErrorObject::new(
+                codes::NONLINEAR_DIVERGED,
+                format!(
+                    "Newton diverged in iteration {k} at t = {}: the residual went from {least:e} to {n:e}",
+                    self.t
+                ),
+            )
+            .with_stage("solve")
+            .with_hint("start closer with [initial] or load steps, or set [nonlinear] line_search = true"));
+        }
+        Ok(if n <= self.enough() || (k > 0 && n == 0.0) {
             NewtonStep::Converged
-        } else if k >= l.max_iterations {
+        } else if k >= max {
             NewtonStep::GivesUp
         } else {
             NewtonStep::GoesOn
-        }
+        })
+    }
+
+    /// Whether the next step needs a new Jacobian (`jacobian_every`).
+    pub fn wants_jacobian(&self) -> bool {
+        self.jac.is_none() || self.iterations() % self.limits.jacobian_every.max(1) == 0
     }
 
     /// The Jacobian at the iterate, as a task.
@@ -668,18 +864,28 @@ impl Newton {
         }
     }
 
-    /// Solves with the Jacobian `a` and moves the iterate.
+    /// Takes the Jacobian for the steps from here on.
+    pub fn set_jacobian(&mut self, a: Arc<PxfObject>) {
+        self.jac = Some(a);
+    }
+
+    /// Solves with the Jacobian and moves the iterate.
     pub fn update(
         &mut self,
         eng: &Engine,
         host: &Host,
         cx: Option<&ServiceCtx<'_>>,
         slot: &str,
-        a: Arc<PxfObject>,
     ) -> Res<()> {
+        let none = || ErrorObject::new(codes::PLAN_PROBLEM, "no Jacobian to solve with");
+        // Kept only as long as it is needed: it is large.
+        let a = self.jac.take().ok_or_else(none)?;
         let neg: Vec<f64> = self.r.iter().map(|v| -v).collect();
         let b = eng.vector(&neg, self.sys.forms.unit())?;
         let (du, _) = eng.linalg_solve(host, cx, slot, &a, b, None)?;
+        if self.limits.jacobian_every > 1 {
+            self.jac = Some(a);
+        }
         let du = fem_assembly::vector_from_pxf(&du)
             .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
         if du.len() != self.u.len() {
@@ -690,9 +896,93 @@ impl Newton {
             ));
         }
         let u: Vec<f64> = self.u.iter().zip(&du).map(|(x, d)| x + d).collect();
-        self.u = Arc::new(self.sys.apply_constraints(&u, self.t, 0, false)?);
+        let new = self.sys.apply_constraints(&u, self.t, 0, false)?;
+        let old = std::mem::replace(&mut self.u, Arc::new(new));
+        if self.limits.line_search {
+            self.last = Some(Arc::new((Arc::unwrap_or_clone(old), du)));
+        }
         Ok(())
     }
+}
+
+/// Puts the next module of `u`'s `fallback` in the slot, after `why` ended
+/// `old`; gives `why` back when there is none left.
+pub(crate) fn next_module(
+    host: &Host,
+    u: &mut fem_plan::resolve::SlotUse,
+    old: &str,
+    why: ErrorObject,
+) -> Res<()> {
+    if u.fallback.is_empty() {
+        return Err(why);
+    }
+    let next = u.fallback.remove(0);
+    let rec = host.registry().resolve(&next)?;
+    host.warn(
+        ErrorObject::new(
+            fem_ids::warnings::HOST_FALLBACK,
+            format!(
+                "{}: {old} failed ({}: {}); going on with its fallback {}",
+                u.slot,
+                why.code.as_str(),
+                why.message,
+                rec.label()
+            ),
+        )
+        .with_module(u.record.id.as_str())
+        .with_stage(u.stage),
+    );
+    u.params = known_params(rec, &u.params);
+    u.record = Arc::new(rec.clone());
+    u.module_ref = next;
+    Ok(())
+}
+
+/// The params in `given` that a module's `[parameters]` know: a fallback
+/// gets those of the module it stands in for.
+pub(crate) fn known_params(
+    rec: &fem_host::ModuleRecord,
+    given: &Map<String, Value>,
+) -> Map<String, Value> {
+    let Some(known) = rec.manifest.parameters.get("properties") else {
+        return given.clone();
+    };
+    let kept = given.iter().filter(|(k, _)| known.get(k).is_some());
+    kept.map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
+/// Checks a matrix against `matrix_kinds` of the solver that is about to
+/// get it. The plan did so for the matrices it could judge.
+fn takes_matrix(i: &fem_host::Instance, slot: &str, a: &PxfObject) -> Res<()> {
+    let kinds = i.capability("matrix_kinds").and_then(Value::as_array);
+    let kinds: Vec<&str> = kinds
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if kinds.is_empty() || kinds.contains(&"general") {
+        return Ok(());
+    }
+    let err = |e: fem_assembly::AssemblyError| ErrorObject::new(e.code(), e.to_string());
+    let m = fem_assembly::CsrMatrix::from_pxf(a).map_err(err)?;
+    let what = if !m.is_symmetric_to(1e-10) {
+        "is not symmetric"
+    } else if !kinds.contains(&"symmetric") && !m.diagonal().iter().all(|d| *d > 0.0) {
+        "is not positive definite (its diagonal has an entry that is not positive)"
+    } else {
+        return Ok(());
+    };
+    Err(ErrorObject::new(
+        codes::PLAN_PORT_MISMATCH,
+        format!(
+            "{} in linalg.{slot} solves with {} matrices only (capability matrix_kinds), and this matrix {what}",
+            i.record.label(),
+            kinds.join(" and ")
+        ),
+    )
+    .with_module(i.record.id.as_str())
+    .with_stage("solve")
+    .with_hint("use a solver for general matrices, such as fem.ref.direct"))
 }
 
 fn staged(mut s: CallSpec) -> CallSpec {

@@ -1,5 +1,8 @@
 //! What the end-to-end tests share.
 
+#[allow(unused)]
+pub mod project;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;

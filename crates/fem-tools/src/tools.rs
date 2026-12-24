@@ -232,7 +232,7 @@ pub fn schema_files() -> Vec<(String, &'static str)> {
     };
     let mut v: Vec<(String, &'static str)> = vec![
         ("problem/1.0.json".into(), ProblemFile::SOURCE),
-        ("manifest/1.0.json".into(), Manifest::SOURCE),
+        ("manifest/1.1.json".into(), Manifest::SOURCE),
         ("lock/1.0.json".into(), Lock::SOURCE),
         ("error/1.0.json".into(), E::SOURCE),
         ("iface/1.0.json".into(), Interface::SOURCE),
@@ -302,13 +302,49 @@ pub fn report_text(run: &Path) -> Res<String> {
             ""
         }
     ));
-    for k in ["started", "finished", "kernel_version", "problem_hash"] {
+    for k in ["started", "finished"] {
         if let Some(v) = r.get(k) {
             s.push_str(&format!("{k:<9}{}\n", text(v.clone())));
         }
     }
+    s.push_str(&format!(
+        "kernel   {} (kernel API {})\n",
+        text(r["kernel"]["version"].clone()),
+        text(r["kernel"]["kernel_api"].clone())
+    ));
+    s.push_str(&format!(
+        "problem  {}, hash {}\n",
+        text(r["problem"]["path"].clone()),
+        text(r["problem"]["hash"].clone())
+    ));
+    if let Some(Value::Array(l)) = r["problem"].get("overrides") {
+        for o in l {
+            s.push_str(&format!("  --set {}\n", text(o.clone())));
+        }
+    }
     if let Some(m) = r.get("memory") {
-        s.push_str(&format!("memory   {m}\n"));
+        let mib = |k: &str| m[k].as_f64().unwrap_or(0.0) / 1048576.0;
+        s.push_str(&format!(
+            "memory   peak {:.1} MiB of {:.1} MiB, {:.1} MiB spilled\n",
+            mib("peak"),
+            mib("budget"),
+            mib("spilled")
+        ));
+    }
+    // The settings that are not the defaults, with where they come from.
+    if let Some(Value::Array(l)) = r.get("settings") {
+        let set = l.iter().filter(|x| x["source"] != "default");
+        for (i, x) in set.enumerate() {
+            if i == 0 {
+                s.push_str("settings\n");
+            }
+            s.push_str(&format!(
+                "  {:<32} {:<16} from {}\n",
+                text(x["key"].clone()),
+                text(x["value"].clone()),
+                text(x["source"].clone())
+            ));
+        }
     }
     if let Some(Value::Array(ms)) = r.get("modules") {
         s.push_str("modules\n");
@@ -342,6 +378,20 @@ pub fn report_text(run: &Path) -> Res<String> {
         };
         s.push_str(&format!("outputs  {}{mark}\n", o.len()));
     }
+    if let Some(Value::Array(l)) = r.get("expect") {
+        if !l.is_empty() {
+            s.push_str("expect\n");
+        }
+        for x in l {
+            let ok = if x["passed"] == true { "ok" } else { "FAILED" };
+            s.push_str(&format!("  {ok:<7}{}\n", expectation(x)));
+        }
+    }
+    // Times per stage are in the run's report.json.
+    let stages = read_json(&run.join("report.json")).unwrap_or_default();
+    if let Some(l) = stages["stages"].as_array().filter(|l| !l.is_empty()) {
+        s.push_str(&stage_times(l));
+    }
     for (k, label) in [("errors", "error"), ("warnings", "warning")] {
         if let Some(Value::Array(es)) = r.get(k) {
             for e in es {
@@ -354,6 +404,48 @@ pub fn report_text(run: &Path) -> Res<String> {
         }
     }
     Ok(s)
+}
+
+/// An entry of `expect` in run.json as one line.
+fn expectation(x: &Value) -> String {
+    let mut s = x["name"].as_str().unwrap_or("-").to_string();
+    for (key, label) in [
+        ("value", ""),
+        ("expected", "expected "),
+        ("error", "error "),
+    ] {
+        if let Some(v) = x[key].as_f64() {
+            s += &format!(", {label}{v:.6e}");
+        }
+    }
+    s
+}
+
+/// The seconds of each stage, from the nodes of the run's graph. A loop is
+/// left out: its time is that of the nodes in it.
+fn stage_times(nodes: &[Value]) -> String {
+    let id = |n: &Value| n["id"].as_str().unwrap_or_default().to_string();
+    let ids: Vec<String> = nodes.iter().map(id).collect();
+    let mut stages: Vec<(&str, f64, u64)> = Vec::new();
+    for n in nodes {
+        let own = id(n) + ".";
+        if ids.iter().any(|i| i.starts_with(&own)) {
+            continue;
+        }
+        let stage = n["stage"].as_str().unwrap_or("-");
+        let (s, r) = (n["seconds"].as_f64(), n["runs"].as_u64());
+        let (s, r) = (s.unwrap_or(0.0), r.unwrap_or(0));
+        match stages.iter_mut().find(|x| x.0 == stage) {
+            Some(x) => (x.1, x.2) = (x.1 + s, x.2 + r),
+            None => stages.push((stage, s, r)),
+        }
+    }
+    let line = |(stage, s, runs): (&str, f64, u64)| match runs {
+        1 => format!("  {stage:<24} {s:>10.3} s\n"),
+        n => format!("  {stage:<24} {s:>10.3} s in {n} runs\n"),
+    };
+    let lines: String = stages.into_iter().map(line).collect();
+    format!("stages\n{lines}")
 }
 
 /// `fem view <run>`: the VTKHDF files a writer module left in the run

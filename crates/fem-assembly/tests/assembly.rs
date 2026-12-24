@@ -598,3 +598,39 @@ impl LocalKernel for Area {
         Ok(())
     }
 }
+
+/// A quad9 whose corners are fine, folded over by its middle nodes.
+#[test]
+fn a_curved_cell_that_folds_over_is_an_error() {
+    with_ctx(1, |ctx| {
+        let build = |x: f64| {
+            let a = Allocator::new(Arc::new(NoopHook));
+            let meta = json!({"dim": 2, "gdim": 2, "node_ordering": "pxf-1",
+                "cell_blocks": [{"cell_type": "quad9", "order": 2}]});
+            let mut b = PxfBuilder::of::<types::Mesh>(&a, meta);
+            let m = Some(Unit::parse("m").unwrap());
+            let p = b.array("points", DType::F64, &[9, 3], m).unwrap();
+            let c = b.array("blocks/0/connectivity", DType::I32, &[1, 9], None);
+            let mut pts: Vec<f64> = (0..9)
+                .flat_map(|i| [(i % 3) as f64 * 0.5, (i / 3) as f64 * 0.5, 0.0])
+                .collect();
+            pts[4 * 3] = x;
+            b.fill_from(p, &pts).unwrap();
+            let cell = c.and_then(|c| b.fill_from(c, &(0..9).collect::<Vec<i32>>()));
+            cell.unwrap();
+            let reg = RefCellRegistry::builtin();
+            Arc::new(Mesh::from_pxf(b.finish().unwrap(), &reg).unwrap())
+        };
+        let mass = |m: Arc<Mesh>| {
+            let sp = space(ctx, m, 1);
+            let p = AssemblyPlan::new(ctx, &sp, MeasureKind::Dx, &[], None, 4).unwrap();
+            let k = kernel("u*v*dx", OutKind::Matrix);
+            let pat = Arc::new(sparsity(&sp, &sp, &[&p], None).unwrap());
+            assemble_matrix(ctx, &pat, &[(&p, integral(&k, &sp, &[], 1.0))], None)
+        };
+        mass(build(0.6)).unwrap();
+        let e = mass(build(1.3)).unwrap_err();
+        assert_eq!(e.code(), codes::MESH_INVERTED_CELL, "{e}");
+        assert!(e.to_string().contains("block 0, cell 0"), "{e}");
+    });
+}

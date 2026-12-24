@@ -108,6 +108,7 @@ SERVICES = """
 "core.history.append" = ">=1.0"
 "core.history.combine" = ">=1.0"
 "core.history.info" = ">=1.0"
+"core.history.read" = ">=1.0"
 """
 
 
@@ -199,6 +200,28 @@ def test_history_rolls_back_with_a_rejected_step(module):
     k = FakeKernel(integrator(module, step), system=systems.scalar_decay())
     run = k.integrate(t_end=1.0, dt0=0.5, u0=[1.0])
     assert [u[0] for u in run.u] == [1, 1, 2, 4, 8]
+
+
+def test_history_entries_with_names_count_from_the_newest(module):
+    def step(ctx, call):
+        h = ctx.core.history.open("s")
+        u = call.inputs.state[0]
+        ctx.core.history.append(
+            h, values={"u": u, "v": 10 * u}, step=ctx.state.get("n", 0), t=call.t
+        )
+        ctx.state["n"] = ctx.state.get("n", 0) + 1
+        if ctx.state["n"] == 3:
+            r = ctx.core.history.read(h, 0, count=2, names=["v"])
+            assert np.asarray(r).tolist() == [30.0]
+            assert [(e["k"], e["step"], e["t"]) for e in r.entries] == [(0, 2, 2.0), (1, 1, 1.0)]
+            assert np.asarray(r.entries[1]["values"]["v"]).tolist() == [20.0]
+            assert ctx.core.history.combine(h, [1.0, 0.0, 5.0], name="u")[0] == 8.0
+            with pytest.raises(FemError):
+                ctx.core.history.append(h, u)
+        return {"result": accept(), "state_new": [np.array(u) + 1]}
+
+    k = FakeKernel(integrator(module, step), system=systems.scalar_decay())
+    assert k.integrate(t_end=3.0, dt0=1.0, u0=[1.0]).u[-1].tolist() == [4.0]
 
 
 def test_cancel(module):

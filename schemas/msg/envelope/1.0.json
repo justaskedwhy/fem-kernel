@@ -144,10 +144,6 @@
         "header": {
           "type": "object",
           "description": "PXF header, inline (D-096)"
-        },
-        "prealloc": {
-          "type": "object",
-          "description": "Present when the kernel already allocated the output (D-055)"
         }
       }
     },

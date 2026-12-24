@@ -120,7 +120,7 @@ impl Newmark {
                 }
             }
             if !done {
-                return Ok(s.reject(0.5 * dt, "Newton did not converge"));
+                return s.reject(0.5 * dt, "Newton did not converge");
             }
             let (v1, a1) = rates(&x);
             (x, v1, a1)

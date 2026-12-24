@@ -183,8 +183,6 @@ struct Notification {
 struct ObjRef {
     /// PXF header, inline (D-096)
     std::optional<std::map<std::string, json>> header{};
-    /// Present when the kernel already allocated the output (D-055)
-    std::optional<std::map<std::string, json>> prealloc{};
     std::optional<std::string> schema{};
     /// PXF type
     std::string type{};

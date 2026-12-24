@@ -257,6 +257,10 @@ pub fn load_module(root: &Path, origin: Origin) -> Result<ModuleRecord, ErrorObj
             ),
         ));
     }
+    check_contents(&manifest).map_err(|(code, m)| {
+        ErrorObject::new(code, format!("{}: {m}", mpath.display()))
+            .with_detail("path", mpath.display().to_string())
+    })?;
     Ok(ModuleRecord {
         license: manifest.module.license.clone().unwrap_or_default(),
         hash: tree_hash(root)?,
@@ -267,6 +271,31 @@ pub fn load_module(root: &Path, origin: Origin) -> Result<ModuleRecord, ErrorObj
         root: root.to_path_buf(),
         origin,
     })
+}
+
+/// What the manifest's schema cannot say: the unit aliases and the units of
+/// the ports parse, and `[parameters]` and `[geometry]` are JSON Schemas.
+fn check_contents(m: &Manifest) -> Result<(), (fem_ids::ErrorCode, String)> {
+    let table =
+        crate::negotiate::unit_table(m).map_err(|e| (e.code(), format!("[units] aliases: {e}")))?;
+    let sides = m.ports.iter().flat_map(|p| [&p.inputs, &p.outputs]);
+    for (port, p) in sides.flatten() {
+        for (path, u) in &p.units {
+            table
+                .parse(u)
+                .map_err(|e| (e.code(), format!("unit of {port}/{path}, {u:?}: {e}")))?;
+        }
+    }
+    for (name, s) in [("parameters", &m.parameters), ("geometry", &m.geometry)] {
+        let s = serde_json::Value::Object(s.clone());
+        fem_schema::check_value(&s, &serde_json::json!({}), name).map_err(|e| {
+            (
+                codes::HOST_MANIFEST,
+                format!("[{name}] is not a JSON Schema: {e}"),
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// D-105: `fem.*` is reserved for kernel-shipped modules and `ext.*` for
@@ -289,6 +318,21 @@ fn check_id(id: &ModuleId, origin: Origin, root: &Path) -> Result<(), ErrorObjec
 fn is_reserved(id: &ModuleId, origin: Origin) -> bool {
     let s = id.as_str();
     s.starts_with("ext.") || (s.starts_with("fem.") && origin != Origin::Builtin)
+}
+
+/// The source of a reference module, as `modules/` of the kernel's own
+/// repository has them: a Rust crate whose library is not built there. It
+/// cannot be meant to run from there, so whoever works in a clone of the
+/// repository has no use for an error about its id.
+fn is_reference_source(dir: &Path) -> bool {
+    let text = std::fs::read_to_string(dir.join(MANIFEST_FILE)).unwrap_or_default();
+    let Ok(m) = fem_schema::from_toml::<Manifest>(&text) else {
+        return false;
+    };
+    let mut libraries = m.entry.driver.iter().filter_map(|d| d.library.as_deref());
+    m.module.id.as_str().starts_with("fem.")
+        && dir.join("Cargo.toml").is_file()
+        && !libraries.any(|l| dir.join(l).exists())
 }
 
 /// Whether a module that is not shipped with the kernel may have this id
@@ -327,6 +371,7 @@ impl Registry {
                 .filter_map(|e| e.ok().map(|e| e.path()))
                 .chain([dir.clone()])
                 .filter(|p| p.join(MANIFEST_FILE).is_file())
+                .filter(|p| *origin == Origin::Builtin || !is_reference_source(p))
                 .collect();
             subs.sort();
             for sub in subs {

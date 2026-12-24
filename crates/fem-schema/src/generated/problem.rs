@@ -461,7 +461,7 @@ impl ::std::convert::From<::std::vec::Vec<::std::vec::Vec<::std::string::String>
 )]
 #[serde(deny_unknown_fields)]
 pub struct Failure {
-    #[doc = "default stop"]
+    #[doc = "What a numerical failure in a time step does. stop (default): the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -469,7 +469,7 @@ pub struct Failure {
     )]
     pub on_numerical: ::std::option::Option<FailureOnNumerical>,
 }
-#[doc = "default stop"]
+#[doc = "What a numerical failure in a time step does. stop (default): the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -485,6 +485,8 @@ pub struct Failure {
 pub enum FailureOnNumerical {
     #[serde(rename = "stop")]
     Stop,
+    #[serde(rename = "retry_smaller_dt")]
+    RetrySmallerDt,
 }
 impl ::std::convert::TryFrom<&str> for FailureOnNumerical {
     type Error = self::error::ConversionError;
@@ -504,6 +506,7 @@ impl ::std::fmt::Display for FailureOnNumerical {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Stop => f.write_str("stop"),
+            Self::RetrySmallerDt => f.write_str("retry_smaller_dt"),
         }
     }
 }
@@ -512,6 +515,7 @@ impl ::std::str::FromStr for FailureOnNumerical {
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
             "stop" => Ok(Self::Stop),
+            "retry_smaller_dt" => Ok(Self::RetrySmallerDt),
             _ => Err("invalid value".into()),
         }
     }
@@ -1011,7 +1015,7 @@ impl ::std::str::FromStr for MemoryHugePages {
 )]
 #[serde(deny_unknown_fields)]
 pub struct Mesh {
-    #[doc = "D-077"]
+    #[doc = "When edges, faces and their neighbours are found. declared (default): before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1019,7 +1023,7 @@ pub struct Mesh {
     )]
     pub topology: ::std::option::Option<MeshTopology>,
 }
-#[doc = "D-077"]
+#[doc = "When edges, faces and their neighbours are found. declared (default): before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -1035,6 +1039,8 @@ pub struct Mesh {
 pub enum MeshTopology {
     #[serde(rename = "declared")]
     Declared,
+    #[serde(rename = "on_demand")]
+    OnDemand,
 }
 impl ::std::convert::TryFrom<&str> for MeshTopology {
     type Error = self::error::ConversionError;
@@ -1054,6 +1060,7 @@ impl ::std::fmt::Display for MeshTopology {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Declared => f.write_str("declared"),
+            Self::OnDemand => f.write_str("on_demand"),
         }
     }
 }
@@ -1062,6 +1069,7 @@ impl ::std::str::FromStr for MeshTopology {
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
             "declared" => Ok(Self::Declared),
+            "on_demand" => Ok(Self::OnDemand),
             _ => Err("invalid value".into()),
         }
     }
@@ -1427,6 +1435,20 @@ pub struct Nonlinear {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub atol: ::std::option::Option<f64>,
+    #[doc = "Assemble the Jacobian in every k-th iteration only and reuse it in between; default 1 (D-101)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub jacobian_every: ::std::option::Option<::std::num::NonZeroU64>,
+    #[doc = "Halve a step that does not make the residual smaller; default false (D-101)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub line_search: ::std::option::Option<bool>,
     #[doc = "Default 25"]
     #[serde(
         default,
@@ -1742,6 +1764,12 @@ pub struct ProblemFile {
     #[doc = "Modules providing ext.* services (D-029)"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub service_provider: ::std::vec::Vec<Slot>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub space: ::std::option::Option<SpaceSettings>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub span: ::std::vec::Vec<Span>,
     #[serde(
@@ -1930,6 +1958,13 @@ pub struct Runtime {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub io_threads: ::std::option::Option<::std::num::NonZeroU64>,
+    #[doc = "How deep service calls may nest, module to module; default 8 (D-098)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub max_service_depth: ::std::option::Option<::std::num::NonZeroU64>,
     #[doc = "cores kept back for modules (D-094); default 0"]
     #[serde(
         default,
@@ -2252,6 +2287,30 @@ impl ::std::str::FromStr for SpaceComponentsString {
             _ => Err("invalid value".into()),
         }
     }
+}
+#[doc = "Settings of the function spaces of all fields"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct SpaceSettings {
+    #[doc = "Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use; default true. The numbering of a function_space module is never changed (D-083)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub renumber: ::std::option::Option<bool>,
 }
 #[doc = "A module replacing a contiguous range of stages"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]

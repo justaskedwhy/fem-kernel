@@ -98,7 +98,6 @@ class ObjRef(Open):
     """A port value: type, schema version and inline header; arrays by ref"""
 
     header: dict[str, Any] | None = _F(default=None, description="PXF header, inline (D-096)")
-    prealloc: dict[str, Any] | None = _F(default=None, description="Present when the kernel already allocated the output (D-055)")
     schema_: str | None = _F(default=None, alias="schema")
     type: str = _F(description="PXF type")
 

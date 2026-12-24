@@ -42,6 +42,8 @@ use serde_json::{Value, json};
 mod formulation;
 #[path = "support/pipeline.rs"]
 mod pipeline;
+#[path = "support/services.rs"]
+mod services;
 
 type Res<T> = Result<T, RpcError>;
 
@@ -81,10 +83,15 @@ fn report(a: &Allocator) -> PxfObject {
 }
 
 fn square_mesh(a: &Allocator, nx: usize, ny: usize) -> PxfObject {
+    mesh_that_says(a, nx, ny, false)
+}
+
+/// The same mesh; its header says whether it has hanging faces.
+fn mesh_that_says(a: &Allocator, nx: usize, ny: usize, hanging: bool) -> PxfObject {
     let meta = json!({
         "dim": 2, "gdim": 2, "node_ordering": "pxf-1",
         "cell_blocks": [{"cell_type": "quad", "order": 1}],
-        "facet_blocks": [{"cell_type": "line"}],
+        "facet_blocks": [{"cell_type": "line"}], "hanging_faces": hanging,
         "tag_names": {"1": "left", "2": "right", "3": "bottom", "4": "top"},
     });
     let id = |i: usize, j: usize| (j * (nx + 1) + i) as i32;
@@ -376,6 +383,10 @@ fn run(
             let want = params["dt"].as_f64().unwrap_or(0.0);
             let dt = (want * st.shrink).min(t_end - t);
             let t1 = t + dt;
+            let checks = st.config["check_services"] == true && t == 0.0;
+            if checks {
+                services::check(env, params, values(input("state")?, "values").len())?;
+            }
             let r = |id: &str| json!({"$ref": id});
             let mut batch = json!({"requests": [
                 {"id": "x0", "method": "core.constraints.apply", "params": {"x": "$input:state", "t": t1}},
@@ -435,6 +446,10 @@ fn run(
             });
             if dt < want {
                 res["result"]["dt_taken"] = json!(dt);
+            }
+            if checks {
+                res["warnings"] = json!([{"code": "test.note", "message": "only a note"}]);
+                res["metrics"] = json!({"wall_time_s": 0.25});
             }
             (res, vec![])
         }

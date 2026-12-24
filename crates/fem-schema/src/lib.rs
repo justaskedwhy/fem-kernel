@@ -8,7 +8,7 @@
 //! | Document | Schema | Rust type | Reading |
 //! |---|---|---|---|
 //! | problem.toml | `schemas/problem/1.0.json` | [`ProblemFile`] | strict |
-//! | fem-module.toml | `schemas/manifest/1.0.json` | [`Manifest`] | strict |
+//! | fem-module.toml | `schemas/manifest/1.1.json` | [`Manifest`] | strict |
 //! | modules.lock | `schemas/lock/1.0.json` | [`Lock`] | strict |
 //! | error object | `schemas/error/1.0.json` | [`ErrorObject`] | lenient |
 //! | message frame | `schemas/msg/envelope/1.0.json` | [`Message`] | lenient |
@@ -55,7 +55,7 @@ mod version;
 
 pub use diag::{Diagnostic, Diagnostics, Severity, Span, check_toml};
 pub use load::{claimed_version, from_json, from_toml, from_value, to_json};
-pub use validate::Problem;
+pub use validate::{Problem, check_value, suggest};
 pub use version::{Schema, SchemaId, Strictness, negotiate};
 
 /// Shared ids, defined in fem-ids (D-069) and re-exported here.
@@ -197,8 +197,8 @@ impl_schema!(
     Manifest,
     "manifest",
     1,
-    0,
-    "manifest/1.0.json",
+    1,
+    "manifest/1.1.json",
     Strict,
     Some("manifest_version")
 );

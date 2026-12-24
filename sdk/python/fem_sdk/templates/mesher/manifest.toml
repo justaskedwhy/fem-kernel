@@ -13,3 +13,9 @@ description = "Cells along each side"
 type = "integer"
 minimum = 1
 default = 8
+
+# What the [geometry] table of a problem may hold, checked like the params.
+# TODO: the sizes and shapes your mesher takes, each under [geometry.properties.<name>].
+[geometry]
+type = "object"
+additionalProperties = false

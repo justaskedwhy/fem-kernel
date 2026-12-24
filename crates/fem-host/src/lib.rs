@@ -31,6 +31,7 @@ pub mod batch;
 pub mod formulation;
 pub mod handle;
 pub mod host;
+pub mod negotiate;
 pub mod plugs;
 pub mod registry;
 pub mod services;

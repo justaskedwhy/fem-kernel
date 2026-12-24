@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use fem_form::{
-    Density, DensityForm, DepSet, OpSig, Shape, Symbols, TimeAtom, TimeSystem, WeakForm,
+    Density, DensityForm, DepSet, FormError, OpSig, Shape, Symbols, TimeAtom, TimeSystem, WeakForm,
     derivative, parse_form, split_time,
 };
 use fem_host::Registry;
-use fem_ids::codes;
+use fem_ids::{codes, warnings};
 use fem_schema::generated::manifest::{StorageDtype, StorageKind, StorageShapeItem};
 use fem_schema::generated::problem::{
     EquationsWeakForm, Field, FieldComponents, FieldComponentsString, FieldKind, ProblemFile,
@@ -24,7 +24,7 @@ use crate::files::{FileValues, Place};
 use crate::formulation::ModuleForm;
 use crate::resolve::SlotUse;
 use crate::rewrite::Rewriter;
-use crate::units::{UnitCtx, Val};
+use crate::units::{Check, UnitCtx, Val};
 
 /// Names a weak form may use for the test function of its field: `v`, then
 /// `w` and `q`, leaving out the names of fields and coefficients.
@@ -836,12 +836,8 @@ pub fn lower(
             sym.test(t, f);
         }
         added(&all, &mut sym);
-        let form = match parse_form(&text, &sym) {
-            Ok(f) => f,
-            Err(e) => {
-                d.error(e.code(), &at, e.to_string());
-                continue;
-            }
+        let Some(form) = read_form(&text, &mut sym, ucx, &at, d) else {
+            continue;
         };
         let Some(form) = names.rewrite(form, &mut sym, &mut all, ucx, &at, d) else {
             continue;
@@ -861,13 +857,8 @@ pub fn lower(
         let mut read = |key: &str, text: &str| {
             let at = format!("eigen.{key}");
             added(&all, &mut sym);
-            match parse_form(text, &sym) {
-                Ok(f) => names.rewrite(f, &mut sym, &mut all, ucx, &at, d),
-                Err(e) => {
-                    d.error(e.code(), &at, e.to_string());
-                    None
-                }
-            }
+            let f = read_form(text, &mut sym, ucx, &at, d)?;
+            names.rewrite(f, &mut sym, &mut all, ucx, &at, d)
         };
         let forms = (read("a", &e.a), read("b", &e.b));
         eqs.extend(eigen_forms(forms, d));
@@ -908,6 +899,34 @@ pub fn lower(
         eigen: doc.eigen.is_some(),
         module: module.cloned(),
     })
+}
+
+/// Parses one form at `at`. When only its units are wrong and `[units] check`
+/// lets that pass, it is read again with every symbol dimensionless, and
+/// `sym` stays so.
+fn read_form(
+    text: &str,
+    sym: &mut Symbols,
+    ucx: &UnitCtx,
+    at: &str,
+    d: &mut Diags,
+) -> Option<WeakForm> {
+    let e = match parse_form(text, sym) {
+        Ok(f) => return Some(f),
+        Err(e) => e,
+    };
+    if matches!(e, FormError::Units(_)) && ucx.check != Check::Error {
+        let plain = sym.without_units();
+        if let Ok(f) = parse_form(text, &plain) {
+            if ucx.check == Check::Warn {
+                d.warn(warnings::UNITS_MISMATCH, at, e.to_string());
+            }
+            *sym = plain;
+            return Some(f);
+        }
+    }
+    d.error(e.code(), at, e.to_string());
+    None
 }
 
 /// Lets a form name the fields form_transform modules asked for so far.

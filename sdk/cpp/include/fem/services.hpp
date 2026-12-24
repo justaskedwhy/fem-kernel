@@ -46,24 +46,41 @@ struct ConstraintsApplyOptions {
 
 /// The rare arguments of `form.eval`.
 struct FormEvalOptions {
+    /// The variable that at gives values for
     std::optional<std::string> of{};
+    /// The time, for coefficients that depend on t
+    std::optional<double> t{};
+    /// Values of several variables, name = list; every list has the same length, or length 1
+    std::optional<json> vars{};
 };
 
 /// The rare arguments of `history.append`.
 struct HistoryAppendOptions {
     std::optional<std::int64_t> step{};
     std::optional<double> t{};
+    /// Several named vectors in one entry, instead of x; every entry of a history has the same names
+    std::map<std::string, Arg> values{};
 };
 
 /// The rare arguments of `history.combine`.
 struct HistoryCombineOptions {
     std::optional<std::int64_t> first{};
+    /// Which vector of an entry with named vectors
+    std::optional<std::string> name{};
 };
 
 /// The rare arguments of `history.open`.
 struct HistoryOpenOptions {
     std::optional<std::int64_t> capacity{};
     std::optional<std::int64_t> len{};
+};
+
+/// The rare arguments of `history.read`.
+struct HistoryReadOptions {
+    /// Entries to read, default 1; the result lists them under entries
+    std::optional<std::int64_t> count{};
+    /// Of an entry with named vectors, the ones to read; default all
+    std::optional<std::vector<std::string>> names{};
 };
 
 /// The rare arguments of `linalg.eigen`.
@@ -92,7 +109,9 @@ struct LinalgSolveOptions {
 /// The rare arguments of `memory.alloc`.
 struct MemoryAllocOptions {
     std::optional<std::string> dtype{};
+    /// With dtype (default f64), the array the buffer must hold; bytes may not be less
     std::optional<std::vector<std::int64_t>> shape{};
+    /// What the buffer is for, shown in messages about memory
     std::optional<std::string> tag{};
 };
 
@@ -110,8 +129,12 @@ struct NonlinearSolveOptions {
 /// The rare arguments of `vector.norm`.
 struct VectorNormOptions {
     std::optional<double> atol{};
+    /// wrms: one absolute tolerance per dof, instead of atol
+    Arg atol_dofs{};
     Arg ref{};
     std::optional<double> rtol{};
+    /// wrms: one relative tolerance per dof, instead of rtol
+    Arg rtol_dofs{};
 };
 
 /// `core.assemble.*`.
@@ -253,7 +276,7 @@ public:
     /// Evaluate an expression of the weak form at given values of its variables (e.g. alpha points).
     typename C::template result<std::vector<double>> eval(const std::string& expr, std::optional<std::vector<double>> at = {}, const FormEvalOptions& o = {}) const {
         Request r("core.form.eval");
-        r.add("expr", expr).add("at", at).add("of", o.of);
+        r.add("expr", expr).add("at", at).add("of", o.of).add("t", o.t).add("vars", o.vars);
         return c_->template call<std::vector<double>>(r);
     }
 
@@ -268,9 +291,9 @@ public:
     explicit HistoryServices(C& c) : c_(&c) {}
 
     /// Append one entry (staged until the step commits, D-099).
-    typename C::template result<void> append(const std::string& handle, const Arg& x, const HistoryAppendOptions& o = {}) const {
+    typename C::template result<void> append(const std::string& handle, const Arg& x = {}, const HistoryAppendOptions& o = {}) const {
         Request r("core.history.append");
-        r.add("handle", handle).add("x", x).add("step", o.step).add("t", o.t);
+        r.add("handle", handle).add("x", x).add("step", o.step).add("t", o.t).add("values", o.values);
         return c_->template call<void>(r);
     }
 
@@ -282,9 +305,10 @@ public:
     }
 
     /// sum c_j u_j over stored entries, streamed from RAM or disk, Kahan summation in fixed order (D-080).
+    ///   weights: One per entry, the newest first
     typename C::template result<Vector> combine(const std::string& handle, const std::vector<double>& weights, const HistoryCombineOptions& o = {}) const {
         Request r("core.history.combine");
-        r.add("handle", handle).add("weights", weights).add("first", o.first);
+        r.add("handle", handle).add("weights", weights).add("first", o.first).add("name", o.name);
         return c_->template call<Vector>(r);
     }
 
@@ -316,10 +340,11 @@ public:
         return c_->template call<std::string>(r);
     }
 
-    /// Read entry k (0 = oldest); never changes anything.
-    typename C::template result<Vector> read(const std::string& handle, std::int64_t k) const {
+    /// Read entry k (0 = newest), or count entries from k on; never changes anything.
+    ///   k: The entry, or the first of a range; 0 = newest, 1 = the one before it
+    typename C::template result<Vector> read(const std::string& handle, std::int64_t k, const HistoryReadOptions& o = {}) const {
         Request r("core.history.read");
-        r.add("handle", handle).add("k", k);
+        r.add("handle", handle).add("k", k).add("count", o.count).add("names", o.names);
         return c_->template call<Vector>(r);
     }
 
@@ -396,6 +421,7 @@ public:
     explicit MemoryServices(C& c) : c_(&c) {}
 
     /// Allocate a buffer from the kernel budget; it is shared with the caller before the reply.
+    ///   bytes: Size; 0 takes it from shape and dtype
     typename C::template result<msg::core::MemoryAllocResult> alloc(std::int64_t bytes, const MemoryAllocOptions& o = {}) const {
         Request r("core.memory.alloc");
         r.add("bytes", bytes).add("dtype", o.dtype).add("shape", o.shape).add("tag", o.tag);
@@ -463,7 +489,7 @@ public:
     /// Norm over free dofs: l2, max or wrms with per-dof atol and rtol.
     typename C::template result<double> norm(const Arg& x, std::optional<std::string> kind = {}, const VectorNormOptions& o = {}) const {
         Request r("core.vector.norm");
-        r.add("x", x).add("kind", kind).add("atol", o.atol).add("ref", o.ref).add("rtol", o.rtol);
+        r.add("x", x).add("kind", kind).add("atol", o.atol).add("atol_dofs", o.atol_dofs).add("ref", o.ref).add("rtol", o.rtol).add("rtol_dofs", o.rtol_dofs);
         return c_->template call<double>(r);
     }
 

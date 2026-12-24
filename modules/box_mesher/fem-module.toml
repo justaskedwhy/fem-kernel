@@ -48,6 +48,58 @@ type = "integer"
 minimum = 1
 maximum = 2
 
+# The problem file's [geometry] table (D-097).
+[geometry]
+type = "object"
+additionalProperties = false
+required = ["shape"]
+
+[geometry.properties.shape]
+description = "What to mesh"
+type = "string"
+enum = ["square", "rectangle", "cube", "box"]
+
+[geometry.properties.size]
+description = "One length for a square or cube (default 1), else one per axis"
+oneOf = [
+    { "$ref" = "#/$defs/length" },
+    { type = "array", items = { "$ref" = "#/$defs/length" }, minItems = 2, maxItems = 3 },
+]
+
+[geometry.properties.origin]
+description = "The corner with the smallest coordinates; default 0"
+type = "array"
+items = { "$ref" = "#/$defs/length" }
+minItems = 2
+maxItems = 3
+
+[geometry.properties.tags]
+description = "Name = side, such as \"x = 0\", or a list of sides"
+type = "object"
+additionalProperties = { oneOf = [
+    { type = "string" },
+    { type = "array", items = { type = "string" }, minItems = 1 },
+] }
+
+[geometry."$defs".length]
+description = "A number, text such as \"1 m\", or value and units"
+oneOf = [
+    { type = "number" },
+    { type = "string" },
+    { type = "object", required = ["value", "units"], additionalProperties = false, properties = { value = { type = "number" }, units = { type = "string" } } },
+]
+
+# The tags of the mesh, for `fem check`: the names in the tags table, or
+# without one these.
+[geometry.x-tags]
+names = "tags"
+
+[geometry.x-tags.default.shape]
+square = ["left", "right", "bottom", "top"]
+rectangle = ["left", "right", "bottom", "top"]
+cube = ["left", "right", "bottom", "top", "back", "front"]
+box = ["left", "right", "bottom", "top", "back", "front"]
+
 # What `fem conform` makes: the unit square and cube with these.
 [[conformance.cases]]
 params = { cells = 4 }

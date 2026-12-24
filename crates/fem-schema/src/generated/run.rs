@@ -17,6 +17,9 @@ pub struct CallRecord {
     pub inputs: ::std::collections::HashMap<::std::string::String, ::std::string::String>,
     #[doc = "run operation, or a service name for a service call"]
     pub method: ::std::string::String,
+    #[doc = "What the module measured itself, from its reply"]
+    #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
+    pub metrics: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     pub module: ::std::string::String,
     #[serde(
         default,

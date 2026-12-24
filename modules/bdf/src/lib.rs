@@ -135,7 +135,7 @@ impl Bdf {
             }
         }
         if !done {
-            return Ok(s.reject(0.5 * dt, "Newton did not converge"));
+            return s.reject(0.5 * dt, "Newton did not converge");
         }
 
         let mut next = s.wanted;
@@ -148,7 +148,7 @@ impl Bdf {
             let p = if two && old.len() > 1 { 3.0 } else { 2.0 };
             let f = (0.9 * e.max(1e-12).powf(-1.0 / p)).clamp(0.2, GROW);
             if e > 1.0 {
-                return Ok(s.reject(dt * f.min(0.9), "the error estimate is above the tolerance"));
+                return s.reject(dt * f.min(0.9), "the error estimate is above the tolerance");
             }
             next = dt * f;
             if dt < s.wanted && f >= 1.0 {
@@ -350,5 +350,18 @@ mod tests {
         let p = json!({"t": 0.0, "dt": 0.1, "t_next_output": 1.0, "t_end": 1.0});
         let e = s.step(&mut m, p, &[vec![1.0]]);
         assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
+    }
+
+    #[test]
+    fn a_step_too_small_to_matter_is_given_up() {
+        let s = Step {
+            t: 1.0,
+            wanted: 1e-15,
+            dt: 1e-15,
+        };
+        assert!(s.reject(1e-10, "why").is_ok());
+        let e = s.reject(1e-17, "Newton did not converge").unwrap_err();
+        assert_eq!(e.code.as_str(), codes::INTEGRATOR_STEP_FAILED.as_str());
+        assert!(e.message.contains("Newton"), "{e:?}");
     }
 }

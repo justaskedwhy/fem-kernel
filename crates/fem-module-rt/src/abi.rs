@@ -286,15 +286,27 @@ fn check_params(i: &Interface, op: &str, given: &Map<String, Value>) -> Res<()> 
     Ok(())
 }
 
+/// The kernel API this crate speaks.
+const KERNEL_API: &str = "1.0";
+
 /// The answer to `initialize`: who the module is, from its manifest.
 fn descriptor(manifest: &str, params: &Value) -> Res<Value> {
     let m: fem_schema::Manifest = fem_schema::from_toml(manifest)
         .map_err(|e| fail(codes::HOST_MANIFEST, format!("the module's manifest: {e}")))?;
-    let api = params.get("kernel_api").and_then(Value::as_str);
+    // Minor 0 is the oldest of its major, so a kernel of the same major
+    // knows it.
+    let kernel = params.get("kernel_api").and_then(Value::as_str);
+    let kernel = kernel.unwrap_or(KERNEL_API);
+    let major = |v: &str| v.split('.').next().map(str::to_string);
+    if major(kernel) != major(KERNEL_API) {
+        let m = format!("the kernel speaks API {kernel}, this module speaks {KERNEL_API}");
+        let e = fail(codes::SCHEMA_UNSUPPORTED_VERSION, m);
+        return Err(e.with_hint("build the module with the fem-module-rt of this kernel"));
+    }
     Ok(json!({
         "module": m.module.id.as_str(),
         "version": m.module.version.as_str(),
-        "kernel_api": api.unwrap_or("1.0"),
+        "kernel_api": KERNEL_API,
         "pxf": "1.0",
         "interface": m.interface.implements.first().map(|i| i.as_str()),
         "transport": "T2",

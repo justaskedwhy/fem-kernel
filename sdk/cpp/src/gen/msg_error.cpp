@@ -29,7 +29,7 @@ json SourceSpan::to_json() const {
 }
 
 ErrorObject ErrorObject::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"category", "cause", "code", "details", "hint", "location", "message", "module", "stage"}, true);
+    const Fields f(j, at, {"category", "cause", "code", "details", "hint", "location", "message", "module", "recoverable", "stage"}, true);
     ErrorObject o;
     f.need("category", o.category, [](const json& j, const std::string& at) { return parse_Category(j, at); });
     f.maybe("cause", o.cause, [](const json& j, const std::string& at) { return Box<ErrorObject>(ErrorObject::parse(j, at)); });
@@ -39,6 +39,7 @@ ErrorObject ErrorObject::parse(const json& j, const std::string& at) {
     f.maybe("location", o.location, [](const json& j, const std::string& at) { return SourceSpan::parse(j, at); });
     f.need("message", o.message, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("module", o.module, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("recoverable", o.recoverable, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("stage", o.stage, [](const json& j, const std::string& at) { return get_text(j, at); });
     return o;
 }
@@ -53,6 +54,7 @@ json ErrorObject::to_json() const {
     put(o, "location", location);
     put(o, "message", message);
     put(o, "module", module);
+    put(o, "recoverable", recoverable);
     put(o, "stage", stage);
     return o;
 }

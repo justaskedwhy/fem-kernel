@@ -40,17 +40,30 @@ pub(crate) fn heap(bytes: usize, huge: HugePages) -> Result<Memory, ShmError> {
 fn huge_heap(bytes: usize, huge: HugePages) -> Option<Memory> {
     let prot = libc::PROT_READ | libc::PROT_WRITE;
     let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS;
-    let try_map = |extra: libc::c_int| {
-        // SAFETY: an anonymous private mapping of `bytes > 0` bytes at an
+    let try_map = |len: usize, extra: libc::c_int| {
+        // SAFETY: an anonymous private mapping of `len > 0` bytes at an
         // address the kernel picks; no file descriptor involved. The result
         // is checked against MAP_FAILED.
-        let p = unsafe { libc::mmap(std::ptr::null_mut(), bytes, prot, flags | extra, -1, 0) };
+        let p = unsafe { libc::mmap(std::ptr::null_mut(), len, prot, flags | extra, -1, 0) };
         (p != libc::MAP_FAILED).then_some(p)
     };
+    if huge == HugePages::Reserved {
+        // munmap wants whole huge pages, so whole ones are mapped.
+        let whole = bytes.checked_next_multiple_of(huge_page_size());
+        if let Some((p, mapped)) = whole.and_then(|n| Some((try_map(n, libc::MAP_HUGETLB)?, n))) {
+            return Some(Memory::Mapped {
+                ptr: NonNull::new(p.cast())?,
+                len: bytes,
+                mapped,
+                fd: None,
+            });
+        }
+        no_huge_pages(bytes);
+    }
     let p = match huge {
-        HugePages::Reserved => try_map(libc::MAP_HUGETLB).or_else(|| try_map(0))?,
+        HugePages::Reserved => try_map(bytes, 0)?,
         _ => {
-            let p = try_map(0)?;
+            let p = try_map(bytes, 0)?;
             // SAFETY: `p .. p + bytes` is the mapping just created. madvise
             // only changes paging behaviour; failure is harmless.
             unsafe { libc::madvise(p, bytes, libc::MADV_HUGEPAGE) };
@@ -60,8 +73,34 @@ fn huge_heap(bytes: usize, huge: HugePages) -> Option<Memory> {
     Some(Memory::Mapped {
         ptr: NonNull::new(p.cast())?,
         len: bytes,
+        mapped: bytes,
         fd: None,
     })
+}
+
+/// The size of a reserved huge page.
+#[cfg(target_os = "linux")]
+fn huge_page_size() -> usize {
+    static SIZE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *SIZE.get_or_init(|| {
+        let text = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+        let line = text.lines().find_map(|l| l.strip_prefix("Hugepagesize:"));
+        let kib = line.and_then(|l| l.trim().strip_suffix("kB")?.trim().parse::<usize>().ok());
+        kib.map_or(2 << 20, |k| k << 10)
+    })
+}
+
+/// Says once per process that reserved huge pages are not to be had.
+#[cfg(target_os = "linux")]
+fn no_huge_pages(bytes: usize) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        tracing::warn!(
+            target: "shm.alloc",
+            bytes,
+            "huge_pages = \"reserved\", but the system has no free reserved huge pages; using normal pages (reserve some with sysctl vm.nr_hugepages)"
+        );
+    });
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -87,6 +126,7 @@ pub(crate) fn shared(bytes: usize, id: SegmentId) -> Result<Memory, ShmError> {
         Ok(ptr) => Ok(Memory::Mapped {
             ptr,
             len: bytes,
+            mapped: bytes,
             fd: Some(fd),
         }),
         Err(e) => Err(match e {
@@ -218,6 +258,7 @@ pub(crate) fn open_shared(handle: &ShareHandle, writable: bool) -> Result<Memory
     Ok(Memory::Mapped {
         ptr,
         len: handle.len,
+        mapped: handle.len,
         fd: Some(fd),
     })
 }
@@ -302,6 +343,7 @@ pub(crate) fn map_file(path: &Path, writable: bool) -> Result<Memory, ShmError> 
     Ok(Memory::Mapped {
         ptr,
         len,
+        mapped: len,
         fd: Some(fd),
     })
 }
@@ -362,11 +404,14 @@ pub(crate) fn free(mem: Memory) {
             // and is freed once (Memory is moved out of the segment on drop).
             unsafe { std::alloc::dealloc(ptr.as_ptr(), layout) };
         }
-        Memory::Mapped { ptr, len, fd } => {
-            // SAFETY: `ptr .. ptr + len` is a mapping we created and nobody
+        Memory::Mapped {
+            ptr, mapped, fd, ..
+        } => {
+            // SAFETY: `ptr .. ptr + mapped` is a mapping we created and nobody
             // references any more (the last segment reference is being
             // dropped, and guards hold references).
-            unsafe { libc::munmap(ptr.as_ptr().cast(), len) };
+            let r = unsafe { libc::munmap(ptr.as_ptr().cast(), mapped) };
+            debug_assert_eq!(r, 0, "munmap of {mapped} bytes: errno {}", errno());
             drop(fd);
         }
         Memory::EmptyShared { fd } => drop(fd),

@@ -105,7 +105,8 @@
         "parent": { "type": "integer", "minimum": 0, "description": "The call this one is nested in (D-098)" },
         "inputs": { "type": "object", "additionalProperties": { "type": "string" }, "description": "port or param = BLAKE3 hex of its content" },
         "duration_s": { "type": "number", "minimum": 0 },
-        "ok": { "type": "boolean" }
+        "ok": { "type": "boolean" },
+        "metrics": { "type": "object", "description": "What the module measured itself, from its reply" }
       },
       "additionalProperties": false
     },

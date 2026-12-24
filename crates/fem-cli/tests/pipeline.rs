@@ -3,80 +3,13 @@
 //! known or that also run without the module.
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
 use serde_json::Value;
 
 mod support;
+use support::project::{Project, example, with};
 use support::{modules, root, text};
-
-const TEST: &str = env!("CARGO_BIN_EXE_fem-cli-test-module");
-
-/// A project folder with test modules.
-struct Project(tempfile::TempDir);
-
-impl Project {
-    fn new() -> Project {
-        Project(tempfile::tempdir().expect("a folder"))
-    }
-
-    /// Adds the test module under an id; `extra` ends its manifest.
-    fn module(self, id: &str, ty: &str, extra: &str) -> Project {
-        let dir = self.0.path().join("modules").join(id);
-        std::fs::create_dir_all(&dir).unwrap();
-        let t = format!(
-            "manifest_version = 1\n[module]\nid = \"{id}\"\nversion = \"0.1.0\"\ntype = \"{ty}\"\n\
-             license = \"Apache-2.0\"\n[interface]\nimplements = [\"{ty}/1\"]\n\
-             [[entry.driver]]\ntier = \"T1\"\ncommand = [\"{TEST}\", \"t1\"]\n{extra}"
-        );
-        std::fs::write(dir.join("fem-module.toml"), t).unwrap();
-        self
-    }
-
-    fn path(&self) -> &Path {
-        self.0.path()
-    }
-
-    fn fem(&self, name: &str, problem: &str, args: &[&str]) -> Output {
-        let file = self.path().join(format!("{name}.toml"));
-        std::fs::write(&file, problem).unwrap();
-        Command::new(env!("CARGO_BIN_EXE_fem"))
-            .env("FEM_BUILTIN_MODULES", modules())
-            .args(["run", "--dev", "--out", name, "--project"])
-            .arg(self.path())
-            .arg(&file)
-            .args(args)
-            .output()
-            .expect("fem runs")
-    }
-
-    /// Runs a problem that must succeed; gives its report.
-    fn run(&self, name: &str, problem: &str) -> Value {
-        let o = self.fem(name, problem, &[]);
-        assert!(o.status.success(), "{name}:\n{}", text(&o));
-        let r = self.path().join("runs").join(name).join("report.json");
-        serde_json::from_slice(&std::fs::read(r).unwrap()).unwrap()
-    }
-
-    /// Runs a problem that must fail; gives what it said.
-    fn refused(&self, name: &str, problem: &str) -> String {
-        let o = self.fem(name, problem, &[]);
-        // Its folder, so that a test can refuse several problems.
-        let _ = std::fs::remove_dir_all(self.path().join("runs").join(name));
-        assert!(!o.status.success(), "{name} ran:\n{}", text(&o));
-        text(&o)
-    }
-}
-
-fn example(file: &str) -> String {
-    std::fs::read_to_string(root().join("examples").join(file)).unwrap()
-}
-
-/// `text` with one part replaced, which must be there.
-fn with(text: &str, old: &str, new: &str) -> String {
-    assert!(text.contains(old), "no {old:?} in the problem");
-    text.replace(old, new)
-}
 
 /// Both runs measured the same on every level of their study.
 fn same_errors(a: &Value, b: &Value, tol: f64) {
@@ -547,7 +480,11 @@ fn registered_cells_run_e1() {
             &cell("test.open", 1.0, rows, "[[0, 1]]", ""),
         )
         .module("test.big", "element", "")
-        .module("test.big_rule", "quadrature", "")
+        .module(
+            "test.big_rule",
+            "quadrature",
+            "[capabilities]\nmax_degree = 9\n",
+        )
         .module("test.writer", "writer", "");
     let e1 = with(
         &example("E01_poisson/problem.toml"),
@@ -813,6 +750,9 @@ shape = "square"
 [mesher]
 use = "fem.ref.box_mesher@^1"
 params = { cells = 1, cell = "quad" }
+# The test module gives a factor per node.
+[space]
+renumber = false
 [fields.u]
 space = { degree = 1 }
 units = "1"
@@ -847,7 +787,7 @@ u = 1
         ),
         (
             "test.points@^0.1",
-            "does not accept fractional or distributed-order terms",
+            "does not accept distributed orders whose weight does not depend on x",
         ),
     ] {
         let e = p.refused("classical", &with(problem, "test.spread@^0.1", integrator));
@@ -1074,7 +1014,8 @@ fn formulation_modules_take_the_place_of_the_weak_form() {
     let e4 = with(&e4, "levels = 4", "levels = 3");
     let e4 = with(&e4, "tol = 0.1", "tol = 0.3");
     let own = formulated(&e4, "test.stokes", "");
-    same_errors(&p.run("e4", &e4), &p.run("e4_own", &own), 1e-11);
+    // The error is 3e-4, so this is rounding in the values of u.
+    same_errors(&p.run("e4", &e4), &p.run("e4_own", &own), 1e-10);
 
     // Facets between cells.
     let e14 = example("E14_dg_poisson/problem.toml");
@@ -1280,7 +1221,7 @@ fn elements_with_vector_values_are_refused() {
         "space = { degree = 1, element = \"test.flux@^0.1\" }",
     );
     let deferred = |s: &str| {
-        assert!(s.contains("form.unsupported"), "{s}");
+        assert!(s.contains("plan.not_supported"), "{s}");
         assert!(s.contains("not supported yet by the assembly"), "{s}");
     };
     // By the manifest, while planning: no module has started.

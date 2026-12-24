@@ -177,7 +177,7 @@ impl Run {
         let sys = self.eng.system()?;
         if self.level_count() > 1 {
             return Err(ErrorObject::new(
-                codes::STORE_CHECKPOINT,
+                codes::PLAN_NOT_SUPPORTED,
                 "resuming a convergence study is not supported yet: a checkpoint holds one of its levels",
             )
             .with_hint("run it again, or leave out [expect.convergence]"));

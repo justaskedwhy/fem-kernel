@@ -26,7 +26,6 @@ A code without a category takes the one of the error that caused it.
 | `assembly.kernel` | `invalid_output` | Local kernel returned an error or wrong shape |
 | `assembly.nonfinite` | `numerical` | NaN or infinity in a local result, with cell id |
 | `assembly.pattern_miss` | `internal` | Entry outside the sparsity pattern |
-| `assembly.scratch` | `internal` | Scratch buffer too small |
 | `assembly.space_mismatch` | `internal` | Operator and space disagree |
 
 ## `batch`
@@ -110,10 +109,8 @@ A code without a category takes the one of the error that caused it.
 | Code | Category | Meaning |
 |---|---|---|
 | `mesh.array` | `invalid_input` | Mesh array invalid |
-| `mesh.bad_index` | `invalid_input` | Mesh index out of range |
 | `mesh.cellmap_missing` | `invalid_output` | Refining or coarsening transform returned no CellMap |
 | `mesh.check` | `invalid_input` | Mesh fails stage-2 checks |
-| `mesh.content_hash` | `invalid_input` | Mesh content hash mismatch |
 | `mesh.duplicate_vertex` | `invalid_input` | Duplicate points |
 | `mesh.facet_not_found` | `invalid_input` | Tagged facet not in the mesh |
 | `mesh.inverted_cell` | `invalid_input` | Cell with non-positive measure, with its id and location |
@@ -148,11 +145,10 @@ A code without a category takes the one of the error that caused it.
 | Code | Category | Meaning |
 |---|---|---|
 | `plan.budget` | `invalid_input` | Plan-time buffers do not fit the budget |
-| `plan.cycle` | `internal` | Task graph has a cycle |
 | `plan.initial_conditions` | `invalid_input` | Initial data missing for the time order, or not matching constraints |
 | `plan.json` | `internal` | Writing plan.json failed |
-| `plan.loop_control` | `internal` | Malformed loop node |
 | `plan.module_missing` | `invalid_params` | use does not resolve to an installed module |
+| `plan.not_supported` | `unsupported` | Something the design has and this kernel does not do yet; docs/deferred.md lists each case |
 | `plan.port_mismatch` | `invalid_input` | Ports cannot be wired |
 | `plan.problem` | `invalid_params` | Problem file fails a plan-time rule |
 | `plan.service_missing` | `unsupported` | A [requires.services] entry has no provider |
@@ -266,14 +262,6 @@ A code without a category takes the one of the error that caused it.
 | `store.restore` | `internal` | Restore failed |
 | `store.spill_io` | `internal` | Spill write failed |
 
-## `topo`
-
-| Code | Category | Meaning |
-|---|---|---|
-| `topo.connectivity` | `internal` | Topology connectivity build failed |
-| `topo.facet_map` | `internal` | Facet map build failed |
-| `topo.orientations` | `internal` | Topology orientation build failed |
-
 ## `transport`
 
 | Code | Category | Meaning |
@@ -306,7 +294,9 @@ A code without a category takes the one of the error that caused it.
 |---|---|
 | `form.compiler_fallback` | Compiled kernel rejected; reference evaluator used |
 | `form.finite_difference` | An opaque operator's derivative uses finite differences |
+| `host.fallback` | A module failed and the fallback of its slot took over |
 | `host.lease_leak` | Leases still held at call end were ended by the kernel |
+| `host.module_warning` | A warning a module gave with its result |
 | `host.nesting_deep` | Service nesting reached three quarters of the limit |
 | `linalg.fallback` | A linalg module failed and its fallback took over |
 | `mesh.topology_jit` | Topology not declared, built during the run |

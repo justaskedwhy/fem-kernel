@@ -51,7 +51,7 @@ json Dev::to_json() const {
 Failure Failure::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"on_numerical"}, true);
     Failure o;
-    f.maybe("on_numerical", o.on_numerical, [](const json& j, const std::string& at) { return get_choice(j, at, {"stop"}); });
+    f.maybe("on_numerical", o.on_numerical, [](const json& j, const std::string& at) { return get_choice(j, at, {"stop", "retry_smaller_dt"}); });
     return o;
 }
 
@@ -81,7 +81,7 @@ json Memory::to_json() const {
 Mesh Mesh::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"topology"}, true);
     Mesh o;
-    f.maybe("topology", o.topology, [](const json& j, const std::string& at) { return get_choice(j, at, {"declared"}); });
+    f.maybe("topology", o.topology, [](const json& j, const std::string& at) { return get_choice(j, at, {"declared", "on_demand"}); });
     return o;
 }
 
@@ -172,9 +172,11 @@ json Modules::to_json() const {
 }
 
 Nonlinear Nonlinear::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"atol", "max_iterations", "rtol"}, true);
+    const Fields f(j, at, {"atol", "jacobian_every", "line_search", "max_iterations", "rtol"}, true);
     Nonlinear o;
     f.maybe("atol", o.atol, [](const json& j, const std::string& at) { return get_number(j, at, 0.0, {}); });
+    f.maybe("jacobian_every", o.jacobian_every, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
+    f.maybe("line_search", o.line_search, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("max_iterations", o.max_iterations, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
     f.maybe("rtol", o.rtol, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     return o;
@@ -183,6 +185,8 @@ Nonlinear Nonlinear::parse(const json& j, const std::string& at) {
 json Nonlinear::to_json() const {
     json o = json::object();
     put(o, "atol", atol);
+    put(o, "jacobian_every", jacobian_every);
+    put(o, "line_search", line_search);
     put(o, "max_iterations", max_iterations);
     put(o, "rtol", rtol);
     return o;
@@ -388,7 +392,7 @@ json Convergence::to_json() const {
 }
 
 Runtime Runtime::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"affinity", "batch_max_entries", "chunk", "deterministic", "deterministic_chunk", "io_threads", "module_reserve", "threads"}, true);
+    const Fields f(j, at, {"affinity", "batch_max_entries", "chunk", "deterministic", "deterministic_chunk", "io_threads", "max_service_depth", "module_reserve", "threads"}, true);
     Runtime o;
     f.maybe("affinity", o.affinity, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("batch_max_entries", o.batch_max_entries, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
@@ -396,6 +400,7 @@ Runtime Runtime::parse(const json& j, const std::string& at) {
     f.maybe("deterministic", o.deterministic, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("deterministic_chunk", o.deterministic_chunk, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
     f.maybe("io_threads", o.io_threads, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
+    f.maybe("max_service_depth", o.max_service_depth, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
     f.maybe("module_reserve", o.module_reserve, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("threads", o.threads, [](const json& j, const std::string& at) { return get_union<std::variant<std::int64_t, std::string>>(j, at, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); }, [](const json& j, const std::string& at) { return get_choice(j, at, {"auto"}); }); });
     return o;
@@ -409,6 +414,7 @@ json Runtime::to_json() const {
     put(o, "deterministic", deterministic);
     put(o, "deterministic_chunk", deterministic_chunk);
     put(o, "io_threads", io_threads);
+    put(o, "max_service_depth", max_service_depth);
     put(o, "module_reserve", module_reserve);
     put(o, "threads", threads);
     return o;
@@ -487,6 +493,19 @@ json Field::to_json() const {
     put(o, "kind", kind);
     put(o, "space", space);
     put(o, "units", units);
+    return o;
+}
+
+SpaceSettings SpaceSettings::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"renumber"}, true);
+    SpaceSettings o;
+    f.maybe("renumber", o.renumber, [](const json& j, const std::string& at) { return get_bool(j, at); });
+    return o;
+}
+
+json SpaceSettings::to_json() const {
+    json o = json::object();
+    put(o, "renumber", renumber);
     return o;
 }
 
@@ -648,7 +667,7 @@ json ProblemFileExpect::to_json() const {
 }
 
 ProblemFile ProblemFile::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"bc", "cell_type", "checkpoint", "coefficients", "constraint", "dev", "eigen", "equations", "expect", "failure", "fields", "form_compiler", "form_transform", "geometry", "include", "initial", "linalg", "macros", "memory", "mesh", "mesh_transform", "mesher", "meta", "modules", "monolithic", "nonlinear", "output", "postprocessor", "runtime", "schema", "service_provider", "span", "time", "time_integrator", "units", "writer"}, true);
+    const Fields f(j, at, {"bc", "cell_type", "checkpoint", "coefficients", "constraint", "dev", "eigen", "equations", "expect", "failure", "fields", "form_compiler", "form_transform", "geometry", "include", "initial", "linalg", "macros", "memory", "mesh", "mesh_transform", "mesher", "meta", "modules", "monolithic", "nonlinear", "output", "postprocessor", "runtime", "schema", "service_provider", "space", "span", "time", "time_integrator", "units", "writer"}, true);
     ProblemFile o;
     f.maybe("bc", o.bc, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Bc::parse(j, at); }); });
     f.maybe("cell_type", o.cell_type, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Slot::parse(j, at); }); });
@@ -681,6 +700,7 @@ ProblemFile ProblemFile::parse(const json& j, const std::string& at) {
     f.maybe("runtime", o.runtime, [](const json& j, const std::string& at) { return Runtime::parse(j, at); });
     f.need("schema", o.schema, [](const json& j, const std::string& at) { return get_text(j, at, "^fem\\.problem/1\\.[0-9]+$"); });
     f.maybe("service_provider", o.service_provider, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Slot::parse(j, at); }); });
+    f.maybe("space", o.space, [](const json& j, const std::string& at) { return SpaceSettings::parse(j, at); });
     f.maybe("span", o.span, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Span::parse(j, at); }); });
     f.maybe("time", o.time, [](const json& j, const std::string& at) { return Time::parse(j, at); });
     f.maybe("time_integrator", o.time_integrator, [](const json& j, const std::string& at) { return Slot::parse(j, at); });
@@ -722,6 +742,7 @@ json ProblemFile::to_json() const {
     put(o, "runtime", runtime);
     put(o, "schema", schema);
     put(o, "service_provider", service_provider);
+    put(o, "space", space);
     put(o, "span", span);
     put(o, "time", time);
     put(o, "time_integrator", time_integrator);

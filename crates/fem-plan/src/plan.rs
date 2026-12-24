@@ -9,6 +9,7 @@ use fem_ids::codes;
 use fem_schema::generated::problem::ProblemFile;
 use serde_json::{Value, json};
 
+use crate::checks;
 use crate::diag::Diags;
 use crate::expect::Expectations;
 use crate::formulation::ModuleForm;
@@ -52,6 +53,7 @@ pub fn plan(
 ) -> Option<Plan> {
     // Phase 2 and 3: resolve and check.
     let pipe = resolve::resolve(&problem.doc, host, d);
+    checks::params(&problem.doc, &pipe, d);
     // Phase 4: lower (for the mesher's dimension; lowered again on the
     // real mesh).
     let (coeffs, tables) = lower::coefficients(&problem.doc, ucx, d);
@@ -146,6 +148,10 @@ pub fn plan(
         bc_varies,
         d,
     );
+    checks::conditions(&problem.doc, ucx, &pipe, &forms, d);
+    checks::pairing(&pipe, &forms, d);
+    checks::settings(&problem.doc, &pipe, &forms, d);
+    checks::finite_differences(&forms, d);
     if let Some(s) = pipe.solver().filter(|_| problem.resume) {
         let m = format!(
             "{} solves on its own, so there is no checkpoint to go on from",
@@ -165,7 +171,15 @@ pub fn plan(
         .iter()
         .map(|u| u.short().to_string())
         .collect();
-    let expect = Expectations::read(&problem.doc, ucx, &unknowns, &modules, times.as_ref(), d);
+    let expect = Expectations::read(
+        &problem.doc,
+        ucx,
+        &unknowns,
+        &modules,
+        times.as_ref(),
+        stepped,
+        d,
+    );
 
     // Phase 5: the graph, with the core grants (D-091).
     let graph = graph::build(&graph::Inputs {
@@ -181,6 +195,7 @@ pub fn plan(
         json["nonlinear"] = json!({
             "rtol": nonlinear.rtol, "atol": nonlinear.atol,
             "max_iterations": nonlinear.max_iterations,
+            "line_search": nonlinear.line_search, "jacobian_every": nonlinear.jacobian_every,
         });
     }
     Some(Plan {

@@ -551,13 +551,14 @@ fn outputs(g: &mut TaskGraph, i: &Inputs<'_>, when: &[Guard]) {
     let mut when = when.to_vec();
     when.extend(i.study.map(|_| Guard::LastLevel));
     let out = ["node_fields", "output_mesh", "outputs"];
-    g.push("node_fields", "write", k, &["fields", "mesh"], &out, &when);
+    let from = ["fields", "derived", "mesh"];
+    g.push("node_fields", "write", k, &from, &out, &when);
     for u in &i.pipe.writers {
         g.call(
             u,
             "write",
-            &["node_fields", "output_mesh"],
-            &["files"],
+            &["node_fields", "derived", "output_mesh"],
+            &["files", "output_mesh"],
             &when,
         );
     }

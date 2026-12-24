@@ -18,6 +18,7 @@ Every table and key that a problem file can have. A key that is not here is an e
 | `mesh_transform` | list of [Slot](#slot) | Run in order |
 | `cell_type` | list of [Slot](#slot) | Modules registering extra reference cells |
 | `mesh` | [Mesh](#mesh) |  |
+| `space` | [SpaceSettings](#spacesettings) |  |
 | `fields` | table of [Field](#field) | Fields by name |
 | `coefficients` | table of [Value](#value) or `{ expr, of }` | name = value |
 | `equations` | [Equations](#equations) |  |
@@ -215,6 +216,7 @@ Machine settings: cores.
 | `affinity` | text | off \| compact \| spread \| a core list such as "0-7" |
 | `module_reserve` | whole number | cores kept back for modules; default 0 |
 | `batch_max_entries` | whole number | default 256 |
+| `max_service_depth` | whole number | How deep service calls may nest, module to module; default 8 |
 
 ## Memory
 
@@ -276,6 +278,8 @@ When Newton stops, in stationary problems and core.nonlinear.solve: |R| &lt;= at
 | `rtol` | number | Relative to the residual of the start; default 1e-10 |
 | `atol` | number | Residual norm that is always small enough, in the unit of the weak form; default 0 |
 | `max_iterations` | whole number | Default 25 |
+| `line_search` | `true` or `false` | Halve a step that does not make the residual smaller; default false |
+| `jacobian_every` | whole number | Assemble the Jacobian in every k-th iteration only and reuse it in between; default 1 |
 
 ## Eigen
 
@@ -327,7 +331,15 @@ Mesh settings.
 
 | Key | Value | |
 |---|---|---|
-| `topology` | `"declared"` |  |
+| `topology` | `"declared"`, `"on_demand"` | When edges, faces and their neighbours are found. declared (default): before the solve, from what the space and the forms say they need. on_demand: at their first use |
+
+## SpaceSettings
+
+Settings of the function spaces of all fields.
+
+| Key | Value | |
+|---|---|---|
+| `renumber` | `true` or `false` | Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use; default true. The numbering of a function_space module is never changed |
 
 ## Failure
 
@@ -335,7 +347,7 @@ Failure policy.
 
 | Key | Value | |
 |---|---|---|
-| `on_numerical` | `"stop"` | default stop |
+| `on_numerical` | `"stop"`, `"retry_smaller_dt"` | What a numerical failure in a time step does. stop (default): the run ends with the last accepted step saved. retry_smaller_dt: the step is rejected and tried again with half of its dt, at most [time] max_rejects times in a row |
 
 ## Rate
 

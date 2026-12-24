@@ -182,9 +182,9 @@
     },
     "core.history.read": {
       "version": "1.0",
-      "summary": "Read entry k (0 = oldest); never changes anything",
+      "summary": "Read entry k (0 = newest), or count entries from k on; never changes anything",
       "params": "#/$defs/HistoryReadParams",
-      "result": "#/$defs/Ref",
+      "result": "#/$defs/HistoryReadResult",
       "returns": "Vector",
       "from": "D-035"
     },
@@ -372,10 +372,12 @@
       "properties": {
         "bytes": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Size; 0 takes it from shape and dtype"
         },
         "tag": {
-          "type": "string"
+          "type": "string",
+          "description": "What the buffer is for, shown in messages about memory"
         },
         "dtype": {
           "type": "string",
@@ -390,6 +392,7 @@
           ]
         },
         "shape": {
+          "description": "With dtype (default f64), the array the buffer must hold; bytes may not be less",
           "type": "array",
           "items": {
             "type": "integer",
@@ -926,6 +929,16 @@
         "rtol": {
           "type": "number"
         },
+        "atol_dofs": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector",
+          "description": "wrms: one absolute tolerance per dof, instead of atol"
+        },
+        "rtol_dofs": {
+          "$ref": "#/$defs/ObjId",
+          "x-type": "Vector",
+          "description": "wrms: one relative tolerance per dof, instead of rtol"
+        },
         "ref": {
           "$ref": "#/$defs/ObjId",
           "x-type": "Vector"
@@ -1041,6 +1054,7 @@
     },
     "HistoryAppendParams": {
       "type": "object",
+      "x-args": ["handle", "x"],
       "properties": {
         "handle": {
           "$ref": "#/$defs/Handle",
@@ -1056,12 +1070,19 @@
         "x": {
           "$ref": "#/$defs/ObjId",
           "x-type": "Vector"
+        },
+        "values": {
+          "type": "object",
+          "description": "Several named vectors in one entry, instead of x; every entry of a history has the same names",
+          "additionalProperties": {
+            "$ref": "#/$defs/ObjId",
+            "x-type": "Vector"
+          }
         }
       },
       "additionalProperties": false,
       "required": [
-        "handle",
-        "x"
+        "handle"
       ]
     },
     "HistoryReadParams": {
@@ -1073,7 +1094,20 @@
         },
         "k": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "The entry, or the first of a range; 0 = newest, 1 = the one before it"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Entries to read, default 1; the result lists them under entries"
+        },
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Of an entry with named vectors, the ones to read; default all"
         }
       },
       "additionalProperties": false,
@@ -1082,15 +1116,69 @@
         "k"
       ]
     },
+    "HistoryReadResult": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ObjId"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HistoryEntry"
+          },
+          "description": "Every entry of the range, newest first"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ref",
+        "entries"
+      ],
+      "description": "ref is the first vector of the first entry"
+    },
+    "HistoryEntry": {
+      "type": "object",
+      "properties": {
+        "k": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "t": {
+          "type": "number"
+        },
+        "values": {
+          "type": "object",
+          "description": "name = {ref}; an entry given as x has the name x",
+          "additionalProperties": {
+            "$ref": "#/$defs/Ref"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "k",
+        "values"
+      ]
+    },
     "HistoryCombineParams": {
       "type": "object",
       "properties": {
+        "name": {
+          "type": "string",
+          "description": "Which vector of an entry with named vectors"
+        },
         "handle": {
           "$ref": "#/$defs/Handle",
           "x-type": "Handle"
         },
         "weights": {
           "type": "array",
+          "description": "One per entry, the newest first",
           "items": {
             "type": "number"
           }
@@ -1261,13 +1349,28 @@
           "type": "string"
         },
         "of": {
-          "type": "string"
+          "type": "string",
+          "description": "The variable that at gives values for"
         },
         "at": {
           "type": "array",
           "items": {
             "type": "number"
           }
+        },
+        "vars": {
+          "type": "object",
+          "description": "Values of several variables, name = list; every list has the same length, or length 1",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "t": {
+          "type": "number",
+          "description": "The time, for coefficients that depend on t"
         }
       },
       "additionalProperties": false,

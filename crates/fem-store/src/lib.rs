@@ -27,6 +27,8 @@
 //! assert_eq!(store.budget().reserved(), 0);
 //! ```
 
+#![forbid(unsafe_code)]
+
 mod budget;
 mod cache;
 mod checkpoint;

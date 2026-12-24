@@ -342,9 +342,10 @@ pub fn join_spaces(
     out
 }
 
-/// The kernel's own space builder.
-pub(crate) fn builder() -> DefaultSpace {
-    DefaultSpace { renumber: false }
+/// The kernel's own space builder; `renumber`: for a small bandwidth
+/// (D-083).
+pub(crate) fn builder(renumber: bool) -> DefaultSpace {
+    DefaultSpace { renumber }
 }
 
 /// The topology the spaces, the boundary conditions and the integrals over
@@ -357,7 +358,7 @@ pub fn topology_needs(
 ) -> TopologyNeeds {
     let mut needs = TopologyNeeds::default();
     for e in elements {
-        needs.merge(builder().needs(mesh, e));
+        needs.merge(builder(false).needs(mesh, e));
     }
     for m in forms.measures().filter(|m| m.kind != MeasureKind::Dx) {
         needs.merge(facet_needs(mesh.dim, !m.tags.is_empty()));
@@ -373,11 +374,10 @@ pub fn space(
     ctx: &TaskCtx,
     topo: &Arc<Topology>,
     elements: Elements,
-    own: Option<Arc<dyn SpaceBuilder>>,
+    builder: Arc<dyn SpaceBuilder>,
     def: &FieldDef,
     d: &mut Diags,
 ) -> Option<Arc<FunctionSpace>> {
-    let builder = own.unwrap_or_else(|| Arc::new(builder()));
     match FunctionSpace::build(ctx, topo.clone(), elements, builder, def.unit) {
         Ok(s) => Some(Arc::new(s)),
         Err(e) => {
@@ -911,6 +911,43 @@ impl System {
         })
     }
 
+    /// The quadrature degree of a part of a Jacobian: that of the residual
+    /// it belongs to. With a rule of its own the matrix would not be the
+    /// derivative of the vector, and Newton's method would lose its
+    /// quadratic convergence. `None`: any other part, which has the degree
+    /// it needs itself.
+    fn newton_degree(&self, p: &Part) -> Option<u8> {
+        if !self.forms.nonlinear {
+            return None;
+        }
+        let pairs = [
+            (Some(&self.residual), Some(&self.jacobian)),
+            (self.rhs.as_ref(), self.rhs_jacobian.as_ref()),
+        ];
+        let of = |l: &Op| l.parts.iter().any(|q| std::ptr::eq(q, p));
+        let (residual, _) = pairs.into_iter().find(|(_, j)| j.is_some_and(of))?;
+        let there = residual?.parts.iter().filter(|q| q.key == p.key);
+        there.map(|q| self.degree_of(q)).max()
+    }
+
+    /// The degree [`Integral::degree_on`] chooses for a part, on every cell
+    /// block: a field has one order.
+    fn degree_of(&self, p: &Part) -> u8 {
+        let order = |f: &FieldSpace| f.space.elements().first().map_or(0, |e| e.spec().order);
+        let test = order(&self.fields[p.key.0]);
+        let trial = p.trial.map_or(0, |j| order(&self.fields[j]));
+        let coefficients = p.kernel.needs().coefficients.iter();
+        let coef = coefficients.map(|c| match c.source {
+            CoefSource::Coef if self.funcs.contains_key(&c.name) => test + 1,
+            CoefSource::Coef => match self.files.get(&c.name) {
+                Some(f) => f.source().order(0, test),
+                None => 0,
+            },
+            _ => self.field(&c.name).map_or(0, order),
+        });
+        test + trial + coef.max().unwrap_or(0)
+    }
+
     /// Runs `f` with the integrals of `sum c_k op_k` over `plans`.
     pub(crate) fn with_integrals<R>(
         &self,
@@ -937,7 +974,7 @@ impl System {
                 let test = &self.fields[p.key.0];
                 let (degree, rules) = match self.point_rule(p) {
                     Some((d, r)) => (Some(d), r),
-                    None => (None, test.rules.as_deref()),
+                    None => (self.newton_degree(p), test.rules.as_deref()),
                 };
                 let i = Integral {
                     kernel: &p.kernel,
@@ -1076,13 +1113,18 @@ impl System {
 
     /// A vector form at (t, u), folded (constrained entries 0).
     pub fn vector(&self, ctx: &TaskCtx, op: &Op, at: At<'_>) -> Res<Vec<f64>> {
-        let y = self.with_integrals(&self.plans, &[(1.0, op)], at, |ints| {
+        let y = self.raw_vector(ctx, op, at)?;
+        fold_vector(&self.constraints(at.t, 0)?, &y).map_err(asm)
+    }
+
+    /// The same as it is assembled, the constraints not folded in.
+    pub fn raw_vector(&self, ctx: &TaskCtx, op: &Op, at: At<'_>) -> Res<Vec<f64>> {
+        self.with_integrals(&self.plans, &[(1.0, op)], at, |ints| {
             if ints.is_empty() {
                 return Ok(vec![0.0; self.n()]);
             }
             assemble_vector(ctx, ints, None).map_err(asm)
-        })?;
-        fold_vector(&self.constraints(at.t, 0)?, &y).map_err(asm)
+        })
     }
 
     /// `x` with the constraint values at t written in (or zeros when
