@@ -2,7 +2,7 @@
 //! the error and the L2 norm of its gradient (the H1 seminorm), integrated
 //! with a Gauss rule well above the element's degree.
 
-use fem_assembly::{AssemblyPlan, CoeffSource, Integral, PointFn, assemble_scalar};
+use fem_assembly::{AssemblyPlan, CoeffSource, Integral, PointFn, RuleSource, assemble_scalar};
 use fem_form::{
     CellBatch, CoefNeed, CoefSource, FormError, KernelNeeds, LocalKernel, LocalOut, MeasureKind,
     OutKind, Shape,
@@ -85,13 +85,15 @@ impl LocalKernel for ErrorKernel {
 }
 
 /// (L2 error, L2 error of the gradient) of `values` over `space` against
-/// `exact` (one value per component) at time `t`.
+/// `exact` (one value per component) at time `t`. `rules` are for cells
+/// the kernel has no quadrature for.
 pub fn errors(
     ctx: &TaskCtx,
     space: &FunctionSpace,
     values: &[f64],
     exact: &[Val],
     t: f64,
+    rules: Option<&dyn RuleSource>,
 ) -> Result<(f64, f64), ErrorObject> {
     let bad = |e: fem_assembly::AssemblyError| {
         ErrorObject::new(e.code(), e.to_string()).with_stage("postprocess")
@@ -127,6 +129,7 @@ pub fn errors(
         ];
         let integral = Integral {
             kernel: &kernel,
+            compiled: &[],
             test: space,
             trial: None,
             coeffs: &coeffs,
@@ -134,7 +137,7 @@ pub fn errors(
             time: t,
             degree: Some(2 * order + 4),
             place: Default::default(),
-            rules: None,
+            rules,
         };
         *norm = assemble_scalar(ctx, &[(&plan, integral)])
             .map_err(bad)?

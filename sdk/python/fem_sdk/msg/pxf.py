@@ -43,6 +43,8 @@ class CellBatchMeta(Open):
     coefficients: list[str] | None = None
     dim: Annotated[int, _F(ge=0)]
     gdim: Annotated[int, _F(ge=0)]
+    out: Literal["matrix", "vector", "qp_state"] | None = _F(default=None, description="What the kernel wants of it; matrix and vector when absent. qp_state: once for each accepted solution, the new values of the fields the module declares in [[storage]]")
+    term: Literal["dt2", "dt", "linear", "rest"] | None = _F(default=None, description="Which term of the equation the kernel wants (D-134)")
     time: float | None = None
 
 
@@ -73,6 +75,7 @@ class CompiledFormulationMetaKernelsItem(Closed):
     measure: Literal["dx", "ds", "dS"]
     name: str
     out: Literal["matrix", "vector", "scalar"]
+    qp_state: str | None = _F(default=None, description="The qp_state field the kernel writes at the quadrature points (D-041)")
     terms: list[Annotated[int, _F(ge=0)]] | None = None
 
 
@@ -141,6 +144,8 @@ class FacetBatchMeta(Open):
     dim: Annotated[int, _F(ge=0)]
     gdim: Annotated[int, _F(ge=0)]
     interior: bool
+    out: Literal["matrix", "vector"] | None = _F(default=None, description="What the kernel wants of it; both when absent")
+    term: Literal["dt2", "dt", "linear", "rest"] | None = _F(default=None, description="Which term of the equation the kernel wants (D-134)")
     time: float | None = None
 
 
@@ -182,7 +187,7 @@ class LinalgReportMeta(Open):
 
 
 class LocalMatricesMeta(Open):
-    """One dense matrix per cell. The schema checks the header's meta; x-pxf lists the arrays."""
+    """One dense matrix per cell: rows are the test field's dofs, columns the trial field's. The schema checks the header's meta; x-pxf lists the arrays."""
 
     cell_block: Annotated[int, _F(ge=0)]
     symmetric: bool | None = None
@@ -260,7 +265,7 @@ class SolutionMeta(Open):
 
 
 class SpacePartsMeta(Open):
-    """What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083). The schema checks the header's meta; x-pxf lists the arrays."""
+    """What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083). Extraction table: extraction/matrices and extraction/cell; tensor: extraction/dir/<d>, one matrix per knot span of direction d, and extraction/span, each cell's span per direction. The schema checks the header's meta; x-pxf lists the arrays."""
 
     block_size: Annotated[int, _F(ge=1, le=255)]
     extraction: Literal["none", "tensor", "table", "module"] | None = None
@@ -295,10 +300,10 @@ class TimeSystemMetaConstraints(Closed):
 
 class TimeSystemMetaDensitiesItem(Closed):
     form: Literal["separable", "term"]
-    matrix: str | None = None
+    matrix: str | None = _F(default=None, description="Separable: operator name for core.assemble.*, an atom's or density<i>")
     range: Annotated[list[float], _F(min_length=2, max_length=2)]
-    term: str | None = None
-    weight: dict[str, Any] | None = None
+    term: str | None = _F(default=None, description="The bilinear form without its weight, as text: a product, so that core.assemble.term takes it with a coefficient in front")
+    weight: dict[str, Any] | None = _F(default=None, description="{ of, expr }: of = \"alpha\", or [\"alpha\", \"x\"] for a term; expr in the syntax of the weak form")
 
 
 class TimeSystemMetaFieldSplitItem(Closed):

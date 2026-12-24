@@ -116,7 +116,7 @@ impl FunctionSpace {
         values: &[f64],
         map: &CellMap,
     ) -> Result<Vec<f64>> {
-        if let Some(r) = self.builder_transfer(from, values) {
+        if let Some(r) = self.builder_transfer(from, values, map) {
             return r;
         }
         if from.extraction().is_some() || self.extraction().is_some() {
@@ -169,7 +169,11 @@ impl FunctionSpace {
             .mesh()
             .blocks()
             .iter()
-            .map(|b| b.refcell().map(|r| r.name.clone()).unwrap_or_default())
+            .map(|b| {
+                b.refcell()
+                    .map(|r| r.shape().to_string())
+                    .unwrap_or_default()
+            })
             .collect();
         let centre = |b: usize| -> [f64; 3] {
             let r = from.mesh().blocks()[b].refcell().expect("fixed block");

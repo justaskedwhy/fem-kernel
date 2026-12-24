@@ -32,6 +32,7 @@ class BcValuesParams(Open):
     call: int | None = None
     stage: str | None = None
     cores: int | None = None
+    derivative: Any | None = None
     t: float | None = None
     inputs: BcValuesInputs
 

@@ -34,6 +34,7 @@ class FunctionSpaceBuildParams(Open):
     call: int | None = None
     stage: str | None = None
     cores: int | None = None
+    components: int | None = None
     inputs: FunctionSpaceBuildInputs
 
 

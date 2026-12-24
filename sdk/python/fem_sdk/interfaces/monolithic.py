@@ -28,7 +28,7 @@ class Monolithic(Interface):
             required=True,
             params=[],
             inputs=(Port("mesh", ("Mesh",), False, True, True), Port("params", ("Params",), False, False, False),),
-            outputs=(Port("mesh", ("Mesh",), False, True, True), Port("solution", ("Solution",), False, False, True),),
+            outputs=(Port("mesh", ("Mesh",), False, True, True), Port("solution", ("Solution",), True, False, True),),
         ),
     }
 
@@ -37,6 +37,6 @@ class Monolithic(Interface):
 
         Required.
         Inputs: mesh (Mesh?), params (Params).
-        Outputs: mesh (Mesh?), solution (Solution).
+        Outputs: mesh (Mesh?), solution (Solution[]).
         """
         return self._operation("run", fn)

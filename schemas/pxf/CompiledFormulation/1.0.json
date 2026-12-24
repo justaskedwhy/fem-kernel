@@ -53,6 +53,10 @@
               "dS"
             ]
           },
+          "qp_state": {
+            "type": "string",
+            "description": "The qp_state field the kernel writes at the quadrature points (D-041)"
+          },
           "terms": {
             "type": "array",
             "items": {

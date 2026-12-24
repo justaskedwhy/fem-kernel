@@ -47,13 +47,13 @@ mod time;
 #[cfg(test)]
 mod tests;
 
-pub use check::crosscheck;
+pub use check::{Sample, crosscheck};
 pub use diff::derivative;
 pub use error::{FormError, Result, Span};
 pub use eval::{eval_scalar, gamma};
 pub use graph::{DepSet, ExprId, GeomQty, Graph, GraphCtx, Node, NodeKind, Side, TimeOp};
 pub use interp::{
-    BasisView, CellBatch, CoefNeed, CoefSource, CoefView, GeomNeeds, GeomView, KernelNeeds,
+    BasisView, CellBatch, CoefNeed, CoefSource, CoefView, GeomNeeds, GeomView, Items, KernelNeeds,
     LocalKernel, LocalOut, OpEval, OutKind, QpNeed, QpStateView, RefKernel, SideView,
 };
 pub use lower::{Measure, MeasureKind, Term, WeakForm, lower, parse_form, text};

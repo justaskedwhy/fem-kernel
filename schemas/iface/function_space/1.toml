@@ -13,12 +13,14 @@ checks = [
 [[operation]]
 name     = "build"
 required = true
+params   = { components = "int" }
 inputs   = { mesh = "Mesh", elements = "ElementSpec[]" }
 outputs  = { parts = "SpaceParts" }
 
 [[operation]]
 name     = "interpolate"
 required = false
+summary  = "f holds the values at the dof points the module built (location dof)"
 inputs   = { f = "Field" }
 outputs  = { values = "Vector" }
 
@@ -31,6 +33,7 @@ outputs  = { values = "Vector" }
 [[operation]]
 name     = "geometry"
 required = false
+summary  = "Point by point: x (gdim numbers), then the Jacobian dx_i/dxi_a row by row"
 params   = { block = "int" }
 inputs   = { cells = "Array", points = "Array" }
 outputs  = { geometry = "Array" }
@@ -38,7 +41,7 @@ outputs  = { geometry = "Array" }
 [[operation]]
 name     = "extract"
 required = false
-summary  = "Called only when the extraction kind is module (D-083)"
+summary  = "Called only when the extraction kind is module (D-083); block lists the cell of each local vector"
 inputs   = { block = "Array", local = "LocalMatrices | LocalVectors" }
 outputs  = { local = "LocalMatrices | LocalVectors" }
 

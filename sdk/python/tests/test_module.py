@@ -232,6 +232,36 @@ def test_checkpoint(module):
     assert got == [b"\x00\x01"]
 
 
+def test_a_formulation_writes_what_it_keeps_at_the_points(module):
+    mod = module("formulation")
+
+    @mod.local
+    def local(ctx, call):
+        b = call.inputs.block
+        assert b.meta["out"] == "qp_state"
+        return {"qp_state": {"n": b["qp_state/n"] + 1, "last": b["qp_state/last"] * 2}}
+
+    units = {"x": "1", "detj": "1", "jinv": "1", "qp_state/n": "1", "qp_state/last": "Pa"}
+    batch = pxf.CellBatch(
+        {
+            "cells": [4, 5],
+            "x": np.zeros((2, 1, 2)),
+            "weights": [0.5],
+            "detj": np.ones((2, 1)),
+            "jinv": np.ones((2, 1, 2, 2)),
+            "qp_state/n": np.array([[3.0], [4.0]]),
+            "qp_state/last": np.ones((2, 1, 3)),
+        },
+        {"cell_block": 1, "dim": 2, "gdim": 2, "out": "qp_state"},
+        units,
+    )
+    n, last = FakeKernel(mod).call("local", block=batch).qp_state
+    assert n.meta["name"] == "n" and n.meta["location"] == "qp"
+    assert np.array_equal(n, [[4.0], [5.0]]) and n.units["values"] == "1"
+    assert last.meta["name"] == "last" and last.units["values"] == "Pa"
+    assert last.shape == (2, 1, 3) and np.all(np.asarray(last) == 2)
+
+
 def test_local_matrices_and_vectors_can_be_bare_arrays(module):
     mod = module("formulation")
 

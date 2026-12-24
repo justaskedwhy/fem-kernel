@@ -28,7 +28,7 @@ class FunctionSpace(Interface):
         "build": Operation(
             "build",
             required=True,
-            params=[],
+            params=["components"],
             inputs=(Port("elements", ("ElementSpec",), True, False, True), Port("mesh", ("Mesh",), False, False, True),),
             outputs=(Port("parts", ("SpaceParts",), False, False, True),),
         ),
@@ -66,13 +66,14 @@ class FunctionSpace(Interface):
         """The build operation.
 
         Required.
+        Params: components (int).
         Inputs: elements (ElementSpec[]), mesh (Mesh).
         Outputs: parts (SpaceParts).
         """
         return self._operation("build", fn)
 
     def interpolate(self, fn: F) -> F:
-        """The interpolate operation.
+        """f holds the values at the dof points the module built (location dof).
 
         Optional.
         Inputs: f (Field).
@@ -90,7 +91,7 @@ class FunctionSpace(Interface):
         return self._operation("transfer", fn)
 
     def geometry(self, fn: F) -> F:
-        """The geometry operation.
+        """Point by point: x (gdim numbers), then the Jacobian dx_i/dxi_a row by row.
 
         Optional.
         Params: block (int).
@@ -100,7 +101,7 @@ class FunctionSpace(Interface):
         return self._operation("geometry", fn)
 
     def extract(self, fn: F) -> F:
-        """Called only when the extraction kind is module (D-083).
+        """Called only when the extraction kind is module (D-083); block lists the cell of each local vector.
 
         Optional.
         Inputs: block (Array), local (LocalMatrices | LocalVectors).

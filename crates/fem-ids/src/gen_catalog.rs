@@ -217,6 +217,8 @@ pub mod codes {
     pub const SHM_SEAL_UNSUPPORTED: ErrorCode = ErrorCode("shm.seal_unsupported");
     /// CellMap does not fit the meshes, or a point lies in none of its cells
     pub const SPACE_CELL_MAP: ErrorCode = ErrorCode("space.cell_map");
+    /// Two conditions want different things of one dof
+    pub const SPACE_CONSTRAINT_CONFLICT: ErrorCode = ErrorCode("space.constraint_conflict");
     /// Constraints depend on each other in a loop
     pub const SPACE_CONSTRAINT_CYCLE: ErrorCode = ErrorCode("space.constraint_cycle");
     /// DofMap out of range
@@ -932,6 +934,12 @@ pub const ERRORS: &[CatalogEntry] = &[
         category: Some(Category::InvalidInput),
         meaning: "CellMap does not fit the meshes, or a point lies in none of its cells",
         from: "D-097",
+    },
+    CatalogEntry {
+        code: codes::SPACE_CONSTRAINT_CONFLICT,
+        category: Some(Category::InvalidInput),
+        meaning: "Two conditions want different things of one dof",
+        from: "D-022",
     },
     CatalogEntry {
         code: codes::SPACE_CONSTRAINT_CYCLE,

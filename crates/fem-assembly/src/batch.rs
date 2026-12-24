@@ -8,9 +8,10 @@
 //! physical points.
 
 use fem_form::{
-    BasisView, CellBatch, CoefSource, CoefView, GeomView, LocalOut, MeasureKind, OutKind, SideView,
+    BasisView, CellBatch, CoefSource, CoefView, GeomView, Items, LocalKernel, LocalOut,
+    MeasureKind, OutKind, QpStateView, SideView,
 };
-use fem_space::{BasisTable, Element, FunctionSpace, GeomTable};
+use fem_space::{BasisTable, Element, Extractor, FunctionSpace, GeomTable};
 
 use crate::plan::{Work, facet_vertices, refcell_of};
 use crate::{AssemblyError, Integral, Result};
@@ -37,6 +38,43 @@ pub enum CoeffSource<'a> {
         /// The function.
         f: &'a PointFn,
     },
+    /// The same value in all of a cell (no gradient).
+    Cells {
+        /// Numbers per cell.
+        size: usize,
+        /// `[cell * size + s]`.
+        values: &'a [f64],
+    },
+    /// Numbers kept at the quadrature points of the cells (qp_state,
+    /// D-041). The integral must use the rule they belong to.
+    Points(Points<'a>),
+}
+
+/// Values at the quadrature points of every cell.
+#[derive(Clone, Copy, Debug)]
+pub struct Points<'a> {
+    /// Numbers per point.
+    pub size: usize,
+    /// Where the values of each cell block start.
+    pub first: &'a [usize],
+    /// `[first[block] + (cell of the block * Q + q) * size + s]`.
+    pub values: &'a [f64],
+}
+
+impl Points<'_> {
+    /// Where the values of a cell with `nq` points are.
+    fn of(&self, block: u16, cell: i32, nq: usize) -> Result<std::ops::Range<usize>> {
+        let b = block as usize;
+        let start = self.first[b] + cell as usize * nq * self.size;
+        let end = self.first.get(b + 1).copied().unwrap_or(self.values.len());
+        let r = start..start + nq * self.size;
+        if r.end > end {
+            return Err(mismatch(
+                "values at quadrature points are used with another rule",
+            ));
+        }
+        Ok(r)
+    }
 }
 
 impl std::fmt::Debug for CoeffSource<'_> {
@@ -49,6 +87,8 @@ impl std::fmt::Debug for CoeffSource<'_> {
             CoeffSource::Function { size, .. } => {
                 f.debug_struct("Function").field("size", size).finish()
             }
+            CoeffSource::Cells { size, .. } => f.debug_struct("Cells").field("size", size).finish(),
+            CoeffSource::Points(p) => f.debug_struct("Points").field("size", &p.size).finish(),
         }
     }
 }
@@ -57,13 +97,13 @@ impl CoeffSource<'_> {
     /// Polynomial degree the coefficient counts with in the default
     /// quadrature degree. A function counts one above the test functions,
     /// so sampling it costs no order of convergence.
-    fn order(&self, block: usize, test: u8) -> u8 {
+    pub(crate) fn order(&self, block: usize, test: u8) -> u8 {
         match self {
             CoeffSource::Field { space, .. } => {
                 space.elements().get(block).map_or(0, |e| e.spec().order)
             }
             CoeffSource::Function { .. } => test + 1,
-            CoeffSource::Constant(_) => 0,
+            CoeffSource::Constant(_) | CoeffSource::Cells { .. } | CoeffSource::Points(_) => 0,
         }
     }
 }
@@ -275,6 +315,34 @@ fn coef_values(
                 f(&g.x[p * gd..(p + 1) * gd], time, out);
             }
         }
+        CoeffSource::Cells { size: s, values } => {
+            if *s != size || need.grad {
+                return Err(mismatch(format!(
+                    "{} is {s} numbers in each cell: it has no gradient and no other shape",
+                    need.name
+                )));
+            }
+            for (&cell, out) in side.cells.iter().zip(vals.chunks_exact_mut(nq * size)) {
+                let at = cell as usize * size;
+                let v = values.get(at..at + size).ok_or_else(|| {
+                    mismatch(format!("{} has no value for cell {cell}", need.name))
+                })?;
+                out.chunks_exact_mut(size)
+                    .for_each(|p| p.copy_from_slice(v));
+            }
+        }
+        CoeffSource::Points(p) => {
+            if p.size != size || need.grad {
+                return Err(mismatch(format!(
+                    "{} is {} numbers at each quadrature point: it has no gradient and no other shape",
+                    need.name, p.size
+                )));
+            }
+            for (c, &cell) in side.local_cells.iter().enumerate() {
+                let from = &p.values[p.of(side.block, cell, nq)?];
+                vals[c * nq * size..(c + 1) * nq * size].copy_from_slice(from);
+            }
+        }
         CoeffSource::Field { space, values } => {
             let el = &space.elements()[side.block as usize];
             let bs = el.block_size();
@@ -286,10 +354,17 @@ fn coef_values(
             }
             let t = tabulate(el.as_ref(), &side.pts, u8::from(need.grad))?;
             let m = t.ndofs;
+            let mut ex = space.extractor(side.block, &side.cells);
             for (c, &cell) in side.cells.iter().enumerate() {
-                let dofs = space.dofmap().cell_dofs(cell as usize);
                 // Element-basis coefficients: U_b = C^T U_cell (D-043).
-                let ub = element_coeffs(space, cell, &dofs, values, m, bs)?;
+                let ub = ex.coefficients(c, values)?;
+                if ub.len() != m * bs {
+                    return Err(mismatch(format!(
+                        "cell {cell} has {} dofs, its element {}",
+                        ub.len(),
+                        m * bs
+                    )));
+                }
                 for q in 0..nq {
                     let p = c * nq + q;
                     for a in 0..m {
@@ -320,52 +395,11 @@ fn coef_values(
     Ok((vals, grads))
 }
 
-/// Coefficients of the element basis on one cell: the cell's dof values,
-/// through the transpose of the extraction when there is one.
-fn element_coeffs(
-    space: &FunctionSpace,
-    cell: i32,
-    dofs: &[i32],
-    values: &[f64],
-    m: usize,
-    bs: usize,
-) -> Result<Vec<f64>> {
-    let u: Vec<f64> = dofs.iter().map(|&d| values[d as usize]).collect();
-    match space
-        .extraction()
-        .and_then(|e| e.cell_matrix(cell as usize))
-    {
-        None => {
-            if u.len() != m * bs {
-                return Err(mismatch(format!(
-                    "cell {cell} has {} dofs, its element {}",
-                    u.len(),
-                    m * bs
-                )));
-            }
-            Ok(u)
-        }
-        Some(cm) => {
-            let n = dofs.len() / bs;
-            let mut ub = vec![0.0; m * bs];
-            for i in 0..n {
-                for j in 0..m {
-                    let c = cm[i * m + j];
-                    for s in 0..bs {
-                        ub[j * bs + s] += c * u[i * bs + s];
-                    }
-                }
-            }
-            Ok(ub)
-        }
-    }
-}
+/// A matrix row by row, its rows and its columns.
+type Matrix = (Vec<f64>, usize, usize);
 
-/// `C_b = C (x) I_bs` of a cell, or `None` without extraction.
-fn extraction(space: &FunctionSpace, cell: i32, bs: usize) -> Option<(Vec<f64>, usize, usize)> {
-    let e = space.extraction()?;
-    let (n, m) = e.shape()?;
-    let c = e.cell_matrix(cell as usize)?;
+/// `C (x) I_bs`.
+fn blocked((c, n, m): Matrix, bs: usize) -> Matrix {
     let (rn, rm) = (n * bs, m * bs);
     let mut out = vec![0.0; rn * rm];
     for i in 0..n {
@@ -375,19 +409,22 @@ fn extraction(space: &FunctionSpace, cell: i32, bs: usize) -> Option<(Vec<f64>, 
             }
         }
     }
-    Some((out, rn, rm))
+    (out, rn, rm)
 }
 
-/// Block-diagonal extraction over the sides of one item, or `None`.
+/// Block-diagonal extraction over the sides of item `k`, or `None`.
 fn side_extraction(
-    space: &FunctionSpace,
-    cells: &[i32],
+    sides: &mut [Extractor<'_>],
+    k: usize,
     bs: usize,
     sizes: &[usize],
-) -> Option<(Vec<f64>, usize, usize)> {
-    let parts: Vec<_> = cells.iter().map(|&c| extraction(space, c, bs)).collect();
+) -> Result<Option<Matrix>> {
+    let mut parts = Vec::with_capacity(sides.len());
+    for s in sides {
+        parts.push(s.get(k)?.map(|c| blocked(c, bs)));
+    }
     if parts.iter().all(Option::is_none) {
-        return None;
+        return Ok(None);
     }
     let dims: Vec<(usize, usize)> = parts
         .iter()
@@ -409,7 +446,7 @@ fn side_extraction(
         r0 += r;
         c0 += c;
     }
-    Some((out, rn, rm))
+    Ok(Some((out, rn, rm)))
 }
 
 /// Evaluates `integral` on one block of work and hands each item's local
@@ -418,6 +455,59 @@ fn side_extraction(
 pub(crate) fn eval(
     work: &Work,
     integral: &Integral<'_>,
+    sink: impl FnMut(&[i32], &[i32], &[f64], f64) -> Result<()>,
+) -> Result<()> {
+    eval_with(work, integral, None, None, sink)
+}
+
+/// As [`eval`], but hands on each item's matrix times its local `x`, and no
+/// columns. False when the kernel has no action of its own (D-089).
+pub(crate) fn eval_action(
+    work: &Work,
+    integral: &Integral<'_>,
+    x: &dyn Fn(i32) -> f64,
+    sink: impl FnMut(&[i32], &[i32], &[f64], f64) -> Result<()>,
+) -> Result<bool> {
+    let trial = integral.trial.unwrap_or(integral.test);
+    if trial.extraction().is_some() || !kernel_of(work, integral).has_action() {
+        return Ok(false);
+    }
+    eval_with(work, integral, None, Some(x), sink)?;
+    Ok(true)
+}
+
+/// The kernel that runs a block of work.
+fn kernel_of<'a>(work: &Work, integral: &'a Integral<'_>) -> &'a dyn LocalKernel {
+    let compiled = integral.compiled.get(work.block as usize);
+    // A compiled kernel is checked with one cell type on both sides.
+    let same = work.minus.as_ref().is_none_or(|m| m.block == work.block);
+    match compiled.and_then(Option::as_ref) {
+        Some(k) if same || k.any_sides() => k.as_ref(),
+        _ => integral.kernel,
+    }
+}
+
+/// The new values of the qp_state field the kernel writes, for the cells
+/// of one block of work, each with its place (D-041).
+pub(crate) fn new_points(
+    work: &Work,
+    integral: &Integral<'_>,
+    old: Points<'_>,
+) -> Result<Vec<(usize, Vec<f64>)>> {
+    let mut out = Vec::new();
+    eval_with(work, integral, Some((old, &mut out)), None, |_, _, _, _| {
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+type NewPoints<'a> = (Points<'a>, &'a mut Vec<(usize, Vec<f64>)>);
+
+fn eval_with(
+    work: &Work,
+    integral: &Integral<'_>,
+    points: Option<NewPoints<'_>>,
+    action: Option<&dyn Fn(i32) -> f64>,
     mut sink: impl FnMut(&[i32], &[i32], &[f64], f64) -> Result<()>,
 ) -> Result<()> {
     let needs = integral.kernel.needs();
@@ -432,24 +522,12 @@ pub(crate) fn eval(
     let b = work.block as usize;
     let topo = test.topology();
     let rc = refcell_of(topo, work.block)?;
-    let ptest = test.elements()[b].spec().order;
-    let ptrial = if needs.out == OutKind::Matrix {
-        trial.elements()[b].spec().order
-    } else {
-        0
-    };
-    let pcoef = integral
-        .coeffs
-        .iter()
-        .map(|c| c.order(b, ptest))
-        .max()
-        .unwrap_or(0);
-    let degree = integral.degree.unwrap_or(ptest + ptrial + pcoef);
+    let degree = integral.degree_on(b);
 
     // Reference points of both sides.
     let (plus, minus, weights, fref) = match work.measure {
         MeasureKind::Dx => {
-            let r = integral.rule(&rc.name, degree)?;
+            let r = integral.rule_on(rc, degree)?;
             let side = Side {
                 block: work.block,
                 cells: work.cells.clone(),
@@ -624,6 +702,21 @@ pub(crate) fn eval(
             .collect()
     });
 
+    if work.measure != MeasureKind::Dx
+        && integral
+            .coeffs
+            .iter()
+            .any(|c| matches!(c, CoeffSource::Points(_)))
+    {
+        return Err(mismatch("qp_state fields live inside the cells"));
+    }
+    let mut state = Vec::new();
+    if let Some((old, _)) = &points {
+        for &cell in &plus.local_cells {
+            state.extend_from_slice(&old.values[old.of(work.block, cell, nq)?]);
+        }
+    }
+    let state_size = points.as_ref().map(|(old, _)| old.size);
     let batch = CellBatch {
         n_cells: nc,
         n_qp: nq,
@@ -640,6 +733,11 @@ pub(crate) fn eval(
         },
         coeffs: &cvp,
         time: integral.time,
+        items: Items {
+            cells: &work.cells,
+            facet: work.facet,
+            minus: work.minus.as_ref().map_or(&[], |m| &m.cells),
+        },
         minus: match (&bm, &gm, &cvm) {
             (Some(b), Some(gmv), Some(c)) => Some(SideView {
                 basis: b,
@@ -649,7 +747,7 @@ pub(crate) fn eval(
             }),
             _ => None,
         },
-        qp_state: None,
+        qp_state: state_size.map(|size| QpStateView::new(&mut state, size)),
     };
     let len = needs
         .out_len(&batch)
@@ -660,10 +758,60 @@ pub(crate) fn eval(
         OutKind::Vector => LocalOut::Vector(&mut out),
         OutKind::Scalar => LocalOut::Scalar(&mut out),
     };
-    integral
-        .kernel
+    let kernel = kernel_of(work, integral);
+    if let Some(x) = action {
+        let trial_of = |cells: &[i32], k: usize| trial.dofmap().cell_dofs(cells[k] as usize);
+        let sides = || [Some(&plus), minus.as_ref()].into_iter().flatten();
+        let mut u = Vec::new();
+        for k in 0..nc {
+            for s in sides() {
+                let dofs = trial_of(&s.cells, k).into_iter();
+                u.extend(dofs.map(|d| x(d + integral.place.col)));
+            }
+        }
+        let size = |t: &[(BasisTable, usize)]| needs.test.map_or(1, |i| t[i].0.ndofs * t[i].1);
+        let sizes: Vec<usize> = std::iter::once(&tp).chain(&tm).map(|t| size(t)).collect();
+        let per = sizes.iter().sum::<usize>();
+        let mut v = vec![0.0; nc * per];
+        kernel
+            .eval_action(&batch, &u, &mut v)
+            .map_err(|e| kernel_err(&work.cells, e))?;
+        if let Some(i) = v.iter().position(|x| !x.is_finite()) {
+            return Err(AssemblyError::NonFinite {
+                cell: work.cells[i / per],
+            });
+        }
+        let mut ex: Vec<_> = sides().map(|s| test.extractor(s.block, &s.cells)).collect();
+        for (k, v) in v.chunks(per).enumerate() {
+            let rows = sides().flat_map(|s| test.dofmap().cell_dofs(s.cells[k] as usize));
+            let rows: Vec<i32> = rows.map(|d| d + integral.place.row).collect();
+            match side_extraction(&mut ex, k, test.dofmap().block_size(), &sizes)? {
+                None => sink(&rows, &[], v, integral.scale)?,
+                Some((c, rn, rm)) => {
+                    let row = |i: usize| (0..rm).map(|j| c[i * rm + j] * v[j]).sum();
+                    let v: Vec<f64> = (0..rn).map(row).collect();
+                    sink(&rows, &[], &v, integral.scale)?;
+                }
+            }
+        }
+        return Ok(());
+    }
+    kernel
         .eval(&batch, lo)
         .map_err(|e| kernel_err(&work.cells, e))?;
+    if let Some((old, new)) = points {
+        let per = nq * old.size;
+        for (c, &cell) in plus.local_cells.iter().enumerate() {
+            let v = state[c * per..(c + 1) * per].to_vec();
+            if v.iter().any(|x| !x.is_finite()) {
+                return Err(AssemblyError::NonFinite {
+                    cell: plus.cells[c],
+                });
+            }
+            new.push((old.of(work.block, cell, nq)?.start, v));
+        }
+        return Ok(());
+    }
     let per = len / nc.max(1);
     if let Some(i) = out.iter().position(|v| !v.is_finite()) {
         return Err(AssemblyError::NonFinite {
@@ -679,6 +827,11 @@ pub(crate) fn eval(
         };
     let mut rows = Vec::new();
     let mut cols = Vec::new();
+    let sides = || [Some(&plus), minus.as_ref()].into_iter().flatten();
+    let mut ex_r: Vec<_> = sides().map(|s| test.extractor(s.block, &s.cells)).collect();
+    let mut ex_c: Vec<_> = sides()
+        .map(|s| trial.extractor(s.block, &s.cells))
+        .collect();
     for k in 0..nc {
         let local = &out[k * per..(k + 1) * per];
         let mut cells = vec![work.cells[k]];
@@ -717,10 +870,10 @@ pub(crate) fn eval(
         let er = if needs.out == OutKind::Scalar {
             None
         } else {
-            side_extraction(test, &cells, test.dofmap().block_size(), &sz_r)
+            side_extraction(&mut ex_r, k, test.dofmap().block_size(), &sz_r)?
         };
         let ec = if needs.out == OutKind::Matrix {
-            side_extraction(trial, &cells, trial.dofmap().block_size(), &sz_c)
+            side_extraction(&mut ex_c, k, trial.dofmap().block_size(), &sz_c)?
         } else {
             None
         };

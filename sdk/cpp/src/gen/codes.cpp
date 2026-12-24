@@ -109,6 +109,7 @@ const Code* find(std::string_view text) noexcept {
         &shm::os,
         &shm::seal_unsupported,
         &space::cell_map,
+        &space::constraint_conflict,
         &space::constraint_cycle,
         &space::dof_range,
         &space::dof_unused,

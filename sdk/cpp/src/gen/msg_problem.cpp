@@ -19,16 +19,17 @@ json CheckpointEvery2::to_json() const {
 }
 
 Constraint Constraint::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"kind"}, false);
+    const Fields f(j, at, {"kind", "pairs"}, true);
     Constraint o;
     f.need("kind", o.kind, [](const json& j, const std::string& at) { return get_choice(j, at, {"periodic", "multipoint", "linear"}); });
-    o.unknown = f.rest();
+    f.maybe("pairs", o.pairs, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_list(j, at, 2, 2, [](const json& j, const std::string& at) { return get_text(j, at); }); }); });
     return o;
 }
 
 json Constraint::to_json() const {
-    json o = write(unknown);
+    json o = json::object();
     put(o, "kind", kind);
+    put(o, "pairs", pairs);
     return o;
 }
 
@@ -44,21 +45,6 @@ json Dev::to_json() const {
     json o = json::object();
     put(o, "enabled", enabled);
     put(o, "modules", modules);
-    return o;
-}
-
-Equations Equations::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"define", "weak_form"}, true);
-    Equations o;
-    f.maybe("define", o.define, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
-    f.need("weak_form", o.weak_form, [](const json& j, const std::string& at) { return get_union<std::variant<std::string, std::map<std::string, std::string>>>(j, at, [](const json& j, const std::string& at) { return get_text(j, at); }, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_text(j, at); }); }); });
-    return o;
-}
-
-json Equations::to_json() const {
-    json o = json::object();
-    put(o, "define", define);
-    put(o, "weak_form", weak_form);
     return o;
 }
 
@@ -126,6 +112,48 @@ json Meta::to_json() const {
 
 ModuleRef parse_ModuleRef(const json& j, const std::string& at) {
     return get_text(j, at, "^[a-z0-9_-]+(\\.[a-z0-9_-]+)+@.+$");
+}
+
+Equations Equations::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"define", "params", "use", "weak_form"}, true);
+    Equations o;
+    f.maybe("define", o.define, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
+    f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("use", o.use, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
+    f.maybe("weak_form", o.weak_form, [](const json& j, const std::string& at) { return get_union<std::variant<std::string, std::map<std::string, std::string>>>(j, at, [](const json& j, const std::string& at) { return get_text(j, at); }, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_text(j, at); }); }); });
+    return o;
+}
+
+json Equations::to_json() const {
+    json o = json::object();
+    put(o, "define", define);
+    put(o, "params", params);
+    put(o, "use", use);
+    put(o, "weak_form", weak_form);
+    return o;
+}
+
+MixedPart MixedPart::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"components", "degree", "element", "function_space", "quadrature", "units"}, true);
+    MixedPart o;
+    f.maybe("components", o.components, [](const json& j, const std::string& at) { return get_union<std::variant<std::int64_t, std::string>>(j, at, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); }, [](const json& j, const std::string& at) { return get_choice(j, at, {"vector", "scalar"}); }); });
+    f.maybe("degree", o.degree, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.maybe("element", o.element, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
+    f.maybe("function_space", o.function_space, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
+    f.maybe("quadrature", o.quadrature, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
+    f.maybe("units", o.units, [](const json& j, const std::string& at) { return get_text(j, at); });
+    return o;
+}
+
+json MixedPart::to_json() const {
+    json o = json::object();
+    put(o, "components", components);
+    put(o, "degree", degree);
+    put(o, "element", element);
+    put(o, "function_space", function_space);
+    put(o, "quadrature", quadrature);
+    put(o, "units", units);
+    return o;
 }
 
 Modules Modules::parse(const json& j, const std::string& at) {
@@ -427,7 +455,7 @@ Space Space::parse(const json& j, const std::string& at) {
     f.maybe("degree", o.degree, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("element", o.element, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
     f.maybe("function_space", o.function_space, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
-    f.maybe("mixed", o.mixed, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Box<Space>(Space::parse(j, at)); }); });
+    f.maybe("mixed", o.mixed, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return MixedPart::parse(j, at); }); });
     f.maybe("quadrature", o.quadrature, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
     return o;
 }

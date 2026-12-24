@@ -9,28 +9,31 @@
 //! - [`ModuleOperator`]: fem-form's `OpEval`, one batched call of the
 //!   operator's `eval_service` per batch (D-032, D-086, D-122).
 //!
-//! fem-space's own SpaceBuilder and GeometryMap are used until a
-//! function_space module exists that needs those plugs.
+//! The plugs of a function_space module are in [`crate::space`].
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use fem_ids::codes;
+use fem_ids::{ModuleId, codes};
 use fem_mesh::{RefCell, RefCellRegistry};
 use fem_pxf::{DType, PxfBuilder, PxfObject};
 use fem_schema::ErrorObject;
 use fem_space::{BasisTable, Element, ElementSpec, LocalFunctionals, MapKind};
 use serde_json::{Value, json};
 
-use crate::abi::{RawBuf, RawData};
+use crate::abi::{RawBuf, RawData, T2Handle};
 use crate::handle::NoCallbacks;
 use crate::host::{CallSpec, Host, InstanceId};
 
-fn space_err(e: ErrorObject) -> fem_space::SpaceError {
-    fem_space::SpaceError::ElementCell {
-        element: e.module.clone().unwrap_or_else(|| "module element".into()),
-        cell: String::new(),
-        msg: format!("{}: {}", e.code.as_str(), e.message),
+pub(crate) fn space_err(e: ErrorObject) -> fem_space::SpaceError {
+    let mut known = fem_ids::ERRORS.iter().map(|c| c.code);
+    fem_space::SpaceError::Module {
+        code: known
+            .find(|c| c.as_str() == e.code.as_str())
+            .unwrap_or(codes::HOST_MODULE_ERROR),
+        module: e.module.unwrap_or_else(|| "a module".into()),
+        msg: e.message,
     }
 }
 
@@ -88,13 +91,32 @@ impl ModuleElement {
     pub fn new(
         host: Arc<Host>,
         instance: InstanceId,
-        cell_type: &str,
+        refcell: Arc<RefCell>,
         order: u8,
     ) -> Result<ModuleElement, ErrorObject> {
+        // A module that does not list a registered cell can still have an
+        // element for the built-in cell it is another name for (D-042).
+        let known = host.instance(instance);
+        let known = known
+            .as_ref()
+            .and_then(|i| i.record.capability("cell_types"));
+        let known = known.and_then(Value::as_array).cloned().unwrap_or_default();
+        let lists = |name: &str| known.iter().any(|k| k == name);
+        let mut order_kept = refcell
+            .like
+            .iter()
+            .flat_map(|l| l.vertices.iter().enumerate());
+        let asked = match lists(refcell.shape())
+            && !lists(&refcell.name)
+            && order_kept.all(|(i, v)| i == *v as usize)
+        {
+            true => refcell.shape().to_string(),
+            false => refcell.name.clone(),
+        };
         let out = host.call(
             instance,
             CallSpec::run("describe")
-                .param("cell_type", json!(cell_type))
+                .param("cell_type", json!(asked))
                 .param("order", json!(order))
                 .output("spec", "ElementSpec"),
         )?;
@@ -112,13 +134,13 @@ impl ModuleElement {
         ];
         let cell_type = m["cell_type"].as_str().unwrap_or_default().to_string();
         let reg = RefCellRegistry::builtin();
-        let (cid, _, _) = reg.resolve(&cell_type).map_err(|e| {
-            ErrorObject::new(
-                codes::HOST_PORT_TYPE,
-                format!("describe: cell type {cell_type}: {e}"),
-            )
-        })?;
-        let refcell = reg.get(cid).clone();
+        let named = reg
+            .resolve(&cell_type)
+            .map(|(id, ..)| reg.get(id).name.clone());
+        if cell_type != asked && named.is_ok_and(|n| n != asked) {
+            let m = format!("describe: the element is on {cell_type}, asked for {asked}");
+            return Err(ErrorObject::new(codes::HOST_PORT_TYPE, m));
+        }
         let dim = refcell.dim as usize;
         if dim >= 3 && per[2] > 1 {
             return Err(ErrorObject::new(
@@ -326,67 +348,117 @@ impl Element for ModuleElement {
     }
 }
 
+/// `ElementSpec/1.0` of an element, with its dof points when it has some.
+pub fn element_spec(
+    alloc: &fem_shm::Allocator,
+    e: &dyn Element,
+) -> Result<PxfObject, fem_pxf::PxfError> {
+    let mut b = PxfBuilder::of::<fem_pxf::types::ElementSpec>(alloc, e.spec().to_json());
+    if let Some(f) = e.functionals() {
+        let dim = e.refcell().dim as usize;
+        let flat: Vec<f64> = f.points.iter().flat_map(|p| p[..dim].to_vec()).collect();
+        let shape = [f.points.len(), dim];
+        let s = b.array(
+            "ref_dof_points",
+            DType::F64,
+            &shape,
+            Some(fem_units::Unit::ONE),
+        )?;
+        b.fill_from(s, &flat)?;
+    }
+    b.finish()
+}
+
 // ------------------------------------------------------------ LocalKernel
 
 /// A T2 kernel library as a [`fem_form::LocalKernel`] (D-030).
 ///
-/// Protocol: method `kernel.eval`, params `{n_cells, n_qp, out, len,
-/// basis: [{ndofs, block, dim}], coeffs}`; buffers `qweights`,
-/// `basis<i>.values`, `basis<i>.derivs`, `geom.x`, `geom.detj`,
+/// Protocol: method `kernel.eval`, params `{n_cells, n_qp, gdim, dim, out,
+/// len, time, basis: [{ndofs, block, dim}], test, trial}`; buffers
+/// `qweights`, `basis<i>.values`, `basis<i>.derivs`, `geom.x`, `geom.detj`,
 /// `geom.jinv`, `coef<i>.values`, `coef<i>.grads` (read-only) and `out`
-/// (written, overwritten).
+/// (written, overwritten). On facets also `geom.normal`; with `h` in the
+/// form `geom.h`; on interior facets the same names with `minus.` in front
+/// for the other side. A kernel that writes a qp_state field (D-041) also
+/// gets the buffer `qp_state` (the values before, to overwrite) with its
+/// size per point in the params, when the kernel wants the new values.
 pub struct CompiledKernel {
-    host: Arc<Host>,
-    instance: InstanceId,
+    module: ModuleId,
+    library: PathBuf,
     needs: fem_form::KernelNeeds,
+    /// Opened tables no thread is using. A table takes one call at a time
+    /// (D-087), so every thread that evaluates at once has its own.
+    idle: Mutex<Vec<T2Handle>>,
 }
 
 impl std::fmt::Debug for CompiledKernel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CompiledKernel")
-            .field("instance", &self.instance)
+            .field("library", &self.library)
             .finish()
     }
 }
 
+/// The buffers of one side of a batch, with their names.
+fn side_buffers<'a>(
+    prefix: &str,
+    basis: &[fem_form::BasisView<'a>],
+    jinv: &'a [f64],
+    coeffs: &[fem_form::CoefView<'a>],
+    h: &'a [f64],
+) -> Vec<(String, &'a [f64])> {
+    let mut v = Vec::new();
+    for (i, b) in basis.iter().enumerate() {
+        v.push((format!("{prefix}basis{i}.values"), b.values));
+        v.push((format!("{prefix}basis{i}.derivs"), b.derivs));
+    }
+    v.push((format!("{prefix}geom.jinv"), jinv));
+    v.push((format!("{prefix}geom.h"), h));
+    for (i, c) in coeffs.iter().enumerate() {
+        v.push((format!("{prefix}coef{i}.values"), c.values));
+        v.push((format!("{prefix}coef{i}.grads"), c.grads));
+    }
+    v
+}
+
 impl CompiledKernel {
-    /// Wraps a T2 instance and checks it against `reference` on `sample`
-    /// (relative tolerance `rtol`). A kernel that disagrees is rejected
-    /// with `form.kernel_mismatch`, citing the worst entry.
-    pub fn new(
-        host: Arc<Host>,
-        instance: InstanceId,
+    /// Opens the library `module` made and checks it against `reference`
+    /// on `sample` (relative tolerance `rtol`). A kernel that disagrees is
+    /// rejected with `form.kernel_mismatch`, citing the worst entry.
+    pub fn open(
+        module: ModuleId,
+        library: &Path,
         reference: &dyn fem_form::LocalKernel,
         sample: &fem_form::CellBatch<'_>,
         rtol: f64,
     ) -> Result<CompiledKernel, ErrorObject> {
-        let inst = host
-            .instance(instance)
-            .ok_or_else(|| ErrorObject::new(codes::HOST_NO_TIER, "no such instance"))?;
-        if inst.t2().is_none() {
-            return Err(ErrorObject::new(
-                codes::HOST_NO_TIER,
-                format!(
-                    "{}: compiled kernels must be T2 libraries (D-030)",
-                    inst.name
-                ),
-            )
-            .with_module(inst.record.id.as_str()));
-        }
         let k = CompiledKernel {
-            host,
-            instance,
+            module: module.clone(),
+            library: library.to_path_buf(),
             needs: reference.needs().clone(),
+            idle: Mutex::default(),
         };
+        let first = k.another()?;
+        k.idle.lock().unwrap_or_else(|e| e.into_inner()).push(first);
         fem_form::crosscheck(reference, &k, sample, rtol).map_err(|e| {
             ErrorObject::new(
                 codes::FORM_KERNEL_MISMATCH,
-                format!("{} disagrees with the reference evaluator: {e}", inst.name),
+                format!("{module} disagrees with the reference evaluator: {e}"),
             )
-            .with_module(inst.record.id.as_str())
+            .with_module(module.as_str())
             .with_hint("the compiled kernel is not used; the reference evaluator stays in place")
         })?;
         Ok(k)
+    }
+
+    /// The kernel also writes a qp_state field.
+    pub fn with_state(mut self, state: fem_form::QpNeed) -> CompiledKernel {
+        self.needs.qp_state = Some(state);
+        self
+    }
+
+    fn another(&self) -> Result<T2Handle, ErrorObject> {
+        T2Handle::load(self.module.clone(), &self.library, "fem_module_open_v1")
     }
 }
 
@@ -400,64 +472,41 @@ impl fem_form::LocalKernel for CompiledKernel {
         b: &fem_form::CellBatch<'_>,
         out: fem_form::LocalOut<'_>,
     ) -> fem_form::Result<()> {
-        let inst = self
-            .host
-            .instance(self.instance)
-            .ok_or_else(|| fem_form::FormError::Unsupported("instance gone".into()))?;
-        let t2 = inst.t2().expect("checked in new");
         let (kind, out) = match out {
             fem_form::LocalOut::Matrix(o) => ("matrix", o),
             fem_form::LocalOut::Vector(o) => ("vector", o),
             fem_form::LocalOut::Scalar(o) => ("scalar", o),
         };
-        let names: Vec<(String, String)> = (0..b.basis.len())
-            .map(|i| (format!("basis{i}.values"), format!("basis{i}.derivs")))
-            .collect();
-        let cnames: Vec<(String, String)> = (0..b.coeffs.len())
-            .map(|i| (format!("coef{i}.values"), format!("coef{i}.grads")))
-            .collect();
-        let mut bufs: Vec<RawBuf<'_>> = vec![RawBuf {
-            name: "qweights",
-            data: RawData::Read(b.qweights),
-        }];
-        for (bv, (v, d)) in b.basis.iter().zip(&names) {
-            bufs.push(RawBuf {
-                name: v,
-                data: RawData::Read(bv.values),
-            });
-            bufs.push(RawBuf {
-                name: d,
-                data: RawData::Read(bv.derivs),
-            });
-        }
-        bufs.push(RawBuf {
-            name: "geom.x",
-            data: RawData::Read(b.geom.x),
-        });
-        bufs.push(RawBuf {
-            name: "geom.detj",
-            data: RawData::Read(b.geom.detj),
-        });
-        bufs.push(RawBuf {
-            name: "geom.jinv",
-            data: RawData::Read(b.geom.jinv),
-        });
-        for (cv, (v, g)) in b.coeffs.iter().zip(&cnames) {
-            bufs.push(RawBuf {
-                name: v,
-                data: RawData::Read(cv.values),
-            });
-            bufs.push(RawBuf {
-                name: g,
-                data: RawData::Read(cv.grads),
-            });
+        let mut list = vec![
+            ("qweights".to_string(), b.qweights),
+            ("geom.x".to_string(), b.geom.x),
+            ("geom.detj".to_string(), b.geom.detj),
+            ("geom.normal".to_string(), b.geom.normal),
+        ];
+        list.extend(side_buffers("", b.basis, b.geom.jinv, b.coeffs, b.geom.h));
+        if let Some(m) = &b.minus {
+            list.extend(side_buffers("minus.", m.basis, m.jinv, m.coeffs, m.h));
         }
         let len = out.len();
+        let mut bufs: Vec<RawBuf<'_>> = list
+            .iter()
+            .map(|(name, data)| RawBuf {
+                name,
+                data: RawData::Read(data),
+            })
+            .collect();
         bufs.push(RawBuf {
             name: "out",
             data: RawData::Write(out),
         });
-        let params = json!({
+        let mut state = b.qp_state.map(|s| s.to_vec());
+        if let Some(s) = &mut state {
+            bufs.push(RawBuf {
+                name: "qp_state",
+                data: RawData::Write(s),
+            });
+        }
+        let mut params = json!({
             "n_cells": b.n_cells,
             "n_qp": b.n_qp,
             "gdim": b.geom.gdim,
@@ -469,9 +518,22 @@ impl fem_form::LocalKernel for CompiledKernel {
             "test": self.needs.test,
             "trial": self.needs.trial,
         });
-        t2.call_raw("kernel.eval", &params, &mut bufs, &mut NoCallbacks)
-            .map(|_| ())
-            .map_err(form_err)
+        if let Some(s) = &b.qp_state {
+            params["qp_state"] = json!(s.size);
+        }
+        let idle = || self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        let free = idle().pop();
+        let t2 = match free {
+            Some(t) => t,
+            None => self.another().map_err(form_err)?,
+        };
+        let done = t2.call_raw("kernel.eval", &params, &mut bufs, &mut NoCallbacks);
+        idle().push(t2);
+        done.map_err(form_err)?;
+        if let (Some(new), Some(s)) = (state, &b.qp_state) {
+            s.values.iter().zip(new).for_each(|(to, v)| to.set(v));
+        }
+        Ok(())
     }
 }
 

@@ -36,6 +36,30 @@ pub struct GeomTable {
     pub jinv: Vec<f64>,
 }
 
+impl GeomTable {
+    /// The table for given points and Jacobians; determinants and inverses
+    /// follow from the Jacobians.
+    pub fn from_map(npts: usize, gdim: usize, dim: usize, x: Vec<f64>, j: Vec<f64>) -> GeomTable {
+        let rows = x.len() / gdim.max(1);
+        let mut t = GeomTable {
+            ncells: rows / npts.max(1),
+            npts,
+            gdim,
+            dim,
+            x,
+            detj: vec![0.0; rows],
+            jinv: vec![0.0; rows * dim * gdim],
+            j,
+        };
+        let k = gdim * dim;
+        for r in 0..rows {
+            let inv = &mut t.jinv[r * k..(r + 1) * k];
+            t.detj[r] = invert_jacobian(&t.j[r * k..(r + 1) * k], gdim, dim, inv);
+        }
+        t
+    }
+}
+
 /// Reference -> physical map (D-082).
 pub trait GeometryMap: Send + Sync + Debug {
     /// Space dimension.
@@ -58,15 +82,22 @@ pub trait GeometryMap: Send + Sync + Debug {
 pub struct NodeGeometry {
     gdim: usize,
     points: Vec<f64>,
-    blocks: Vec<(Arc<Lagrange>, Vec<i32>, usize)>,
+    blocks: Vec<(Arc<dyn Element>, Vec<i32>, usize)>,
 }
 
 impl NodeGeometry {
     /// The map of a mesh. Polygon blocks have no node map (D-021).
     pub fn new(mesh: &Mesh) -> Result<NodeGeometry> {
+        NodeGeometry::with(mesh, &[])
+    }
+
+    /// The same, with these elements, one per block, for the cells the
+    /// kernel has no basis for (D-042). Such an element must have its dofs
+    /// at the nodes of the mesh.
+    pub fn with(mesh: &Mesh, elements: &[Arc<dyn Element>]) -> Result<NodeGeometry> {
         let points = mesh.points().to_vec::<f64>()?;
         let mut blocks = Vec::new();
-        for b in mesh.blocks() {
+        for (i, b) in mesh.blocks().iter().enumerate() {
             match b {
                 CellBlock::Fixed {
                     refcell,
@@ -74,7 +105,16 @@ impl NodeGeometry {
                     conn,
                     ..
                 } => {
-                    let el = Arc::new(Lagrange::on(refcell.clone(), *order)?);
+                    let nodes = refcell.layout(*order).map(|l| &l.points);
+                    let own = elements.get(i).filter(|e| {
+                        let at = e.functionals().map(|f| &f.points);
+                        at.is_some() && at == nodes
+                    });
+                    let el: Arc<dyn Element> = match (Lagrange::on(refcell.clone(), *order), own) {
+                        (Ok(l), _) => Arc::new(l),
+                        (Err(_), Some(e)) => e.clone(),
+                        (Err(e), None) => return Err(e),
+                    };
                     let k = conn.shape()[1];
                     blocks.push((el, conn.to_vec::<i32>()?, k));
                 }

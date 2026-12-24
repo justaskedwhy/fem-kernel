@@ -515,6 +515,7 @@ fn run(k: &dyn LocalKernel, tri: &Tri, coefs: &[(Vec<f64>, Vec<f64>)], block: us
         .collect();
     let basis: Vec<BasisView> = k.needs().fields.iter().map(|_| tri.basis(block)).collect();
     let batch = CellBatch {
+        items: Default::default(),
         n_cells: 1,
         n_qp: 3,
         qweights: &QW,
@@ -890,6 +891,7 @@ fn crosscheck_rejects_a_kernel_that_differs() {
     }];
     let basis = [tri.basis(1)];
     let batch = CellBatch {
+        items: Default::default(),
         n_cells: 1,
         n_qp: 3,
         qweights: &QW,
@@ -1011,6 +1013,7 @@ fn a_batch_of_cells_gives_each_cell_its_own_matrix() {
         .collect();
     let basis = [t1.basis(2)];
     let batch = CellBatch {
+        items: Default::default(),
         n_cells: 2,
         n_qp: 3,
         qweights: &QW,
@@ -1135,6 +1138,7 @@ fn interior_facet_jump_and_avg() {
             })
             .collect();
         let batch = CellBatch {
+            items: Default::default(),
             n_cells: 1,
             n_qp: 2,
             qweights: &FW,
@@ -1255,6 +1259,7 @@ fn qp_state_is_written_at_every_point() {
         let mut out = vec![0.0; out_len];
         {
             let batch = CellBatch {
+                items: Default::default(),
                 n_cells: 1,
                 n_qp: 3,
                 qweights: &QW,
@@ -1387,6 +1392,7 @@ fn run_try(
         .collect();
     let basis: Vec<BasisView> = k.needs().fields.iter().map(|_| tri.basis(1)).collect();
     let batch = CellBatch {
+        items: Default::default(),
         n_cells: 1,
         n_qp: 3,
         qweights: &QW,

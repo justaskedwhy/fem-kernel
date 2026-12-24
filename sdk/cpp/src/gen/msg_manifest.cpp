@@ -252,8 +252,9 @@ json Service::to_json() const {
 }
 
 ManifestProvides ManifestProvides::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"operator", "service"}, true);
+    const Fields f(j, at, {"cell_type", "operator", "service"}, true);
     ManifestProvides o;
+    f.maybe("cell_type", o.cell_type, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); }); });
     f.maybe("operator", o.operator_, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Operator::parse(j, at); }); });
     f.maybe("service", o.service, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Service::parse(j, at); }); });
     return o;
@@ -261,6 +262,7 @@ ManifestProvides ManifestProvides::parse(const json& j, const std::string& at) {
 
 json ManifestProvides::to_json() const {
     json o = json::object();
+    put(o, "cell_type", cell_type);
     put(o, "operator", operator_);
     put(o, "service", service);
     return o;

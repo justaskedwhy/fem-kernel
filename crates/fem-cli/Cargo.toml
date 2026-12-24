@@ -26,6 +26,7 @@ fem-host.workspace = true
 fem-exec.workspace = true
 fem-tools.workspace = true
 # Only for the test module binary (shared source with fem-host's).
+blake3.workspace = true
 fem-pxf.workspace = true
 fem-shm.workspace = true
 fem-transport.workspace = true

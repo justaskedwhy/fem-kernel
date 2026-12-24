@@ -78,12 +78,11 @@ impl ::std::convert::From<Quantity> for CheckpointEvery {
         Self::Quantity(value)
     }
 }
-#[doc = "Periodic, multipoint or general linear constraint (D-022); other keys depend on kind"]
+#[doc = "Periodic, multipoint or general linear constraint (D-022)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
     Clone,
-    Copy,
     Debug,
     Eq,
     Hash,
@@ -91,8 +90,12 @@ impl ::std::convert::From<Quantity> for CheckpointEvery {
     PartialEq,
     PartialOrd,
 )]
+#[serde(deny_unknown_fields)]
 pub struct Constraint {
     pub kind: ConstraintKind,
+    #[doc = "periodic: pairs of boundary tags; the unknowns on the second equal those on the first"]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub pairs: ::std::vec::Vec<[::std::string::String; 2usize]>,
 }
 #[doc = "`ConstraintKind`"]
 #[derive(
@@ -327,15 +330,30 @@ impl ::std::str::FromStr for EigenWhich {
         }
     }
 }
-#[doc = "What is solved"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
+#[doc = "What is solved: a weak form, or a formulation module in its place (`use`, D-134)"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Equations {
     #[doc = "\"name = expression\", evaluated in order (D-031)"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub define: ::std::vec::Vec<::std::string::String>,
+    #[doc = "Module parameters; checked against the module's own schema at plan time"]
+    #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
+    pub params: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    #[serde(
+        rename = "use",
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub use_: ::std::option::Option<ModuleRef>,
     #[doc = "Weak form; one per field for mixed problems (D-028)"]
-    pub weak_form: EquationsWeakForm,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub weak_form: ::std::option::Option<EquationsWeakForm>,
 }
 #[doc = "Weak form; one per field for mixed problems (D-028)"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
@@ -1079,6 +1097,172 @@ pub struct Meta {
     pub name: ::std::option::Option<::std::string::String>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub tags: ::std::vec::Vec<::std::string::String>,
+}
+#[doc = "One part of a mixed space: the space and unit of one unknown (D-134)"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct MixedPart {
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub components: ::std::option::Option<MixedPartComponents>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub degree: ::std::option::Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub element: ::std::option::Option<ModuleRef>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub function_space: ::std::option::Option<ModuleRef>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub quadrature: ::std::option::Option<ModuleRef>,
+    #[doc = "Unit of this part; default: the field's `units`"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub units: ::std::option::Option<::std::string::String>,
+}
+#[doc = "`MixedPartComponents`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(untagged)]
+pub enum MixedPartComponents {
+    Integer(::std::num::NonZeroU64),
+    String(MixedPartComponentsString),
+}
+impl ::std::convert::From<::std::num::NonZeroU64> for MixedPartComponents {
+    fn from(value: ::std::num::NonZeroU64) -> Self {
+        Self::Integer(value)
+    }
+}
+impl ::std::convert::From<MixedPartComponentsString> for MixedPartComponents {
+    fn from(value: MixedPartComponentsString) -> Self {
+        Self::String(value)
+    }
+}
+impl ::std::convert::TryFrom<&str> for MixedPartComponents {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MixedPartComponents {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for MixedPartComponents {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match self {
+            Self::Integer(x) => x.fmt(f),
+            Self::String(x) => x.fmt(f),
+        }
+    }
+}
+impl ::std::str::FromStr for MixedPartComponents {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if let Ok(v) = value.parse() {
+            Ok(Self::Integer(v))
+        } else if let Ok(v) = value.parse() {
+            Ok(Self::String(v))
+        } else {
+            Err("string conversion failed for all variants".into())
+        }
+    }
+}
+#[doc = "`MixedPartComponentsString`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum MixedPartComponentsString {
+    #[serde(rename = "vector")]
+    Vector,
+    #[serde(rename = "scalar")]
+    Scalar,
+}
+impl ::std::convert::TryFrom<&str> for MixedPartComponentsString {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MixedPartComponentsString {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for MixedPartComponentsString {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Vector => f.write_str("vector"),
+            Self::Scalar => f.write_str("scalar"),
+        }
+    }
+}
+impl ::std::str::FromStr for MixedPartComponentsString {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "vector" => Ok(Self::Vector),
+            "scalar" => Ok(Self::Scalar),
+            _ => Err("invalid value".into()),
+        }
+    }
 }
 #[doc = "Module id at a version range, e.g. \"fem.ref.bdf@^1\" (D-104, D-105)"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -1948,7 +2132,7 @@ pub struct Space {
     pub function_space: ::std::option::Option<ModuleRef>,
     #[doc = "Sub-spaces of a mixed space, e.g. Taylor-Hood"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
-    pub mixed: ::std::vec::Vec<Space>,
+    pub mixed: ::std::vec::Vec<MixedPart>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",

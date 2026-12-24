@@ -40,8 +40,8 @@ pub(crate) fn check(obj: &PxfObject) -> Result<()> {
     }
 
     // Which spec each array matches, and which `*` instances exist.
-    let mut matched: Vec<(&PxfArray, &str, &ArraySpec, Option<u32>)> = Vec::new();
-    let mut instances: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
+    let mut matched: Vec<(&PxfArray, &str, &ArraySpec, Option<&str>)> = Vec::new();
+    let mut instances: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
     for (path, arr) in obj.arrays() {
         let (a, inst) = spec
             .match_path(path.as_str())
@@ -57,7 +57,7 @@ pub(crate) fn check(obj: &PxfObject) -> Result<()> {
         if !a.required {
             continue;
         }
-        let insts: Vec<Option<u32>> = if a.path.contains('*') {
+        let insts: Vec<Option<&str>> = if a.path.contains('*') {
             instances
                 .get(&prefix(&a.path))
                 .map(|s| s.iter().map(|i| Some(*i)).collect())
@@ -134,7 +134,7 @@ fn prefix(pattern: &str) -> String {
     pattern.split('*').next().unwrap_or(pattern).to_string()
 }
 
-fn sym_key(name: &str, per_instance: bool, inst: Option<u32>) -> String {
+fn sym_key(name: &str, per_instance: bool, inst: Option<&str>) -> String {
     match (per_instance, inst) {
         (true, Some(i)) => format!("{name}*{i}"),
         _ => name.to_string(),
@@ -185,7 +185,7 @@ fn check_unit(path: &str, rule: UnitRule, arr: &PxfArray) -> Result<()> {
 fn bind_shape(
     path: &str,
     a: &ArraySpec,
-    inst: Option<u32>,
+    inst: Option<&str>,
     shape: &[usize],
     syms: &mut BTreeMap<String, Binding>,
 ) -> Result<()> {

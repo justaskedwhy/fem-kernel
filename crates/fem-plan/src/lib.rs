@@ -11,11 +11,15 @@
 pub mod diag;
 pub mod expect;
 pub mod expr;
+pub mod files;
+pub mod formulation;
 pub mod graph;
 pub mod load;
 pub mod lower;
+mod mixed;
 pub mod plan;
 pub mod resolve;
+pub mod rewrite;
 pub mod runfolder;
 pub mod units;
 

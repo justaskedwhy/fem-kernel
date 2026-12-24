@@ -1,0 +1,26 @@
+manifest_version = 1
+
+[module]
+id = "test.history"
+version = "0.1.0"
+type = "formulation"
+license = "Apache-2.0"
+language = "cpp"
+
+[interface]
+implements = ["formulation/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libhistory_T2.so"
+
+[[storage]]
+name = "n"
+kind = "qp_state"
+units = "1"
+
+[[storage]]
+name = "last"
+kind = "qp_state"
+units = "Pa"
+shape = [2]

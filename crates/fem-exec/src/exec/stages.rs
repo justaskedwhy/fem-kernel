@@ -36,6 +36,9 @@ impl Stages for Run {
                 "apply" => Work::here(move |r: &mut Run| r.transform(&u)),
                 "describe" => Work::here(move |r: &mut Run| r.element_module(&u)),
                 "rule" => Work::here(move |r: &mut Run| r.quadrature_module(&u)),
+                "build" => return self.space_module(&u),
+                "values" => return self.bc_module(&u),
+                "compile" => return self.compile(&u),
                 "init" => Work::here(move |r: &mut Run| r.init_integrator(&u)),
                 "step" => Work::here(move |r: &mut Run| r.step(&u)),
                 "eigen" => Work::here(move |r: &mut Run| r.eigen(&u)),
@@ -45,14 +48,19 @@ impl Stages for Run {
                 _ => return Err(missing()),
             });
         }
+        if let NodeKind::Span { slot } = &node.kind {
+            let s = self.pipe.spans.iter().find(|s| s.slot.slot == *slot);
+            let s = s.cloned().ok_or_else(missing)?;
+            return Ok(Work::here(move |r: &mut Run| r.span(&s)));
+        }
         if let Some(f) = node.name.strip_prefix("space.") {
-            return self.space(f);
+            return self.space(f, None);
         }
         Ok(match node.name.as_str() {
             "relower" => Work::here(Run::relower),
             "topology" => return self.topology(),
             "constraints" => self.constraints(),
-            "kernels" => self.kernels(),
+            "kernels" => return self.kernels(),
             "plans" => self.plans(),
             "halve_dt" => Work::here(Run::halve_dt),
             "initial" => Work::here(Run::initial),
@@ -71,6 +79,7 @@ impl Stages for Run {
             "commit_modes" => Work::here(Run::commit_modes),
             "output" => Work::here(Run::output),
             "node_fields" => Work::here(Run::node_fields),
+            "commit_solved" => return self.commit_solved(),
             "measure" => Work::here(Run::measure),
             "report" => Work::here(Run::report),
             _ => return Err(missing()),

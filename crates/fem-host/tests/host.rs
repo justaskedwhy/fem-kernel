@@ -674,27 +674,6 @@ fn a_t2_kernel_that_disagrees_with_the_reference_evaluator_is_rejected() {
     let env = Env::new();
     let good = t2_library(&env.root, "1.0");
     let bad = t2_library(&env.root, "1.01");
-    write_module(
-        &env.modules(),
-        &Mod {
-            id: "test.good",
-            ty: "form_compiler",
-            tier: "T2",
-            ..Mod::default()
-        },
-        Some(&good),
-    );
-    write_module(
-        &env.modules(),
-        &Mod {
-            id: "test.bad",
-            ty: "form_compiler",
-            tier: "T2",
-            ..Mod::default()
-        },
-        Some(&bad),
-    );
-    let host = env.host(false, |_| {});
     let mut syms = Symbols::new(2, 2);
     syms.trial("u", 1, fem_units::Unit::ONE).test("v", "u");
     let form = parse_form("u*v*dx", &syms).unwrap();
@@ -726,6 +705,7 @@ fn a_t2_kernel_that_disagrees_with_the_reference_evaluator_is_rejected() {
     };
     let bases = vec![basis; reference.needs().fields.len()];
     let batch = CellBatch {
+        items: Default::default(),
         n_cells: 1,
         n_qp: 4,
         qweights: &w,
@@ -744,8 +724,8 @@ fn a_t2_kernel_that_disagrees_with_the_reference_evaluator_is_rejected() {
         minus: None,
         qp_state: None,
     };
-    let gi = host.start("test.good@0.1", "good", json!({})).unwrap();
-    let k = CompiledKernel::new(host.clone(), gi, &reference, &batch, 1e-12).unwrap();
+    let id = || fem_ids::ModuleId::new("test.compiler");
+    let k = CompiledKernel::open(id(), &good, &reference, &batch, 1e-12).unwrap();
     let mut out = vec![0.0; 16];
     k.eval(&batch, fem_form::LocalOut::Matrix(&mut out))
         .unwrap();
@@ -753,8 +733,7 @@ fn a_t2_kernel_that_disagrees_with_the_reference_evaluator_is_rejected() {
         (out.iter().sum::<f64>() - 1.0).abs() < 1e-12,
         "mass matrix sums to the area"
     );
-    let bi = host.start("test.bad@0.1", "bad", json!({})).unwrap();
-    let e = CompiledKernel::new(host.clone(), bi, &reference, &batch, 1e-6).unwrap_err();
+    let e = CompiledKernel::open(id(), &bad, &reference, &batch, 1e-6).unwrap_err();
     assert_eq!(e.code.as_str(), "form.kernel_mismatch");
 }
 
@@ -788,11 +767,12 @@ fn module_elements_and_operators_back_the_kernel_plugs() {
     );
     let host = env.host(false, |_| {});
     let q1 = host.start("test.q1@0.1", "q1", json!({})).unwrap();
-    let el = ModuleElement::new(host.clone(), q1, "quad", 1).unwrap();
-    assert_eq!(el.ndofs(), 4);
     let reg = fem_mesh::RefCellRegistry::builtin();
     let (quad, _, _) = reg.resolve("quad").unwrap();
-    let lag = fem_space::Lagrange::on(reg.get(quad).clone(), 1).unwrap();
+    let quad = reg.get(quad).clone();
+    let el = ModuleElement::new(host.clone(), q1, quad.clone(), 1).unwrap();
+    assert_eq!(el.ndofs(), 4);
+    let lag = fem_space::Lagrange::on(quad, 1).unwrap();
     let pts = [[0.2, 0.3, 0.0], [0.9, 0.1, 0.0]];
     let mut a = fem_space::BasisTable::default();
     let mut b = fem_space::BasisTable::default();

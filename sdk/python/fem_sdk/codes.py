@@ -282,6 +282,8 @@ class shm:
 class space:
     #: CellMap does not fit the meshes, or a point lies in none of its cells
     cell_map = Code("space.cell_map", "invalid_input")
+    #: Two conditions want different things of one dof
+    constraint_conflict = Code("space.constraint_conflict", "invalid_input")
     #: Constraints depend on each other in a loop
     constraint_cycle = Code("space.constraint_cycle", "invalid_input")
     #: DofMap out of range
@@ -560,6 +562,7 @@ ALL = {
     "shm.os": shm.os,
     "shm.seal_unsupported": shm.seal_unsupported,
     "space.cell_map": space.cell_map,
+    "space.constraint_conflict": space.constraint_conflict,
     "space.constraint_cycle": space.constraint_cycle,
     "space.dof_range": space.dof_range,
     "space.dof_unused": space.dof_unused,

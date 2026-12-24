@@ -14,7 +14,7 @@
 //!   tensor order (a, b, c, d with a->b the first axis and a->c the second),
 //!   so walking around it goes a, b, d, c.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -105,6 +105,20 @@ pub struct RefCell {
     pub vtk_map: Option<Vec<u16>>,
     /// Permutation from Gmsh node order to pxf-1, for registered cells.
     pub gmsh_map: Option<Vec<u16>>,
+    /// The built-in cell a registered one has the shape of.
+    pub like: Option<Like>,
+    /// Module that has quadrature rules for this cell (D-042).
+    pub quadrature: Option<String>,
+}
+
+/// A registered cell that is a built-in one under another name, perhaps
+/// with its vertices in another order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Like {
+    /// The built-in cell.
+    pub cell: String,
+    /// `vertices[v]`: the registered cell's number for its vertex `v`.
+    pub vertices: Vec<u16>,
 }
 
 /// Highest Lagrange order with a built-in node layout.
@@ -133,6 +147,40 @@ impl RefCell {
         } else {
             self.sub_entities(d).len()
         }
+    }
+
+    /// The built-in cell with this shape, which gives the polynomials and
+    /// the quadrature; the cell's own name when there is none.
+    pub fn shape(&self) -> &str {
+        self.like.as_ref().map_or(&self.name, |l| &l.cell)
+    }
+
+    /// Finds the built-in cell with the same vertices, edges and faces.
+    fn find_like(&self, builtin: &RefCellRegistry) -> Option<Like> {
+        let same = |c: &Arc<RefCell>| -> Option<Like> {
+            if c.dim != self.dim || c.num_vertices() != self.num_vertices() {
+                return None;
+            }
+            let own = |x: &[f64; 3]| self.vertices.iter().position(|y| dist(x, y) < 1e-12);
+            let vertices: Vec<u16> = c
+                .vertices
+                .iter()
+                .map(|x| own(x).map(|i| i as u16))
+                .collect::<Option<_>>()?;
+            // The same sets of vertices in every dimension.
+            let sets = |r: &RefCell, d: u8, to: &dyn Fn(u8) -> u16| {
+                let set = |e: &Ent| e.iter().map(|v| to(*v)).collect();
+                let all = r.sub_entities(d).iter().map(set);
+                all.collect::<BTreeSet<BTreeSet<u16>>>()
+            };
+            let renamed = |v: u8| vertices[v as usize];
+            let equal = (1..self.dim).all(|d| sets(c, d, &renamed) == sets(self, d, &u16::from));
+            equal.then(|| Like {
+                cell: c.name.clone(),
+                vertices: vertices.clone(),
+            })
+        };
+        builtin.cells.iter().find_map(same)
     }
 
     /// Number of vertices.
@@ -177,6 +225,8 @@ impl RefCell {
             orders: Vec::new(),
             vtk_map: None,
             gmsh_map: None,
+            like: None,
+            quadrature: None,
         };
         let max = if name == "point" { 1 } else { MAX_ORDER };
         cell.orders = (1..=max).map(|p| cell.make_layout(p)).collect();
@@ -206,6 +256,8 @@ impl RefCell {
             vtk_map: Option<Vec<u16>>,
             #[serde(default)]
             gmsh_map: Option<Vec<u16>>,
+            #[serde(default)]
+            quadrature: Option<String>,
         }
         let name = desc
             .get("name")
@@ -321,8 +373,11 @@ impl RefCell {
             orders: Vec::new(),
             vtk_map: d.vtk_map,
             gmsh_map: d.gmsh_map,
+            like: None,
+            quadrature: d.quadrature,
         };
-        // A registered cell has its vertices as its only nodes (order 1).
+        cell.like = cell.find_like(&RefCellRegistry::builtin());
+        // The nodes of a registered cell in a mesh are its vertices.
         let mut layout = NodeLayout {
             order: 1,
             points: cell.vertices.clone(),
@@ -335,12 +390,21 @@ impl RefCell {
             layout.entity_nodes[dd as usize] = vec![Vec::new(); cell.count(dd)];
         }
         cell.orders = vec![layout];
+        // Elements of higher order need the nodes of the shape.
+        if cell.like.is_some() {
+            cell.orders.extend(
+                (2..=MAX_ORDER)
+                    .map(|p| cell.make_layout(p))
+                    .collect::<Vec<_>>(),
+            );
+        }
         Ok(cell)
     }
 
-    /// Generates the pxf-1 layout of order `p` for a built-in cell.
+    /// Generates the pxf-1 layout of order `p` for the shape of a built-in
+    /// cell.
     fn make_layout(&self, p: u8) -> NodeLayout {
-        let pts = match self.name.as_str() {
+        let pts = match self.shape() {
             "point" => vec![[0.0; 3]],
             "line" | "quad" | "hex" => tensor_points(self.dim, p),
             "wedge" => {

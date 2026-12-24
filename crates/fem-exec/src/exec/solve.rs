@@ -8,8 +8,9 @@ use fem_store::{StateSet, StepStage};
 
 use super::*;
 use crate::engine::{Newton, NewtonStep};
+use crate::files::Data;
 use crate::sched::{Flow, Work};
-use crate::system::At;
+use crate::system::{At, StartValues};
 
 /// The time loop between two of its nodes.
 pub(super) struct TimeLoop {
@@ -65,12 +66,33 @@ impl Run {
 
     /// The `k`-th entry of `[initial.<field>]` (0 = value, 1 = rate, ...)
     /// per component, and whether to interpolate it; `None` when not given.
-    fn initial_data(&self, field: &lower::FieldDef, k: usize) -> Option<(Vec<Val>, bool)> {
-        let ini = self.problem.doc.initial.get(&field.name)?;
-        let v = ini.extra.get(INITIAL[k])?;
-        let v = self.ucx.values(v, field.ncomp).ok()?;
+    fn initial_data(
+        &self,
+        sys: &Arc<System>,
+        field: &lower::FieldDef,
+        k: usize,
+    ) -> Res<Option<(StartValues, bool)>> {
+        let ini = self.problem.doc.initial.get(&field.name);
+        let Some((ini, v)) = ini.and_then(|i| Some((i, i.extra.get(INITIAL[k])?))) else {
+            let v = Val::Const(field.initial, field.unit);
+            let start = k == 0 && field.initial != 0.0;
+            return Ok(start.then(|| (StartValues::Values(vec![v; field.ncomp]), false)));
+        };
+        let bad = |e: String| ErrorObject::new(codes::PLAN_INITIAL_CONDITIONS, e);
+        let v = match self.ucx.file(v) {
+            None => StartValues::Values(self.ucx.values(v, field.ncomp).map_err(bad)?),
+            Some(f) => {
+                let (s, f) = (sys.clone(), f.map_err(bad)?);
+                let i = sys.fields.iter().position(|x| x.def.name == field.name);
+                let i = i.unwrap_or_default();
+                let store = self.eng.store.clone();
+                let read =
+                    move |ctx: &_| Data::new(ctx, &store, &s.fields[i..=i], &f).map(Arc::new);
+                StartValues::File(self.eng.par("initial", read)?)
+            }
+        };
         let interp = serde_json::to_value(ini.method).ok() == Some(json!("interpolate"));
-        Some((v, interp))
+        Ok(Some((v, interp)))
     }
 
     /// Initial data of every field: projected (default) or interpolated,
@@ -78,20 +100,39 @@ impl Run {
     fn initial_state(&self, sys: &Arc<System>, k: usize, t: f64, project: bool) -> Res<Vec<f64>> {
         let mut u = vec![0.0; sys.n()];
         for (i, f) in sys.fields.iter().enumerate() {
-            let Some((v, interp)) = self.initial_data(&f.def, k) else {
+            let Some((v, interp)) = self.initial_data(sys, &f.def, k)? else {
                 continue;
             };
-            let x = if interp || !project {
-                sys.interpolate(i, &v, t)?
-            } else {
-                self.project(sys, i, v, t, k as u8)?
+            // Without points or an interpolation of its own, a space gets
+            // the projection (D-043).
+            let direct = f.space.interpolates()
+                || f.space.dofmap().dof_coords().is_some() && f.space.extraction().is_none();
+            let direct = (interp || !project) && direct;
+            let s = sys.clone();
+            let x = match &v {
+                StartValues::Values(v) if direct => {
+                    let v = v.clone();
+                    let at = move |ctx: &_| s.interpolate(ctx, i, &v, t).map(Some);
+                    self.eng.par("interpolate", at)?
+                }
+                // Dof values of the field itself are taken as they are.
+                StartValues::File(f) if direct || f.is_of(&s.fields[i].space) => {
+                    let f = f.clone();
+                    let at = move |ctx: &_| Ok(f.at_dofs(ctx, &s.fields[i].space));
+                    self.eng.par("interpolate", at)?
+                }
+                _ => None,
+            };
+            let x = match x {
+                Some(x) => x,
+                None => self.project(sys, i, v, t, k as u8)?,
             };
             u[f.range()].copy_from_slice(&x);
         }
         sys.apply_constraints(&u, t, k as u8, false)
     }
 
-    fn project(&self, sys: &Arc<System>, i: usize, v: Vec<Val>, t: f64, k: u8) -> Res<Vec<f64>> {
+    fn project(&self, sys: &Arc<System>, i: usize, v: StartValues, t: f64, k: u8) -> Res<Vec<f64>> {
         let s = sys.clone();
         let (a, b) = self
             .eng
@@ -108,18 +149,29 @@ impl Run {
 
     /// Initial values that contradict the boundary values are an error
     /// (D-036).
-    fn check_initial(&self, sys: &System, t0: f64) -> Res<()> {
-        let given: Vec<Option<Vec<Val>>> = sys
-            .fields
-            .iter()
-            .map(|f| self.initial_data(&f.def, 0).map(|v| v.0))
-            .collect();
-        let at = |f: usize, c: usize, x: &[f64; 3]| given[f].as_ref().map(|v| v[c].at(x, t0));
-        match sys.constraint_mismatch(&at, t0) {
+    fn check_initial(&self, sys: &Arc<System>, t0: f64) -> Res<()> {
+        let mut given = Vec::new();
+        for (i, f) in sys.fields.iter().enumerate() {
+            let v = self.initial_data(sys, &f.def, 0)?.map(|v| v.0);
+            let dofs = match &v {
+                Some(StartValues::File(d)) => {
+                    let (s, d) = (sys.clone(), d.clone());
+                    let at = move |ctx: &_| Ok(d.at_dofs(ctx, &s.fields[i].space));
+                    self.eng.par("initial", at)?
+                }
+                _ => None,
+            };
+            given.push((v, dofs));
+        }
+        let at = |f: usize, dof: usize, x: &[f64; 3]| match &given[f] {
+            (Some(StartValues::Values(v)), _) => Some(v[dof % v.len()].at(x, t0)),
+            (_, dofs) => dofs.as_ref().map(|v| v[dof]),
+        };
+        match sys.conditions.mismatch(&at, t0)? {
             None => Ok(()),
-            Some((field, x, a, b)) => Err(ErrorObject::new(
+            Some((i, x, a, b)) => Err(ErrorObject::new(
                 codes::PLAN_INITIAL_CONDITIONS,
-                format!("the initial value {a} of {field} does not match the boundary value {b} at {x:?}, t = {t0} (D-036)"),
+                format!("the initial value {a} of {} does not match the boundary value {b} at {x:?}, t = {t0} (D-036)", sys.fields[i].def.name),
             )
             .with_stage("solve")),
         }
@@ -134,10 +186,12 @@ impl Run {
         let t = start.and_then(|q| self.ucx.time(&q).ok());
         self.t = t.map_or(0.0, |x| x.0);
         self.u = self.initial_state(&sys, 0, self.t, false)?;
+        self.start_points(&sys, self.t)?;
         Ok(Flow::Next)
     }
 
     pub(super) fn commit_solution(&mut self) -> Res<Flow> {
+        self.commit_points(&self.u, self.t)?;
         self.due.push(Due::now(self.u.clone(), self.t, 0));
         self.last = Some((std::mem::take(&mut self.u), self.t));
         Ok(Flow::Next)
@@ -218,6 +272,7 @@ impl Run {
         let times = self.times.clone().expect("stepped");
         self.t = times.start;
         self.u = self.initial_state(&sys, 0, self.t, false)?;
+        self.start_points(&sys, self.t)?;
         self.due.push(Due::now(self.u.clone(), self.t, 0));
         let n = ((times.end - times.start) / times.dt0 - 1e-9).ceil();
         self.loads = Loads {
@@ -253,6 +308,7 @@ impl Run {
 
     pub(super) fn commit_load(&mut self) -> Res<Flow> {
         self.written.clear();
+        self.commit_points(&self.u, self.t)?;
         let times = self.times.as_ref().expect("stepped");
         let (k, t) = (self.loads.k, self.t);
         self.steps = k;
@@ -273,7 +329,7 @@ impl Run {
     /// `K` and `M` of `K phi = lambda M phi` on the free dofs (D-117).
     pub(super) fn eigen_matrices(&mut self) -> Res<Work<Run>> {
         let sys = self.eng.system()?;
-        let cons = sys.constraints(0.0, 0);
+        let cons = sys.constraints(0.0, 0)?;
         if cons
             .rhs
             .as_ref()
@@ -291,7 +347,7 @@ impl Run {
                 let reduced = |order: f64| {
                     let name = sys.forms.op_name(order);
                     let a = sys.matrix(ctx, &[(1.0, sys.named(&name)?)], At::time(0.0))?;
-                    let cons = sys.constraints(0.0, 0);
+                    let cons = sys.constraints(0.0, 0)?;
                     fem_assembly::reduced_system(&a, None, &cons).map_err(asm_err)
                 };
                 let object = |a: &fem_assembly::CsrMatrix, unit| {
@@ -407,6 +463,7 @@ impl Run {
         let states = (0..sys.forms.states())
             .map(|k| self.initial_state(&sys, k, t, true))
             .collect::<Res<Vec<_>>>()?;
+        self.start_points(&sys, t)?;
         self.due.push(Due::now(states[0].clone(), t, 0));
         self.start_loop(Start {
             states,
@@ -619,13 +676,23 @@ impl Run {
             }
             Ok(())
         };
-        if let Err(e) = take(l) {
+        let u = take(l).and_then(|()| Engine::read_slot(&l.state.scratch()[0]));
+        let u = match u {
+            Ok(u) => u,
+            Err(e) => {
+                self.discard(stage);
+                return Err(blame(e, m));
+            }
+        };
+        if let Err(e) = self.write_points(&sys, &u, t_new) {
             self.discard(stage);
-            return Err(blame(e, m));
+            return Err(e);
         }
         self.eng.with_store_ctx("commit", move |st, ctx| {
             stage.commit(st, ctx).map_err(store_err)
         })?;
+        self.see_points(&sys)?;
+        let l = self.time.as_mut().ok_or_else(no_loop)?;
         l.state.swap();
         l.rejects = 0;
         l.t = t_new;
@@ -723,15 +790,26 @@ impl Run {
             .map(|&o| json!({"order": o, "matrix": f.op_name(o), "form": text(o)}))
             .collect();
         let densities: Vec<Value> = f
-            .eqs
-            .iter()
-            .flat_map(|e| &e.time.densities)
-            .map(|d| {
+            .densities()
+            .into_iter()
+            .map(|(d, matrix)| {
                 let kind = match d.kind {
                     fem_form::DensityForm::Separable => "separable",
                     fem_form::DensityForm::Term => "term",
                 };
-                json!({"range": [d.range.0, d.range.1], "form": kind, "term": d.form.text()})
+                let of = match matrix {
+                    Some(_) => json!("alpha"),
+                    None => json!(["alpha", "x"]),
+                };
+                let weight = fem_form::text(&d.weight, d.weight_expr);
+                let mut v = json!({
+                    "range": [d.range.0, d.range.1], "form": kind, "term": d.form.text(),
+                    "weight": {"of": of, "expr": weight},
+                });
+                if let Some(m) = matrix {
+                    v["matrix"] = json!(m);
+                }
+                v
             })
             .collect();
         let split = crate::aux_inputs::split(sys);
@@ -742,7 +820,7 @@ impl Run {
             "max_order": f.max_order,
             "initial": f.states(),
             "field_split": split,
-            "constraints": {"constrained": sys.constrained().len(), "time_varying": sys.constraints_vary()},
+            "constraints": {"constrained": sys.constrained()?.len(), "time_varying": sys.conditions.vary()},
         });
         let rest = f.eqs.iter().filter_map(|e| e.time.rhs.as_ref());
         let rest: Vec<String> = rest.map(|r| r.text()).collect();

@@ -6,7 +6,9 @@
 mod build;
 mod checkpoint;
 mod outputs;
+mod points;
 mod solve;
+mod span;
 mod stages;
 
 use std::collections::BTreeMap;
@@ -19,7 +21,7 @@ use fem_host::{
     CallSpec, Host, HostConfig, ModulesLock, Registry, SearchPath, UnitsCheck, UpdatePolicy,
 };
 use fem_ids::{ObjectId, codes, warnings};
-use fem_mesh::{Mesh, RefCellRegistry};
+use fem_mesh::Mesh;
 use fem_pxf::PxfObject;
 use fem_runtime::{Affinity, Determinism, Runtime, RuntimeConfig};
 use fem_schema::ErrorObject;
@@ -40,6 +42,7 @@ use crate::{Outcome, OutputRecord, PlanOptions, Status};
 use fem_plan::Plan;
 use fem_plan::diag::Diags;
 use fem_plan::expect::{Expectations, Quantity};
+use fem_plan::files::FileSource;
 use fem_plan::graph::{NodeId, TaskGraph};
 use fem_plan::load::{MemLimit, Problem, Settings};
 use fem_plan::lower::{self, Forms};
@@ -121,6 +124,8 @@ struct Run {
     matrices: Option<(Arc<PxfObject>, Arc<PxfObject>, Vec<i32>)>,
     modes: Option<(Arc<PxfObject>, Vec<i32>)>,
     time: Option<TimeLoop>,
+    /// What a module that replaces the solve gave, one per field.
+    solved: Vec<Arc<PxfObject>>,
     /// Solutions to write, and the outputs the last `output` wrote.
     due: Vec<Due>,
     written: Vec<Written>,
@@ -185,7 +190,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     let clock = Instant::now();
     let _ = folder.write("problem.toml", problem.text.as_bytes());
     let s = &problem.settings;
-    let ucx = match UnitCtx::new(problem.doc.units.as_ref()) {
+    let mut ucx = match UnitCtx::new(problem.doc.units.as_ref()) {
         Ok(u) => u,
         Err(e) => {
             d.error(codes::UNITS_SYNTAX, "units", e);
@@ -212,6 +217,9 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
     };
     let grant = rt.budget_cores();
     let mut eng = Engine::new(rt.clone(), store, grant);
+    ucx.files = Some(FileSource {
+        dir: problem.dir.clone(),
+    });
     // Modules (D-087): --module-dir, [modules] search_path, then the
     // standard places.
     let mut extra = opts.module_dirs.clone();
@@ -342,6 +350,7 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         matrices: None,
         modes: None,
         time: None,
+        solved: vec![],
         due: vec![],
         written: vec![],
         objects: BTreeMap::new(),
@@ -510,8 +519,9 @@ impl Run {
                 let exact = self.expect.exact[f].clone();
                 let field = sys.field(f).expect("checked");
                 let (s, u) = (field.space.clone(), u[field.range()].to_vec());
+                let rules = field.foreign_rules();
                 let (l2, h1) = self.eng.par("error norm", move |ctx| {
-                    crate::norms::errors(ctx, &s, &u, &exact, t)
+                    crate::norms::errors(ctx, &s, &u, &exact, t, rules.as_deref())
                 })?;
                 if matches!(q, Quantity::ErrorL2(_)) {
                     l2

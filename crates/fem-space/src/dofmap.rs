@@ -78,6 +78,29 @@ impl DofMap {
         })
     }
 
+    /// Reads a `DofMap/1.0` object, or the same arrays of a `SpaceParts/1.0`.
+    pub fn from_pxf(obj: &PxfObject, alloc: &Allocator) -> Result<DofMap> {
+        let of = |key: &str| obj.meta()[key].as_u64().unwrap_or(0) as usize;
+        let block = of("block_size").max(1);
+        let cells = match (obj.get("cell_dofs"), obj.get("offsets"), obj.get("dofs")) {
+            (Some(a), _, _) => {
+                let (c, l) = (a.shape()[0], a.shape()[1]);
+                let offsets: Vec<i64> = (0..=c).map(|k| (k * l) as i64).collect();
+                let offsets = PxfArray::from_slice(alloc, false, &[c + 1], None, &offsets)?;
+                Csr::from_arrays(offsets, a.reshaped(&[c * l])?)?
+            }
+            (None, Some(o), Some(d)) => Csr::from_arrays(o.clone(), d.clone())?,
+            _ => {
+                return Err(SpaceError::Pxf(fem_pxf::PxfError::Shape {
+                    path: "cell_dofs".into(),
+                    message: "a dof map has cell_dofs, or offsets and dofs".into(),
+                }));
+            }
+        };
+        let coords = obj.get("dof_coords").cloned();
+        DofMap::from_arrays(cells, of("num_dofs") / block, block, coords)
+    }
+
     /// A map from plain vectors, copied into segments from `alloc`
     /// (shared memory when `shared`).
     pub fn from_vecs(
@@ -422,7 +445,7 @@ impl SpaceBuilder for DefaultSpace {
         };
         // Coordinates of nodal dofs (needed for hanging constraints and
         // handed to modules).
-        let geom = NodeGeometry::new(&mesh)?;
+        let geom = NodeGeometry::with(&mesh, elems)?;
         if elems.iter().all(|e| e.functionals().is_some()) {
             dm.dof_coords = Some(node_coords(&dm, elems, &geom, &starts)?);
         }

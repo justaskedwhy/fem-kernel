@@ -25,8 +25,8 @@ struct RunOut : Out {
     using Out::Out;
     /// `mesh`: Mesh?.
     void mesh(fem::Mesh v) { Out::set("mesh", std::move(v)); }
-    /// `solution`: Solution.
-    void solution(fem::Solution v) { Out::set("solution", std::move(v)); }
+    /// `solution`: Solution[].
+    void solution(const std::vector<fem::Solution>& v) { Out::set("solution", std::vector<fem::Object>(v.begin(), v.end())); }
 };
 
 }  // namespace monolithic
@@ -36,7 +36,7 @@ class Monolithic : public Module {
 public:
     /// The run operation. Required.
     /// Inputs: mesh (Mesh?), params (Params).
-    /// Outputs: mesh (Mesh?), solution (Solution).
+    /// Outputs: mesh (Mesh?), solution (Solution[]).
     virtual void run(Ctx& ctx, const monolithic::RunIn& in, monolithic::RunOut& out) = 0;
 
     const InterfaceSpec& interface() const final;

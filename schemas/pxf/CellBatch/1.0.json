@@ -59,6 +59,25 @@
       "items": {
         "type": "string"
       }
+    },
+    "term": {
+      "type": "string",
+      "enum": [
+        "dt2",
+        "dt",
+        "linear",
+        "rest"
+      ],
+      "description": "Which term of the equation the kernel wants (D-134)"
+    },
+    "out": {
+      "type": "string",
+      "enum": [
+        "matrix",
+        "vector",
+        "qp_state"
+      ],
+      "description": "What the kernel wants of it; matrix and vector when absent. qp_state: once for each accepted solution, the new values of the fields the module declares in [[storage]]"
     }
   },
   "x-pxf": {

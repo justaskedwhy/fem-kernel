@@ -214,7 +214,7 @@ public:
     std::span<const double> residual_history() const { return at("residual_history").span<double>(); }
 };
 
-/// One dense matrix per cell.
+/// One dense matrix per cell: rows are the test field's dofs, columns the trial field's.
 class LocalMatrices : public Object {
 public:
     LocalMatrices() : Object("LocalMatrices") {}
@@ -222,7 +222,7 @@ public:
     /// One with this meta and no arrays yet.
     static LocalMatrices with_meta(json meta) { return LocalMatrices(Object("LocalMatrices", std::move(meta))); }
 
-    /// `values` (C, L, L).
+    /// `values` (C, L, M).
     view<const double, 3> values() const { return at("values").view<double, 3>(); }
 };
 
@@ -348,7 +348,7 @@ public:
     std::span<const double> values() const { return at("values").span<double>(); }
 };
 
-/// What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083).
+/// What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083). Extraction table: extraction/matrices and extraction/cell; tensor: extraction/dir/<d>, one matrix per knot span of direction d, and extraction/span, each cell's span per direction.
 class SpaceParts : public Object {
 public:
     SpaceParts() : Object("SpaceParts") {}
@@ -368,6 +368,10 @@ public:
     view<const double, 3> extraction_matrices() const { return at("extraction/matrices").view<double, 3>(); }
     /// `extraction/cell` (C), indices; optional.
     std::span<const std::int32_t> extraction_cell() const { return at("extraction/cell").span<std::int32_t>(); }
+    /// `extraction/dir/*` (S*, P*, P*), without unit; optional.
+    view<const double, 3> extraction_dir(const Key& block) const { return at("extraction/dir/" + block.text + "").view<double, 3>(); }
+    /// `extraction/span` (C, T), indices; optional.
+    view<const std::int32_t, 2> extraction_span() const { return at("extraction/span").view<std::int32_t, 2>(); }
     /// `weights` (N), without unit; optional.
     std::span<const double> weights() const { return at("weights").span<double>(); }
     /// `constraints/rows` (R), indices; optional.

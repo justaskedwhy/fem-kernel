@@ -28,11 +28,13 @@
 pub mod abi;
 pub mod arbiter;
 pub mod batch;
+pub mod formulation;
 pub mod handle;
 pub mod host;
 pub mod plugs;
 pub mod registry;
 pub mod services;
+pub mod space;
 
 pub use abi::{ABI_VERSION, T2Handle};
 pub use arbiter::ModuleArbiter;

@@ -14,6 +14,7 @@ const InterfaceSpec& spec();
 /// The inputs of `build`.
 struct BuildIn : In {
     using In::In;
+    std::int64_t components() const { return param<std::int64_t>("components", {}); }
     /// `elements`: ElementSpec[].
     std::vector<fem::ElementSpec> elements() const { return In::list<fem::ElementSpec>("elements"); }
     /// `mesh`: Mesh.
@@ -108,7 +109,7 @@ public:
     /// Outputs: parts (SpaceParts).
     virtual void build(Ctx& ctx, const function_space::BuildIn& in, function_space::BuildOut& out) = 0;
 
-    /// The interpolate operation. Optional.
+    /// f holds the values at the dof points the module built (location dof). Optional.
     /// Inputs: f (Field).
     /// Outputs: values (Vector).
     virtual void interpolate(Ctx& ctx, const function_space::InterpolateIn& in, function_space::InterpolateOut& out);
@@ -118,12 +119,12 @@ public:
     /// Outputs: values (Vector).
     virtual void transfer(Ctx& ctx, const function_space::TransferIn& in, function_space::TransferOut& out);
 
-    /// The geometry operation. Optional.
+    /// Point by point: x (gdim numbers), then the Jacobian dx_i/dxi_a row by row. Optional.
     /// Inputs: cells (Array), points (Array).
     /// Outputs: geometry (Array).
     virtual void geometry(Ctx& ctx, const function_space::GeometryIn& in, function_space::GeometryOut& out);
 
-    /// Called only when the extraction kind is module (D-083). Optional.
+    /// Called only when the extraction kind is module (D-083); block lists the cell of each local vector. Optional.
     /// Inputs: block (Array), local (LocalMatrices | LocalVectors).
     /// Outputs: local (LocalMatrices | LocalVectors).
     virtual void extract(Ctx& ctx, const function_space::ExtractIn& in, function_space::ExtractOut& out);

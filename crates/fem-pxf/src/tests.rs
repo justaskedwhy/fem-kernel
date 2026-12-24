@@ -261,6 +261,17 @@ fn bin_round_trip_and_corruption() {
         bin::map(&flip, &a).unwrap_err().code(),
         codes::PXF_BIN_CORRUPT
     );
+    // The header alone does not read the values.
+    let mut b3 = bytes.clone();
+    b3[bytes.len() - 40] ^= 1;
+    std::fs::write(&flip, &b3).unwrap();
+    assert!(bin::map(&flip, &a).is_err());
+    for p in [&path, &flip] {
+        let (h, arrays) = bin::head(p).unwrap();
+        assert_eq!(&h, m.header());
+        assert_eq!(arrays.len(), m.arrays().len());
+        assert_eq!(&arrays["points"], m.array("points").unwrap().meta());
+    }
     let short = dir.path().join("short.pxfb");
     std::fs::write(&short, &bytes[..bytes.len() - 40]).unwrap();
     assert_eq!(
@@ -270,6 +281,10 @@ fn bin_round_trip_and_corruption() {
     std::fs::write(&short, b"PXFB").unwrap();
     assert_eq!(
         bin::map(&short, &a).unwrap_err().code(),
+        codes::PXF_BIN_CORRUPT
+    );
+    assert_eq!(
+        bin::head(&short).unwrap_err().code(),
         codes::PXF_BIN_CORRUPT
     );
 }
@@ -299,6 +314,9 @@ fn hdf5_round_trip_keeps_hash() {
     };
     write(&f, &path, &opts).unwrap();
     let f2 = read(&path, &a).unwrap();
+    let (h, arrays) = crate::hdf5::head(&path, None).unwrap();
+    assert_eq!(&h, f.header());
+    assert_eq!(&arrays["values"], f.array("values").unwrap().meta());
     let bp = dir.path().join("f.pxfb");
     bin::write(&f2, &bp).unwrap();
     let f3 = bin::map(&bp, &a).unwrap();

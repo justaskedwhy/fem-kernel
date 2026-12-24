@@ -104,6 +104,10 @@ struct CellBatchMeta {
     std::optional<std::vector<std::string>> coefficients{};
     std::int64_t dim{};
     std::int64_t gdim{};
+    /// What the kernel wants of it; matrix and vector when absent. qp_state: once for each accepted solution, the new values of the fields the module declares in [[storage]]
+    std::optional<std::string> out{};
+    /// Which term of the equation the kernel wants (D-134)
+    std::optional<std::string> term{};
     std::optional<double> time{};
     /// Fields this version does not know.
     json unknown = json::object();
@@ -129,6 +133,8 @@ struct CompiledFormulationMetaKernelsItem {
     std::string measure{};
     std::string name{};
     std::string out{};
+    /// The qp_state field the kernel writes at the quadrature points (D-041)
+    std::optional<std::string> qp_state{};
     std::optional<std::vector<std::int64_t>> terms{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -259,6 +265,10 @@ struct FacetBatchMeta {
     std::int64_t dim{};
     std::int64_t gdim{};
     bool interior{};
+    /// What the kernel wants of it; both when absent
+    std::optional<std::string> out{};
+    /// Which term of the equation the kernel wants (D-134)
+    std::optional<std::string> term{};
     std::optional<double> time{};
     /// Fields this version does not know.
     json unknown = json::object();
@@ -318,7 +328,7 @@ struct LinalgReportMeta {
     json to_json() const;
 };
 
-/// One dense matrix per cell. The schema checks the header's meta; x-pxf lists the arrays.
+/// One dense matrix per cell: rows are the test field's dofs, columns the trial field's. The schema checks the header's meta; x-pxf lists the arrays.
 struct LocalMatricesMeta {
     std::int64_t cell_block{};
     std::optional<bool> symmetric{};
@@ -442,7 +452,7 @@ struct SolutionMeta {
     json to_json() const;
 };
 
-/// What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083). The schema checks the header's meta; x-pxf lists the arrays.
+/// What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083). Extraction table: extraction/matrices and extraction/cell; tensor: extraction/dir/<d>, one matrix per knot span of direction d, and extraction/span, each cell's span per direction. The schema checks the header's meta; x-pxf lists the arrays.
 struct SpacePartsMeta {
     std::int64_t block_size{};
     std::optional<std::string> extraction{};
@@ -481,9 +491,12 @@ struct TimeSystemMetaConstraints {
 
 struct TimeSystemMetaDensitiesItem {
     std::string form{};
+    /// Separable: operator name for core.assemble.*, an atom's or density<i>
     std::optional<std::string> matrix{};
     std::vector<double> range{};
+    /// The bilinear form without its weight, as text: a product, so that core.assemble.term takes it with a coefficient in front
     std::optional<std::string> term{};
+    /// { of, expr }: of = "alpha", or ["alpha", "x"] for a term; expr in the syntax of the weak form
     std::optional<std::map<std::string, json>> weight{};
 
     /// Reads and checks it; throws `schema.invalid`.

@@ -31,10 +31,11 @@ class CheckpointEvery2(Closed):
     every_steps: Annotated[int, _F(ge=1)]
 
 
-class Constraint(Open):
-    """Periodic, multipoint or general linear constraint (D-022); other keys depend on kind"""
+class Constraint(Closed):
+    """Periodic, multipoint or general linear constraint (D-022)"""
 
     kind: Literal["periodic", "multipoint", "linear"]
+    pairs: list[Annotated[list[str], _F(min_length=2, max_length=2)]] | None = _F(default=None, description="periodic: pairs of boundary tags; the unknowns on the second equal those on the first")
 
 
 class Convergence(Open):
@@ -65,10 +66,12 @@ class Eigen(Closed):
 
 
 class Equations(Closed):
-    """What is solved"""
+    """What is solved: a weak form, or a formulation module in its place (`use`, D-134)"""
 
     define: list[str] | None = _F(default=None, description="\"name = expression\", evaluated in order (D-031)")
-    weak_form: Union[str, dict[str, str]] = _F(description="Weak form; one per field for mixed problems (D-028)")
+    params: dict[str, Any] | None = _F(default=None, description="Module parameters; checked against the module's own schema at plan time")
+    use: ModuleRef | None = None
+    weak_form: Union[str, dict[str, str]] | None = _F(default=None, description="Weak form; one per field for mixed problems (D-028)")
 
 
 class Expect(Closed):
@@ -124,6 +127,17 @@ class Meta(Closed):
     description: str | None = None
     name: str | None = None
     tags: list[str] | None = None
+
+
+class MixedPart(Closed):
+    """One part of a mixed space: the space and unit of one unknown (D-134)"""
+
+    components: Union[Annotated[int, _F(ge=1)], Literal["vector", "scalar"]] | None = None
+    degree: Annotated[int, _F(ge=0)] | None = None
+    element: ModuleRef | None = None
+    function_space: ModuleRef | None = None
+    quadrature: ModuleRef | None = None
+    units: str | None = _F(default=None, description="Unit of this part; default: the field's `units`")
 
 
 class Modules(Closed):
@@ -275,7 +289,7 @@ class Space(Closed):
     degree: Annotated[int, _F(ge=0)] | None = None
     element: ModuleRef | None = None
     function_space: ModuleRef | None = None
-    mixed: list[Space] | None = _F(default=None, description="Sub-spaces of a mixed space, e.g. Taylor-Hood")
+    mixed: list[MixedPart] | None = _F(default=None, description="Sub-spaces of a mixed space, e.g. Taylor-Hood")
     quadrature: ModuleRef | None = None
 
 

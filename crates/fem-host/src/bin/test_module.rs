@@ -20,6 +20,8 @@
 //! - `leak`: takes a lease on its input and returns without releasing it;
 //! - `crash_with_lease`: takes a lease and exits with code 3;
 //! - `tamper`: writes into its input `x` and returns.
+//!
+//! `support/pipeline.rs` has the operations of the other module types.
 
 #![allow(unsafe_code)]
 
@@ -35,6 +37,11 @@ use fem_shm::{Allocator, NoopHook, Segment, ShareHandle};
 use fem_transport::frame::{self, MAX_FRAME};
 use fem_transport::{Id, Message, RpcError, fdpass};
 use serde_json::{Value, json};
+
+#[path = "support/formulation.rs"]
+mod formulation;
+#[path = "support/pipeline.rs"]
+mod pipeline;
 
 type Res<T> = Result<T, RpcError>;
 
@@ -240,6 +247,8 @@ fn dense(m: &PxfObject) -> (usize, Vec<f64>) {
 /// What the operations need from their tier.
 trait Env {
     fn service(&mut self, method: &str, params: Value) -> Res<Value>;
+    /// An object as an argument for a service.
+    fn object(&mut self, o: &PxfObject) -> Res<Value>;
     /// The segment name of an input, for leases.
     fn input_segment(&self, port: &str) -> Option<String>;
     fn tamper(&mut self, port: &str) -> Res<()>;
@@ -252,6 +261,11 @@ struct State {
     more_services: bool,
     /// Steps are this part of what was asked for.
     shrink: f64,
+    /// The id it runs as.
+    module: String,
+    /// The slot's params.
+    config: Value,
+    memory: pipeline::Memory,
 }
 
 fn run(
@@ -262,6 +276,28 @@ fn run(
 ) -> Res<(Value, Vec<(String, PxfObject)>)> {
     let op = params["operation"].as_str().unwrap_or_default().to_string();
     let a = heap();
+    let mut with = params.clone();
+    with["config"] = st.config.clone();
+    // Some of the slot's params come from another module.
+    if let Some(name) = st.config["ask"].as_str() {
+        let more = env.service(name, json!({}))?;
+        for (k, v) in more["params"].as_object().into_iter().flatten() {
+            with["config"][k] = v.clone();
+        }
+    }
+    let call = pipeline::Call {
+        module: &st.module,
+        op: &op,
+        params: &with,
+        inputs,
+    };
+    if let Some(done) = pipeline::run(&a, &mut st.memory, &call) {
+        for (t, u) in std::mem::take(&mut st.memory.emit) {
+            let u = env.object(&u)?;
+            env.service("core.output.emit", json!({"t": t, "u": u}))?;
+        }
+        return done;
+    }
     let input = |p: &str| inputs.get(p).ok_or_else(|| fail(format!("no input {p}")));
     let last = op.rsplit('.').next().unwrap_or_default().to_string();
     Ok(match (op.as_str(), last.as_str()) {
@@ -312,7 +348,28 @@ fn run(
         }
         // A backward Euler time integrator built only from core services
         // (one batch per step), for fem-plan's time-loop tests.
-        ("init", _) => (json!({}), vec![]),
+        ("init", _) => {
+            let system = input("system")?.meta();
+            st.memory.densities = system["densities"].as_array().cloned().unwrap_or_default();
+            (json!({}), vec![])
+        }
+        ("step", _) if !st.memory.densities.is_empty() => {
+            let c: Vec<f64> = serde_json::from_value(st.config["c"].clone()).unwrap_or_default();
+            let c = env.object(&vector(&a, &c))?;
+            let mut batch = pipeline::distributed_step(&st.memory.densities, &c)?;
+            substitute(&mut batch, params);
+            let ans = env.service("batch", batch)?;
+            let last = ans["results"].as_array().and_then(|l| l.last()).cloned();
+            let last = last.unwrap_or_default();
+            if last["status"] != "ok" {
+                return Err(fail(format!("step batch failed: {ans}")));
+            }
+            let res = json!({
+                "outputs": {"state_new": {"ref": last["result"]["ref"]}},
+                "result": {"status": "accepted", "dt_next": 1.0},
+            });
+            (res, vec![])
+        }
         ("step", _) => {
             let t = params["t"].as_f64().unwrap_or(0.0);
             let t_end = params["t_end"].as_f64().unwrap_or(f64::INFINITY);
@@ -333,6 +390,20 @@ fn run(
                 {"id": "x", "method": "core.vector.combine", "params": {"terms": [[1.0, r("x0")], [1.0, r("d")]]}},
                 {"id": "u1", "method": "core.constraints.apply", "params": {"x": r("x"), "t": t1}, "keep": true}
             ]});
+            if st.config["jacobian"] == true {
+                // Everything but M is in the rhs, linear in u with F(0) = 0.
+                let l = batch["requests"].as_array_mut().expect("a list");
+                l[1] = json!({"id": "r1", "method": "core.assemble.action",
+                    "params": {"op": "M", "x": r("x0")}});
+                l[3] = json!({"id": "f", "method": "core.assemble.jacobian",
+                    "params": {"mode": "action", "t": t1, "u": r("x0"), "v": r("x0")}});
+                l[5]["params"]["terms"] = json!([[1.0, "M"], [dt, r("j")]]);
+                l.insert(
+                    5,
+                    json!({"id": "j", "method": "core.assemble.jacobian",
+                    "params": {"t": t1, "u": r("x0")}}),
+                );
+            }
             if st.more_services {
                 // The same step, with M u from the text of its term.
                 let l = batch["requests"].as_array_mut().expect("a list");
@@ -406,6 +477,7 @@ fn run(
                 None => (json!({"depth": 0}), vec![]),
             }
         }
+        (_, "params") => (json!({"params": st.config}), vec![]),
         (_, "double") => {
             let y: Vec<f64> = values(input("x")?, "values")
                 .iter()
@@ -594,6 +666,10 @@ impl Env for T1 {
         self.wait(&id)
     }
 
+    fn object(&mut self, o: &PxfObject) -> Res<Value> {
+        Ok(json!({"type": o.header().object_type, "header": self.export(o)?}))
+    }
+
     fn input_segment(&self, port: &str) -> Option<String> {
         self.input_names.get(port).cloned()
     }
@@ -630,6 +706,9 @@ fn t1() {
         matrix: None,
         more_services: false,
         shrink: 1.0,
+        module: String::new(),
+        config: Value::Null,
+        memory: Default::default(),
     };
     // Test knobs from the slot's params: crash_on = "<operation>" exits
     // the process in that call; step_sleep_ms slows each step down.
@@ -645,11 +724,15 @@ fn t1() {
             Message::Response { .. } => {}
             Message::Request { id, method, params } => {
                 let result: Res<Value> = match method.as_str() {
-                    "initialize" => Ok(json!({
-                        "module": params["module"], "version": "0.1.0",
-                        "kernel_api": params["kernel_api"], "transport": "shm"
-                    })),
+                    "initialize" => {
+                        st.module = params["module"].as_str().unwrap_or_default().into();
+                        Ok(json!({
+                            "module": params["module"], "version": "0.1.0",
+                            "kernel_api": params["kernel_api"], "transport": "shm"
+                        }))
+                    }
                     "configure" => {
+                        st.config = params.clone();
                         crash_on = params["crash_on"].as_str().unwrap_or_default().into();
                         step_sleep_ms = params["step_sleep_ms"].as_u64().unwrap_or(0);
                         counting = params["counting"] == true;
@@ -741,6 +824,9 @@ impl Env for T0 {
     fn service(&mut self, method: &str, _params: Value) -> Res<Value> {
         Err(fail(format!("T0 modules cannot call services ({method})")))
     }
+    fn object(&mut self, _o: &PxfObject) -> Res<Value> {
+        Err(fail("T0 modules cannot call services"))
+    }
     fn input_segment(&self, _port: &str) -> Option<String> {
         None
     }
@@ -784,6 +870,9 @@ fn t0(dir: &Path) -> i32 {
         matrix: None,
         more_services: false,
         shrink: 1.0,
+        module: String::new(),
+        config: Value::Null,
+        memory: Default::default(),
     };
     match run(&mut env, &mut st, &params, &inputs) {
         Ok((res, outs)) => {

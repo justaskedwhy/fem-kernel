@@ -54,9 +54,10 @@ impl Lagrange {
             .layout(order)
             .ok_or_else(|| unsupported(&name, order, "no pxf-1 node layout of this order"))?
             .clone();
-        let pyramid = name == "pyramid";
-        let exps = poly::exponents(&name, order as usize)
-            .ok_or_else(|| unsupported(&name, order, "not a built-in cell"))?;
+        let shape = refcell.shape();
+        let pyramid = shape == "pyramid";
+        let exps = poly::exponents(shape, order as usize)
+            .ok_or_else(|| unsupported(&name, order, "it needs an element module"))?;
         let n = layout.len();
         if exps.len() != n {
             return Err(unsupported(

@@ -1,16 +1,22 @@
 //! Phases 2 to 6 in order: resolve, check, lower, graph, reserve. Runs no
-//! module (D-091): `fem check` is this and nothing more.
+//! module (D-091) but the form_transform ones, whose result the rest
+//! follows from: `fem check` is this and nothing more.
+
+use std::sync::Arc;
 
 use fem_host::Host;
+use fem_ids::codes;
 use fem_schema::generated::problem::ProblemFile;
 use serde_json::{Value, json};
 
 use crate::diag::Diags;
 use crate::expect::Expectations;
+use crate::formulation::ModuleForm;
 use crate::graph::{self, TaskGraph};
 use crate::load::{MemLimit, Problem};
 use crate::lower::{self, Forms};
 use crate::resolve::{self, NewtonSettings, Pipeline, SlotUse, Times};
+use crate::rewrite::Rewriter;
 use crate::units::{UnitCtx, Val};
 
 /// Everything a run needs besides the loaded problem.
@@ -39,7 +45,7 @@ pub struct Plan {
 /// lowered at all.
 pub fn plan(
     problem: &Problem,
-    host: &Host,
+    host: &Arc<Host>,
     ucx: &UnitCtx,
     cores: usize,
     d: &mut Diags,
@@ -48,7 +54,7 @@ pub fn plan(
     let pipe = resolve::resolve(&problem.doc, host, d);
     // Phase 4: lower (for the mesher's dimension; lowered again on the
     // real mesh).
-    let coeffs = lower::coefficients(&problem.doc, ucx, d);
+    let (coeffs, tables) = lower::coefficients(&problem.doc, ucx, d);
     let ops = lower::module_ops(host.registry(), ucx);
     let mut macros: Vec<(String, String)> = problem
         .doc
@@ -66,20 +72,51 @@ pub fn plan(
         );
     }
     macros.sort();
-    let names = lower::Names { ops, macros };
+    let rewriter = Rewriter::start(host, &pipe.form_transforms, d);
+    let formulation = pipe.formulation.as_ref().and_then(|u| {
+        let m = ModuleForm::new(&u.record);
+        m.map_err(|e| {
+            d.error(
+                codes::PLAN_PROBLEM,
+                "equations.use",
+                format!("{}: {e}", u.record.label()),
+            )
+        })
+        .ok()
+    });
+    if let Some(m) = &formulation {
+        if !m.writes.is_empty() && !m.is_asked() {
+            d.warn(
+                codes::PLAN_PROBLEM,
+                "equations.use",
+                format!(
+                    "{} is not asked for new values of {}, because it has no term rest; they stay as they start",
+                    m.label,
+                    m.writes.join(", ")
+                ),
+            );
+        }
+    }
+    let names = lower::Names {
+        formulation,
+        ops,
+        macros,
+        tables,
+        rewriter: rewriter.map(Arc::new),
+    };
     // Lowered for the mesh's likely dimension now and again on the real mesh:
     // the first dimension in which the forms make sense; if there is none,
     // the messages of the first one.
     let lower_in = |dim: u8| {
         let mut d = Diags::new(&d.file, &d.text);
-        let fields = lower::field_defs(&problem.doc, ucx, dim, &mut d);
+        let fields = lower::field_defs(&problem.doc, &pipe.uses(), ucx, dim, &mut d);
         let doc = &problem.doc;
         let forms = lower::lower(doc, ucx, &fields, &coeffs, &names, dim, dim, &mut d);
-        (d, fields, forms)
+        (d, forms)
     };
     let dims = mesher_dims(&pipe, &problem.doc);
     let first = lower_in(dims[0]);
-    let (tried, fields, forms) = if first.0.has_errors() {
+    let (tried, forms) = if first.0.has_errors() {
         let mut others = dims[1..].iter().map(|n| lower_in(*n));
         others.find(|t| !t.0.has_errors()).unwrap_or(first)
     } else {
@@ -96,6 +133,9 @@ pub fn plan(
             .as_ref()
             .and_then(|v| ucx.values(v, UnitCtx::components(v)).ok())
             .is_some_and(|v| v.iter().any(Val::depends_on_t))
+    }) || pipe.bcs.iter().any(|u| {
+        let c = u.record.capability("time_dependent");
+        c.and_then(serde_json::Value::as_bool) == Some(true)
     });
     resolve::check_forms(
         &problem.doc,
@@ -106,9 +146,17 @@ pub fn plan(
         bc_varies,
         d,
     );
+    if let Some(s) = pipe.solver().filter(|_| problem.resume) {
+        let m = format!(
+            "{} solves on its own, so there is no checkpoint to go on from",
+            s.slot.record.label()
+        );
+        d.error(codes::PLAN_SPAN, &s.slot.slot, m);
+    }
     let nonlinear = resolve::newton(&problem.doc, &forms, d);
 
-    let unknowns: Vec<_> = fields
+    let unknowns: Vec<_> = forms
+        .fields
         .iter()
         .map(|f| (f.name.clone(), f.unit, f.ncomp))
         .collect();
@@ -196,11 +244,18 @@ fn plan_json(
         .map(
             |e| json!({"field": e.key, "weak_form": e.form.text(), "time_system": system(&e.time)}),
         )
+        .filter(|_| forms.module.is_none())
         .collect();
     let fields: Vec<Value> = forms
         .fields
         .iter()
-        .map(|f| json!({"name": f.name, "components": f.ncomp, "degree": f.degree, "units": f.unit.canonical()}))
+        .map(|f| {
+            let kind = if f.aux { "aux" } else { "unknown" };
+            json!({"name": f.name, "kind": kind, "components": f.ncomp, "degree": f.degree, "units": f.unit.canonical()})
+        })
+        .chain(forms.points.iter().map(|f| {
+            json!({"name": f.name, "kind": "qp_state", "components": f.ncomp, "degree": f.degree, "units": f.unit.canonical()})
+        }))
         .collect();
     json!({
         "plan_version": 2,

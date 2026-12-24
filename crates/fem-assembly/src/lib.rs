@@ -38,7 +38,7 @@ use fem_ids::{ErrorCode, codes};
 use fem_runtime::TaskCtx;
 use fem_space::{Constraints, FunctionSpace};
 
-pub use crate::batch::{CoeffSource, PointFn};
+pub use crate::batch::{CoeffSource, PointFn, Points};
 pub use crate::csr::{CsrMatrix, Pattern, vector_from_pxf, vector_to_pxf};
 pub use crate::fold::{ConstraintMap, distribute, fold_vector};
 pub use crate::plan::{AssemblyPlan, Work, facet_needs};
@@ -113,6 +113,8 @@ pub type Result<T> = std::result::Result<T, AssemblyError>;
 pub struct Integral<'a> {
     /// The kernel (reference evaluator or compiled, chosen by fem-plan).
     pub kernel: &'a dyn fem_form::LocalKernel,
+    /// Compiled kernels to use in its place, by cell block (D-030).
+    pub compiled: &'a [Option<std::sync::Arc<dyn fem_form::LocalKernel>>],
     /// Test space (rows).
     pub test: &'a FunctionSpace,
     /// Trial space (columns); `None` for vectors and scalars.
@@ -163,13 +165,48 @@ impl Integral<'_> {
         }
     }
 
-    fn rule(&self, cell: &str, degree: u8) -> Result<quadrature::Rule> {
-        match self.rules {
-            Some(r) => r.rule(cell, degree).map_err(AssemblyError::SpaceMismatch),
-            None => quadrature::rule(cell, degree).ok_or_else(|| {
-                AssemblyError::SpaceMismatch(format!("no quadrature of degree {degree} on {cell}"))
-            }),
-        }
+    /// The quadrature degree on one cell block.
+    pub fn degree_on(&self, block: usize) -> u8 {
+        let order = |s: &FunctionSpace| s.elements()[block].spec().order;
+        let test = order(self.test);
+        let trial = match self.kernel.needs().out {
+            fem_form::OutKind::Matrix => order(self.trial.unwrap_or(self.test)),
+            _ => 0,
+        };
+        let coef = self.coeffs.iter().map(|c| c.order(block, test)).max();
+        self.degree.unwrap_or(test + trial + coef.unwrap_or(0))
+    }
+
+    /// The rule on a cell: under its own name, else that of its shape.
+    pub fn rule_on(&self, cell: &fem_mesh::RefCell, degree: u8) -> Result<quadrature::Rule> {
+        rule_on(self.rules, cell, degree)
+    }
+
+    /// The rule on a built-in reference cell.
+    pub fn rule(&self, cell: &str, degree: u8) -> Result<quadrature::Rule> {
+        named_rule(self.rules, cell, degree)
+    }
+}
+
+fn named_rule(rules: Option<&dyn RuleSource>, cell: &str, degree: u8) -> Result<quadrature::Rule> {
+    match rules {
+        Some(r) => r.rule(cell, degree).map_err(AssemblyError::SpaceMismatch),
+        None => quadrature::rule(cell, degree).ok_or_else(|| {
+            AssemblyError::SpaceMismatch(format!("no quadrature of degree {degree} on {cell}"))
+        }),
+    }
+}
+
+/// The rule of `rules` (`None` = the kernel's) on a cell: under its own
+/// name, else that of its shape.
+pub fn rule_on(
+    rules: Option<&dyn RuleSource>,
+    cell: &fem_mesh::RefCell,
+    degree: u8,
+) -> Result<quadrature::Rule> {
+    match named_rule(rules, &cell.name, degree) {
+        Err(_) if cell.like.is_some() => named_rule(rules, cell.shape(), degree),
+        r => r,
     }
 }
 
@@ -395,6 +432,14 @@ pub fn apply_action(
     for (plan, integral) in integrals {
         check_kind(integral, fem_form::OutKind::Matrix)?;
         run_plan(ctx, plan, &|_, w| {
+            let at = |c: i32| cmap.expand(c).map(|(cc, w)| w * x[cc as usize]).sum();
+            let own = batch::eval_action(w, integral, &at, |rows, _, local, scale| {
+                fold::scatter_vector(&cmap, &y, rows, local, scale);
+                Ok(())
+            })?;
+            if own {
+                return Ok(());
+            }
             batch::eval(w, integral, |rows, cols, local, scale| {
                 fold::scatter_action(&cmap, &y, x, rows, cols, local, scale);
                 Ok(())
@@ -472,6 +517,29 @@ pub fn assemble_scalar(ctx: &TaskCtx, integrals: &[(&AssemblyPlan, Integral<'_>)
         }
     }
     Ok(total)
+}
+
+/// Evaluates a kernel that writes a qp_state field (D-041) once on every
+/// cell of `plan` and puts what it wrote into `new`; `old` are the values
+/// before.
+pub fn update_points(
+    ctx: &TaskCtx,
+    plan: &AssemblyPlan,
+    integral: &Integral<'_>,
+    old: Points<'_>,
+    new: &mut [f64],
+) -> Result<()> {
+    let done = std::sync::Mutex::new(Vec::new());
+    run_plan(ctx, plan, &|_, w| {
+        let v = batch::new_points(w, integral, old)?;
+        done.lock().unwrap_or_else(|e| e.into_inner()).extend(v);
+        Ok(())
+    })?;
+    // Every cell is in the plan once, so the order does not matter.
+    for (at, v) in done.into_inner().unwrap_or_else(|e| e.into_inner()) {
+        new[at..at + v.len()].copy_from_slice(&v);
+    }
+    Ok(())
 }
 
 /// The split form of a folded system (D-090, D-117): free dofs, `K_ff`,

@@ -115,6 +115,12 @@ view<const double, 4> CellBatch::grad_coefficient(const std::string& name) const
     return view<const double, 4>(a.span<double>().data(), ncells_, nqp_, n > 0 ? a.size() / n : 0, gdim_);
 }
 
+view<const double, 3> CellBatch::qp_state(const std::string& name) const {
+    const Array& a = at("qp_state/" + name);
+    const std::size_t n = ncells_ * nqp_;
+    return view<const double, 3>(a.span<double>().data(), ncells_, nqp_, n > 0 ? a.size() / n : 0);
+}
+
 FacetBatch::FacetBatch(Object o) : CellBatch(std::move(o), "FacetBatch") {}
 
 view<const double, 2> FacetBatch::minus_basis(const std::string& field) const {
@@ -162,6 +168,23 @@ view<double, 2> LocalOut::vectors(const std::string& unit) {
 
 std::span<double> LocalOut::scalars() { return part(s_, Kind::scalar, {cells_}, "1"); }
 
+view<double, 3> LocalOut::state(const std::string& name) {
+    if (batch == nullptr) throw Error(codes::pxf::missing_array, "the batch has no qp_state fields");
+    const auto old = batch->qp_state(name);
+    const Array& a = batch->at("qp_state/" + name);
+    Part& p = state_[name];
+    const bool first = !p.used;
+    const auto to = part(p, Kind::state, {old.extent(0), old.extent(1), old.extent(2)}, a.unit());
+    if (first) std::ranges::copy(a.span<double>(), to.begin());
+    return view<double, 3>(to.data(), old.extent(0), old.extent(1), old.extent(2));
+}
+
+std::map<std::string, Array> LocalOut::state_arrays() const {
+    std::map<std::string, Array> out;
+    for (const auto& [name, p] : state_) out.emplace(name, p.array);
+    return out;
+}
+
 // ---------------------------------------------------------- formulation
 
 void Formulation::eval_facets(Ctx&, const FacetBatch&, LocalOut&) const { not_implemented("local_facets"); }
@@ -174,31 +197,47 @@ json Formulation::dispatch(Ctx& ctx, const std::string& operation, const json& p
     if (op == nullptr) return Module::dispatch(ctx, operation, params);
     const In in(ctx, params);
     Out out(ctx, in, *op);
-    const auto finish = [&](const CellBatch& b, auto&& eval) {
-        LocalOut local(b.ncells(), b.nrows(), b.ncols());
+    const auto finish = [&](const CellBatch& b, std::size_t sides, auto&& eval) {
+        using Kind = LocalOut::Kind;
+        const std::string want = operation == "action" ? "vector" : b.meta().value("out", "");
+        const Kind kind = want == "matrix"     ? Kind::matrix
+                          : want == "vector"   ? Kind::vector
+                          : want == "qp_state" ? Kind::state
+                                               : Kind::any;
+        LocalOut local(b.ncells(), sides * b.nrows(), sides * b.ncols(), kind);
+        local.batch = &b;
         local.allocate = [&](std::size_t n, const std::string& unit) { return ctx.alloc<double>({n}, unit).span(); };
         eval(local);
+        const json at = {{"cell_block", b.meta().value("cell_block", 0)}};
         if (const Array* a = local.matrix_array()) {
-            Object o("LocalMatrices");
+            Object o("LocalMatrices", at);
             o.set("values", *a);
             out.set("matrices", std::move(o));
         }
         if (const Array* a = local.vector_array()) {
-            Object o("LocalVectors");
+            Object o("LocalVectors", at);
             o.set("values", *a);
             out.set("vectors", std::move(o));
         }
+        if (operation != "local") return;
+        std::vector<Object> fields;
+        for (auto& [name, a] : local.state_arrays()) {
+            Object o("Field", {{"location", "qp"}, {"name", name}});
+            o.set("values", a);
+            fields.push_back(std::move(o));
+        }
+        out.set("qp_state", std::move(fields));
     };
     if (operation == "local_facets") {
         const FacetBatch b(in.object("block"));
-        finish(b, [&](LocalOut& l) { eval_facets(ctx, b, l); });
+        finish(b, b.interior() ? 2 : 1, [&](LocalOut& l) { eval_facets(ctx, b, l); });
     } else {
         const CellBatch b(in.object("block"));
         if (operation == "action") {
             const Object u = in.object("u");
-            finish(b, [&](LocalOut& l) { eval_action(ctx, b, u.at("values").span<double>(), l); });
+            finish(b, 1, [&](LocalOut& l) { eval_action(ctx, b, u.at("values").span<double>(), l); });
         } else {
-            finish(b, [&](LocalOut& l) { eval_cells(ctx, b, l); });
+            finish(b, 1, [&](LocalOut& l) { eval_cells(ctx, b, l); });
         }
     }
     return out.finish();

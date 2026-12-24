@@ -8,7 +8,9 @@ use fem_assembly::RuleSource;
 use fem_assembly::quadrature::Rule;
 use fem_host::plugs::ModuleElement;
 use fem_host::{CallSpec, Host, InstanceId};
+use fem_ids::codes;
 use fem_mesh::Mesh;
+use fem_schema::ErrorObject;
 use fem_space::Element;
 use serde_json::{Value, json};
 
@@ -79,10 +81,37 @@ fn start(host: &Host, u: &SlotUse) -> Res<InstanceId> {
 pub fn elements(host: &Arc<Host>, u: &SlotUse, def: &FieldDef, mesh: &Mesh) -> Res<Elements> {
     let id = start(host, u)?;
     let one = |b: &fem_mesh::CellBlock| {
-        let e = ModuleElement::new(host.clone(), id, b.cell_name(), def.degree)?;
+        let cell = b.refcell().cloned().ok_or_else(|| {
+            let m = format!("{} is for fixed cells, not for {}s", u.slot, b.cell_name());
+            ErrorObject::new(codes::PLAN_PROBLEM, m)
+        })?;
+        let e = ModuleElement::new(host.clone(), id, cell, def.degree)?;
         Ok(Arc::new(e.blocked(def.ncomp)) as Arc<dyn Element>)
     };
     mesh.blocks().iter().map(one).collect()
+}
+
+/// The kernel's rules, and those of the modules that registered cells name
+/// (D-042).
+pub struct CellRules {
+    /// By cell type.
+    pub own: HashMap<String, Arc<dyn RuleSource>>,
+}
+
+impl std::fmt::Debug for CellRules {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.own.keys()).finish()
+    }
+}
+
+impl RuleSource for CellRules {
+    fn rule(&self, cell: &str, degree: u8) -> Result<Rule, String> {
+        match self.own.get(cell) {
+            Some(r) => r.rule(cell, degree),
+            None => fem_assembly::quadrature::rule(cell, degree)
+                .ok_or_else(|| format!("no quadrature of degree {degree} on {cell}")),
+        }
+    }
 }
 
 /// Starts the quadrature module of a field.

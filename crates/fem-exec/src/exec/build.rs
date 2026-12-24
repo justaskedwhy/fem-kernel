@@ -1,18 +1,19 @@
 //! From the mesher to the assembly plans: the boxes before the solve.
 
-use fem_mesh::Topology;
+use fem_mesh::{RefCell, Rename, Topology, rename_cells};
 use fem_space::FunctionSpace;
 use fem_store::Reservation;
 
 use super::*;
+use crate::conditions::{self, Clock, Condition, Conditions};
 use crate::sched::{Flow, Work};
-use crate::system::{self, DirichletBc, FieldSpace, Operators, SpaceModules};
+use crate::system::{self, FieldSpace, Operators, SpaceModules};
 
 /// The system while its parts are made.
 #[derive(Default)]
 pub(super) struct Build {
-    mesh: Option<Arc<Mesh>>,
-    forms: Option<Forms>,
+    pub(super) mesh: Option<Arc<Mesh>>,
+    pub(super) forms: Option<Forms>,
     /// One per field.
     modules: Vec<SpaceModules>,
     topology: Option<Arc<Topology>>,
@@ -20,11 +21,15 @@ pub(super) struct Build {
     keys: Option<Reservation>,
     /// One per field.
     spaces: Vec<Option<Arc<FunctionSpace>>>,
-    bcs: Option<Vec<DirichletBc>>,
+    /// What the bc modules gave, by `[[bc]]` table.
+    bcs: BTreeMap<usize, Condition>,
+    conditions: Option<Conditions>,
+    /// The quadrature modules of the qp_state fields.
+    points: crate::points::PointRules,
     operators: Option<Operators>,
 }
 
-fn not_yet(what: &str) -> ErrorObject {
+pub(super) fn not_yet(what: &str) -> ErrorObject {
     ErrorObject::new(
         codes::PLAN_PROBLEM,
         format!("{what} is not there yet: the graph is in the wrong order"),
@@ -32,7 +37,11 @@ fn not_yet(what: &str) -> ErrorObject {
 }
 
 /// The `mesh` output of a mesher or a mesh transform.
-fn mesh_output(out: &fem_host::CallOutput, m: &SlotUse, stage: &str) -> Res<Arc<PxfObject>> {
+pub(super) fn mesh_output(
+    out: &fem_host::CallOutput,
+    m: &SlotUse,
+    stage: &str,
+) -> Res<Arc<PxfObject>> {
     out.output("mesh").cloned().ok_or_else(|| {
         ErrorObject::new(
             codes::HOST_PORT_TYPE,
@@ -52,27 +61,59 @@ impl Run {
             .param("geometry", Value::Object(self.problem.doc.geometry.clone()));
         spec.stage = Some(fem_ids::StageId::new("mesh"));
         let out = self.host.call(id, spec)?;
+        self.register_cells(&out, m)?;
         let mesh = mesh_output(&out, m, "mesh")?;
-        // Converted once, here (D-017).
+        self.mesh = Some(self.own_ordering(mesh, m)?);
+        Ok(Flow::Next)
+    }
+
+    /// The mesher's own reference cells (D-042).
+    fn register_cells(&mut self, out: &fem_host::CallOutput, m: &SlotUse) -> Res<()> {
+        for k in 0.. {
+            let Some(o) = out.output(&item("refcells", k)) else {
+                break;
+            };
+            let cells = RefCell::from_descriptor(o.meta())
+                .and_then(|c| (*self.pipe.cells).clone().with(c))
+                .map_err(|e| {
+                    ErrorObject::new(e.code(), e.to_string())
+                        .with_stage("mesh")
+                        .with_module(m.record.id.as_str())
+                })?;
+            self.pipe.cells = Arc::new(cells);
+        }
+        Ok(())
+    }
+
+    /// The mesh for a module that does not know the registered cells.
+    pub(super) fn built_in_cells(&self, mesh: Arc<PxfObject>, m: &SlotUse) -> Res<Arc<PxfObject>> {
+        let known = m.record.capability("cell_types").and_then(Value::as_array);
+        let known = known.cloned().unwrap_or_default();
+        let blocks = mesh.meta()["cell_blocks"].as_array();
+        let mut blocks = blocks.into_iter().flatten();
+        if blocks.all(|b| known.contains(&b["cell_type"])) {
+            return Ok(mesh);
+        }
+        let new = rename_cells(&mesh, Rename::BuiltIn, &self.pipe.cells, &self.eng.alloc);
+        let new = new.map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
+        Ok(new.map_or(mesh, Arc::new))
+    }
+
+    /// The mesh in the kernel's node ordering: converted once, where it
+    /// comes in (D-017).
+    pub(super) fn own_ordering(&self, mesh: Arc<PxfObject>, m: &SlotUse) -> Res<Arc<PxfObject>> {
         let from = mesh.meta()["node_ordering"].as_str().unwrap_or("pxf-1");
-        self.mesh = Some(match from {
-            "pxf-1" => mesh,
+        match from {
+            "pxf-1" => Ok(mesh),
             _ => fem_mesh::Orderings::builtin()
-                .convert(
-                    &mesh,
-                    from,
-                    "pxf-1",
-                    &RefCellRegistry::builtin(),
-                    &self.eng.alloc,
-                )
+                .convert(&mesh, from, "pxf-1", &self.pipe.cells, &self.eng.alloc)
                 .map(Arc::new)
                 .map_err(|e| {
                     ErrorObject::new(e.code(), e.to_string())
                         .with_stage("mesh")
                         .with_module(m.record.id.as_str())
-                })?,
-        });
-        Ok(Flow::Next)
+                }),
+        }
     }
 
     /// Stage mesh_transform: one module over the mesh (D-097).
@@ -81,10 +122,19 @@ impl Run {
         let id = self
             .host
             .start(&m.module_ref, &m.slot, Value::Object(m.params.clone()))?;
-        let mut spec = CallSpec::run("apply").input("mesh", mesh);
+        let given = self.built_in_cells(mesh.clone(), m)?;
+        let mut spec = CallSpec::run("apply").input("mesh", given);
         spec.stage = Some(fem_ids::StageId::new("mesh_transform"));
         let out = self.host.call(id, spec)?;
-        self.mesh = Some(mesh_output(&out, m, "mesh_transform")?);
+        let new = mesh_output(&out, m, "mesh_transform")?;
+        let own = rename_cells(
+            &new,
+            Rename::LikeIn(&mesh),
+            &self.pipe.cells,
+            &self.eng.alloc,
+        );
+        let own = own.map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
+        self.mesh = Some(own.map_or(new, Arc::new));
         Ok(Flow::Next)
     }
 
@@ -95,13 +145,15 @@ impl Run {
         let mesh = Mesh::from_pxf(
             PxfObject::assemble(obj.header().clone(), obj.arrays().clone())
                 .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?,
-            &RefCellRegistry::builtin(),
+            &self.pipe.cells,
         )
         .map_err(|e| {
-            let m = self.pipe.mesher.as_ref().expect("checked");
-            ErrorObject::new(e.code(), e.to_string())
-                .with_stage("mesh")
-                .with_module(m.record.id.as_str())
+            let e = ErrorObject::new(e.code(), e.to_string()).with_stage("mesh");
+            let span = self.pipe.spans.first().map(|s| &s.slot);
+            match self.pipe.mesher.as_ref().or(span) {
+                Some(m) => e.with_module(m.record.id.as_str()),
+                None => e,
+            }
         })?;
         let mesh = Arc::new(mesh);
         self.stats.insert("cells", json!(mesh.num_cells()));
@@ -120,8 +172,14 @@ impl Run {
                 .warn(ErrorObject::new(warnings::UNITS_MISMATCH, msg));
         }
         let mut unnoted = Diags::default();
-        let real = lower::field_defs(&self.problem.doc, &self.ucx, mesh.gdim, &mut unnoted);
-        for (planned, real) in self.forms.fields.iter().zip(&real) {
+        let real = lower::field_defs(
+            &self.problem.doc,
+            &self.pipe.uses(),
+            &self.ucx,
+            mesh.gdim,
+            &mut unnoted,
+        );
+        for (planned, real) in self.forms.fields.iter().zip(&real.unknowns) {
             if planned.ncomp != real.ncomp {
                 self.d.error(
                     codes::PLAN_PROBLEM,
@@ -134,10 +192,13 @@ impl Run {
                 );
             }
         }
+        if self.pipe.solver().is_some() {
+            self.nodal_fields(&mesh)?;
+        }
         let forms = lower::lower(
             &self.problem.doc,
             &self.ucx,
-            &self.forms.fields,
+            &self.forms.given(),
             &self.forms.coeffs,
             &self.names,
             mesh.dim,
@@ -173,10 +234,9 @@ impl Run {
 
     /// The field whose space names this module, by its place.
     fn field_of(&self, u: &SlotUse) -> Res<usize> {
-        let slot = |s: &Option<SlotUse>| s.as_ref().is_some_and(|x| x.slot == u.slot);
         let is = |f: &lower::FieldDef| {
             let s = self.pipe.spaces.get(&f.name);
-            s.is_some_and(|s| slot(&s.element) || slot(&s.quadrature))
+            s.is_some_and(|s| s.uses().any(|x| x.slot == u.slot))
         };
         let i = self.forms.fields.iter().position(is);
         i.ok_or_else(|| not_yet(&u.slot))
@@ -196,8 +256,22 @@ impl Run {
 
     /// Starts the module; assembly asks it for each rule once.
     pub(super) fn quadrature_module(&mut self, u: &SlotUse) -> Res<Flow> {
-        let i = self.field_of(u)?;
-        self.build.modules[i].rules = Some(crate::plugs::rules(&self.host, u)?);
+        let rules = crate::plugs::rules(&self.host, u)?;
+        let of = |n: &String| {
+            self.pipe
+                .spaces
+                .get(n)
+                .is_some_and(|s| s.uses().any(|x| x.slot == u.slot))
+        };
+        match self.forms.points.iter().find(|p| of(&p.name)) {
+            Some(p) => {
+                self.build.points.insert(p.name.clone(), rules);
+            }
+            None => {
+                let i = self.field_of(u)?;
+                self.build.modules[i].rules = Some(rules);
+            }
+        }
         Ok(Flow::Next)
     }
 
@@ -206,6 +280,20 @@ impl Run {
     /// built before anything uses it (D-077).
     pub(super) fn topology(&mut self) -> Res<Work<Run>> {
         let mesh = self.build.mesh.clone().ok_or_else(|| not_yet("the mesh"))?;
+        if !self.pipe.cell_rules.is_empty() {
+            let mut own = std::collections::HashMap::new();
+            for (cell, u) in &self.pipe.cell_rules {
+                own.insert(cell.clone(), crate::plugs::rules(&self.host, u)?);
+            }
+            let all: Arc<dyn fem_assembly::RuleSource> = Arc::new(crate::plugs::CellRules { own });
+            for m in &mut self.build.modules {
+                m.rules.get_or_insert_with(|| all.clone());
+            }
+            for p in &self.forms.points {
+                let own = self.build.points.entry(p.name.clone());
+                own.or_insert_with(|| all.clone());
+            }
+        }
         for (def, m) in self.forms.fields.iter().zip(&mut self.build.modules) {
             m.elements = system::elements(&mesh, def, m, &mut self.d);
         }
@@ -244,8 +332,22 @@ impl Run {
         ))
     }
 
-    /// The space of one field.
-    pub(super) fn space(&mut self, field: &str) -> Res<Work<Run>> {
+    /// The space of one field from its function_space module (D-060).
+    pub(super) fn space_module(&mut self, u: &SlotUse) -> Res<Work<Run>> {
+        let def = self.forms.fields[self.field_of(u)?].clone();
+        let id = self
+            .host
+            .start(&u.module_ref, &u.slot, Value::Object(u.params.clone()))?;
+        let b = fem_host::space::ModuleSpace::new(self.host.clone(), id, def.ncomp, def.unit);
+        self.space(&def.name, Some(Arc::new(b)))
+    }
+
+    /// The space of one field, by the kernel's own builder or another.
+    pub(super) fn space(
+        &mut self,
+        field: &str,
+        builder: Option<Arc<dyn fem_space::SpaceBuilder>>,
+    ) -> Res<Work<Run>> {
         let fields = &self.forms.fields;
         let i = fields.iter().position(|f| f.name == field);
         let i = i.ok_or_else(|| not_yet(field))?;
@@ -257,7 +359,7 @@ impl Run {
         Ok(Work::pool(
             move |ctx| {
                 let mut d = Diags::default();
-                let s = system::space(ctx, &topo, elements, &def, &mut d);
+                let s = system::space(ctx, &topo, elements, builder, &def, &mut d);
                 Ok((s, d))
             },
             move |r: &mut Run, (s, d)| {
@@ -268,60 +370,125 @@ impl Run {
     }
 
     /// The fields with their spaces, once all are there.
-    fn field_spaces(&self) -> Vec<FieldSpace> {
+    pub(super) fn field_spaces(&self) -> Vec<FieldSpace> {
         let spaces = self.build.spaces.iter().flatten().cloned().collect();
         system::join_spaces(&self.forms.fields, spaces, &self.build.modules)
     }
 
-    /// The boundary conditions as values of dofs.
+    fn clock(&self) -> Clock {
+        let t = self.times.as_ref();
+        Clock {
+            start: t.map_or(0.0, |t| t.start),
+            dt: t.map_or(0.0, |t| t.dt0),
+        }
+    }
+
+    /// A bc module's first answer (D-097).
+    pub(super) fn bc_module(&mut self, u: &SlotUse) -> Res<Work<Run>> {
+        let doc = &self.problem.doc;
+        let is = |k: &usize| u.slot == format!("bc[{k}]");
+        let k = (0..doc.bc.len()).find(is);
+        let k = k.ok_or_else(|| not_yet(&u.slot))?;
+        let id = self
+            .host
+            .start(&u.module_ref, &u.slot, Value::Object(u.params.clone()))?;
+        let mesh = self.build.mesh.clone().ok_or_else(|| not_yet("the mesh"))?;
+        let (fields, bc, u) = (self.field_spaces(), doc.bc[k].clone(), u.clone());
+        let (who, clock) = ((self.host.clone(), id), self.clock());
+        Ok(Work::pool(
+            move |ctx| {
+                let mut d = Diags::default();
+                let c = conditions::module(ctx, &mesh, &fields, &bc, who, &u, clock, &mut d);
+                Ok((c, d))
+            },
+            move |r: &mut Run, (c, d)| {
+                r.build.bcs.extend(c.map(|c| (k, c)));
+                Ok(r.note(d))
+            },
+        ))
+    }
+
+    /// Everything the dofs are held to.
     pub(super) fn constraints(&mut self) -> Work<Run> {
+        let mut modules = std::mem::take(&mut self.build.bcs);
+        let start = self.clock().start;
         let (mesh, fields) = (self.build.mesh.clone(), self.field_spaces());
         let (problem, ucx) = (self.problem.clone(), self.ucx.clone());
         Work::pool(
             move |ctx| {
                 let mesh = mesh.ok_or_else(|| not_yet("the mesh"))?;
                 let mut d = Diags::default();
-                let bcs = system::dirichlet(ctx, &mesh, &fields, &problem.doc, &ucx, &mut d);
-                Ok((bcs, d))
+                let mut list = Vec::new();
+                for (k, bc) in problem.doc.bc.iter().enumerate() {
+                    let at = format!("bc[{k}]");
+                    list.extend(match bc.use_ {
+                        Some(_) => modules.remove(&k),
+                        None => conditions::given(ctx, &mesh, &fields, (bc, &at), &ucx, &mut d),
+                    });
+                }
+                list.extend(conditions::tables(
+                    ctx,
+                    &mesh,
+                    &fields,
+                    &problem.doc,
+                    &mut d,
+                ));
+                let c = match d.has_errors() {
+                    true => Conditions::default(),
+                    false => Conditions::new(list, &fields, start)?,
+                };
+                Ok((c, d))
             },
-            |r: &mut Run, (bcs, d)| {
-                r.build.bcs = Some(bcs);
+            |r: &mut Run, (c, d)| {
+                r.build.conditions = Some(c);
                 Ok(r.note(d))
             },
         )
     }
 
     /// The operators as kernels.
-    pub(super) fn kernels(&mut self) -> Work<Run> {
+    pub(super) fn kernels(&mut self) -> Res<Work<Run>> {
+        let module = self.pipe.formulation.as_ref();
+        let module = module
+            .map(|u| {
+                let params = Value::Object(u.params.clone());
+                self.host.start(&u.module_ref, &u.slot, params)
+            })
+            .transpose()?;
         let (mesh, fields) = (self.build.mesh.clone(), self.field_spaces());
         let (forms, host) = (self.build.forms.clone(), self.host.clone());
-        Work::pool(
+        Ok(Work::pool(
             move |_| {
                 let mesh = mesh.ok_or_else(|| not_yet("the mesh"))?;
                 let forms = forms.ok_or_else(|| not_yet("the form"))?;
                 let mut d = Diags::default();
-                let ops = Operators::new(&mesh, &fields, &forms, Some(&host), &mut d);
+                let mut ops = Operators::new(&mesh, &fields, &forms, Some(&host), &mut d);
+                if let (Some(o), Some(id), Some(m)) = (&mut ops, module, &forms.module) {
+                    o.use_module(&host, id, &mesh, &forms, m);
+                }
                 Ok((ops, d))
             },
             |r: &mut Run, (ops, d)| {
                 r.build.operators = ops;
                 Ok(r.note(d))
             },
-        )
+        ))
     }
 
     /// The assembly plans, the pattern, and room for the solve.
     pub(super) fn plans(&mut self) -> Work<Run> {
         let fields = self.field_spaces();
         let b = std::mem::take(&mut self.build);
+        let store = self.eng.store.clone();
         Work::pool(
             move |ctx| {
                 let mesh = b.mesh.ok_or_else(|| not_yet("the mesh"))?;
                 let forms = b.forms.ok_or_else(|| not_yet("the form"))?;
-                let bcs = b.bcs.ok_or_else(|| not_yet("the constraints"))?;
+                let held = b.conditions.ok_or_else(|| not_yet("the constraints"))?;
                 let ops = b.operators.ok_or_else(|| not_yet("the kernels"))?;
                 let mut d = Diags::default();
-                let s = System::new(ctx, mesh, fields, forms, bcs, ops, &mut d);
+                let s = System::new(ctx, &store, mesh.clone(), fields, forms, held, ops, &mut d);
+                let s = s.map(|s| s.with_points(&mesh, &b.points, &mut d));
                 Ok((s, d))
             },
             |r: &mut Run, (s, d)| {
@@ -333,6 +500,46 @@ impl Run {
                 }
             },
         )
+    }
+
+    /// Has the kernels compiled (D-030).
+    pub(super) fn compile(&mut self, u: &SlotUse) -> Res<Work<Run>> {
+        let id = self
+            .host
+            .start(&u.module_ref, &u.slot, Value::Object(u.params.clone()))?;
+        let c = crate::compile::Compiler::new(
+            self.host.clone(),
+            id,
+            u.record.clone(),
+            Value::Object(u.params.clone()),
+            self.eng.clone(),
+            self.folder
+                .path("modules")
+                .join("form_compiler")
+                .join("kernels"),
+        );
+        let sys = self
+            .eng
+            .sys
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let sys = sys.ok_or_else(|| not_yet("the system"))?;
+        let mut sys = Arc::into_inner(sys).ok_or_else(|| not_yet("the system for itself"))?;
+        Ok(Work::pool(
+            move |_| {
+                let n = sys.compile(&c)?;
+                Ok((sys, n))
+            },
+            |r: &mut Run, (sys, n)| {
+                let kernels = json!({
+                    "compiled": n.compiled, "cached": n.cached, "reference": n.reference,
+                });
+                r.stats.insert("compiled_kernels", kernels);
+                *r.eng.sys.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(sys));
+                Ok(Flow::Next)
+            },
+        ))
     }
 
     /// Reserves what the solve needs (D-055) and hands the system to the
@@ -376,6 +583,7 @@ impl Run {
                 }
             }
         }
+        self.open_points(&sys)?;
         self.eng.forget_aux();
         *self.eng.sys.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(sys));
         Ok(Flow::Next)

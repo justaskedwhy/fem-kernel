@@ -3,20 +3,27 @@
 //! initial-condition rules (D-036).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use fem_form::{
-    DepSet, OpSig, Shape, Symbols, TimeAtom, TimeSystem, WeakForm, derivative, parse_form,
-    split_time,
+    Density, DensityForm, DepSet, OpSig, Shape, Symbols, TimeAtom, TimeSystem, WeakForm,
+    derivative, parse_form, split_time,
 };
 use fem_host::Registry;
 use fem_ids::codes;
+use fem_schema::generated::manifest::{StorageDtype, StorageKind, StorageShapeItem};
 use fem_schema::generated::problem::{
-    Eigen, EquationsWeakForm, FieldComponents, FieldComponentsString, FieldKind, ProblemFile,
+    EquationsWeakForm, Field, FieldComponents, FieldComponentsString, FieldKind, ProblemFile,
     ProblemFileCoefficientsValue, SpaceComponents, SpaceComponentsString,
 };
 use fem_units::Unit;
+use serde_json::{Value as Json, json};
 
 use crate::diag::Diags;
+use crate::files::{FileValues, Place};
+use crate::formulation::ModuleForm;
+use crate::resolve::SlotUse;
+use crate::rewrite::Rewriter;
 use crate::units::{UnitCtx, Val};
 
 /// Names a weak form may use for the test function of its field: `v`, then
@@ -37,7 +44,153 @@ pub struct FieldDef {
     pub degree: u8,
     /// Unit.
     pub unit: Unit,
+    /// An auxiliary unknown (D-041): it may start without `[initial]`.
+    pub aux: bool,
+    /// Its start where `[initial]` has no value.
+    pub initial: f64,
+    /// A form_transform module asked for it.
+    pub declared: bool,
 }
+
+/// A qp_state field (D-041): numbers at the quadrature points of every
+/// cell. The forms read them; only modules write them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointDef {
+    /// Its name.
+    pub name: String,
+    /// Numbers per point.
+    pub ncomp: usize,
+    /// Degree of the quadrature rule whose points it lives at.
+    pub degree: u8,
+    /// Unit.
+    pub unit: Unit,
+    /// Its start where `[initial]` has no value.
+    pub initial: f64,
+    /// A form_transform module asked for it.
+    pub declared: bool,
+}
+
+/// The fields of a problem.
+#[derive(Clone, Debug, Default)]
+pub struct Fields {
+    /// What is solved for.
+    pub unknowns: Vec<FieldDef>,
+    /// What is kept at quadrature points.
+    pub points: Vec<PointDef>,
+}
+
+impl Fields {
+    fn has(&self, name: &str) -> bool {
+        self.unknowns.iter().any(|f| f.name == name) || self.points.iter().any(|f| f.name == name)
+    }
+
+    /// Lets a form name them; test functions apart.
+    fn declare(&self, sym: &mut Symbols) {
+        for f in &self.unknowns {
+            sym.trial(&f.name, f.ncomp, f.unit);
+        }
+        for f in &self.points {
+            sym.known(&f.name, Shape::of_components(f.ncomp), f.unit);
+        }
+    }
+
+    /// Only those form_transform modules asked for, or only the others.
+    fn part(&self, declared: bool) -> Fields {
+        let mut f = self.clone();
+        f.unknowns.retain(|f| f.declared == declared);
+        f.points.retain(|f| f.declared == declared);
+        f
+    }
+
+    /// Adds what a form_transform module asked for (`AuxDecl/1.0`); asking
+    /// twice for the same is fine.
+    fn declared(&mut self, meta: &Json, ucx: &UnitCtx, gdim: u8) -> Result<Fields, String> {
+        let name = meta["name"].as_str().unwrap_or_default();
+        let mut table = json!({"space": {}});
+        for k in ["space", "units", "components", "kind"] {
+            if let Some(v) = meta.get(k) {
+                table[k] = v.clone();
+            }
+        }
+        let f: Field = serde_json::from_value(table).map_err(|e| format!("{name}: {e}"))?;
+        let mut d = Diags::default();
+        let own = [
+            &f.space.element,
+            &f.space.quadrature,
+            &f.space.function_space,
+        ];
+        if own.iter().any(|m| m.is_some()) || !f.space.mixed.is_empty() {
+            return Err(format!(
+                "{name}: a field a form_transform module asks for lives in the kernel's own spaces"
+            ));
+        }
+        let mut one = Fields::default();
+        one.push(name, &f, ucx, gdim, &mut d);
+        if let Some(e) = d.list.0.first() {
+            return Err(format!("{name}: {}", e.message));
+        }
+        let initial = meta["initial"].as_f64().unwrap_or(0.0);
+        for x in &mut one.unknowns {
+            (x.declared, x.initial) = (true, initial);
+        }
+        for x in &mut one.points {
+            (x.declared, x.initial) = (true, initial);
+        }
+        one.set_degrees(self.unknowns.iter().map(|f| f.degree).max());
+        let same = |f: &Fields| {
+            one.unknowns.iter().all(|x| f.unknowns.contains(x))
+                && one.points.iter().all(|x| f.points.contains(x))
+        };
+        if same(self) {
+            return Ok(Fields::default());
+        }
+        if self.has(name) {
+            return Err(format!(
+                "{name}: there is already another field of this name"
+            ));
+        }
+        self.unknowns.extend(one.unknowns.iter().cloned());
+        self.points.extend(one.points.iter().cloned());
+        Ok(one)
+    }
+
+    fn push(&mut self, name: &str, f: &Field, ucx: &UnitCtx, gdim: u8, d: &mut Diags) {
+        let def = field_def(name, f, ucx, gdim, d);
+        match f.kind {
+            Some(FieldKind::QpState) => self.points.push(PointDef {
+                name: def.name,
+                ncomp: def.ncomp,
+                degree: f.space.degree.map_or(NO_DEGREE, |n| n.min(100) as u8),
+                unit: def.unit,
+                initial: 0.0,
+                declared: false,
+            }),
+            _ => self.unknowns.push(def),
+        }
+    }
+
+    /// Shape of the values of a file at a point.
+    pub(crate) fn table_shape(&self, f: &FileValues) -> Shape {
+        let all = &self.unknowns;
+        let same = |f: &&FieldDef| all.iter().all(|g| g.ncomp == f.ncomp);
+        match f.place {
+            // Values of a field like the unknowns.
+            Place::Dofs => Shape::of_components(all.first().filter(same).map_or(1, |f| f.ncomp)),
+            _ => f.shape,
+        }
+    }
+
+    /// Without a degree of its own, a qp_state field lives at the points
+    /// that integrate the square of the highest unknown exactly.
+    fn set_degrees(&mut self, highest: Option<u8>) {
+        for p in self.points.iter_mut().filter(|p| p.degree == NO_DEGREE) {
+            p.degree = 2 * highest.unwrap_or(1);
+        }
+    }
+}
+
+/// Stands for "not given" until [`Fields::set_degrees`].
+const NO_DEGREE: u8 = u8::MAX;
 
 /// One equation: the row of one field, or the whole system when
 /// `weak_form` is a single string.
@@ -54,18 +207,23 @@ pub struct Equation {
 /// The lowered equations.
 #[derive(Clone, Debug)]
 pub struct Forms {
-    /// The unknowns, by name.
+    /// The unknowns, by name; then those form_transform modules added.
     pub fields: Vec<FieldDef>,
+    /// The qp_state fields.
+    pub points: Vec<PointDef>,
     /// The equations.
     pub eqs: Vec<Equation>,
     /// Time-derivative orders in the system, highest first.
     pub orders: Vec<f64>,
-    /// Highest time-derivative order (0 = stationary).
+    /// Highest time-derivative order (0 = stationary), distributed ones
+    /// counted with the end of their range.
     pub max_order: f64,
     /// True when the rhs part depends on the unknowns.
     pub nonlinear: bool,
     /// Coefficient values by name, one per component.
     pub coeffs: Coeffs,
+    /// Coefficients from files.
+    pub tables: Tables,
     /// True for an eigenvalue problem `K x = lambda M x` (D-126). Its one
     /// equation holds K and M as the atoms of order 0 and 1, so that they
     /// are assembled under the names they have in a time problem.
@@ -73,9 +231,31 @@ pub struct Forms {
     /// Names for terms modules write (`core.assemble.term`): the test
     /// function of a field is `v_<field>`, and `v` when there is one field.
     pub symbols: Symbols,
+    /// The module that computes the integrals in place of the forms, which
+    /// then only have the structure of its equation (D-134).
+    pub module: Option<ModuleForm>,
 }
 
 impl Forms {
+    /// The qp_state fields the formulation module writes.
+    pub fn written(&self) -> impl Iterator<Item = &PointDef> {
+        let of = |p: &&PointDef| {
+            let m = self.module.as_ref();
+            m.is_some_and(|m| m.writes.contains(&p.name))
+        };
+        self.points.iter().filter(of)
+    }
+
+    /// The fields without those form_transform modules added: what to lower
+    /// the forms with again.
+    pub fn given(&self) -> Fields {
+        let all = Fields {
+            unknowns: self.fields.clone(),
+            points: self.points.clone(),
+        };
+        all.part(false)
+    }
+
     /// Every measure the equations integrate over.
     pub fn measures(&self) -> impl Iterator<Item = &fem_form::Measure> {
         self.eqs.iter().flat_map(|e| {
@@ -133,6 +313,31 @@ impl Forms {
         format!("atom{i}")
     }
 
+    /// The terms with a distributed order (D-033), each with the name of
+    /// its matrix: that of an atom with the same form, else `density<i>`;
+    /// `None` when its weight depends on x, so that it has no matrix.
+    pub fn densities(&self) -> Vec<(&Density, Option<String>)> {
+        let atom = |order: f64| -> String {
+            let atoms = self.eqs.iter().flat_map(|e| &e.time.atoms);
+            let of = atoms.filter(|a| a.order == order).map(|a| a.form.text());
+            of.collect::<Vec<_>>().join("; ")
+        };
+        let known: Vec<(f64, String)> = self.orders.iter().map(|&o| (o, atom(o))).collect();
+        let name = |i: usize, x: &Density| {
+            let text = x.form.text();
+            match known.iter().find(|(_, t)| *t == text) {
+                Some((o, _)) => self.op_name(*o),
+                None => format!("density{i}"),
+            }
+        };
+        let all = self.eqs.iter().flat_map(|e| &e.time.densities).enumerate();
+        all.map(|(i, x)| match x.kind {
+            DensityForm::Separable => (x, Some(name(i, x))),
+            DensityForm::Term => (x, None),
+        })
+        .collect()
+    }
+
     /// State vectors a step carries: u, u', ... (D-036).
     pub fn states(&self) -> usize {
         (self.max_order.ceil() as usize).max(1)
@@ -140,6 +345,9 @@ impl Forms {
 
     /// The equations as text.
     pub fn text(&self) -> String {
+        if let Some(m) = &self.module {
+            return format!("{}: {}", m.label, m.terms.join(" + "));
+        }
         if let (true, [e]) = (self.eigen, &self.eqs[..]) {
             let of = |i: usize| e.time.atoms[i].form.text();
             return format!("a: {}; b: {}", of(1), of(0));
@@ -182,8 +390,15 @@ fn common(mut units: impl Iterator<Item = Unit>) -> Unit {
     }
 }
 
-/// The unknown fields, from `[fields]`, by name.
-pub fn field_defs(doc: &ProblemFile, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> Vec<FieldDef> {
+/// The fields of `[fields]`, by name, and those the manifests of the used
+/// modules declare as `storage` (D-041).
+pub fn field_defs(
+    doc: &ProblemFile,
+    uses: &[&SlotUse],
+    ucx: &UnitCtx,
+    gdim: u8,
+    d: &mut Diags,
+) -> Fields {
     let mut names: Vec<&String> = doc.fields.keys().collect();
     names.sort();
     if names.is_empty() {
@@ -193,42 +408,61 @@ pub fn field_defs(doc: &ProblemFile, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> 
             "the problem has no [fields.<name>] table",
         );
     }
-    let mut out = Vec::new();
+    let mut out = Fields::default();
     for n in names {
-        if matches!(
-            doc.fields[n].kind,
-            Some(FieldKind::Aux) | Some(FieldKind::QpState)
-        ) {
-            d.error(
-                codes::PLAN_PROBLEM,
-                &format!("fields.{n}.kind"),
-                "aux and qp_state fields are not run by this kernel build",
-            );
-        } else {
-            out.push(field_def(doc, ucx, n, gdim, d));
+        out.push(n, &doc.fields[n], ucx, gdim, d);
+    }
+    let mut stored = BTreeMap::new();
+    for u in uses {
+        for s in &u.record.manifest.storage {
+            stored.entry(&s.name).or_insert((*u, s));
         }
     }
+    for (name, (u, s)) in stored {
+        let ncomp = match &s.shape[..] {
+            [] => Some(1),
+            [StorageShapeItem::Integer(n)] if *n > 0 => Some(*n),
+            [StorageShapeItem::String(s)] if s == "gdim" => Some(u64::from(gdim)),
+            _ => None,
+        };
+        let who = u.record.label();
+        let mut bad = |m: String| {
+            d.error(
+                codes::PLAN_PROBLEM,
+                &u.slot,
+                format!("storage {name} of {who}: {m}"),
+            );
+        };
+        let Some(ncomp) = ncomp else {
+            bad("a field is one number or a vector: shape = [] or [n]".into());
+            continue;
+        };
+        if s.dtype.is_some_and(|t| t != StorageDtype::F64) {
+            bad("fields are f64".into());
+            continue;
+        }
+        if out.has(name) {
+            bad("there is already another field of this name".into());
+            continue;
+        }
+        let kind = match s.kind {
+            StorageKind::AuxField => "aux",
+            StorageKind::QpState => "qp_state",
+        };
+        let table = json!({"kind": kind, "components": ncomp, "units": s.units, "space": {}});
+        match serde_json::from_value(table) {
+            Ok(f) => out.push(name, &f, ucx, gdim, d),
+            Err(e) => bad(e.to_string()),
+        }
+    }
+    let highest = out.unknowns.iter().map(|f| f.degree).max();
+    out.set_degrees(highest);
     out
 }
 
-fn field_def(doc: &ProblemFile, ucx: &UnitCtx, name: &str, gdim: u8, d: &mut Diags) -> FieldDef {
-    let f = &doc.fields[name];
+fn field_def(name: &str, f: &Field, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> FieldDef {
     let p = format!("fields.{name}");
     let sp = &f.space;
-    if !sp.mixed.is_empty() {
-        d.error(
-            codes::PLAN_PROBLEM,
-            &format!("{p}.space.mixed"),
-            "mixed spaces are not run by this kernel build: give each unknown its own [fields.<name>] table (the spaces of the fields may differ, e.g. degree 2 and 1 for Taylor-Hood)",
-        );
-    }
-    if sp.function_space.is_some() {
-        d.error(
-            codes::PLAN_PROBLEM,
-            &format!("{p}.space.function_space"),
-            "function_space modules are not run by this kernel build; leave it out to use the kernel default",
-        );
-    }
     let from_space = sp.components.map(|c| match c {
         SpaceComponents::Integer(n) => n.get() as usize,
         SpaceComponents::String(SpaceComponentsString::Vector) => gdim as usize,
@@ -243,7 +477,18 @@ fn field_def(doc: &ProblemFile, ucx: &UnitCtx, name: &str, gdim: u8, d: &mut Dia
         .element
         .as_ref()
         .is_none_or(|e| e.as_str().split('@').next() == Some(LAGRANGE));
-    let degree = sp.degree.unwrap_or(1);
+    let points = f.kind == Some(FieldKind::QpState);
+    if points && (sp.element.is_some() || sp.function_space.is_some()) {
+        d.error(
+            codes::PLAN_PROBLEM,
+            &format!("{p}.space"),
+            "a qp_state field lives at quadrature points: its space has only a degree (of the quadrature), components and a quadrature module",
+        );
+    }
+    let degree = match points {
+        true => 1,
+        false => sp.degree.unwrap_or(1),
+    };
     if builtin && !(1..=4).contains(&degree) || degree > 20 {
         d.error(
             codes::PLAN_PROBLEM,
@@ -272,6 +517,9 @@ fn field_def(doc: &ProblemFile, ucx: &UnitCtx, name: &str, gdim: u8, d: &mut Dia
         ncomp: from_field.or(from_space).unwrap_or(1),
         degree: degree.min(20) as u8,
         unit,
+        aux: f.kind == Some(FieldKind::Aux),
+        initial: 0.0,
+        declared: false,
     }
 }
 
@@ -317,14 +565,31 @@ pub fn module_ops(reg: &Registry, ucx: &UnitCtx) -> Vec<OpSig> {
 /// Coefficients by name: the shape and the entries, row after row.
 pub type Coeffs = BTreeMap<String, (Shape, Vec<Val>)>;
 
+/// Coefficients whose values come from a file.
+pub type Tables = BTreeMap<String, FileValues>;
+
 /// Coefficient values from `[coefficients]`.
-pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> Coeffs {
+pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> (Coeffs, Tables) {
     let mut out = BTreeMap::new();
+    let mut tables = BTreeMap::new();
     let mut names: Vec<&String> = doc.coefficients.keys().collect();
     names.sort();
     for n in names {
         let p = format!("coefficients.{n}");
         match &doc.coefficients[n] {
+            ProblemFileCoefficientsValue::Value(v) if ucx.file(v).is_some() => match ucx.file(v) {
+                Some(Ok(f)) if f.place == Place::Points => {
+                    let m = format!("{} has values at quadrature points", f.label);
+                    d.error(codes::PLAN_PROBLEM, &p, m);
+                }
+                Some(Ok(f)) => {
+                    tables.insert(n.clone(), f);
+                }
+                Some(Err(e)) => {
+                    d.error(codes::PLAN_PROBLEM, &p, e);
+                }
+                None => {}
+            },
             ProblemFileCoefficientsValue::Value(v) => match ucx.shaped(v) {
                 Ok(v) => {
                     out.insert(n.clone(), v);
@@ -333,18 +598,20 @@ pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> Coeffs {
                     d.error(codes::PLAN_PROBLEM, &p, e);
                 }
             },
+            // An order weight (D-031) is an expression of the weak form.
+            ProblemFileCoefficientsValue::Object { of, .. } if of == "alpha" => {}
             ProblemFileCoefficientsValue::Object { of, .. } => {
                 d.error(
                     codes::PLAN_PROBLEM,
-                    &p,
+                    &format!("{p}.of"),
                     format!(
-                        "order-weight coefficients (of = \"{of}\") are not run by this kernel build"
+                        "weights are functions of alpha, the order of the derivative, not of {of}"
                     ),
                 );
             }
         }
     }
-    out
+    (out, tables)
 }
 
 /// What a weak form may name besides the fields and coefficients.
@@ -354,6 +621,50 @@ pub struct Names {
     pub ops: Vec<OpSig>,
     /// Macros of the problem file and the modules.
     pub macros: Vec<(String, String)>,
+    /// The coefficients that come from files.
+    pub tables: Tables,
+    /// The module in the place of the weak form (D-134).
+    pub formulation: Option<ModuleForm>,
+    /// The form_transform modules (D-028).
+    pub rewriter: Option<Arc<Rewriter>>,
+}
+
+impl Names {
+    /// The form after the form_transform modules, which may add fields.
+    fn rewrite(
+        &self,
+        f: WeakForm,
+        sym: &mut Symbols,
+        fields: &mut Fields,
+        ucx: &UnitCtx,
+        at: &str,
+        d: &mut Diags,
+    ) -> Option<WeakForm> {
+        let Some(r) = &self.rewriter else {
+            return Some(f);
+        };
+        let mut add = |meta: &Json, sym: &mut Symbols| {
+            let gdim = sym.gdim;
+            let new = fields.declared(meta, ucx, gdim)?;
+            new.declare(sym);
+            for f in &new.unknowns {
+                sym.test(&format!("v_{}", f.name), &f.name);
+            }
+            Ok(())
+        };
+        match r.apply(f, sym, &mut add) {
+            Ok(f) => Some(f),
+            Err((slot, e)) => {
+                d.object(&e, &slot);
+                d.error(
+                    codes::PLAN_PROBLEM,
+                    at,
+                    format!("{slot} could not rewrite this"),
+                );
+                None
+            }
+        }
+    }
 }
 
 /// One equation as written: its key, its text, and the test functions'
@@ -365,7 +676,7 @@ type Row = (String, String, Vec<(String, String)>);
 pub fn lower(
     doc: &ProblemFile,
     ucx: &UnitCtx,
-    fields: &[FieldDef],
+    given: &Fields,
     coeffs: &Coeffs,
     names: &Names,
     dim: u8,
@@ -381,6 +692,22 @@ pub fn lower(
             );
             return None;
         }
+        (Some(e), None) if e.use_.is_some() == e.weak_form.is_some() => {
+            d.error(
+                codes::PLAN_PROBLEM,
+                "equations",
+                "[equations] needs either a weak_form or a formulation module in `use`",
+            );
+            return None;
+        }
+        (Some(e), None) if e.use_.is_some() && !e.define.is_empty() => {
+            d.error(
+                codes::PLAN_PROBLEM,
+                "equations.define",
+                "definitions belong to a weak_form; a formulation module does not see them",
+            );
+            return None;
+        }
         (Some(_), Some(_)) => {
             d.error(
                 codes::PLAN_PROBLEM,
@@ -391,16 +718,29 @@ pub fn lower(
         }
         _ => {}
     }
+    let fields = &given.unknowns[..];
+    let mut all = given.clone();
     let mut base = Symbols::new(dim, gdim);
     base.length_unit = ucx.length_unit();
     if ucx.time_scale.is_some() || ucx.nondimensional {
         base.dimensionless_time();
     }
-    for f in fields {
-        base.trial(&f.name, f.ncomp, f.unit);
-    }
+    given.declare(&mut base);
     for (n, (shape, v)) in coeffs {
         base.coefficient_shape(n, *shape, v[0].unit());
+    }
+    for (n, f) in &names.tables {
+        base.coefficient_shape(n, given.table_shape(f), f.unit);
+    }
+    let mut weights: Vec<String> = Vec::new();
+    for (n, v) in &doc.coefficients {
+        if let ProblemFileCoefficientsValue::Object { expr, .. } = v {
+            weights.push(format!("{n} = {expr}"));
+        }
+    }
+    weights.sort();
+    for w in &weights {
+        base.define(w);
     }
     for def in doc.equations.iter().flat_map(|e| &e.define) {
         base.define(def);
@@ -414,7 +754,7 @@ pub fn lower(
         }
     }
     // (key, text, test function -> field) of each equation.
-    let taken = |n: &str| fields.iter().any(|f| f.name == n) || coeffs.contains_key(n);
+    let taken = |n: &str| given.has(n) || doc.coefficients.contains_key(n);
     let free: Vec<&str> = TEST_NAMES.into_iter().filter(|n| !taken(n)).collect();
     // The test functions of a form for all fields.
     let all_tests = || -> Vec<(String, String)> {
@@ -431,7 +771,7 @@ pub fn lower(
         }
     };
     let mut rows: Vec<Row> = Vec::new();
-    match doc.equations.as_ref().map(|e| &e.weak_form) {
+    match doc.equations.as_ref().and_then(|e| e.weak_form.as_ref()) {
         None => {}
         Some(EquationsWeakForm::String(s)) => {
             rows.push((String::new(), s.clone(), all_tests()));
@@ -470,6 +810,21 @@ pub fn lower(
         }
     }
     let mut eqs = Vec::new();
+    let uses = doc.equations.as_ref().is_some_and(|e| e.use_.is_some());
+    let module = names.formulation.as_ref().filter(|_| uses);
+    if let Some(m) = module {
+        let form = m.form(given, coeffs, &names.tables, (dim, gdim));
+        match form.and_then(|f| split_time(&f).map(|t| (f, t))) {
+            Ok((form, time)) => eqs.push(Equation {
+                key: String::new(),
+                form,
+                time,
+            }),
+            Err(e) => {
+                d.error(e.code(), "equations.use", e.to_string());
+            }
+        }
+    }
     for (key, text, tests) in rows {
         let at = if key.is_empty() {
             "equations.weak_form".to_string()
@@ -480,12 +835,16 @@ pub fn lower(
         for (t, f) in &tests {
             sym.test(t, f);
         }
+        added(&all, &mut sym);
         let form = match parse_form(&text, &sym) {
             Ok(f) => f,
             Err(e) => {
                 d.error(e.code(), &at, e.to_string());
                 continue;
             }
+        };
+        let Some(form) = names.rewrite(form, &mut sym, &mut all, ucx, &at, d) else {
+            continue;
         };
         match split_time(&form) {
             Ok(time) => eqs.push(Equation { key, form, time }),
@@ -499,7 +858,19 @@ pub fn lower(
         for (t, f) in all_tests() {
             sym.test(&t, &f);
         }
-        eqs.extend(eigen_forms(e, &sym, d));
+        let mut read = |key: &str, text: &str| {
+            let at = format!("eigen.{key}");
+            added(&all, &mut sym);
+            match parse_form(text, &sym) {
+                Ok(f) => names.rewrite(f, &mut sym, &mut all, ucx, &at, d),
+                Err(e) => {
+                    d.error(e.code(), &at, e.to_string());
+                    None
+                }
+            }
+        };
+        let forms = (read("a", &e.a), read("b", &e.b));
+        eqs.extend(eigen_forms(forms, d));
     }
     if eqs.is_empty() || d.has_errors() {
         return None;
@@ -510,12 +881,15 @@ pub fn lower(
         .collect();
     orders.sort_by(|a, b| b.total_cmp(a));
     orders.dedup();
+    let distributed = eqs.iter().flat_map(|e| &e.time.densities);
+    let distributed = distributed.map(|x| x.range.1).fold(0.0, f64::max);
     let nonlinear = eqs.iter().filter_map(|e| e.time.rhs.as_ref()).any(|r| {
         r.terms
             .iter()
             .any(|t| r.graph.node(t.expr).deps.has(DepSet::TRIAL))
     });
-    for f in fields {
+    all.part(true).declare(&mut base);
+    for f in &all.unknowns {
         base.test(&format!("v_{}", f.name), &f.name);
     }
     if let ([f], Some(v)) = (fields, free.first()) {
@@ -523,21 +897,39 @@ pub fn lower(
     }
     Some(Forms {
         symbols: base,
-        fields: fields.to_vec(),
+        fields: all.unknowns,
+        points: all.points,
         eqs,
-        max_order: orders.first().copied().unwrap_or(0.0),
+        max_order: orders.first().copied().unwrap_or(0.0).max(distributed),
         orders,
         nonlinear,
         coeffs: coeffs.clone(),
+        tables: names.tables.clone(),
         eigen: doc.eigen.is_some(),
+        module: module.cloned(),
     })
 }
 
+/// Lets a form name the fields form_transform modules asked for so far.
+fn added(all: &Fields, sym: &mut Symbols) {
+    let new = all.part(true);
+    for f in &new.unknowns {
+        if sym.trial_info(&f.name).is_none() {
+            sym.trial(&f.name, f.ncomp, f.unit);
+            sym.test(&format!("v_{}", f.name), &f.name);
+        }
+    }
+    for f in &new.points {
+        sym.known(&f.name, Shape::of_components(f.ncomp), f.unit);
+    }
+}
+
 /// The two forms of `[eigen]` as one equation, see [`Forms::eigen`].
-fn eigen_forms(e: &Eigen, sym: &Symbols, d: &mut Diags) -> Option<Equation> {
-    let mut one = |key: &str, text: &str| -> Option<(WeakForm, TimeAtom)> {
+fn eigen_forms(forms: (Option<WeakForm>, Option<WeakForm>), d: &mut Diags) -> Option<Equation> {
+    let mut one = |key: &str, form: Option<WeakForm>| -> Option<(WeakForm, TimeAtom)> {
         let at = format!("eigen.{key}");
-        let split = parse_form(text, sym).and_then(|f| Ok((split_time(&f)?, f)));
+        let form = form?;
+        let split = split_time(&form).map(|t| (t, form));
         let (time, form) = match split {
             Ok(x) => x,
             Err(e) => {
@@ -557,7 +949,7 @@ fn eigen_forms(e: &Eigen, sym: &Symbols, d: &mut Diags) -> Option<Equation> {
             }
         }
     };
-    let (a, b) = (one("a", &e.a), one("b", &e.b));
+    let (a, b) = (one("a", forms.0), one("b", forms.1));
     let ((form, k), (_, mut m)) = (a?, b?);
     m.order = 1.0;
     Some(Equation {
@@ -576,6 +968,9 @@ fn eigen_forms(e: &Eigen, sym: &Symbols, d: &mut Diags) -> Option<Equation> {
 /// The equations' derivative along each field, as text (plan.json).
 pub fn jacobian_text(forms: &Forms) -> Vec<String> {
     let mut out = Vec::new();
+    if forms.module.is_some() {
+        return out;
+    }
     for e in &forms.eqs {
         for f in &forms.fields {
             if let Ok(j) = derivative(&e.form, &f.name) {

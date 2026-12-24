@@ -235,6 +235,8 @@ pub struct Host {
     rt: Arc<Runtime>,
     alloc: Arc<Allocator>,
     services: RwLock<ServiceTable>,
+    /// Modules that provide services, by slot.
+    providers: Mutex<BTreeMap<String, Arc<Later>>>,
     instances: RwLock<Vec<Arc<Instance>>>,
     arbiter: ModuleArbiter,
     batch: BatchExecutor,
@@ -290,6 +292,7 @@ impl Host {
             rt,
             alloc,
             services: RwLock::new(ServiceTable::default()),
+            providers: Mutex::default(),
             instances: RwLock::new(Vec::new()),
             arbiter: ModuleArbiter::default(),
             batch,
@@ -367,6 +370,17 @@ impl Host {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(w);
+    }
+
+    /// What `units_check` makes of a wrong unit: nothing, a warning, or
+    /// the error (D-015).
+    pub(crate) fn unit_mismatch(&self, e: ErrorObject) -> Result<(), ErrorObject> {
+        match self.cfg.units_check {
+            UnitsCheck::Off => {}
+            UnitsCheck::Error => return Err(e),
+            _ => self.warn(e),
+        }
+        Ok(())
     }
 
     /// Warnings so far.
@@ -587,26 +601,60 @@ impl Host {
     /// Each request becomes a `run` call with `operation` = service name.
     pub fn register_module_services(&self, id: InstanceId) -> Result<Vec<String>, ErrorObject> {
         let inst = self.instance(id).expect("instance id from start");
+        self.provide(&inst.record, &Provider::Running(id))
+    }
+
+    /// The same for a module of a slot, which starts when it is first
+    /// asked for something.
+    pub fn register_provider(
+        &self,
+        rec: &ModuleRecord,
+        module_ref: &str,
+        slot: &str,
+        params: Value,
+    ) -> Result<Vec<String>, ErrorObject> {
+        let later = Arc::new(Later {
+            module_ref: module_ref.into(),
+            slot: slot.into(),
+            params,
+            started: Mutex::new(None),
+        });
+        let mut list = self.providers.lock().unwrap_or_else(|e| e.into_inner());
+        list.insert(slot.into(), later.clone());
+        drop(list);
+        self.provide(rec, &Provider::Slot(later))
+    }
+
+    /// The running module of a slot given to
+    /// [`register_provider`](Host::register_provider).
+    pub fn providing(&self, slot: &str) -> Option<Result<InstanceId, ErrorObject>> {
+        let list = self.providers.lock().unwrap_or_else(|e| e.into_inner());
+        let p = list.get(slot).cloned();
+        drop(list);
+        p.map(|p| p.instance(self))
+    }
+
+    fn provide(&self, rec: &ModuleRecord, by: &Provider) -> Result<Vec<String>, ErrorObject> {
+        let own = format!("ext.{}.", rec.id.as_str());
         let mut names = Vec::new();
-        if let Some(p) = inst.record.manifest.provides.as_ref() {
-            for s in &p.service {
-                let name = s.name.to_string();
-                let mut outputs: Vec<(String, String)> = s
-                    .outputs
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
-                outputs.sort();
-                let mut inputs: Vec<String> = s.inputs.keys().cloned().collect();
-                inputs.sort();
-                self.register_service(Arc::new(ModuleService {
-                    name: fem_ids::ServiceName::new(name.clone()),
-                    instance: id,
-                    inputs,
-                    outputs,
-                }))?;
-                names.push(name);
+        for s in rec.manifest.provides.iter().flat_map(|p| &p.service) {
+            let name = s.name.to_string();
+            if !name.starts_with(&own) {
+                let m = format!(
+                    "{} provides {name}; the names of its services start with {own} (D-115)",
+                    rec.label()
+                );
+                return Err(ErrorObject::new(codes::HOST_MANIFEST, m).with_module(rec.id.as_str()));
             }
+            let outputs: BTreeMap<_, _> = s.outputs.clone().into_iter().collect();
+            self.register_service(Arc::new(ModuleService {
+                name: fem_ids::ServiceName::new(name.clone()),
+                version: s.version.clone(),
+                by: by.clone(),
+                inputs: s.inputs.keys().cloned().collect(),
+                outputs: outputs.into_iter().collect(),
+            }))?;
+            names.push(name);
         }
         Ok(names)
     }
@@ -1041,7 +1089,10 @@ impl Host {
                     .any(|(n, _)| fem_pxf::spec_for(&format!("{n}/1.0")).is_some());
                 if pxf
                     && !pt.optional
-                    && !spec.inputs.iter().any(|(p, _)| p == port)
+                    && !spec
+                        .inputs
+                        .iter()
+                        .any(|(p, _)| p.split('[').next() == Some(port))
                     && !op_is_ext(spec)
                 {
                     return Err(ErrorObject::new(
@@ -1082,10 +1133,7 @@ impl Host {
                     )
                     .with_module(module)
                     .with_detail("port", port.clone());
-                    if self.cfg.units_check == UnitsCheck::Error {
-                        return Err(e);
-                    }
-                    self.warn(e);
+                    self.unit_mismatch(e)?;
                 }
             }
         }
@@ -1686,10 +1734,38 @@ impl HostCallbacks<'_> {
 
 // ---------------------------------------------------------- ext services
 
+/// Who answers for a service.
+#[derive(Clone)]
+enum Provider {
+    Running(InstanceId),
+    Slot(Arc<Later>),
+}
+
+/// A module that starts when it is first needed.
+struct Later {
+    module_ref: String,
+    slot: String,
+    params: Value,
+    started: Mutex<Option<InstanceId>>,
+}
+
+impl Later {
+    fn instance(&self, host: &Host) -> Result<InstanceId, ErrorObject> {
+        let mut started = self.started.lock().unwrap_or_else(|e| e.into_inner());
+        let id = match *started {
+            Some(id) => id,
+            None => host.start(&self.module_ref, &self.slot, self.params.clone())?,
+        };
+        *started = Some(id);
+        Ok(id)
+    }
+}
+
 /// An `ext.*` service backed by a provider module's instance.
 struct ModuleService {
     name: fem_ids::ServiceName,
-    instance: InstanceId,
+    version: String,
+    by: Provider,
     inputs: Vec<String>,
     outputs: Vec<(String, String)>,
 }
@@ -1697,6 +1773,10 @@ struct ModuleService {
 impl ServiceProvider for ModuleService {
     fn name(&self) -> &fem_ids::ServiceName {
         &self.name
+    }
+
+    fn version(&self) -> Option<&str> {
+        Some(&self.version)
     }
 
     fn call(&self, cx: &ServiceCtx<'_>, args: Value) -> Result<Value, ErrorObject> {
@@ -1718,7 +1798,11 @@ impl ServiceProvider for ModuleService {
             .map(|(p, t)| (p.clone(), format!("{t}?")))
             .collect();
         spec.stage = cx.stage.clone();
-        let out = cx.host.call_nested(cx, self.instance, spec)?;
+        let id = match &self.by {
+            Provider::Running(id) => *id,
+            Provider::Slot(p) => p.instance(cx.host)?,
+        };
+        let out = cx.host.call_nested(cx, id, spec)?;
         let mut v = out.result;
         if !v.is_object() {
             v = json!({});

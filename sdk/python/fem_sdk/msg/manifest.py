@@ -74,6 +74,7 @@ class ManifestPorts(Closed):
 
 
 class ManifestProvides(Closed):
+    cell_type: list[dict[str, Any]] | None = _F(default=None, description="Reference cells the module registers, each a RefCell/1.0 descriptor (D-042)")
     operator: list[Operator] | None = None
     service: list[Service] | None = None
 

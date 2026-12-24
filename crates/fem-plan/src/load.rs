@@ -12,6 +12,7 @@ use toml::{Table, Value as Toml};
 
 use crate::PlanOptions;
 use crate::diag::Diags;
+use crate::mixed;
 
 /// Where a setting's value came from (D-104).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -167,12 +168,17 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
         raw.clone()
     } else {
         let mut merged = Table::new();
+        let mut sources = vec![raw.clone()];
         let mut origin: Vec<(String, String)> = Vec::new();
         for (k, inc) in includes.iter().enumerate() {
             let p = dir.join(inc);
             let t = std::fs::read_to_string(&p)
                 .map_err(|e| e.to_string())
-                .and_then(|s| s.parse::<Table>().map_err(|e| e.to_string()));
+                .and_then(|s| {
+                    let t = s.parse::<Table>().map_err(|e| e.to_string());
+                    sources.push(s);
+                    t
+                });
             match t {
                 Ok(t) => merge_include(&mut merged, t, inc, "", &mut origin, &mut d),
                 Err(e) => {
@@ -203,6 +209,8 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
                 Toml::Array(includes.iter().map(|s| Toml::String(s.clone())).collect()),
             );
         }
+        let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
+        mixed::expand(&mut merged, &sources, &mut d);
         let s = toml::to_string(&merged).unwrap_or_default();
         d = Diags {
             text: s.clone(),
@@ -220,6 +228,16 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
             return Err(d);
         }
     };
+    let mut own = table;
+    if includes.is_empty() && opts.overrides.is_empty() && mixed::expand(&mut own, &[&text], &mut d)
+    {
+        match own.try_into() {
+            Ok(x) => doc = x,
+            Err(e) => {
+                d.error(codes::PLAN_PROBLEM, "fields", e.to_string());
+            }
+        }
+    }
     // Files a mesher reads: absolute, and there (D-097).
     if let Some(files) = doc.geometry.get_mut("files").and_then(|f| f.as_array_mut()) {
         for (k, f) in files.iter_mut().enumerate() {

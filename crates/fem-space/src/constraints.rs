@@ -2,6 +2,8 @@
 //! A function space adds the ones it implies (hanging nodes, periodicity,
 //! C1 ...); boundary conditions add theirs later.
 
+use fem_pxf::PxfObject;
+
 use crate::{Result, SpaceError};
 
 /// Constraint rows in CSR form: row `k` says dof `rows[k]` equals
@@ -28,6 +30,25 @@ impl Constraints {
             offsets: vec![0],
             ..Constraints::default()
         }
+    }
+
+    /// Reads the arrays of a `Constraints/1.0` object, or with a prefix
+    /// (`constraints/`) those of a larger object; none there = no rows.
+    pub fn from_pxf(obj: &PxfObject, prefix: &str) -> Result<Constraints> {
+        let at = |name: &str| obj.get(&format!("{prefix}{name}"));
+        let (Some(rows), Some(offsets)) = (at("rows"), at("offsets")) else {
+            return Ok(Constraints::new());
+        };
+        let (Some(cols), Some(vals)) = (at("cols"), at("vals")) else {
+            return Ok(Constraints::new());
+        };
+        Ok(Constraints {
+            rows: rows.to_vec()?,
+            offsets: offsets.to_vec()?,
+            cols: cols.to_vec()?,
+            vals: vals.to_vec()?,
+            rhs: at("rhs").map(|a| a.to_vec()).transpose()?,
+        })
     }
 
     /// Adds one row.

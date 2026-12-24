@@ -199,6 +199,8 @@ struct Service {
 };
 
 struct ManifestProvides {
+    /// Reference cells the module registers, each a RefCell/1.0 descriptor (D-042)
+    std::optional<std::vector<std::map<std::string, json>>> cell_type{};
     std::optional<std::vector<Operator>> operator_{};
     std::optional<std::vector<Service>> service{};
 

@@ -58,6 +58,81 @@ pub struct Orderings {
     tables: BTreeMap<String, OrderingTable>,
 }
 
+/// Which cell names of a `Mesh` object to change.
+#[derive(Copy, Clone, Debug)]
+pub enum Rename<'a> {
+    /// Registered cells become the built-in ones of their shape, for
+    /// modules that only know those.
+    BuiltIn,
+    /// The other way, for the registered cells of this earlier mesh.
+    LikeIn(&'a PxfObject),
+}
+
+const LISTS: [(&str, &str); 2] = [("cell_blocks", "blocks"), ("facet_blocks", "facets")];
+
+fn cell_types(obj: &PxfObject, key: &str) -> Vec<String> {
+    let list = obj.meta().get(key).and_then(|v| v.as_array());
+    let name = |b: &serde_json::Value| b["cell_type"].as_str().unwrap_or_default().to_string();
+    list.into_iter().flatten().map(name).collect()
+}
+
+/// The mesh (in pxf-1 order) with other names for the cells of the same
+/// shape, and each row of the connectivity in the order of its new cell.
+/// `None` when there is nothing to change.
+pub fn rename_cells(
+    obj: &PxfObject,
+    to: Rename<'_>,
+    reg: &RefCellRegistry,
+    alloc: &Allocator,
+) -> Result<Option<PxfObject>> {
+    let mut meta = obj.meta().clone();
+    let mut perms = BTreeMap::new();
+    for (key, prefix) in LISTS {
+        // What an earlier mesh called the built-in cells.
+        let mut own = BTreeMap::new();
+        if let Rename::LikeIn(first) = to {
+            for name in cell_types(first, key) {
+                if let Ok((id, ..)) = reg.resolve(&name) {
+                    let cell = reg.get(id);
+                    own.insert(cell.shape().to_string(), cell.clone());
+                }
+            }
+        }
+        for (i, name) in cell_types(obj, key).iter().enumerate() {
+            let Ok((id, order, _)) = reg.resolve(name) else {
+                continue;
+            };
+            let have = reg.get(id);
+            let new = match to {
+                Rename::BuiltIn => have.like.as_ref().map(|l| {
+                    let back = |v: usize| l.vertices[v];
+                    (l.cell.clone(), (0..l.vertices.len()).map(back).collect())
+                }),
+                Rename::LikeIn(_) => own
+                    .get(&have.name)
+                    .filter(|_| order == 1)
+                    .and_then(|c| Some((c.name.clone(), c.like.as_ref()?)))
+                    .map(|(name, l)| {
+                        let mut p = vec![0u16; l.vertices.len()];
+                        for (v, &o) in l.vertices.iter().enumerate() {
+                            p[o as usize] = v as u16;
+                        }
+                        (name, p)
+                    }),
+            };
+            let Some((name, perm)) = new else { continue };
+            meta[key][i]["cell_type"] = serde_json::json!(name);
+            // Row entry j comes from entry perm[j].
+            let same: Vec<u16> = (0..perm.len() as u16).collect();
+            perms.insert(format!("{prefix}/{i}/connectivity"), (same, perm));
+        }
+    }
+    match perms.is_empty() {
+        true => Ok(None),
+        false => rewrite(obj, meta, &perms, alloc).map(Some),
+    }
+}
+
 impl Orderings {
     /// VTK and Gmsh.
     pub fn builtin() -> Orderings {
@@ -156,18 +231,9 @@ impl Orderings {
         meta["node_ordering"] = serde_json::json!(to);
         // Path -> (from -> pxf-1, to -> pxf-1) permutations.
         let mut perms: BTreeMap<String, (Vec<u16>, Vec<u16>)> = BTreeMap::new();
-        for (key, prefix) in [("cell_blocks", "blocks"), ("facet_blocks", "facets")] {
-            let list = meta
-                .get(key)
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
-            for (i, b) in list.iter().enumerate() {
-                let ct = b
-                    .get("cell_type")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default();
-                if matches!(ct, "polygon" | "polyhedron") {
+        for (key, prefix) in LISTS {
+            for (i, ct) in cell_types(obj, key).iter().enumerate() {
+                if matches!(ct.as_str(), "polygon" | "polyhedron") {
                     continue;
                 }
                 perms.insert(
@@ -176,35 +242,46 @@ impl Orderings {
                 );
             }
         }
-        let mut b = PxfBuilder::new(alloc, &obj.header().schema, meta);
-        if let Some(p) = &obj.header().producer {
-            b = b.producer(p.clone());
-        }
-        let mut slots = Vec::new();
-        for (p, a) in obj.arrays() {
-            slots.push((b.array(p.as_str(), a.dtype(), a.shape(), a.unit())?, p, a));
-        }
-        for (slot, path, a) in slots {
-            let r = a.read()?;
-            match perms.get(path.as_str()) {
-                None => b.fill_bytes(slot, r.bytes())?,
-                Some((pf, pt)) => {
-                    let src = r.as_slice::<i32>()?;
-                    let k = a.shape()[1].max(1);
-                    b.fill(slot, |w: &mut [i32]| {
-                        let mut pxf = vec![0i32; k];
-                        for (row_in, row_out) in src.chunks_exact(k).zip(w.chunks_exact_mut(k)) {
-                            for (j, &v) in row_in.iter().enumerate() {
-                                pxf[pf[j] as usize] = v;
-                            }
-                            for (j, o) in row_out.iter_mut().enumerate() {
-                                *o = pxf[pt[j] as usize];
-                            }
+        rewrite(obj, meta, &perms, alloc)
+    }
+}
+
+/// The mesh with new meta and its connectivity rows rewritten: entry `j`
+/// of a row goes to `perms.0[j]`, from where entry `perms.1[j]` is read.
+fn rewrite(
+    obj: &PxfObject,
+    meta: serde_json::Value,
+    perms: &BTreeMap<String, (Vec<u16>, Vec<u16>)>,
+    alloc: &Allocator,
+) -> Result<PxfObject> {
+    let mut b = PxfBuilder::new(alloc, &obj.header().schema, meta);
+    if let Some(p) = &obj.header().producer {
+        b = b.producer(p.clone());
+    }
+    let mut slots = Vec::new();
+    for (p, a) in obj.arrays() {
+        slots.push((b.array(p.as_str(), a.dtype(), a.shape(), a.unit())?, p, a));
+    }
+    for (slot, path, a) in slots {
+        let r = a.read()?;
+        match perms.get(path.as_str()) {
+            None => b.fill_bytes(slot, r.bytes())?,
+            Some((pf, pt)) => {
+                let src = r.as_slice::<i32>()?;
+                let k = a.shape()[1].max(1);
+                b.fill(slot, |w: &mut [i32]| {
+                    let mut pxf = vec![0i32; k];
+                    for (row_in, row_out) in src.chunks_exact(k).zip(w.chunks_exact_mut(k)) {
+                        for (j, &v) in row_in.iter().enumerate() {
+                            pxf[pf[j] as usize] = v;
                         }
-                    })?;
-                }
+                        for (j, o) in row_out.iter_mut().enumerate() {
+                            *o = pxf[pt[j] as usize];
+                        }
+                    }
+                })?;
             }
         }
-        Ok(b.finish()?)
     }
+    Ok(b.finish()?)
 }

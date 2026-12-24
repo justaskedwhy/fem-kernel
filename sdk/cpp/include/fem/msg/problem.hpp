@@ -8,11 +8,12 @@ namespace fem::msg::problem {
 struct CheckpointEvery2;
 struct Constraint;
 struct Dev;
-struct Equations;
 struct Failure;
 struct Memory;
 struct Mesh;
 struct Meta;
+struct Equations;
+struct MixedPart;
 struct Modules;
 struct Nonlinear;
 struct OutputTimes3;
@@ -51,11 +52,11 @@ struct CheckpointEvery2 {
     json to_json() const;
 };
 
-/// Periodic, multipoint or general linear constraint (D-022); other keys depend on kind
+/// Periodic, multipoint or general linear constraint (D-022)
 struct Constraint {
     std::string kind{};
-    /// Fields this version does not know.
-    json unknown = json::object();
+    /// periodic: pairs of boundary tags; the unknowns on the second equal those on the first
+    std::optional<std::vector<std::vector<std::string>>> pairs{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static Constraint parse(const json& j, const std::string& at = "Constraint");
@@ -70,18 +71,6 @@ struct Dev {
 
     /// Reads and checks it; throws `schema.invalid`.
     static Dev parse(const json& j, const std::string& at = "Dev");
-    json to_json() const;
-};
-
-/// What is solved
-struct Equations {
-    /// "name = expression", evaluated in order (D-031)
-    std::optional<std::vector<std::string>> define{};
-    /// Weak form; one per field for mixed problems (D-028)
-    std::variant<std::string, std::map<std::string, std::string>> weak_form{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static Equations parse(const json& j, const std::string& at = "Equations");
     json to_json() const;
 };
 
@@ -134,6 +123,36 @@ struct Meta {
 /// Module id at a version range, e.g. "fem.ref.bdf@^1" (D-104, D-105)
 using ModuleRef = std::string;
 ModuleRef parse_ModuleRef(const json& j, const std::string& at = "ModuleRef");
+
+/// What is solved: a weak form, or a formulation module in its place (`use`, D-134)
+struct Equations {
+    /// "name = expression", evaluated in order (D-031)
+    std::optional<std::vector<std::string>> define{};
+    /// Module parameters; checked against the module's own schema at plan time
+    std::optional<std::map<std::string, json>> params{};
+    std::optional<ModuleRef> use{};
+    /// Weak form; one per field for mixed problems (D-028)
+    std::optional<std::variant<std::string, std::map<std::string, std::string>>> weak_form{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Equations parse(const json& j, const std::string& at = "Equations");
+    json to_json() const;
+};
+
+/// One part of a mixed space: the space and unit of one unknown (D-134)
+struct MixedPart {
+    std::optional<std::variant<std::int64_t, std::string>> components{};
+    std::optional<std::int64_t> degree{};
+    std::optional<ModuleRef> element{};
+    std::optional<ModuleRef> function_space{};
+    std::optional<ModuleRef> quadrature{};
+    /// Unit of this part; default: the field's `units`
+    std::optional<std::string> units{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static MixedPart parse(const json& j, const std::string& at = "MixedPart");
+    json to_json() const;
+};
 
 /// Module search and update policy
 struct Modules {
@@ -361,7 +380,7 @@ struct Space {
     std::optional<ModuleRef> element{};
     std::optional<ModuleRef> function_space{};
     /// Sub-spaces of a mixed space, e.g. Taylor-Hood
-    std::optional<std::vector<Box<Space>>> mixed{};
+    std::optional<std::vector<MixedPart>> mixed{};
     std::optional<ModuleRef> quadrature{};
 
     /// Reads and checks it; throws `schema.invalid`.

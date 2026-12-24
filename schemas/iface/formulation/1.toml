@@ -1,7 +1,7 @@
 # formulation/1: local matrices and vectors from a batch of cells (D-063, D-086).
 interface = "formulation/1.0"
 type      = "formulation"
-summary   = "Evaluates local matrices and vectors on a CellBatch, the same arrays the LocalKernel plug gets"
+summary   = "Computes the element matrices and vectors of an equation, in place of a weak form: [equations] use (D-134)"
 stateful  = false
 
 checks = [
@@ -12,27 +12,31 @@ checks = [
 [[operation]]
 name     = "local"
 required = true
+summary  = "One pair of a test and a trial field on one block of cells; the block's meta says which term and whether the kernel wants the matrix or the vector. All terms are on the left side of `... = 0`: the vector of `rest` is the residual at the given state (coefficients named like the unknowns), its matrix the derivative. A missing matrix is 0 between two fields. After a solution is accepted, out = qp_state asks once for the new values of the qp_state fields of the module's [[storage]]: a Field per field, with its name, location qp and values (cells, points, ...); a missing one keeps its values. Only the term rest is asked"
 inputs   = { block = "CellBatch" }
-outputs  = { matrices = "LocalMatrices?", vectors = "LocalVectors?" }
+outputs  = { matrices = "LocalMatrices?", vectors = "LocalVectors?", qp_state = "Field[]?" }
 
 [[operation]]
 name     = "local_facets"
 required = false
+summary  = "The same on boundary facets (capability facets) and between cells (also needs = [\"interior_facets\"]); on those, rows and columns are the dofs of the '+' cell, then those of the '-' cell. What is missing is 0"
 inputs   = { block = "FacetBatch" }
 outputs  = { matrices = "LocalMatrices?", vectors = "LocalVectors?" }
 
 [[operation]]
 name     = "action"
 required = false
+summary  = "The matrices times u, without making them (capability action). u has the trial field's local dofs, cell after cell"
 inputs   = { block = "CellBatch", u = "Vector" }
 outputs  = { vectors = "LocalVectors" }
 
 [capabilities]
 deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
 max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
-terms            = { type = "string[]", default = [] }
+terms            = { type = "string[]", default = [], description = "Terms of the equation: dt2, dt (matrices of the time derivatives), linear, rest; empty = rest" }
 symmetric        = { type = "bool", default = false }
-needs            = { type = "string[]", default = [], description = "basis order, geometry, coefficients, qp_state" }
+needs            = { type = "string[]", default = [], description = "interior_facets: also local_facets between cells" }
 facets           = { type = "bool", default = false }
+action           = { type = "bool", default = false }
 multi_block      = { type = "bool", default = true, description = "false: a pipelined stream instead of one call per block (O-1)" }
 assembles_global = { type = "bool", default = false }

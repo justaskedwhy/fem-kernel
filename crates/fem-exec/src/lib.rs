@@ -18,12 +18,16 @@
 
 pub mod arbiter;
 mod aux_inputs;
+pub mod compile;
+pub mod conditions;
 pub mod engine;
 pub mod exec;
 pub mod expect;
+pub mod files;
 pub mod norms;
 pub mod output;
 pub mod plugs;
+pub mod points;
 mod sched;
 pub mod services;
 pub mod system;

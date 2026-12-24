@@ -173,7 +173,7 @@ impl Engine {
                     s.named_action(ctx, &ops, &xx, t)
                 })?;
                 for (c, m) in &mats {
-                    let mx = fem_assembly::fold_vector(&sys.constraints(t, 0), &m.matvec(&x))
+                    let mx = fem_assembly::fold_vector(&sys.constraints(t, 0)?, &m.matvec(&x))
                         .map_err(pxf_err)?;
                     for (a, b) in y.iter_mut().zip(mx) {
                         *a += c * b;
@@ -586,7 +586,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         Box::new(|e, cx, a| {
             let sys = e.system()?;
             let k = a["derivative"].as_u64().unwrap_or(0) as u8;
-            let c = sys.constraints(t_of(&a), k);
+            let c = sys.constraints(t_of(&a), k)?;
             let mut rows: Vec<(i32, f64)> = (0..c.len())
                 .map(|i| (c.row(i).0, c.rhs.as_ref().map_or(0.0, |r| r[i])))
                 .collect();
@@ -765,7 +765,11 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         "core.output.emit",
         Box::new(|e, cx, a| {
             let u = values(cx, &a["u"])?;
-            check_len(&*e.system()?, &u, "u")?;
+            // A module that replaces the solve runs before there is a
+            // system; what it emits is checked with its solution.
+            if let Ok(sys) = e.system() {
+                check_len(&sys, &u, "u")?;
+            }
             e.emitted
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -808,7 +812,7 @@ impl Engine {
     pub fn free_mask(&self, n: usize) -> Res<Vec<bool>> {
         let sys = self.system()?;
         let mut f = vec![true; n];
-        for d in sys.constrained() {
+        for d in sys.constrained()? {
             if let Some(x) = f.get_mut(d as usize) {
                 *x = false;
             }

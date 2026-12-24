@@ -57,6 +57,21 @@ impl Store {
         Ok(())
     }
 
+    /// Where a file that belongs to the artifact under `key` goes.
+    pub fn cache_file(&self, key: &CacheKey, extension: &str) -> PathBuf {
+        self.cache_path(key).with_extension(extension)
+    }
+
+    /// As [`Store::cache_put`], but in place of what is there: for an
+    /// artifact that turned out to be of no use.
+    pub fn cache_replace(&mut self, key: &CacheKey, obj: &PxfObject) -> Result<()> {
+        let path = self.cache_path(key);
+        if path.exists() {
+            std::fs::remove_file(&path).map_err(|e| StoreError::spill_io(&path, e))?;
+        }
+        self.cache_put(key, obj)
+    }
+
     /// The artifact under `key`, if there is one. A file that fails its
     /// hash check is removed, a `store.cache_corrupt` warning is recorded,
     /// and the result is a miss, so the caller recomputes.
