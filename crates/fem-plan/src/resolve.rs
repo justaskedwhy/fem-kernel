@@ -1035,7 +1035,7 @@ pub fn check_forms(
         d.error(
             codes::PLAN_TIME_SYSTEM,
             "units.time_scale",
-            "a fractional or distributed-order problem needs [units] time_scale, so time is dimensionless (D-037)",
+            "a fractional or distributed-order problem needs [units] time_scale; its time has to be dimensionless (D-037)",
         );
     }
     // Coefficients that change with t may only appear in the rhs part.
@@ -1054,7 +1054,7 @@ pub fn check_forms(
                     d.error(
                         codes::PLAN_TIME_SYSTEM,
                         &format!("coefficients.{c}"),
-                        format!("{c} depends on t but multiplies the unknown ({what}); v1 time terms have coefficients constant in time (D-031)"),
+                        format!("{c} depends on t but multiplies the unknown ({what}); such coefficients must be constant in time in v1 (D-031)"),
                     );
                 }
             }
@@ -1072,7 +1072,7 @@ pub fn check_forms(
         }
         if !pipe.form_transforms.is_empty() {
             let m = format!(
-                "{who} gets the problem as it is written, so a [[form_transform]] has no effect on it"
+                "{who} gets the problem as it is written; a [[form_transform]] has no effect on it"
             );
             d.error(codes::PLAN_SPAN, at, m);
         }
@@ -1095,8 +1095,9 @@ pub fn check_forms(
             d.error(
                 codes::PLAN_TIME_SYSTEM,
                 "time_integrator",
-                "the weak form has no time derivative, so there is nothing to integrate in time; remove [time_integrator] for a stationary solve",
-            );
+                "the weak form has no time derivative; there is nothing to integrate in time",
+            )
+            .help = Some("remove [time_integrator] for a stationary solve".into());
         }
         (Some(u), true) => {
             let a = accepts(&u.record);
@@ -1168,7 +1169,7 @@ pub fn check_forms(
                             warnings::PLAN_OUTPUT_DT_MISMATCH,
                             "output.times",
                             format!(
-                                "{lbl} writes on its own step grid; output time(s) {off:?} are not multiples of dt0 = {}, so they will be {} (D-103)",
+                                "output time(s) {off:?} are not multiples of dt0 = {}; {lbl} writes on its own step grid, so they will be {} (D-103)",
                                 t.dt0,
                                 if t.interpolate { "interpolated" } else { "snapped to the nearest step" }
                             ),
@@ -1259,7 +1260,7 @@ pub fn check_forms(
                         warnings::PLAN_INITIAL_EXTRA,
                         &at,
                         format!(
-                            "{k} is not needed for time derivatives of order {} and is ignored",
+                            "{k} is ignored; an equation of order {} in time does not need it",
                             forms.max_order
                         ),
                     );

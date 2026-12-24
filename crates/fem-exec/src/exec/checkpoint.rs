@@ -79,14 +79,14 @@ impl Run {
                 Ok(false) => continue,
                 Ok(true) => rec["folder"] = json!(folder),
                 // After a crash, say. The kernel's part is still good.
-                Err(e) => self.host.warn(ErrorObject::new(
-                    codes::STORE_CHECKPOINT,
-                    format!(
-                        "{slot}: {} could not give its state, a resumed run starts it anew: {}",
-                        i.record.label(),
-                        e.message
-                    ),
-                )),
+                Err(e) => {
+                    let m = format!(
+                        "{slot}: {} could not give its state; a resumed run starts it anew",
+                        i.record.label()
+                    );
+                    let w = ErrorObject::new(codes::STORE_CHECKPOINT, m);
+                    self.host.warn(w.with_cause(e));
+                }
             }
             list.push(rec);
         }
@@ -121,7 +121,7 @@ impl Run {
             };
             self.host.warn(ErrorObject::new(
                 codes::STORE_CHECKPOINT,
-                format!("{slot}: the state in the checkpoint is not used: {why}"),
+                format!("{slot}: the state in the checkpoint is not used; {why}"),
             ));
         }
         Ok(Flow::Next)

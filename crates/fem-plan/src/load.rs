@@ -415,11 +415,12 @@ impl Includes<'_> {
                     }
                     let name = |f: Option<&Path>| f.map_or(inc.clone(), |f| self.name(f));
                     let m = format!(
-                        "`{key}` is set by both {} and {}; set it in the problem file itself to choose",
+                        "`{key}` is set by both {} and {}",
                         name(files.0),
                         name(files.1)
                     );
-                    d.error(codes::PROBLEM_INCLUDE_CONFLICT, &at, m);
+                    d.error(codes::PROBLEM_INCLUDE_CONFLICT, &at, m).help =
+                        Some("set it in the problem file itself to choose".into());
                 }
                 for (k, f) in p.from {
                     all.from.entry(k).or_insert(f);

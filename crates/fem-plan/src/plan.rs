@@ -100,9 +100,9 @@ pub fn plan(
                 fem_ids::warnings::PLAN_STATE_KEPT,
                 "equations.use",
                 format!(
-                    "{} is not asked for new values of {}, because it has no term rest; they stay as they start",
-                    m.label,
-                    m.writes.join(", ")
+                    "{} stays as it starts; {} is not asked for new values, because it has no term rest",
+                    m.writes.join(", "),
+                    m.label
                 ),
             );
         }
@@ -168,7 +168,7 @@ pub fn plan(
     checks::operators(host, &pipe, &forms, times.is_some(), d);
     if let Some(s) = pipe.solver().filter(|_| problem.resume) {
         let m = format!(
-            "{} solves on its own, so there is no checkpoint to go on from",
+            "{} solves on its own; there is no checkpoint to go on from",
             s.slot.record.label()
         );
         d.error(codes::PLAN_SPAN, &s.slot.slot, m);

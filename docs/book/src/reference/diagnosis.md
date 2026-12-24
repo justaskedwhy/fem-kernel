@@ -4,11 +4,16 @@ A failed run says what went wrong, where and when, and what may help. An example
 wave of [E7](../examples/E07_elastic_wave.md) with an explicit integrator and too large a step:
 
 ```text
-error[step.unstable]: the solution blows up at t = 0.72: the change per step turns around and grows 7.0 times in every step, as it does when dt is above the limit of fem.ref.newmark@1.0.0
-  help: take dt0 below about 3.77e-2 (it is 0.06), or an implicit integrator
-        the limit goes with the smallest cell, where two nodes are 1.67e-1 apart
-  see: fem explain step.unstable
+error[step.unstable]: the solution blows up at t = 0.72
+ = note: the change per step turns around and grows 7.0 times in every step, as it does when dt is above the limit of fem.ref.newmark@1.0.0
+ = help: take dt0 below about 3.77e-2 (it is 0.06), or an implicit integrator
+         the limit goes with the smallest cell, where two nodes are 1.67e-1 apart
+ = see: fem explain step.unstable
 ```
+
+The first line says what is wrong, `note` why, `help` what to do about it. On a terminal errors are
+red, warnings yellow and help green; `--color never` or the variable `NO_COLOR` turns that off, and
+`--color always` keeps it in a pipe.
 
 `fem explain` with the code says more about it, and `fem diagnose` with the run folder puts together
 all that is known about the run:

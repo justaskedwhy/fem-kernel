@@ -386,8 +386,9 @@ impl Expectations {
                     d.error(
                         codes::PLAN_PROBLEM,
                         &p,
-                        format!("t = {t} is not an output time; add it to [output] times"),
-                    );
+                        format!("t = {t} is not an output time"),
+                    )
+                    .help = Some("add it to [output] times".into());
                 }
             }
             let (value, unit) = match ucx.quantity(&e.value) {

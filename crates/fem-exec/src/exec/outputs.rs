@@ -382,11 +382,14 @@ impl Run {
                     self.files.push(p);
                 } else if !series {
                     let m = format!(
-                        "{} wrote {} again at t = {t}, so what it held for an earlier output is lost; a writer that adds to its files declares time_series = true",
+                        "{} wrote {} again at t = {t}; what it held for an earlier output is lost",
                         m.record.label(),
                         p.display()
                     );
                     let w = ErrorObject::new(warnings::HOST_MODULE_WARNING, m);
+                    let w = w.with_hint(
+                        "a writer that adds to its files declares time_series = true in its manifest",
+                    );
                     self.host.warn(w.with_stage("write"));
                 }
             }

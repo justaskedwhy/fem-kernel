@@ -531,8 +531,9 @@ fn field_def(name: &str, f: &Field, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> F
                 d.error(
                     codes::UNITS_MISSING,
                     &p,
-                    format!("field {name} has no units (D-015); write units = \"1\" for a dimensionless field"),
-                );
+                    format!("field {name} has no units (D-015)"),
+                )
+                .help = Some("write units = \"1\" for a dimensionless field".into());
             }
             Unit::ONE
         }
@@ -873,9 +874,7 @@ pub fn lower(
         };
         match split_time(&form) {
             Ok(time) => eqs.push(Equation { key, form, time }),
-            Err(e) => {
-                d.error(e.code(), &at, e.to_string());
-            }
+            Err(e) => d.form(&e, &at),
         }
     }
     if let Some(e) = &doc.eigen {
@@ -1041,12 +1040,13 @@ fn read_form(
         if let Ok(f) = parse_form(text, &plain) {
             if ucx.check == Check::Warn {
                 d.warn(warnings::UNITS_MISMATCH, at, e.to_string());
+                d.point_into_form();
             }
             *sym = plain;
             return Some(f);
         }
     }
-    d.error(e.code(), at, e.to_string());
+    d.form(&e, at);
     None
 }
 
@@ -1073,7 +1073,7 @@ fn eigen_forms(forms: (Option<WeakForm>, Option<WeakForm>), d: &mut Diags) -> Op
         let (time, form) = match split {
             Ok(x) => x,
             Err(e) => {
-                d.error(e.code(), &at, e.to_string());
+                d.form(&e, &at);
                 return None;
             }
         };

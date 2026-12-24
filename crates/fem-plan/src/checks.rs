@@ -49,11 +49,11 @@ fn against(
     if schema.is_empty() {
         if !given.is_empty() {
             let (table, what) = match at {
-                "geometry" => ("geometry", "this table is"),
-                _ => ("parameters", "these params are"),
+                "geometry" => ("geometry", "this table"),
+                _ => ("parameters", "the params"),
             };
             let m = format!(
-                "{who} declares no [{table}] in its manifest, so {what} not checked; the module may ignore keys of it"
+                "{what} of {who} cannot be checked; its manifest declares no [{table}], so it may ignore a misspelled key"
             );
             d.warn(warnings::PLAN_UNCHECKED_PARAMS, at, m);
         }
@@ -257,7 +257,7 @@ pub fn free_motion(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Di
             )
         };
         let m = format!(
-            "nothing holds {name}: {what} changes no equation, so the solution is not unique and the matrix is singular"
+            "nothing holds {name}; {what} changes no equation, so the solution is not unique and the matrix is singular"
         );
         let at = if any { "bc" } else { "equations.weak_form" };
         d.warn(warnings::PLAN_FREE_MOTION, at, m).help =
@@ -437,7 +437,7 @@ pub fn settings(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags
         let never = idle.iter().any(|(s, idle)| *idle && u.slot == *s);
         if never && !u.params.is_empty() {
             let m = format!(
-                "this problem never runs {}, so its params do nothing",
+                "these params do nothing; this problem never runs {}",
                 u.record.label()
             );
             d.warn(warnings::PLAN_IDLE_PARAMS, &format!("{}.params", u.slot), m);
@@ -609,7 +609,7 @@ pub fn finite_differences(forms: &Forms, d: &mut Diags) {
     }
     for name in found.into_keys() {
         let m = format!(
-            "the operator {name} has no derivative, so the Jacobian uses finite differences for it (allow_fd in its manifest); Newton may converge more slowly"
+            "the operator {name} has no derivative; the Jacobian uses finite differences for it (allow_fd in its manifest), and Newton may converge more slowly"
         );
         d.warn(warnings::FORM_FINITE_DIFFERENCE, "equations.weak_form", m);
     }

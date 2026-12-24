@@ -29,3 +29,6 @@ ports (mesher/1; `?` marks what may be left out)
   generate
     takes  files: Params?, geometry: Params
     gives  mesh: Mesh, refcells: RefCell[]?
+  count (optional)
+    takes  files: Params?, geometry: Params
+    gives  count: Params

@@ -238,7 +238,7 @@ impl Run {
         let mesh = self.eng.system().ok().map(|s| s.mesh.clone());
         let edge = mesh.as_deref().and_then(smallest_edge);
         let e = format!(
-            "the solution blows up at t = {}: the change per step turns around and grows {growth:.1} times in every step, as it does when dt is above the limit of {}",
+            "the solution blows up at t = {}; the change per step turns around and grows {growth:.1} times in every step, as it does when dt is above the limit of {}",
             short(t),
             m.record.label()
         );

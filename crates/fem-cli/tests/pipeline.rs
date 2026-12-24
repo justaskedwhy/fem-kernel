@@ -1188,7 +1188,7 @@ fn a_formulation_module_keeps_state_at_the_quadrature_points() {
     let o = p.fem("none", &slot("test.heat_none", ""), &[]);
     let said = text(&o);
     assert!(
-        said.contains("not asked for new values of n, last"),
+        said.contains("plan.state_kept") && said.contains("n, last stays as it starts"),
         "{said}"
     );
 }

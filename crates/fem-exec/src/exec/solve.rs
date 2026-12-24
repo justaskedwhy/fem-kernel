@@ -857,7 +857,7 @@ impl Run {
                     };
                     self.host.warn(ErrorObject::new(
                         warnings::OUTPUT_SNAPPED,
-                        format!("output at t = {o} written from the step at t = {ts} (off_grid = snap, D-103)"),
+                        format!("output at t = {o} written from the step at t = {ts}; off_grid = \"snap\" takes the nearest step (D-103)"),
                     ));
                     u
                 }

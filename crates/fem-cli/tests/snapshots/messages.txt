@@ -68,12 +68,13 @@ error[plan.unknown_field]: w is not an unknown field
    = help: the unknowns are u
    = see: fem explain plan.unknown_field
 
-warning[plan.free_motion]: nothing holds u: a constant added to u changes no equation, so the solution is not unique and the matrix is singular
+warning[plan.free_motion]: nothing holds u
    ┌─ p.toml:17:13
    │
 17 │ weak_form = "inner(grad(u), grad(v))*dx = v*dx"
    │             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    │
+   = note: a constant added to u changes no equation, so the solution is not unique and the matrix is singular
    = help: fix u on some boundary with a [[bc]]
    = see: fem explain plan.free_motion
 
@@ -126,13 +127,11 @@ error[plan.module_missing]: no mesher chosen
 1 error, 0 warnings.
 
 ==== a function
-error[form.unknown_op]: 1:16: unknown operator 'gard'; did you mean 'grad'?
-  inner(grad(u), gard(v))*dx = v*dx
-                 ^^^^
-   ┌─ p.toml:17:13
+error[form.unknown_op]: unknown operator 'gard'
+   ┌─ p.toml:17:29
    │
 17 │ weak_form = "inner(grad(u), gard(v))*dx = v*dx"
-   │             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   │                             ^^^^ did you mean 'grad'?
    │
    = see: fem explain form.unknown_op
 

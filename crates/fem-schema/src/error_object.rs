@@ -2,8 +2,9 @@
 
 use fem_ids::{Category, ErrorCode};
 
-use crate::ErrorObject;
+use crate::diag::{general_help, note_line, what_and_why};
 use crate::generated::error as g;
+use crate::{ErrorObject, Severity};
 
 impl From<Category> for g::Category {
     fn from(c: Category) -> Self {
@@ -56,6 +57,54 @@ impl ErrorObject {
             cause: None,
             location: None,
         }
+    }
+
+    /// The error and everything that led to it, the outermost first.
+    pub fn chain(&self) -> impl Iterator<Item = &ErrorObject> {
+        std::iter::successors(Some(self), |e| e.cause.as_deref())
+    }
+
+    /// The error for people, in the form of the compiler-style diagnostics:
+    /// what is wrong, why, its causes, the way out and where to read more.
+    /// `times`: how often it came; `extra`: a line of the caller.
+    pub fn text(&self, severity: Severity, times: usize, extra: Option<&str>) -> String {
+        let code = self.code.as_str();
+        let times = match times {
+            0 | 1 => String::new(),
+            n => format!(" x{n}"),
+        };
+        let (what, why) = what_and_why(&self.message);
+        let mut text = format!("{}[{code}]{times}: {what}\n", severity.name());
+        let mut line = |l: &str| text += &format!(" = {}\n", l.replace('\n', "\n   "));
+        let module = self.chain().find_map(|c| c.module.as_deref());
+        if let Some(m) = module.filter(|m| !self.message.contains(*m)) {
+            line(&format!("module: {m}"));
+        }
+        if let Some(w) = why {
+            line(&note_line(w));
+        }
+        let mut above = self;
+        for c in self.chain().skip(1) {
+            // A message often quotes its cause already.
+            if above.code != c.code || !above.message.contains(&c.message) {
+                line(&format!("caused by [{}]: {}", c.code.as_str(), c.message));
+            }
+            above = c;
+        }
+        if let Some(l) = extra {
+            line(l);
+        }
+        let hint = self.chain().find_map(|c| c.hint.as_deref());
+        if let Some(h) = hint.or_else(|| general_help(code)) {
+            line(&format!("help: {h}"));
+        }
+        // The first cause of an error says most.
+        let read = match severity {
+            Severity::Error => above.code.as_str(),
+            _ => code,
+        };
+        line(&format!("see: fem explain {read}"));
+        text
     }
 
     /// Adds a hint.

@@ -618,7 +618,7 @@ mod tests {
             // Once refined there are 2^dim times as many.
             let c = Counted::new(&[(name, per * boxes)], (n + 1).pow(dim), 1).unwrap();
             let cells: u64 = c.cells().map(|c| c.1).sum();
-            assert_eq!(cells, per * boxes << dim);
+            assert_eq!(cells, (per * boxes) << dim);
         }
     }
 

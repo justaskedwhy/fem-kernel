@@ -237,6 +237,10 @@ fn every_warning_has_its_words() {
     let o = fem(p.path(), &["run", "p.toml", "--resume", "kept"]);
     all += &String::from_utf8(o.stderr).unwrap();
     snapshot("warnings.txt", &all);
+    for w in all.split("warning[").skip(1) {
+        let own = w.split("\n\n").next().unwrap();
+        assert!(own.contains(" = help: "), "no way out in\n{own}");
+    }
     let list = ok(p.path(), &["explain"]);
     for l in list.lines() {
         let mut w = l.split_whitespace();
@@ -268,6 +272,37 @@ fn twenty_errors_unless_asked_for_all() {
     let all = fails(dir.path(), &["check", "p.toml", "--all"]);
     assert_eq!(all.matches("error[").count(), 25, "{all}");
     assert!(!all.contains("more (fem"), "{all}");
+}
+
+/// Colours only where they are asked for or a person looks on, and nothing
+/// but them differs.
+#[test]
+fn colours_are_for_terminals() {
+    let dir = tempfile::tempdir().unwrap();
+    let wrong = with(POISSON, "\"left\"", "\"lfet\"");
+    std::fs::write(dir.path().join("p.toml"), wrong).unwrap();
+    let said = |more: &[&str]| {
+        let o = fem(dir.path(), &[&["check", "p.toml"], more].concat());
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        String::from_utf8(o.stderr).unwrap()
+    };
+    let plain = said(&[]);
+    assert!(!plain.contains('\u{1b}'), "{plain:?}");
+    assert_eq!(plain, said(&["--color", "never"]));
+    let color = said(&["--color", "always"]);
+    has(
+        &color,
+        &[
+            "\u{1b}[1;31merror[plan.unknown_tag]\u{1b}[0m",
+            "\u{1b}[1;31m1 error, 0 warnings.\u{1b}[0m",
+        ],
+    );
+    let mut parts = color.split("\u{1b}[");
+    let first = parts.next().unwrap().to_string();
+    let bare = parts.fold(first, |s, p| s + p.split_once('m').unwrap().1);
+    assert_eq!(bare, plain);
+    let json = said(&["--color", "always", "--log", "json"]);
+    assert!(!json.contains('\u{1b}'), "{json:?}");
 }
 
 /// The end of a run: values, solver, counts, and the folder on the last line.

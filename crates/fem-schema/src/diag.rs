@@ -37,6 +37,17 @@ pub enum Severity {
     Note,
 }
 
+impl Severity {
+    /// `error`, `warning` or `note`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Note => "note",
+        }
+    }
+}
+
 /// A place in a file: name, 1-based line and column, length, and the byte
 /// range used for rendering.
 #[derive(Clone, Eq, PartialEq, Hash, Debug)]
@@ -72,6 +83,34 @@ pub struct Diagnostic {
     pub help: Option<String>,
     /// More lines, such as what is installed for this slot.
     pub notes: Vec<String>,
+}
+
+/// What is wrong and, when the message goes on, why (D-143). A message says
+/// first what is wrong; the rest follows after `; ` or on the next lines.
+pub fn what_and_why(message: &str) -> (&str, Option<&str>) {
+    let line = message.find('\n').unwrap_or(message.len());
+    match message[..line].find("; ") {
+        Some(at) => (&message[..at], Some(&message[at + 2..])),
+        None => match message[line..].trim_start_matches('\n') {
+            "" => (&message[..line], None),
+            why => (&message[..line], Some(why)),
+        },
+    }
+}
+
+/// The `note:` line for the why of a message. Text that is set in, such as a
+/// line of a form with a mark under it, starts below.
+pub(crate) fn note_line(why: &str) -> String {
+    let gap = if why.starts_with(' ') { "\n" } else { " " };
+    format!("note:{gap}{why}")
+}
+
+/// How to fix a finding that does not say so itself: every warning has a way
+/// out, so the catalog's stands in for it.
+pub fn general_help(code: &str) -> Option<&'static str> {
+    let entry = fem_ids::catalog_entry(code)?;
+    let fix = entry.explain.fix;
+    (entry.level != fem_ids::Level::Error && !fix.is_empty()).then_some(fix)
 }
 
 /// A list of diagnostics, errors and warnings together, returned whole.
@@ -150,7 +189,7 @@ impl Diagnostics {
     }
 
     /// Renders every diagnostic compiler style, plus a summary line. Plain
-    /// text (no colour); the CLI may render with colour itself.
+    /// text; [`crate::paint::paint`] adds the colours of a terminal.
     pub fn render(&self, file: &str, text: &str) -> String {
         self.render_first(&[(file, text)], usize::MAX)
     }
@@ -177,9 +216,10 @@ impl Diagnostics {
                 continue;
             }
             let n = self.0[k..].iter().filter(|e| same(d, e)).count();
+            let (what, why) = what_and_why(&d.message);
             let message = match n {
-                0 | 1 => d.message.clone(),
-                n => format!("{} (x{n})", d.message),
+                0 | 1 => what.to_string(),
+                n => format!("{what} (x{n})"),
             };
             let mut cs = match d.severity {
                 Severity::Error => CsDiagnostic::error(),
@@ -198,16 +238,20 @@ impl Diagnostics {
             } else if let Some(sug) = &d.suggestion {
                 cs = cs.with_notes(vec![sug.clone()]);
             }
-            if let Some(h) = &d.help {
-                cs.notes.push(format!("help: {h}"));
-            }
+            cs.notes.extend(why.map(note_line));
+            let help = d.help.as_deref();
+            let help = help.or_else(|| general_help(d.code.as_str()));
+            cs.notes.extend(help.map(|h| format!("help: {h}")));
             cs.notes.extend(d.notes.iter().cloned());
             cs.notes.push(format!("see: fem explain {}", d.code));
             match term::emit_into_string(&config, &files, &cs) {
                 Ok(s) => out.push_str(&s),
-                Err(_) => {
-                    out.push_str(&format!("{}[{}]: {}\n", sev(d.severity), d.code, d.message))
-                }
+                Err(_) => out.push_str(&format!(
+                    "{}[{}]: {}\n",
+                    d.severity.name(),
+                    d.code,
+                    d.message
+                )),
             }
         }
         if errors > max {
@@ -220,14 +264,6 @@ impl Diagnostics {
             if w == 1 { "" } else { "s" }
         ));
         out
-    }
-}
-
-fn sev(s: Severity) -> &'static str {
-    match s {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
-        Severity::Note => "note",
     }
 }
 
@@ -263,7 +299,8 @@ pub fn locate_in(files: &[(String, String)], path: &str, key: bool) -> Option<Sp
     best.map(|b| b.1)
 }
 
-fn span(file: &str, text: &str, bytes: Range<usize>) -> Span {
+/// The place of these bytes of `text`.
+pub fn span(file: &str, text: &str, bytes: Range<usize>) -> Span {
     let (line, column) = line_col(text, bytes.start);
     Span {
         file: file.to_string(),

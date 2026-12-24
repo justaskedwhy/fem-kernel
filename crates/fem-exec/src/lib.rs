@@ -181,19 +181,7 @@ impl Outcome {
             s.push_str(&self.diags.render());
         }
         for e in &self.errors {
-            s.push_str(&format!("error[{}]: {}\n", e.code.as_str(), e.message));
-            if let Some(h) = &e.hint {
-                s.push_str(&format!("  help: {h}\n"));
-            }
-            let mut c = e.cause.as_deref();
-            while let Some(x) = c {
-                s.push_str(&format!(
-                    "  caused by [{}]: {}\n",
-                    x.code.as_str(),
-                    x.message
-                ));
-                c = x.cause.as_deref();
-            }
+            s.push_str(&e.text(fem_schema::Severity::Error, 1, None));
         }
         s
     }

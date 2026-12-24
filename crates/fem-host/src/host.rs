@@ -657,7 +657,7 @@ impl Host {
             Ok(LockState::Ok) => {
                 if let Some(old) = lock.outdated_suite(&rec.id) {
                     let m = format!(
-                        "{} passed version {old} of the conformance suites; run `fem conform` on it again with version {}",
+                        "{} passed version {old} of the conformance suites; the current one is {}",
                         rec.label(),
                         crate::registry::CONFORMANCE_SUITE
                     );
@@ -686,12 +686,13 @@ impl Host {
             let mut w = ErrorObject::new(
                 warnings::REGISTRY_UNPINNED,
                 format!(
-                    "dev mode: running {} anyway: {}",
+                    "dev mode: running {} anyway; {}",
                     rec.label(),
                     problem.message
                 ),
             )
-            .with_module(rec.id.as_str());
+            .with_module(rec.id.as_str())
+            .with_hint("run `fem conform` on it before you rely on the results");
             w.cause = Some(Box::new(problem));
             self.warn(w);
             let mut g = self.unverified.lock().unwrap_or_else(|e| e.into_inner());
@@ -2147,7 +2148,7 @@ impl HostCallbacks<'_> {
                 ErrorObject::new(
                     warnings::HOST_NESTING_DEEP,
                     format!(
-                        "service nesting reached {depth} of {max}: {}",
+                        "service nesting reached {depth} of {max}; the calls are {}",
                         chain.join(" -> ")
                     ),
                 )

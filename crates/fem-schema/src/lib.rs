@@ -49,6 +49,7 @@ mod error_object;
 pub mod generated;
 pub mod iface;
 mod load;
+pub mod paint;
 pub mod services;
 mod validate;
 mod version;

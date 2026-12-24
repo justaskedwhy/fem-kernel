@@ -329,15 +329,11 @@ impl Engine {
             return Err(why);
         };
         let next = s.fallback.remove(0);
-        host.warn(ErrorObject::new(
-            fem_ids::warnings::LINALG_FALLBACK,
-            format!(
-                "linalg.{slot}: {} failed ({}: {}); going on with its fallback {next}",
-                s.module_ref,
-                why.code.as_str(),
-                why.message
-            ),
-        ));
+        let m = format!(
+            "linalg.{slot}: {} failed; going on with its fallback {next}",
+            s.module_ref
+        );
+        host.warn(ErrorObject::new(fem_ids::warnings::LINALG_FALLBACK, m).with_cause(why));
         // It may not know every param of the first.
         if let Ok(r) = host.registry().resolve(&next) {
             s.params = known_params(r, &s.params);
@@ -515,7 +511,7 @@ impl Engine {
         let x = fem_assembly::vector_from_pxf(x).map_err(bad)?;
         if let Some(k) = x.iter().position(|v| !v.is_finite()) {
             let m = format!(
-                "linalg.{slot} gave {} for unknown {k}, so the matrix has no usable inverse",
+                "linalg.{slot} gave {} for unknown {k}; the matrix has no usable inverse",
                 x[k]
             );
             return Err(ErrorObject::new(codes::LINALG_SINGULAR, m).with_stage("solve"));
@@ -1158,15 +1154,14 @@ pub(crate) fn next_module(
         ErrorObject::new(
             fem_ids::warnings::HOST_FALLBACK,
             format!(
-                "{}: {old} failed ({}: {}); going on with its fallback {}",
+                "{}: {old} failed; going on with its fallback {}",
                 u.slot,
-                why.code.as_str(),
-                why.message,
                 rec.label()
             ),
         )
         .with_module(u.record.id.as_str())
-        .with_stage(u.stage),
+        .with_stage(u.stage)
+        .with_cause(why),
     );
     u.params = known_params(rec, &u.params);
     u.record = Arc::new(rec.clone());

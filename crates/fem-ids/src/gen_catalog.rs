@@ -3005,7 +3005,7 @@ pub const WARNINGS: &[CatalogEntry] = &[
         code: warnings::ADAPT_TOLERANCE,
         category: None,
         meaning: "The meshes of [adapt] ran out before the error estimate was small enough",
-        from: "fix-up 5",
+        from: "D-136",
         level: Level::Warning,
         explain: Explain {
             causes: &[

@@ -452,7 +452,7 @@ fn begin(
             .as_bytes(),
     );
     for w in host.warnings() {
-        d.warn(fem_plan::diag::static_code(&w.code), "", w.message.clone());
+        d.warned(&w);
     }
     let mut run = Run {
         first_dt: times.as_ref().map_or(0.0, |t| t.dt0),
@@ -903,7 +903,8 @@ impl Run {
 
     fn finish(mut self, status: Status, dry: bool) -> Outcome {
         for w in self.eng.store().take_warnings() {
-            self.host.warn(ErrorObject::new(w.code, w.message));
+            let e = ErrorObject::new(w.code, w.message);
+            self.host.warn(e.with_hint(w.hint));
         }
         // What the plan said already is said once.
         let planned = |w: &ErrorObject| {
