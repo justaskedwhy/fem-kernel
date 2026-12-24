@@ -765,11 +765,14 @@
         },
         "node_ordering": {
           "type": "string",
-          "enum": [
-            "vtk",
-            "gmsh"
-          ],
-          "description": "Order of the nodes in a cell, in the files; without it the one the writer takes (D-017)"
+          "description": "Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes (D-017)"
+        },
+        "compression": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "description": "Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small",
+          "default": 0
         },
         "fields": {
           "type": "array",
@@ -1207,6 +1210,13 @@
       "type": "object",
       "description": "Mesh settings",
       "properties": {
+        "node_orderings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Files with other orders of the nodes in a cell, for meshers and writers that use one the kernel does not have (D-017)"
+        },
         "topology": {
           "type": "string",
           "enum": [

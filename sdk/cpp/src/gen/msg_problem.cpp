@@ -96,14 +96,16 @@ json Memory::to_json() const {
 }
 
 Mesh Mesh::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"topology"}, true);
+    const Fields f(j, at, {"node_orderings", "topology"}, true);
     Mesh o;
+    f.maybe("node_orderings", o.node_orderings, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.maybe("topology", o.topology, [](const json& j, const std::string& at) { return get_choice(j, at, {"declared", "on_demand"}); });
     return o;
 }
 
 json Mesh::to_json() const {
     json o = json::object();
+    put(o, "node_orderings", node_orderings);
     put(o, "topology", topology);
     return o;
 }
@@ -321,10 +323,11 @@ json OutputTimes2::to_json() const {
 }
 
 Output Output::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"fields", "node_ordering", "off_grid", "times"}, true);
+    const Fields f(j, at, {"compression", "fields", "node_ordering", "off_grid", "times"}, true);
     Output o;
+    f.maybe("compression", o.compression, [](const json& j, const std::string& at) { return get_int(j, at, 0, 9); });
     f.maybe("fields", o.fields, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
-    f.maybe("node_ordering", o.node_ordering, [](const json& j, const std::string& at) { return get_choice(j, at, {"vtk", "gmsh"}); });
+    f.maybe("node_ordering", o.node_ordering, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("off_grid", o.off_grid, [](const json& j, const std::string& at) { return get_choice(j, at, {"snap", "interpolate"}); });
     f.maybe("times", o.times, [](const json& j, const std::string& at) { return get_union<std::variant<OutputTimes1, OutputTimes2, OutputTimes3>>(j, at, [](const json& j, const std::string& at) { return OutputTimes1::parse(j, at); }, [](const json& j, const std::string& at) { return OutputTimes2::parse(j, at); }, [](const json& j, const std::string& at) { return OutputTimes3::parse(j, at); }); });
     return o;
@@ -332,6 +335,7 @@ Output Output::parse(const json& j, const std::string& at) {
 
 json Output::to_json() const {
     json o = json::object();
+    put(o, "compression", compression);
     put(o, "fields", fields);
     put(o, "node_ordering", node_ordering);
     put(o, "off_grid", off_grid);

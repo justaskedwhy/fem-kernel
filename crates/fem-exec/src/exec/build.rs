@@ -178,7 +178,9 @@ impl Run {
         let from = mesh.meta()["node_ordering"].as_str().unwrap_or("pxf-1");
         match from {
             "pxf-1" => Ok(mesh),
-            _ => fem_mesh::Orderings::builtin()
+            _ => self
+                .pipe
+                .orderings
                 .convert(
                     &mesh,
                     from,

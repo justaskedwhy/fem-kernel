@@ -923,9 +923,12 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
                     .iter()
                     .map(|v| v.as_f64().unwrap_or(0.0)),
             );
+            let mode = match a["sum"].as_str() {
+                Some("plain") => SumMode::Plain,
+                _ => SumMode::Kahan,
+            };
             let arr = e.with_store_ctx("history.combine", move |st, ctx| {
-                st.history_combine(ctx, h, &w, SumMode::Kahan)
-                    .map_err(store_err)
+                st.history_combine(ctx, h, &w, mode).map_err(store_err)
             })?;
             let unit = arr.meta().unit.unwrap_or(Unit::ONE);
             let v: Vec<f64> = arr.to_vec().map_err(pxf_err)?;

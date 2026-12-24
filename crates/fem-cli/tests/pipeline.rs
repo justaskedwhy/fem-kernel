@@ -366,6 +366,28 @@ fn one_module_replaces_several_stages() {
     assert!(e.contains("one per mesh node and component are 25"), "{e}");
     let e = wrong("ordering = \"nobody\"");
     assert!(e.contains("nobody"), "{e}");
+    // An ordering the kernel does not have comes from a file (D-017).
+    let corners = "[[1, 0, 0], [0, 1, 0], [0, 0, 0]]";
+    let table = format!("{{\"ordering\": \"lastfirst\", \"cells\": {{\"tri3\": {corners}}}}}");
+    std::fs::write(p.path().join("lastfirst.json"), table).unwrap();
+    let own = "[monolithic]\nuse = \"test.whole@^0.1\"\nparams = { ordering = \"lastfirst\" }\n\
+               [mesh]\nnode_orderings = [\"lastfirst.json\"]\n";
+    let more = "[output]\ncompression = 9\n";
+    let r = p.run("lastfirst", &(e1.clone() + own + more));
+    same_errors(&kernel, &r, 0.02);
+    let e = p.refused(
+        "no_ordering",
+        &(e1.clone() + "[output]\nnode_ordering = \"x\"\n"),
+    );
+    assert!(
+        e.contains("gmsh, pxf-1") || e.contains("pxf-1, gmsh, vtk"),
+        "{e}"
+    );
+    let e = p.refused(
+        "no_file",
+        &(e1.clone() + &own.replace("lastfirst.json", "x.json")),
+    );
+    assert!(e.contains("plan.file") && e.contains("x.json"), "{e}");
     // And so is the range.
     let range = |list: &str| {
         let t = format!("[[span]]\nuse = \"test.whole@^0.1\"\nreplaces = [{list}]\n");

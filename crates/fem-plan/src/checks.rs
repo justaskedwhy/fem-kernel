@@ -382,10 +382,20 @@ impl Tags {
 /// Settings that ask for something the chosen modules or the problem do not
 /// have: they would be accepted and do nothing.
 pub fn settings(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
-    let asked = doc.output.as_ref().and_then(|o| o.node_ordering);
+    let asked = doc.output.as_ref().and_then(|o| o.node_ordering.as_deref());
+    let known = pipe.orderings.names();
+    if let Some(o) = asked.filter(|o| !known.iter().any(|k| k == o)) {
+        let m = format!("there is no node ordering {o:?}");
+        let x = d.error(codes::PLAN_BAD_VALUE, "output.node_ordering", m);
+        x.help = Some(format!(
+            "it can be {}, or one from a file in [mesh] node_orderings",
+            known.join(", ")
+        ));
+        return;
+    }
     for w in pipe.writers.iter().filter(|_| asked.is_some()) {
         let own = w.record.capability("node_ordering").and_then(Json::as_str);
-        let asked = asked.map(|o| o.to_string()).unwrap_or_default();
+        let asked = asked.unwrap_or_default();
         if let Some(own) = own.filter(|o| *o != asked) {
             let m = format!(
                 "{} takes meshes in the {own} node ordering (capability node_ordering), not {asked}",

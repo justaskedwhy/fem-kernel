@@ -195,6 +195,7 @@ impl Store {
                     residence: Residence::Ram,
                     hash,
                     next_use: None,
+                    used: 0,
                     owner,
                     refs: 1,
                     pinned: false,

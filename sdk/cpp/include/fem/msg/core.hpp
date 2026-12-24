@@ -128,6 +128,8 @@ struct HistoryCombineParams {
     Handle handle{};
     /// Which vector of an entry with named vectors
     std::optional<std::string> name{};
+    /// How the entries are added up: kahan (without it) keeps the rounding errors out, plain does not (D-080)
+    std::optional<std::string> sum{};
     /// One per entry, the newest first
     std::vector<double> weights{};
 

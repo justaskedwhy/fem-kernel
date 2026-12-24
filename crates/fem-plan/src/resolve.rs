@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use fem_host::{Host, ModuleRecord};
 use fem_ids::{codes, warnings};
-use fem_mesh::{RefCell, RefCellRegistry};
+use fem_mesh::{OrderingTable, Orderings, RefCell, RefCellRegistry};
 use fem_schema::generated::problem::{
     ConstraintKind, ConvergenceVary, Eigen, OutputTimes, ProblemFile, Slot,
 };
@@ -125,6 +125,9 @@ pub struct Pipeline {
     pub spans: Vec<SpanUse>,
     /// The built-in reference cells and the registered ones (D-042).
     pub cells: Arc<RefCellRegistry>,
+    /// The built-in node orderings and those of `[mesh] node_orderings`
+    /// (D-017).
+    pub orderings: Arc<Orderings>,
     /// Modules that registered cells, and those with rules for them, by
     /// cell type.
     pub cell_types: Vec<SlotUse>,
@@ -606,11 +609,35 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         writers,
         spans,
         cells: Arc::new(cells),
+        orderings: Arc::new(orderings(doc, d)),
         cell_types,
         cell_rules,
         providers,
         stages,
     }
+}
+
+/// `[mesh] node_orderings`: conventions given as data files (D-017).
+fn orderings(doc: &ProblemFile, d: &mut Diags) -> Orderings {
+    let mut all = Orderings::builtin();
+    let files = doc.mesh.iter().flat_map(|m| &m.node_orderings);
+    for (k, f) in files.enumerate() {
+        let table = std::fs::read_to_string(f)
+            .map_err(|e| e.to_string())
+            .and_then(|t| OrderingTable::from_json(&t).map_err(|e| e.to_string()));
+        let at = format!("mesh.node_orderings[{k}]");
+        match table {
+            Ok(t) if all.names().contains(&t.ordering) => {
+                let m = format!("{f}: there is a node ordering {:?} already", t.ordering);
+                d.error(codes::PLAN_FILE, &at, m);
+            }
+            Ok(t) => all = all.with(t),
+            Err(e) => {
+                d.error(codes::PLAN_FILE, &at, format!("{f}: {e}"));
+            }
+        }
+    }
+    all
 }
 
 /// `[[cell_type]]`: the reference cells their modules declare (D-042).

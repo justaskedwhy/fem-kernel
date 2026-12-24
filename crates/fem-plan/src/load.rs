@@ -261,20 +261,29 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
             }
         }
     }
-    // Files a mesher reads: absolute, and there (D-097).
+    // Files a mesher reads (D-097) and node orderings: absolute, and there.
+    let mut find = |f: &str, key: String| match std::fs::canonicalize(dir.join(f)) {
+        Ok(p) => p.display().to_string(),
+        Err(e) => {
+            let m = format!("{}: {e}", dir.join(f).display());
+            d.error(codes::PLAN_FILE, &key, m);
+            f.to_string()
+        }
+    };
     if let Some(files) = doc.geometry.get_mut("files").and_then(|f| f.as_array_mut()) {
         for (k, f) in files.iter_mut().enumerate() {
-            let Some(p) = f.as_str().map(|p| dir.join(p)) else {
-                continue;
-            };
-            match std::fs::canonicalize(&p) {
-                Ok(p) => *f = p.display().to_string().into(),
-                Err(e) => {
-                    let key = format!("geometry.files[{k}]");
-                    d.error(codes::PLAN_FILE, &key, format!("{}: {e}", p.display()));
-                }
+            if let Some(p) = f.as_str() {
+                *f = find(p, format!("geometry.files[{k}]")).into();
             }
         }
+    }
+    for (k, f) in doc
+        .mesh
+        .iter_mut()
+        .flat_map(|m| &mut m.node_orderings)
+        .enumerate()
+    {
+        *f = find(f, format!("mesh.node_orderings[{k}]"));
     }
     let merged: Table = text.parse().unwrap_or_default();
     let settings = settings(opts, &merged, &dir, &mut d);

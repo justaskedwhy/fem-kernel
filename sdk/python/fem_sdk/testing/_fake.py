@@ -800,7 +800,12 @@ class FakeKernel:
         return {"ref": self._keep(pxf.coerce("Vector", e.values[name]))}
 
     def _core_history_combine(
-        self, handle: str, weights: Any, first: int = 0, name: str | None = None
+        self,
+        handle: str,
+        weights: Any,
+        first: int = 0,
+        name: str | None = None,
+        sum: str = "kahan",
     ) -> Any:
         h = self._history(handle)
         if first + len(weights) > len(h.entries):

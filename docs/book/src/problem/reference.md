@@ -201,7 +201,8 @@ Output settings.
 |---|---|---|---|
 | `times` | `{ every }` or `{ at }` or `{ every_steps }` | | Output times; without them the start and the end only |
 | `off_grid` | `"snap"`, `"interpolate"` | `"snap"` | An output time between two steps: snap takes the nearest step, interpolate asks the time integrator |
-| `node_ordering` | `"vtk"`, `"gmsh"` | | Order of the nodes in a cell, in the files; without it the one the writer takes |
+| `node_ordering` | text | | Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes |
+| `compression` | whole number | `0` | Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small |
 | `fields` | list of text | | Fields to write; without it all |
 
 ## Checkpoint
@@ -344,6 +345,7 @@ Mesh settings.
 
 | Key | Value | Default | |
 |---|---|---|---|
+| `node_orderings` | list of text | | Files with other orders of the nodes in a cell, for meshers and writers that use one the kernel does not have |
 | `topology` | `"declared"`, `"on_demand"` | `"declared"` | When edges, faces and their neighbours are found. declared: before the solve, from what the space and the forms say they need. on_demand: at their first use |
 
 ## SpaceSettings

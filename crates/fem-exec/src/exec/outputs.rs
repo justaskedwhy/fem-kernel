@@ -54,8 +54,7 @@ pub(super) struct Written {
 /// The node ordering a writer takes: `[output] node_ordering`, else what its
 /// manifest says (the plan checked that they agree).
 fn ordering(doc: &fem_schema::generated::problem::ProblemFile, w: &SlotUse) -> String {
-    let asked = doc.output.as_ref().and_then(|o| o.node_ordering);
-    let asked = asked.map(|o| o.to_string());
+    let asked = doc.output.as_ref().and_then(|o| o.node_ordering.clone());
     let own = || {
         w.record
             .capability("node_ordering")?
@@ -296,7 +295,9 @@ impl Run {
             "pxf-1" => {
                 PxfObject::assemble(src.header().clone(), src.arrays().clone()).map_err(pxf_err)?
             }
-            _ => fem_mesh::Orderings::builtin()
+            _ => self
+                .pipe
+                .orderings
                 .convert(src, "pxf-1", order, &self.pipe.cells, &alloc)
                 .map_err(failed)?,
         };

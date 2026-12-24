@@ -42,7 +42,7 @@ What a module can ask of the kernel while one of its operations runs. The manife
 |---|---|---|
 | `core.history.append` | `handle`, `x?`, `step?`, `t?`, `values?` | Append one entry (staged until the step commits) |
 | `core.history.close` | `handle` | End a history's lifetime |
-| `core.history.combine` | `handle`, `weights`, `first?`, `name?` | sum c_j u_j over stored entries, streamed from RAM or disk, Kahan summation in fixed order |
+| `core.history.combine` | `handle`, `weights`, `first?`, `name?`, `sum?` | sum c_j u_j over stored entries, streamed from RAM or disk, Kahan summation in fixed order |
 | `core.history.drop_newest` | `handle`, `n` | Drop the n newest entries |
 | `core.history.drop_oldest` | `handle`, `n` | Drop the n oldest entries |
 | `core.history.info` | `handle` | Stored entry count, bytes in RAM and on disk |

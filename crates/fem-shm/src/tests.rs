@@ -349,6 +349,31 @@ mod os_backed {
         }
     }
 
+    #[test]
+    fn shared_segments_may_have_huge_pages() {
+        for mode in [HugePages::Transparent, HugePages::Reserved] {
+            let alloc = Allocator::new(Arc::new(NoopHook)).with_huge_pages(mode, 1 << 20);
+            // Not a multiple of any page.
+            let seg = alloc
+                .alloc(SegmentSpec {
+                    bytes: (4 << 20) + 8,
+                    backing: Backing::Shared,
+                })
+                .unwrap();
+            {
+                let mut w = seg.try_write().unwrap();
+                let s = w.as_mut_slice::<u64>().unwrap();
+                assert!(s.iter().all(|x| *x == 0));
+                *s.last_mut().unwrap() = 7;
+            }
+            let other = alloc
+                .open_shared(&seg.share_handle().unwrap(), false)
+                .unwrap();
+            let r = other.try_read().unwrap();
+            assert_eq!(r.as_slice::<u64>().unwrap().last(), Some(&7));
+        }
+    }
+
     /// The child side of `child_process_maps_the_segment`; does nothing when
     /// run on its own.
     #[test]

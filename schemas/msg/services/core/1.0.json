@@ -1191,6 +1191,14 @@
             "type": "number"
           }
         },
+        "sum": {
+          "type": "string",
+          "enum": [
+            "kahan",
+            "plain"
+          ],
+          "description": "How the entries are added up: kahan (without it) keeps the rounding errors out, plain does not (D-080)"
+        },
         "first": {
           "type": "integer",
           "minimum": 0

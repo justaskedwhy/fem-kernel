@@ -102,11 +102,12 @@ json HistoryCloseParams::to_json() const {
 }
 
 HistoryCombineParams HistoryCombineParams::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"first", "handle", "name", "weights"}, true);
+    const Fields f(j, at, {"first", "handle", "name", "sum", "weights"}, true);
     HistoryCombineParams o;
     f.maybe("first", o.first, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.need("handle", o.handle, [](const json& j, const std::string& at) { return parse_Handle(j, at); });
     f.maybe("name", o.name, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("sum", o.sum, [](const json& j, const std::string& at) { return get_choice(j, at, {"kahan", "plain"}); });
     f.need("weights", o.weights, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); }); });
     return o;
 }
@@ -116,6 +117,7 @@ json HistoryCombineParams::to_json() const {
     put(o, "first", first);
     put(o, "handle", handle);
     put(o, "name", name);
+    put(o, "sum", sum);
     put(o, "weights", weights);
     return o;
 }

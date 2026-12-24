@@ -117,6 +117,7 @@ class HistoryCombineParams(Closed):
     first: Annotated[int, _F(ge=0)] | None = None
     handle: Handle
     name: str | None = _F(default=None, description="Which vector of an entry with named vectors")
+    sum: Literal["kahan", "plain"] | None = _F(default=None, description="How the entries are added up: kahan (without it) keeps the rounding errors out, plain does not (D-080)")
     weights: list[float] = _F(description="One per entry, the newest first")
 
 

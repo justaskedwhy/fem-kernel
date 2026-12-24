@@ -859,6 +859,13 @@ impl Run {
             return Ok(());
         }
         let path = self.folder.path("results.h5");
+        let level = self
+            .problem
+            .doc
+            .output
+            .as_ref()
+            .and_then(|o| o.compression)
+            .unwrap_or(0);
         let mut objs = Vec::with_capacity(self.kept.len());
         for k in &self.kept {
             let id = k.id;
@@ -867,6 +874,7 @@ impl Run {
                 .with_store_ctx("report", move |st, ctx| st.get(ctx, id).map_err(store_err))?;
             let opts = fem_pxf::hdf5::H5Options {
                 name: Some(k.name.clone()),
+                compression: u8::try_from(level).ok().filter(|l| *l > 0),
                 ..Default::default()
             };
             objs.push((obj, opts));

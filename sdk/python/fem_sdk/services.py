@@ -171,13 +171,14 @@ class HistoryServices(_Group):
         """End a history's lifetime."""
         return self._call("core.history.close", {"handle": handle})
 
-    def combine(self, handle: str, weights: Sequence[float], *, first: int | None = None, name: str | None = None) -> Vector:
+    def combine(self, handle: str, weights: Sequence[float], *, first: int | None = None, name: str | None = None, sum: Literal["kahan", "plain"] | None = None) -> Vector:
         """sum c_j u_j over stored entries, streamed from RAM or disk, Kahan summation in fixed order (D-080).
 
         weights: One per entry, the newest first
         name: Which vector of an entry with named vectors
+        sum: How the entries are added up: kahan (without it) keeps the rounding errors out, plain does not (D-080)
         """
-        return self._call("core.history.combine", {"handle": handle, "weights": weights, "first": first, "name": name})
+        return self._call("core.history.combine", {"handle": handle, "weights": weights, "first": first, "name": name, "sum": sum})
 
     def drop_newest(self, handle: str, n: int) -> None:
         """Drop the n newest entries."""

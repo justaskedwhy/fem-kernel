@@ -33,7 +33,7 @@ What `[capabilities]` in the manifest can say:
 | `dims` | `int[]` | `[]` | Topological dimensions it can mesh |
 | `max_cells` | `int` | `0` | Largest block the module accepts; 0 = no limit |
 | `max_order` | `int` | `1` |  |
-| `node_ordering` | `"pxf-1", "vtk", "gmsh"` | `"pxf-1"` | Converted once to pxf-1 by the kernel |
+| `node_ordering` | `string` | `"pxf-1"` | pxf-1, vtk, gmsh or one that the problem file has in [mesh] node_orderings; converted once to pxf-1 by the kernel |
 
 ## What the kernel checks
 

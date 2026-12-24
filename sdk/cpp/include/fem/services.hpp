@@ -67,6 +67,8 @@ struct HistoryCombineOptions {
     std::optional<std::int64_t> first{};
     /// Which vector of an entry with named vectors
     std::optional<std::string> name{};
+    /// How the entries are added up: kahan (without it) keeps the rounding errors out, plain does not (D-080)
+    std::optional<std::string> sum{};
 };
 
 /// The rare arguments of `history.open`.
@@ -308,7 +310,7 @@ public:
     ///   weights: One per entry, the newest first
     typename C::template result<Vector> combine(const std::string& handle, const std::vector<double>& weights, const HistoryCombineOptions& o = {}) const {
         Request r("core.history.combine");
-        r.add("handle", handle).add("weights", weights).add("first", o.first).add("name", o.name);
+        r.add("handle", handle).add("weights", weights).add("first", o.first).add("name", o.name).add("sum", o.sum);
         return c_->template call<Vector>(r);
     }
 

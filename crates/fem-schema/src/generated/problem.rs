@@ -1121,7 +1121,6 @@ impl ::std::str::FromStr for MemoryHugePages {
     :: serde :: Deserialize,
     :: serde :: Serialize,
     Clone,
-    Copy,
     Debug,
     Default,
     Eq,
@@ -1132,6 +1131,9 @@ impl ::std::str::FromStr for MemoryHugePages {
 )]
 #[serde(deny_unknown_fields)]
 pub struct Mesh {
+    #[doc = "Files with other orders of the nodes in a cell, for meshers and writers that use one the kernel does not have (D-017)"]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub node_orderings: ::std::vec::Vec<::std::string::String>,
     #[doc = "When edges, faces and their neighbours are found. declared: before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)"]
     #[serde(
         default,
@@ -1596,16 +1598,23 @@ pub struct Nonlinear {
 )]
 #[serde(deny_unknown_fields)]
 pub struct Output {
-    #[doc = "Fields to write; without it all"]
-    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
-    pub fields: ::std::vec::Vec<::std::string::String>,
-    #[doc = "Order of the nodes in a cell, in the files; without it the one the writer takes (D-017)"]
+    #[doc = "Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub node_ordering: ::std::option::Option<OutputNodeOrdering>,
+    pub compression: ::std::option::Option<i64>,
+    #[doc = "Fields to write; without it all"]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub fields: ::std::vec::Vec<::std::string::String>,
+    #[doc = "Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes (D-017)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub node_ordering: ::std::option::Option<::std::string::String>,
     #[doc = "An output time between two steps: snap takes the nearest step, interpolate asks the time integrator (D-103)"]
     #[serde(
         default,
@@ -1620,57 +1629,6 @@ pub struct Output {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub times: ::std::option::Option<OutputTimes>,
-}
-#[doc = "Order of the nodes in a cell, in the files; without it the one the writer takes (D-017)"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum OutputNodeOrdering {
-    #[serde(rename = "vtk")]
-    Vtk,
-    #[serde(rename = "gmsh")]
-    Gmsh,
-}
-impl ::std::convert::TryFrom<&str> for OutputNodeOrdering {
-    type Error = self::error::ConversionError;
-    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::convert::TryFrom<::std::string::String> for OutputNodeOrdering {
-    type Error = self::error::ConversionError;
-    fn try_from(
-        value: ::std::string::String,
-    ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
-    }
-}
-impl ::std::fmt::Display for OutputNodeOrdering {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::Vtk => f.write_str("vtk"),
-            Self::Gmsh => f.write_str("gmsh"),
-        }
-    }
-}
-impl ::std::str::FromStr for OutputNodeOrdering {
-    type Err = self::error::ConversionError;
-    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "vtk" => Ok(Self::Vtk),
-            "gmsh" => Ok(Self::Gmsh),
-            _ => Err("invalid value".into()),
-        }
-    }
 }
 #[doc = "An output time between two steps: snap takes the nearest step, interpolate asks the time integrator (D-103)"]
 #[derive(
