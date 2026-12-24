@@ -6,9 +6,8 @@
 use std::collections::BTreeMap;
 
 use fem_form::{NodeKind, Op, derivative};
-use fem_host::{ModuleRecord, Registry};
+use fem_host::ModuleRecord;
 use fem_ids::{codes, warnings};
-use fem_schema::generated::manifest::Operator;
 use fem_schema::generated::problem::{BcOn, ProblemFile};
 use fem_schema::{check_value, suggest};
 use serde_json::{Map, Value as Json, json};
@@ -414,32 +413,6 @@ pub fn matrix_kinds(rec: &ModuleRecord) -> Vec<String> {
 /// It takes matrices of every kind.
 pub fn takes_general(rec: &ModuleRecord) -> bool {
     matrix_kinds(rec).iter().any(|k| k == "general")
-}
-
-/// Refuses operators that say they act on time: the kernel evaluates every
-/// operator at the points of a cell (D-032).
-pub fn time_operators(reg: &Registry, forms: &Forms, d: &mut Diags) {
-    let provided = reg.modules().filter_map(|m| {
-        let p = m.manifest.provides.as_ref()?;
-        Some(p.operator.iter())
-    });
-    let on_time = |o: &&Operator| o.class.is_some_and(|c| c.to_string() == "time");
-    for o in provided.flatten().filter(on_time) {
-        let name = o.name.to_string();
-        let used = forms.eqs.iter().any(|e| {
-            let mut nodes = e.form.graph.nodes().iter();
-            nodes.any(|n| matches!(&n.kind, NodeKind::Op(Op::Ext(x), _) if *x == name))
-        });
-        if used {
-            d.error(
-                codes::PLAN_NOT_SUPPORTED,
-                "equations.weak_form",
-                format!(
-                    "the operator {name} acts on time (class = \"time\" in its manifest), which is not supported yet: no service gives it earlier states"
-                ),
-            );
-        }
-    }
 }
 
 /// Warns when a Jacobian needs the derivative of a module's operator that

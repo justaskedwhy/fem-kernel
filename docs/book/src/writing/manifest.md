@@ -196,7 +196,7 @@ An opaque weak-form operator.
 | `name` (required) | text | ext.&lt;module id>.&lt;op> |
 | `args` (required) | list of [OperatorArg](#operatorarg) |  |
 | `result` (required) | [OperatorArg](#operatorarg) |  |
-| `class` | `"space"`, `"time"` | Default space |
+| `class` | `"space"` | What the operator acts on. Only space: it is evaluated at the points of a cell |
 | `linear` | `true` or `false` | Linear in all arguments jointly |
 | `derivative` | text | Operator giving the derivative, called as d(args..., d_arg) |
 | `allow_fd` | `true` or `false` | Without a derivative, the kernel may take central differences of the operator for a Jacobian; without either, form.no_derivative at plan time |

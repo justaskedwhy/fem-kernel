@@ -225,7 +225,7 @@ Operator Operator::parse(const json& j, const std::string& at) {
     Operator o;
     f.maybe("allow_fd", o.allow_fd, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.need("args", o.args, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return OperatorArg::parse(j, at); }); });
-    f.maybe("class", o.class_, [](const json& j, const std::string& at) { return get_choice(j, at, {"space", "time"}); });
+    f.maybe("class", o.class_, [](const json& j, const std::string& at) { return get_choice(j, at, {"space"}); });
     f.maybe("derivative", o.derivative, [](const json& j, const std::string& at) { return get_text(j, at, "^ext\\."); });
     f.maybe("eval_service", o.eval_service, [](const json& j, const std::string& at) { return get_text(j, at, "^ext\\."); });
     f.maybe("linear", o.linear, [](const json& j, const std::string& at) { return get_bool(j, at); });

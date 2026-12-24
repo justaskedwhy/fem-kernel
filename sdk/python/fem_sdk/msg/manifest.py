@@ -127,7 +127,7 @@ class Operator(Closed):
 
     allow_fd: bool | None = _F(default=None, description="Without a derivative, the kernel may take central differences of the operator for a Jacobian; without either, form.no_derivative at plan time (D-086, L-37)")
     args: list[OperatorArg]
-    class_: Literal["space", "time"] | None = _F(default=None, alias="class", description="Default space")
+    class_: Literal["space"] | None = _F(default=None, alias="class", description="What the operator acts on. Only space: it is evaluated at the points of a cell (D-138)")
     derivative: Annotated[str, _F(pattern="^ext\\.")] | None = _F(default=None, description="Operator giving the derivative, called as d(args..., d_arg) (D-086)")
     eval_service: Annotated[str, _F(pattern="^ext\\.")] | None = _F(default=None, description="Service that evaluates the operator at a batch of points, so the reference evaluator can use it (D-032)")
     linear: bool | None = _F(default=None, description="Linear in all arguments jointly")

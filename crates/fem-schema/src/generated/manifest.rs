@@ -976,7 +976,7 @@ pub struct Operator {
     )]
     pub allow_fd: ::std::option::Option<bool>,
     pub args: ::std::vec::Vec<OperatorArg>,
-    #[doc = "Default space"]
+    #[doc = "What the operator acts on. Only space: it is evaluated at the points of a cell (D-138)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1092,7 +1092,7 @@ impl<'de> ::serde::Deserialize<'de> for OperatorArgShape {
             })
     }
 }
-#[doc = "Default space"]
+#[doc = "What the operator acts on. Only space: it is evaluated at the points of a cell (D-138)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -1108,8 +1108,6 @@ impl<'de> ::serde::Deserialize<'de> for OperatorArgShape {
 pub enum OperatorClass {
     #[serde(rename = "space")]
     Space,
-    #[serde(rename = "time")]
-    Time,
 }
 impl ::std::convert::TryFrom<&str> for OperatorClass {
     type Error = self::error::ConversionError;
@@ -1129,7 +1127,6 @@ impl ::std::fmt::Display for OperatorClass {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Space => f.write_str("space"),
-            Self::Time => f.write_str("time"),
         }
     }
 }
@@ -1138,7 +1135,6 @@ impl ::std::str::FromStr for OperatorClass {
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
             "space" => Ok(Self::Space),
-            "time" => Ok(Self::Time),
             _ => Err("invalid value".into()),
         }
     }

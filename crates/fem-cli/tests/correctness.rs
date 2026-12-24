@@ -458,7 +458,12 @@ eval_service = "ext.test.op.square.eval"
 
     let op = op.replace("linear = false", "linear = false\nclass = \"time\"");
     let p = Project::new().module("test.op", "postprocessor", &op);
-    wrong(&p, &own, "plan.not_supported", &["acts on time"]);
+    wrong(
+        &p,
+        &own,
+        "host.manifest",
+        &["class", "\"time\" is not one of"],
+    );
 }
 
 /// The matrix must be the derivative of the residual as it is computed: with
@@ -538,5 +543,20 @@ fn a_wrong_config_file_has_a_place_and_a_suggestion() {
         &e1(),
         "schema.unknown_key",
         &["config.toml:2:1", "did you mean `threads`"],
+    );
+}
+
+#[test]
+fn a_time_scale_that_is_not_a_time_is_found() {
+    let e1 = e1();
+    let own = match e1.contains("[units]") {
+        true => with(&e1, "[units]", "[units]\ntime_scale = \"2 m\""),
+        false => format!("{e1}\n[units]\ntime_scale = \"2 m\"\n"),
+    };
+    wrong(
+        &Project::new(),
+        &own,
+        "units.time_scale_not_time",
+        &["time_scale must be a time"],
     );
 }

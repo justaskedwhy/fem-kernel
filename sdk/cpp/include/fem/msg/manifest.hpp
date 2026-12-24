@@ -187,7 +187,7 @@ struct Operator {
     /// Without a derivative, the kernel may take central differences of the operator for a Jacobian; without either, form.no_derivative at plan time (D-086, L-37)
     std::optional<bool> allow_fd{};
     std::vector<OperatorArg> args{};
-    /// Default space
+    /// What the operator acts on. Only space: it is evaluated at the points of a cell (D-138)
     std::optional<std::string> class_{};
     /// Operator giving the derivative, called as d(args..., d_arg) (D-086)
     std::optional<std::string> derivative{};

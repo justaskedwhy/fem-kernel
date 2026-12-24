@@ -16,8 +16,7 @@ before the first release.
 | `functionals (scalar output) are not supported yet by the reference evaluator` | scalar forms; no problem file asks for one, a caller of fem-form can | D-086 | v1.1 (D-133) |
 | `serendipity cells are not supported yet; use quad9 or hex27` | quad8 and hex20 meshes | D-017 | v1.1 (D-133) |
 | `{family} elements with vector values or the {map} map are not supported yet by the assembly` | element modules for H(div) and H(curl): Piola maps in the assembly, signs of shared dofs | D-024, D-043 | v1.1 (D-135) |
-| `{} assembles the global system itself (capability assembles_global), which is not supported yet: formulation/1 has no operation for it` | formulations that assemble the global system themselves; the interface needs an operation for it, proposed in the pull request of fix-up 3 | D-136 | v1.0, after the interface is decided |
-| `the operator {name} acts on time (class = "time" in its manifest), which is not supported yet: no service gives it earlier states` | module operators on time, such as another fractional derivative; proposed in the pull request of fix-up 3 | D-032, D-136 | v1.0, after the interface is decided |
+| `{} assembles the global system itself (capability assembles_global), which is not supported yet: formulation/1 has no operation for it` | formulations that assemble the global system themselves; `formulation/1` gets the optional operation `assemble` | D-138 | v1.0 (fix-up 5) |
 | `matrix-free solves are not supported yet: the kernel always sends the matrix` | an `Operator` instead of the matrix for modules with `accepts_operator` | D-089 | v1.1 (D-135) |
 
 Also for v1.1 (D-135), a clean-up without a message: fem-exec still reads some tables

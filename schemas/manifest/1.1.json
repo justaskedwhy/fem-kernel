@@ -552,10 +552,9 @@
         "class": {
           "type": "string",
           "enum": [
-            "space",
-            "time"
+            "space"
           ],
-          "description": "Default space"
+          "description": "What the operator acts on. Only space: it is evaluated at the points of a cell (D-138)"
         },
         "linear": {
           "type": "boolean",

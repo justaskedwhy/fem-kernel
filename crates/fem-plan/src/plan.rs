@@ -151,7 +151,6 @@ pub fn plan(
     checks::conditions(&problem.doc, ucx, &pipe, &forms, d);
     checks::pairing(&pipe, &forms, d);
     checks::settings(&problem.doc, &pipe, &forms, d);
-    checks::time_operators(host.registry(), &forms, d);
     checks::finite_differences(&forms, d);
     if let Some(s) = pipe.solver().filter(|_| problem.resume) {
         let m = format!(

@@ -498,9 +498,6 @@ pub struct ObjRef {
     #[doc = "PXF header, inline (D-096)"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub header: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
-    #[doc = "Present when the kernel already allocated the output (D-055)"]
-    #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
-    pub prealloc: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",

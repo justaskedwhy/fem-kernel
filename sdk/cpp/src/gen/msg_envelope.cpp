@@ -210,10 +210,9 @@ json Notification::to_json() const {
 }
 
 ObjRef ObjRef::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"header", "prealloc", "schema", "type"}, false);
+    const Fields f(j, at, {"header", "schema", "type"}, false);
     ObjRef o;
     f.maybe("header", o.header, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
-    f.maybe("prealloc", o.prealloc, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
     f.maybe("schema", o.schema, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("type", o.type, [](const json& j, const std::string& at) { return get_text(j, at); });
     o.unknown = f.rest();
@@ -223,7 +222,6 @@ ObjRef ObjRef::parse(const json& j, const std::string& at) {
 json ObjRef::to_json() const {
     json o = write(unknown);
     put(o, "header", header);
-    put(o, "prealloc", prealloc);
     put(o, "schema", schema);
     put(o, "type", type);
     return o;
