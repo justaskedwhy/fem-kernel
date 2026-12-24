@@ -85,6 +85,13 @@ fn check_transform(
         let names = names.values().filter_map(Value::as_str);
         names.map(str::to_string).collect()
     };
+    let hangs = |o: &PxfObject| o.meta()["hanging_faces"] == true;
+    if hangs(new) && !hangs(old) && !is("makes_hanging") {
+        let m = format!(
+            "{who} made a mesh with hanging faces, which its manifest does not say (capability makes_hanging)"
+        );
+        return Err(wrong(codes::HOST_PORT_TYPE, m));
+    }
     if is("keeps_tags") {
         let now = tags(new);
         if let Some(lost) = tags(old).iter().find(|t| !now.contains(t)) {

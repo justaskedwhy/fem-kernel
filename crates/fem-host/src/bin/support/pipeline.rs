@@ -170,6 +170,9 @@ pub fn run(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Option<Res<(Value, Ou
         }
         "rule" if c.module == "test.least" => one("rule", Ok(least_rule(a, c))),
         "rule" if c.module == "test.light" => one("rule", Ok(light_rule(a, c))),
+        "apply" if c.module == "test.hangs" => {
+            one("mesh", Ok(super::mesh_that_says(a, 3, 3, true)))
+        }
         "apply" if c.module == "test.lossy" => one("mesh", Ok(super::square_mesh(a, 3, 3))),
         "build" => one("parts", space(a, m, c)),
         "interpolate" => one("values", interpolate(a, c)),

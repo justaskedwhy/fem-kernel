@@ -301,6 +301,11 @@ fn bad_objects_of_modules_stop_the_run() {
     let p = Project::new()
         .module("test.light", "quadrature", all)
         .module(
+            "test.hangs",
+            "mesh_transform",
+            "[capabilities]\nkinds = [\"smooth\"]\n",
+        )
+        .module(
             "test.lossy",
             "mesh_transform",
             "[capabilities]\nkinds = [\"refine\"]\n",
@@ -324,6 +329,8 @@ fn bad_objects_of_modules_stop_the_run() {
 
     let lossy = format!("{e1}\n[[mesh_transform]]\nuse = \"test.lossy@^0.1\"\n");
     assert!(p.refused("lossy", &lossy).contains("mesh.cellmap_missing"));
+    let hangs = lossy.replace("test.lossy", "test.hangs");
+    assert!(p.refused("hangs", &hangs).contains("makes_hanging"));
 }
 
 #[test]
@@ -448,6 +455,10 @@ eval_service = "ext.test.op.square.eval"
         &["form.finite_difference", "ext.test.op.square", "allow_fd"],
     );
     p.run("square", &own);
+
+    let op = op.replace("linear = false", "linear = false\nclass = \"time\"");
+    let p = Project::new().module("test.op", "postprocessor", &op);
+    wrong(&p, &own, "plan.not_supported", &["acts on time"]);
 }
 
 /// The matrix must be the derivative of the residual as it is computed: with

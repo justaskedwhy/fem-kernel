@@ -83,10 +83,15 @@ fn report(a: &Allocator) -> PxfObject {
 }
 
 fn square_mesh(a: &Allocator, nx: usize, ny: usize) -> PxfObject {
+    mesh_that_says(a, nx, ny, false)
+}
+
+/// The same mesh; its header says whether it has hanging faces.
+fn mesh_that_says(a: &Allocator, nx: usize, ny: usize, hanging: bool) -> PxfObject {
     let meta = json!({
         "dim": 2, "gdim": 2, "node_ordering": "pxf-1",
         "cell_blocks": [{"cell_type": "quad", "order": 1}],
-        "facet_blocks": [{"cell_type": "line"}],
+        "facet_blocks": [{"cell_type": "line"}], "hanging_faces": hanging,
         "tag_names": {"1": "left", "2": "right", "3": "bottom", "4": "top"},
     });
     let id = |i: usize, j: usize| (j * (nx + 1) + i) as i32;
