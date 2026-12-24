@@ -215,16 +215,35 @@ pub fn modules_lock(scope: &ModulesScope, ids: &[String]) -> Result<Vec<String>,
 
 /// `fem modules add <path>` or `git+https://host/repo[@tag]`: checks the
 /// module's manifest, copies the folder to `<project>/modules/<id>` and pins
-/// it. A module from git (D-105) is pinned with its repository and commit.
-pub fn modules_add(scope: &ModulesScope, src: &str) -> Res<String> {
+/// it. A module from git (D-105) is pinned with its repository and commit; a
+/// C++ module that comes as source is built with CMake. `say` hears of what
+/// takes long.
+pub fn modules_add(scope: &ModulesScope, src: &str, say: &dyn Fn(&str)) -> Res<String> {
     if let Some(url) = src.strip_prefix("git+") {
         let got = crate::git::fetch(url)?;
-        return install(scope, got.dir.path(), Some((&got.url, &got.commit)));
+        return install(scope, got.dir.path(), Some((&got.url, &got.commit)), say);
     }
-    install(scope, Path::new(src), None)
+    install(scope, Path::new(src), None, say)
 }
 
-fn install(scope: &ModulesScope, from: &Path, git: Option<(&str, &str)>) -> Res<String> {
+/// Is `old` a copy of `from`, but for files a build added next to `products`?
+fn same_source(old: &Path, from: &Path, products: &[PathBuf]) -> Res<bool> {
+    let source = fem_host::tree_files(from)?;
+    let has = fem_host::tree_files(old)?;
+    let built = |f: &str| {
+        let folder = Path::new(f).parent();
+        products.iter().any(|p| p.parent() == folder)
+    };
+    Ok(source.iter().all(|f| has.contains(f))
+        && has.iter().all(|f| source.contains(f) || built(&f.0)))
+}
+
+fn install(
+    scope: &ModulesScope,
+    from: &Path,
+    git: Option<(&str, &str)>,
+    say: &dyn Fn(&str),
+) -> Res<String> {
     let pin = |rec: &fem_host::ModuleRecord| -> Res<()> {
         let mut lock = scope.lock()?;
         lock.pin(rec);
@@ -235,9 +254,15 @@ fn install(scope: &ModulesScope, from: &Path, git: Option<(&str, &str)>) -> Res<
     };
     let rec = fem_host::load_module(from, Origin::Extra)?;
     let dest = scope.project.join("modules").join(rec.id.as_str());
+    let source = crate::build::is_needed(&rec);
     if dest.exists() {
         let old = fem_host::load_module(&dest, Origin::Project)?;
-        if old.hash == rec.hash {
+        // Built once already, from the same source.
+        let own = match source {
+            true => crate::build::products(&rec),
+            false => vec![],
+        };
+        if old.hash == rec.hash || (source && same_source(&dest, from, &own)?) {
             pin(&old)?;
             return Ok(old.label());
         }
@@ -251,7 +276,19 @@ fn install(scope: &ModulesScope, from: &Path, git: Option<(&str, &str)>) -> Res<
         )
         .with_hint("remove that folder first, or bump the module's version"));
     }
+    let built = match source {
+        true => {
+            say(&format!("building {} with CMake", rec.label()));
+            Some(crate::build::build(&rec)?)
+        }
+        false => None,
+    };
     copy_dir(from, &dest)?;
+    if let Some(b) = built {
+        b.copy_to(&dest).map_err(|e| {
+            ErrorObject::new(codes::PLAN_PROBLEM, format!("{}: {e}", dest.display()))
+        })?;
+    }
     let installed = fem_host::load_module(&dest, Origin::Project)?;
     pin(&installed)?;
     Ok(installed.label())

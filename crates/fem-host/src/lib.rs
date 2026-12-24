@@ -52,6 +52,6 @@ pub use host::{
 pub use registry::{
     CONFORMANCE_SUITE, DiffLine, GivenModule, LOCK_FILE, LockState, MANIFEST_FILE, ModuleRecord,
     ModulesLock, OpenModule, Origin, Registry, SearchPath, TofuIndex, UpdatePolicy, check_lock,
-    check_module_id, diff, load_module, tree_hash,
+    check_module_id, diff, load_module, tree_files, tree_hash,
 };
 pub use services::{FnService, ObjTable, ServiceCtx, ServiceProvider, ServiceSet, ServiceTable};

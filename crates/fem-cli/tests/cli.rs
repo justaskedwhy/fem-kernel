@@ -425,6 +425,56 @@ fn modules_add_from_git_pins_the_commit() {
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
 }
 
+/// A module that comes as source is built while it is installed; only what
+/// the manifest names gets into the copy. The project here compiles nothing.
+#[test]
+fn modules_add_builds_a_cmake_project() {
+    let p = Project::new();
+    let src = p.root.join("source");
+    std::fs::rename(p.root.join("modules/test.direct0"), &src).unwrap();
+    let manifest = src.join(fem_host::MANIFEST_FILE);
+    let was = std::fs::read_to_string(&manifest).unwrap();
+    let line = was.lines().find(|l| l.starts_with("command")).unwrap();
+    let (_, program) = line.split_once("[\"").unwrap();
+    let (program, args) = program.split_once('"').unwrap();
+    let ours = was.replace(line, &format!("command = [\"build/run\"{args}"));
+    std::fs::write(&manifest, ours).unwrap();
+    let cmake = |extra: &str| {
+        let t = format!(
+            "cmake_minimum_required(VERSION 3.24)\nproject(m NONE)\n{extra}\n\
+             file(WRITE ${{CMAKE_BINARY_DIR}}/run \"#!/bin/sh\\nexec '{program}' \\\"$@\\\"\\n\")\n\
+             file(CHMOD ${{CMAKE_BINARY_DIR}}/run PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)\n"
+        );
+        std::fs::write(src.join("CMakeLists.txt"), t).unwrap();
+    };
+
+    cmake("message(FATAL_ERROR \"no compiler today\")");
+    let add = ["modules", "add", src.to_str().unwrap()];
+    let o = p.fem(&add);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    for w in [
+        "test.direct0@",
+        "does not build",
+        "no compiler today",
+        "CMAKE_PREFIX_PATH",
+    ] {
+        assert!(text(&o).contains(w), "no {w:?} in {}", text(&o));
+    }
+    let dir = p.root.join("modules/test.direct0");
+    assert!(!dir.exists());
+
+    cmake("");
+    let o = p.fem(&add);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let made: Vec<_> = std::fs::read_dir(dir.join("build")).unwrap().collect();
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert!(!src.join("build").exists());
+    // The same source again is the module that is there.
+    let o = p.fem(&add);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(!text(&o).contains("building"), "{}", text(&o));
+}
+
 #[test]
 fn schema_version_and_help() {
     let p = Project::new();

@@ -6,6 +6,7 @@
 // Errors are fem-schema ErrorObjects (the wire type, D-096) throughout.
 #![allow(clippy::result_large_err)]
 
+mod build;
 mod conformance;
 mod diagnose;
 mod doctor;

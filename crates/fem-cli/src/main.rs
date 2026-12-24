@@ -210,7 +210,8 @@ enum ModulesCmd {
         scope: ScopeArgs,
     },
     /// Copy a module folder into the project's modules/, pin it and run the
-    /// basic conformance tests.
+    /// basic conformance tests. A C++ module that comes as source is built
+    /// with CMake first.
     Add {
         /// The module folder, or a repository: git+https://host/repo@tag.
         path: String,
@@ -673,13 +674,15 @@ fn modules(con: &Console, cmd: &ModulesCmd) -> i32 {
             }
             Err(e) => fail(con, &e),
         },
-        ModulesCmd::Add { path, scope: s } => match tools::modules_add(&scope(s), path) {
-            Ok(l) => {
-                println!("added and pinned {l}");
-                conform::installed(con, s, &l)
+        ModulesCmd::Add { path, scope: s } => {
+            match tools::modules_add(&scope(s), path, &|m| con.say(m)) {
+                Ok(l) => {
+                    println!("added and pinned {l}");
+                    conform::installed(con, s, &l)
+                }
+                Err(e) => fail(con, &[e]),
             }
-            Err(e) => fail(con, &[e]),
-        },
+        }
         ModulesCmd::Diff { a, b } => match tools::modules_diff(a, b) {
             Ok(t) => {
                 print!("{t}");

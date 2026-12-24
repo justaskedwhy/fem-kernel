@@ -9,7 +9,7 @@
 #
 # fem_add_module_test(<name> SOURCES <files...> [MODULE <module>] [LIBRARIES <targets...>])
 #
-# Builds a test program for ctest. FEM_MODULE_FILE is the path of the module, for
+# Builds a test program for ctest, unless BUILD_TESTING is OFF, as in `fem modules add`. FEM_MODULE_FILE is the path of the module, for
 # fem::testing::FakeKernel.
 #
 # fem_add_conformance_tests([FOLDER <module folder>])
@@ -89,6 +89,9 @@ endfunction()
 
 function(fem_add_module_test name)
   cmake_parse_arguments(PARSE_ARGV 1 arg "" "MODULE" "SOURCES;LIBRARIES")
+  if(DEFINED BUILD_TESTING AND NOT BUILD_TESTING)
+    return()
+  endif()
   add_executable(${name} ${arg_SOURCES})
   target_link_libraries(${name} PRIVATE FemSDK::sdk ${arg_LIBRARIES})
   target_compile_definitions(${name} PRIVATE "FEM_REFERENCE_LIBRARY=\"${FEM_REFERENCE_LIBRARY}\"")
@@ -103,6 +106,9 @@ endfunction()
 
 function(fem_add_conformance_tests)
   cmake_parse_arguments(PARSE_ARGV 0 arg "" "FOLDER" "")
+  if(DEFINED BUILD_TESTING AND NOT BUILD_TESTING)
+    return()
+  endif()
   if(NOT arg_FOLDER)
     set(arg_FOLDER "${CMAKE_CURRENT_SOURCE_DIR}")
   endif()
