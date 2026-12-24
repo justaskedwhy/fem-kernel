@@ -126,7 +126,7 @@ pub fn template_types(templates: &Path) -> Res<Vec<String>> {
 /// The templates of the installed SDK: the Python package that `python3`
 /// finds, or the C++ SDK in `CMAKE_PREFIX_PATH` or a usual prefix. After
 /// that, those of the source checkout this program was built in.
-fn find_templates(language: Language) -> Res<PathBuf> {
+pub(crate) fn find_templates(language: Language) -> Res<PathBuf> {
     let installed = match language {
         Language::Python => python_package(),
         Language::Cpp => cpp_prefixes()

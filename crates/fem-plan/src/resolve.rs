@@ -339,7 +339,7 @@ fn installed(host: &Host, ty: &str) -> String {
 
 /// The module to name in an example for the slot `table`: an installed one,
 /// of the reference modules if there is one, and for the linear solver one
-/// that takes every matrix.
+/// that takes every matrix and nothing else (iterative ones take aux ports).
 fn sample(host: &Host, table: &str, ty: &str) -> String {
     let eigen = |m: &ModuleRecord| {
         let ops = m.capability("ops").and_then(Json::as_array);
@@ -349,7 +349,8 @@ fn sample(host: &Host, table: &str, ty: &str) -> String {
     let all = all.filter(|m| ty != "linalg" || eigen(m) == (table == "linalg.eigen"));
     let first = all.min_by_key(|m| {
         let own = !m.id.as_str().starts_with("fem.");
-        (own, !crate::checks::takes_general(m), m.id.to_string())
+        let aux = m.capability("aux_ports").is_some();
+        (own, !crate::checks::takes_general(m), aux, m.id.to_string())
     });
     first.map_or("<module id>@^1".into(), |m| {
         format!("{}@^{}", m.id, m.version.major)

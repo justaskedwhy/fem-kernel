@@ -10,7 +10,7 @@
   "properties": {
     "schema": {
       "type": "string",
-      "description": "Which problem schema the file follows, e.g. \"fem.problem/1.0\"",
+      "description": "Which problem schema the file follows: \"fem.problem/1.0\"",
       "pattern": "^fem\\.problem/[0-9]+\\.[0-9]+$"
     },
     "include": {
@@ -21,10 +21,12 @@
       "description": "Files merged into this one; the same key in two files is an error (D-104)"
     },
     "meta": {
-      "$ref": "#/$defs/Meta"
+      "$ref": "#/$defs/Meta",
+      "description": "Name and authors, for the reports"
     },
     "units": {
-      "$ref": "#/$defs/Units"
+      "$ref": "#/$defs/Units",
+      "description": "Unit system, and how strictly units are checked"
     },
     "macros": {
       "type": "object",
@@ -38,7 +40,8 @@
       "description": "Free-form, passed to the mesher as JSON params (D-097)"
     },
     "mesher": {
-      "$ref": "#/$defs/Slot"
+      "$ref": "#/$defs/Slot",
+      "description": "The module that makes or reads the mesh"
     },
     "mesh_transform": {
       "type": "array",
@@ -55,10 +58,12 @@
       "description": "Modules registering extra reference cells (D-042)"
     },
     "mesh": {
-      "$ref": "#/$defs/Mesh"
+      "$ref": "#/$defs/Mesh",
+      "description": "How the kernel prepares the mesh"
     },
     "space": {
-      "$ref": "#/$defs/SpaceSettings"
+      "$ref": "#/$defs/SpaceSettings",
+      "description": "How the unknowns are numbered"
     },
     "fields": {
       "type": "object",
@@ -97,7 +102,8 @@
       }
     },
     "equations": {
-      "$ref": "#/$defs/Equations"
+      "$ref": "#/$defs/Equations",
+      "description": "The weak form to solve, or a formulation module in its place"
     },
     "form_transform": {
       "type": "array",
@@ -107,19 +113,22 @@
       "description": "Weak-form rewrites, run in order (D-028)"
     },
     "form_compiler": {
-      "$ref": "#/$defs/Slot"
+      "$ref": "#/$defs/Slot",
+      "description": "The module that compiles the weak form; without one the kernel evaluates it itself"
     },
     "bc": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/Bc"
-      }
+      },
+      "description": "Prescribed values on parts of the boundary"
     },
     "constraint": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/Constraint"
-      }
+      },
+      "description": "Periodic boundaries"
     },
     "initial": {
       "type": "object",
@@ -129,16 +138,20 @@
       "description": "Initial data per field (D-036)"
     },
     "time": {
-      "$ref": "#/$defs/Time"
+      "$ref": "#/$defs/Time",
+      "description": "Start, end and first step of a problem in time, or the load steps of a stationary one"
     },
     "time_integrator": {
-      "$ref": "#/$defs/Slot"
+      "$ref": "#/$defs/Slot",
+      "description": "The module that steps through time"
     },
     "eigen": {
-      "$ref": "#/$defs/Eigen"
+      "$ref": "#/$defs/Eigen",
+      "description": "An eigenvalue problem, in place of [equations]"
     },
     "nonlinear": {
-      "$ref": "#/$defs/Nonlinear"
+      "$ref": "#/$defs/Nonlinear",
+      "description": "When Newton's method stops"
     },
     "linalg": {
       "type": "object",
@@ -155,19 +168,22 @@
       "description": "Modules providing ext.* services (D-029)"
     },
     "monolithic": {
-      "$ref": "#/$defs/Span"
+      "$ref": "#/$defs/Span",
+      "description": "One module that does the whole solve"
     },
     "span": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/Span"
-      }
+      },
+      "description": "Modules that each take over several stages in a row"
     },
     "postprocessor": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/Slot"
-      }
+      },
+      "description": "Modules that compute values and fields from the solution"
     },
     "writer": {
       "type": "array",
@@ -177,25 +193,32 @@
       "description": "Default writer: vtkhdf (D-084)"
     },
     "output": {
-      "$ref": "#/$defs/Output"
+      "$ref": "#/$defs/Output",
+      "description": "When results are written, and which"
     },
     "checkpoint": {
-      "$ref": "#/$defs/Checkpoint"
+      "$ref": "#/$defs/Checkpoint",
+      "description": "When the state is saved, to go on with `fem run --resume`"
     },
     "failure": {
-      "$ref": "#/$defs/Failure"
+      "$ref": "#/$defs/Failure",
+      "description": "What a failed time step does"
     },
     "runtime": {
-      "$ref": "#/$defs/Runtime"
+      "$ref": "#/$defs/Runtime",
+      "description": "Threads and other settings of the machine"
     },
     "memory": {
-      "$ref": "#/$defs/Memory"
+      "$ref": "#/$defs/Memory",
+      "description": "Memory budget"
     },
     "modules": {
-      "$ref": "#/$defs/Modules"
+      "$ref": "#/$defs/Modules",
+      "description": "Where modules are searched, and how they are updated"
     },
     "dev": {
-      "$ref": "#/$defs/Dev"
+      "$ref": "#/$defs/Dev",
+      "description": "Dev mode: run modules that are not pinned or tested"
     },
     "expect": {
       "type": "object",
@@ -210,7 +233,8 @@
           "description": "Exact solution per field, for error.l2 and error.h1"
         },
         "convergence": {
-          "$ref": "#/$defs/Convergence"
+          "$ref": "#/$defs/Convergence",
+          "description": "Runs the problem at several levels and checks how fast an error falls"
         }
       },
       "additionalProperties": {
@@ -377,13 +401,16 @@
         "use": {
           "$ref": "#/$defs/ModuleRef"
         },
-        "timeout": { "$ref": "#/$defs/Timeout" },
+        "timeout": {
+          "$ref": "#/$defs/Timeout"
+        },
         "params": {
           "type": "object",
           "description": "Module parameters; checked against the module's own schema at plan time"
         },
         "fallback": {
-          "$ref": "#/$defs/ModuleRef"
+          "$ref": "#/$defs/ModuleRef",
+          "description": "The module that takes over when this one fails"
         }
       },
       "additionalProperties": false
@@ -395,13 +422,16 @@
         "use": {
           "$ref": "#/$defs/ModuleRef"
         },
-        "timeout": { "$ref": "#/$defs/Timeout" },
+        "timeout": {
+          "$ref": "#/$defs/Timeout"
+        },
         "params": {
           "type": "object",
           "description": "Module parameters"
         },
         "fallback": {
-          "$ref": "#/$defs/ModuleRef"
+          "$ref": "#/$defs/ModuleRef",
+          "description": "The module that takes over when this one fails"
         }
       },
       "additionalProperties": false
@@ -411,17 +441,21 @@
       "description": "Function space of a field (D-043, D-060)",
       "properties": {
         "element": {
-          "$ref": "#/$defs/ModuleRef"
+          "$ref": "#/$defs/ModuleRef",
+          "description": "The element module; default: Lagrange, built into the kernel"
         },
         "degree": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Degree of the polynomials"
         },
         "quadrature": {
-          "$ref": "#/$defs/ModuleRef"
+          "$ref": "#/$defs/ModuleRef",
+          "description": "The module for the integration points; default: built into the kernel"
         },
         "function_space": {
-          "$ref": "#/$defs/ModuleRef"
+          "$ref": "#/$defs/ModuleRef",
+          "description": "The module that numbers the unknowns; default: built into the kernel"
         },
         "components": {
           "oneOf": [
@@ -436,7 +470,8 @@
                 "scalar"
               ]
             }
-          ]
+          ],
+          "description": "Number of components, or \"scalar\" or \"vector\" (one per axis); default scalar"
         },
         "mixed": {
           "type": "array",
@@ -453,17 +488,21 @@
       "description": "One part of a mixed space: the space and unit of one unknown (D-134)",
       "properties": {
         "element": {
-          "$ref": "#/$defs/ModuleRef"
+          "$ref": "#/$defs/ModuleRef",
+          "description": "The element module; default: Lagrange, built into the kernel"
         },
         "degree": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Degree of the polynomials"
         },
         "quadrature": {
-          "$ref": "#/$defs/ModuleRef"
+          "$ref": "#/$defs/ModuleRef",
+          "description": "The module for the integration points; default: built into the kernel"
         },
         "function_space": {
-          "$ref": "#/$defs/ModuleRef"
+          "$ref": "#/$defs/ModuleRef",
+          "description": "The module that numbers the unknowns; default: built into the kernel"
         },
         "components": {
           "oneOf": [
@@ -478,7 +517,8 @@
                 "scalar"
               ]
             }
-          ]
+          ],
+          "description": "Number of components, or \"scalar\" or \"vector\" (one per axis); default scalar"
         },
         "units": {
           "type": "string",
@@ -495,7 +535,8 @@
       ],
       "properties": {
         "space": {
-          "$ref": "#/$defs/Space"
+          "$ref": "#/$defs/Space",
+          "description": "The space of the field: degree, components, modules"
         },
         "units": {
           "type": "string",
@@ -514,7 +555,8 @@
                 "scalar"
               ]
             }
-          ]
+          ],
+          "description": "As `components` of the space"
         },
         "kind": {
           "type": "string",
@@ -537,7 +579,8 @@
       ],
       "properties": {
         "field": {
-          "type": "string"
+          "type": "string",
+          "description": "The unknown it is for"
         },
         "on": {
           "oneOf": [
@@ -550,15 +593,20 @@
                 "type": "string"
               }
             }
-          ]
+          ],
+          "description": "Names of boundary parts, as the mesh calls them"
         },
         "value": {
-          "$ref": "#/$defs/Value"
+          "$ref": "#/$defs/Value",
+          "description": "The prescribed value: a number, \"1 mm\", or { expr = \"...\" }"
         },
         "use": {
-          "$ref": "#/$defs/ModuleRef"
+          "$ref": "#/$defs/ModuleRef",
+          "description": "The module that gives the values; default: the kernel's own, for `value`"
         },
-        "timeout": { "$ref": "#/$defs/Timeout" },
+        "timeout": {
+          "$ref": "#/$defs/Timeout"
+        },
         "params": {
           "type": "object",
           "description": "Parameters of the bc module"
@@ -579,7 +627,8 @@
             "periodic",
             "multipoint",
             "linear"
-          ]
+          ],
+          "description": "Only periodic so far"
         },
         "pairs": {
           "type": "array",
@@ -618,13 +667,16 @@
       "description": "Time range (D-033)",
       "properties": {
         "start": {
-          "$ref": "#/$defs/Quantity"
+          "$ref": "#/$defs/Quantity",
+          "description": "When it starts; default 0"
         },
         "end": {
-          "$ref": "#/$defs/Quantity"
+          "$ref": "#/$defs/Quantity",
+          "description": "When it ends"
         },
         "dt0": {
-          "$ref": "#/$defs/Quantity"
+          "$ref": "#/$defs/Quantity",
+          "description": "The first step; the time integrator may change it"
         },
         "max_rejects": {
           "type": "integer",
@@ -731,7 +783,8 @@
               },
               "additionalProperties": false
             }
-          ]
+          ],
+          "description": "How often: a time such as \"10 s\", or { every_steps = 100 }"
         },
         "keep": {
           "type": "integer",
@@ -860,7 +913,8 @@
       "description": "Dev mode (D-023)",
       "properties": {
         "enabled": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Dev mode on, as with --dev"
         },
         "modules": {
           "type": "array",
@@ -884,17 +938,21 @@
           "description": "What to check, e.g. probe.T[0]"
         },
         "at": {
-          "$ref": "#/$defs/Quantity"
+          "$ref": "#/$defs/Quantity",
+          "description": "The time to compare at; default: the end"
         },
         "value": {
-          "$ref": "#/$defs/Quantity"
+          "$ref": "#/$defs/Quantity",
+          "description": "The value it should have"
         },
         "rtol": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "description": "How far off it may be, relative to the value"
         },
         "atol": {
-          "$ref": "#/$defs/Quantity"
+          "$ref": "#/$defs/Quantity",
+          "description": "How far off it may be, in the unit of the value"
         }
       },
       "additionalProperties": false
@@ -928,7 +986,8 @@
           "description": "name = unit expression (D-067)"
         },
         "time_scale": {
-          "$ref": "#/$defs/Quantity"
+          "$ref": "#/$defs/Quantity",
+          "description": "The time that one unit of t stands for"
         }
       },
       "additionalProperties": false
@@ -995,7 +1054,8 @@
           "description": "Which eigenvalues; default smallest. target: the ones closest to target"
         },
         "target": {
-          "$ref": "#/$defs/Quantity"
+          "$ref": "#/$defs/Quantity",
+          "description": "The value to look around, for which = \"target\""
         }
       },
       "additionalProperties": false
@@ -1019,9 +1079,12 @@
           ]
         },
         "use": {
-          "$ref": "#/$defs/ModuleRef"
+          "$ref": "#/$defs/ModuleRef",
+          "description": "A formulation module, in place of weak_form"
         },
-        "timeout": { "$ref": "#/$defs/Timeout" },
+        "timeout": {
+          "$ref": "#/$defs/Timeout"
+        },
         "params": {
           "type": "object",
           "description": "Module parameters; checked against the module's own schema at plan time"
@@ -1044,9 +1107,12 @@
       ],
       "properties": {
         "use": {
-          "$ref": "#/$defs/ModuleRef"
+          "$ref": "#/$defs/ModuleRef",
+          "description": "The module"
         },
-        "timeout": { "$ref": "#/$defs/Timeout" },
+        "timeout": {
+          "$ref": "#/$defs/Timeout"
+        },
         "params": {
           "type": "object",
           "description": "Module parameters"
@@ -1066,22 +1132,26 @@
       "description": "About the problem",
       "properties": {
         "name": {
-          "type": "string"
+          "type": "string",
+          "description": "Name of the problem"
         },
         "description": {
-          "type": "string"
+          "type": "string",
+          "description": "What it is about"
         },
         "authors": {
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Who wrote it"
         },
         "tags": {
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Words to find it by"
         }
       },
       "additionalProperties": false
@@ -1136,11 +1206,13 @@
       ],
       "properties": {
         "value": {
-          "type": "number"
+          "type": "number",
+          "description": "The order, such as 2"
         },
         "tol": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "description": "How far off it may be"
         }
       },
       "additionalProperties": false
@@ -1158,7 +1230,8 @@
           "description": "error.l2 or error.h1; .<field> picks a field"
         },
         "rate": {
-          "$ref": "#/$defs/Rate"
+          "$ref": "#/$defs/Rate",
+          "description": "The order to find"
         }
       },
       "additionalProperties": false
@@ -1190,7 +1263,8 @@
           "description": "How many levels to run, the problem as written first; default 4"
         },
         "rate": {
-          "$ref": "#/$defs/Rate"
+          "$ref": "#/$defs/Rate",
+          "description": "The order to find"
         }
       },
       "additionalProperties": {

@@ -37,6 +37,31 @@ examples! {
     "E14_dg_poisson": "p2.toml" "problem.toml";
 }
 
+/// The names of the standard examples: `E01_poisson`, ...
+pub fn names() -> Vec<&'static str> {
+    let mut all: Vec<&str> = FILES.iter().map(|f| f.0).collect();
+    all.dedup();
+    all
+}
+
+/// The files of an example given by its name or its number (`E03`, `E3`), as
+/// (name, text).
+pub fn files(example: &str) -> Option<(&'static str, Vec<(&'static str, &'static str)>)> {
+    let all = names();
+    let same = |n: &&&str| {
+        let number = |t: &str| -> Option<u32> {
+            let start = t.split('_').next().unwrap_or(t);
+            start.strip_prefix(['E', 'e'])?.parse().ok()
+        };
+        let whole = example.contains('_');
+        n.eq_ignore_ascii_case(example)
+            || !whole && number(example).is_some_and(|k| number(n) == Some(k))
+    };
+    let name = *all.iter().find(same)?;
+    let own = FILES.iter().filter(|f| f.0 == name);
+    Some((name, own.map(|f| (f.1, f.2)).collect()))
+}
+
 /// How an example went.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {

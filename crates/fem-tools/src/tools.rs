@@ -49,6 +49,8 @@ pub struct ModuleRow {
     pub module_type: String,
     /// Where it was found (project, user, env, extra, builtin).
     pub origin: String,
+    /// What it does, in the words of its manifest.
+    pub description: String,
     /// Its folder.
     pub root: PathBuf,
     /// First 12 hex digits of the tree hash.
@@ -70,6 +72,7 @@ fn row(rec: &ModuleRecord, lock: &ModulesLock) -> ModuleRow {
         label: rec.label(),
         module_type: rec.module_type(),
         origin: format!("{:?}", rec.origin).to_lowercase(),
+        description: rec.manifest.module.description.clone().unwrap_or_default(),
         root: rec.root.clone(),
         hash: rec.hash.to_hex()[..12].to_string(),
         lock: state,
@@ -77,11 +80,31 @@ fn row(rec: &ModuleRecord, lock: &ModulesLock) -> ModuleRow {
     }
 }
 
-/// `fem modules list`: every installed module with its lock state.
-pub fn modules_list(scope: &ModulesScope) -> Result<Vec<ModuleRow>, Vec<ErrorObject>> {
+/// `fem modules list`: every installed module, or those of one type, with
+/// its lock state.
+pub fn modules_list(
+    scope: &ModulesScope,
+    ty: Option<&str>,
+) -> Result<Vec<ModuleRow>, Vec<ErrorObject>> {
+    if let Some(ty) = ty {
+        let known = fem_schema::iface::descriptors().map(|(t, _)| t.to_string());
+        let known: Vec<String> = known.collect();
+        if !known.iter().any(|t| t == ty) {
+            let m = format!("there is no module type {ty}");
+            let hint = match fem_schema::suggest(ty, &known) {
+                Some(s) => format!("did you mean {s}?"),
+                None => format!("the types are {}", known.join(", ")),
+            };
+            return Err(vec![
+                ErrorObject::new(codes::PLAN_PROBLEM, m).with_hint(hint),
+            ]);
+        }
+    }
     let reg = scope.registry()?;
     let lock = scope.lock().map_err(|e| vec![e])?;
-    let mut rows: Vec<ModuleRow> = reg.modules().map(|r| row(r, &lock)).collect();
+    let of_type = |r: &&ModuleRecord| ty.is_none_or(|t| r.module_type() == t);
+    let all = reg.modules().filter(of_type);
+    let mut rows: Vec<ModuleRow> = all.map(|r| row(r, &lock)).collect();
     rows.sort_by(|a, b| a.label.cmp(&b.label));
     Ok(rows)
 }
@@ -404,6 +427,105 @@ pub fn report_text(run: &Path) -> Res<String> {
         }
     }
     Ok(s)
+}
+
+/// Values printed after a run; the report has them all.
+const MOST_VALUES: usize = 8;
+
+/// The key numbers of a run for the console: its size, the last values of
+/// the postprocessors, eigenvalues, and the solvers used.
+pub fn key_results(run: &Path) -> String {
+    let (Ok(rec), Ok(rep)) = (
+        read_json(&run.join("run.json")),
+        read_json(&run.join("report.json")),
+    ) else {
+        return String::new();
+    };
+    let stats = &rep["stats"];
+    let mut s = String::new();
+    let mut lines = |all: Vec<String>| {
+        let more = all.len().saturating_sub(MOST_VALUES);
+        for l in all.into_iter().take(MOST_VALUES) {
+            s.push_str(&(l + "\n"));
+        }
+        if more > 0 {
+            s.push_str(&format!("{more} more values (fem report)\n"));
+        }
+    };
+    let last = stats["scalars"].as_array().and_then(|l| l.last());
+    if let Some(last) = last {
+        let t = last["t"].as_f64().filter(|t| *t != 0.0);
+        let at = t.map(|t| format!(" at t = {t}")).unwrap_or_default();
+        let all = last["values"].as_object().into_iter().flatten();
+        lines(
+            all.filter_map(|(k, v)| Some(format!("{k} = {:.6}{at}", v.as_f64()?)))
+                .collect(),
+        );
+    }
+    let eigen = stats["eigenvalues"].as_array().into_iter().flatten();
+    lines(
+        eigen
+            .enumerate()
+            .map(|(k, v)| match v.as_f64() {
+                Some(v) => format!("eigen[{k}] = {v:.6}"),
+                None => format!("eigen[{k}] = {v}"),
+            })
+            .collect(),
+    );
+    for (slot, l) in rep["linalg"].as_object().into_iter().flatten() {
+        let solves = l["solves"].as_u64().unwrap_or(0);
+        if solves == 0 {
+            continue;
+        }
+        s.push_str(&format!("solver {slot}: {}", solver(&rec, slot, l)));
+        s.push_str(&format!(", {}", plural(solves, "solve")));
+        if let Some(n) = l["iterations"].as_u64().filter(|n| *n > 0) {
+            s.push_str(&format!(", {}", plural(n, "iteration")));
+        }
+        s.push('\n');
+    }
+    if let Some(m) = stats["eigen"]["method"].as_str() {
+        s.push_str(&format!(
+            "solver eigen: {} ({m})\n",
+            solver(&rec, "eigen", &Value::Null)
+        ));
+    }
+    // A linear problem takes one.
+    if let Some(n) = stats["newton_iterations"].as_u64().filter(|n| *n > 1) {
+        s.push_str(&format!("newton: at most {}\n", plural(n, "iteration")));
+    }
+    if let (Some(c), Some(d)) = (stats["cells"].as_u64(), stats["dofs"].as_u64()) {
+        s.push_str(&format!("size: {c} cells, {d} unknowns\n"));
+    }
+    s
+}
+
+fn plural(n: u64, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// `fem.ref.direct@1.0.0 (cholesky)`.
+fn solver(rec: &Value, slot: &str, report: &Value) -> String {
+    let slot = format!("linalg.{slot}");
+    let all = rec["modules"].as_array().into_iter().flatten();
+    let module = all.into_iter().find(|m| m["slot"] == slot.as_str());
+    let text = |v: &Value| v.as_str().unwrap_or("-").to_string();
+    let mut s = match module {
+        Some(m) => format!("{}@{}", text(&m["id"]), text(&m["version"])),
+        None => "-".into(),
+    };
+    let names = |v: &Value| -> Vec<String> {
+        match v {
+            Value::Array(l) => l.iter().map(text).collect(),
+            Value::Object(m) => m.keys().cloned().collect(),
+            _ => vec![],
+        }
+    };
+    let methods = names(&report["methods"]);
+    if !methods.is_empty() {
+        s += &format!(" ({})", methods.join(", "));
+    }
+    s
 }
 
 /// An entry of `expect` in run.json as one line.

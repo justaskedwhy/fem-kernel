@@ -8,42 +8,42 @@ Every table and key that a problem file can have. A key that is not here is an e
 
 | Key | Value | |
 |---|---|---|
-| `schema` (required) | text | Which problem schema the file follows, e.g. "fem.problem/1.0" |
+| `schema` (required) | text | Which problem schema the file follows: "fem.problem/1.0" |
 | `include` | list of text | Files merged into this one; the same key in two files is an error |
-| `meta` | [Meta](#meta) |  |
-| `units` | [Units](#units) |  |
+| `meta` | [Meta](#meta) | Name and authors, for the reports |
+| `units` | [Units](#units) | Unit system, and how strictly units are checked |
 | `macros` | table of text | name = expression |
 | `geometry` | table | Free-form, passed to the mesher as JSON params |
-| `mesher` | [Slot](#slot) |  |
+| `mesher` | [Slot](#slot) | The module that makes or reads the mesh |
 | `mesh_transform` | list of [Slot](#slot) | Run in order |
 | `cell_type` | list of [Slot](#slot) | Modules registering extra reference cells |
-| `mesh` | [Mesh](#mesh) |  |
-| `space` | [SpaceSettings](#spacesettings) |  |
+| `mesh` | [Mesh](#mesh) | How the kernel prepares the mesh |
+| `space` | [SpaceSettings](#spacesettings) | How the unknowns are numbered |
 | `fields` | table of [Field](#field) | Fields by name |
 | `coefficients` | table of [Value](#value) or `{ expr, of }` | name = value |
-| `equations` | [Equations](#equations) |  |
+| `equations` | [Equations](#equations) | The weak form to solve, or a formulation module in its place |
 | `form_transform` | list of [Slot](#slot) | Weak-form rewrites, run in order |
-| `form_compiler` | [Slot](#slot) |  |
-| `bc` | list of [Bc](#bc) |  |
-| `constraint` | list of [Constraint](#constraint) |  |
+| `form_compiler` | [Slot](#slot) | The module that compiles the weak form; without one the kernel evaluates it itself |
+| `bc` | list of [Bc](#bc) | Prescribed values on parts of the boundary |
+| `constraint` | list of [Constraint](#constraint) | Periodic boundaries |
 | `initial` | table of [Initial](#initial) | Initial data per field |
-| `time` | [Time](#time) |  |
-| `time_integrator` | [Slot](#slot) |  |
-| `eigen` | [Eigen](#eigen) |  |
-| `nonlinear` | [Nonlinear](#nonlinear) |  |
+| `time` | [Time](#time) | Start, end and first step of a problem in time, or the load steps of a stationary one |
+| `time_integrator` | [Slot](#slot) | The module that steps through time |
+| `eigen` | [Eigen](#eigen) | An eigenvalue problem, in place of [equations] |
+| `nonlinear` | [Nonlinear](#nonlinear) | When Newton's method stops |
 | `linalg` | table of [Slot](#slot) | Named linalg slots; default is required when any solve happens |
 | `service_provider` | list of [Slot](#slot) | Modules providing ext.* services |
-| `monolithic` | [Span](#span) |  |
-| `span` | list of [Span](#span) |  |
-| `postprocessor` | list of [Slot](#slot) |  |
+| `monolithic` | [Span](#span) | One module that does the whole solve |
+| `span` | list of [Span](#span) | Modules that each take over several stages in a row |
+| `postprocessor` | list of [Slot](#slot) | Modules that compute values and fields from the solution |
 | `writer` | list of [Slot](#slot) | Default writer: vtkhdf |
-| `output` | [Output](#output) |  |
-| `checkpoint` | [Checkpoint](#checkpoint) |  |
-| `failure` | [Failure](#failure) |  |
-| `runtime` | [Runtime](#runtime) |  |
-| `memory` | [Memory](#memory) |  |
-| `modules` | [Modules](#modules) |  |
-| `dev` | [Dev](#dev) |  |
+| `output` | [Output](#output) | When results are written, and which |
+| `checkpoint` | [Checkpoint](#checkpoint) | When the state is saved, to go on with `fem run --resume` |
+| `failure` | [Failure](#failure) | What a failed time step does |
+| `runtime` | [Runtime](#runtime) | Threads and other settings of the machine |
+| `memory` | [Memory](#memory) | Memory budget |
+| `modules` | [Modules](#modules) | Where modules are searched, and how they are updated |
+| `dev` | [Dev](#dev) | Dev mode: run modules that are not pinned or tested |
 | `expect` | `{ convergence, exact }` | Checked after the run; for examples and tests |
 
 ## `[expect]`
@@ -53,7 +53,7 @@ Checked after the run; for examples and tests.
 | Key | Value | |
 |---|---|---|
 | `exact` | table of [Value](#value) | Exact solution per field, for error.l2 and error.h1 |
-| `convergence` | [Convergence](#convergence) |  |
+| `convergence` | [Convergence](#convergence) | Runs the problem at several levels and checks how fast an error falls |
 
 Any other key: [Expect](#expect).
 
@@ -98,7 +98,7 @@ A pipeline slot filled by one module.
 | `use` (required) | [ModuleRef](#moduleref) |  |
 | `timeout` | [Timeout](#timeout) |  |
 | `params` | table | Module parameters; checked against the module's own schema at plan time |
-| `fallback` | [ModuleRef](#moduleref) |  |
+| `fallback` | [ModuleRef](#moduleref) | The module that takes over when this one fails |
 
 ## SlotOptional
 
@@ -109,7 +109,7 @@ A slot whose module may be left to the kernel default.
 | `use` | [ModuleRef](#moduleref) |  |
 | `timeout` | [Timeout](#timeout) |  |
 | `params` | table | Module parameters |
-| `fallback` | [ModuleRef](#moduleref) |  |
+| `fallback` | [ModuleRef](#moduleref) | The module that takes over when this one fails |
 
 ## Space
 
@@ -117,11 +117,11 @@ Function space of a field.
 
 | Key | Value | |
 |---|---|---|
-| `element` | [ModuleRef](#moduleref) |  |
-| `degree` | whole number |  |
-| `quadrature` | [ModuleRef](#moduleref) |  |
-| `function_space` | [ModuleRef](#moduleref) |  |
-| `components` | whole number or `"vector"`, `"scalar"` |  |
+| `element` | [ModuleRef](#moduleref) | The element module; default: Lagrange, built into the kernel |
+| `degree` | whole number | Degree of the polynomials |
+| `quadrature` | [ModuleRef](#moduleref) | The module for the integration points; default: built into the kernel |
+| `function_space` | [ModuleRef](#moduleref) | The module that numbers the unknowns; default: built into the kernel |
+| `components` | whole number or `"vector"`, `"scalar"` | Number of components, or "scalar" or "vector" (one per axis); default scalar |
 | `mixed` | list of [MixedPart](#mixedpart) | Sub-spaces of a mixed space, e.g. Taylor-Hood |
 
 ## MixedPart
@@ -130,11 +130,11 @@ One part of a mixed space: the space and unit of one unknown.
 
 | Key | Value | |
 |---|---|---|
-| `element` | [ModuleRef](#moduleref) |  |
-| `degree` | whole number |  |
-| `quadrature` | [ModuleRef](#moduleref) |  |
-| `function_space` | [ModuleRef](#moduleref) |  |
-| `components` | whole number or `"vector"`, `"scalar"` |  |
+| `element` | [ModuleRef](#moduleref) | The element module; default: Lagrange, built into the kernel |
+| `degree` | whole number | Degree of the polynomials |
+| `quadrature` | [ModuleRef](#moduleref) | The module for the integration points; default: built into the kernel |
+| `function_space` | [ModuleRef](#moduleref) | The module that numbers the unknowns; default: built into the kernel |
+| `components` | whole number or `"vector"`, `"scalar"` | Number of components, or "scalar" or "vector" (one per axis); default scalar |
 | `units` | text | Unit of this part; default: the field's `units` |
 
 ## Field
@@ -143,9 +143,9 @@ A field: unknown, auxiliary or per-quadrature-point state.
 
 | Key | Value | |
 |---|---|---|
-| `space` (required) | [Space](#space) |  |
+| `space` (required) | [Space](#space) | The space of the field: degree, components, modules |
 | `units` | text | Unit of the field |
-| `components` | whole number or `"vector"`, `"scalar"` |  |
+| `components` | whole number or `"vector"`, `"scalar"` | As `components` of the space |
 | `kind` | `"unknown"`, `"aux"`, `"qp_state"` | default unknown |
 
 ## Bc
@@ -154,10 +154,10 @@ Boundary data; no use = the kernel's default bc module.
 
 | Key | Value | |
 |---|---|---|
-| `field` (required) | text |  |
-| `on` (required) | text or list of text |  |
-| `value` | [Value](#value) |  |
-| `use` | [ModuleRef](#moduleref) |  |
+| `field` (required) | text | The unknown it is for |
+| `on` (required) | text or list of text | Names of boundary parts, as the mesh calls them |
+| `value` | [Value](#value) | The prescribed value: a number, "1 mm", or { expr = "..." } |
+| `use` | [ModuleRef](#moduleref) | The module that gives the values; default: the kernel's own, for `value` |
 | `timeout` | [Timeout](#timeout) |  |
 | `params` | table | Parameters of the bc module |
 
@@ -167,7 +167,7 @@ Periodic, multipoint or general linear constraint.
 
 | Key | Value | |
 |---|---|---|
-| `kind` (required) | `"periodic"`, `"multipoint"`, `"linear"` |  |
+| `kind` (required) | `"periodic"`, `"multipoint"`, `"linear"` | Only periodic so far |
 | `pairs` | list of list of text | periodic: pairs of boundary tags; the unknowns on the second equal those on the first |
 
 ## Initial
@@ -186,9 +186,9 @@ Time range.
 
 | Key | Value | |
 |---|---|---|
-| `start` | [Quantity](#quantity) |  |
-| `end` | [Quantity](#quantity) |  |
-| `dt0` | [Quantity](#quantity) |  |
+| `start` | [Quantity](#quantity) | When it starts; default 0 |
+| `end` | [Quantity](#quantity) | When it ends |
+| `dt0` | [Quantity](#quantity) | The first step; the time integrator may change it |
 | `max_rejects` | whole number | Rejected steps in a row before the run fails; default 10 |
 
 ## Output
@@ -208,7 +208,7 @@ Checkpoints.
 
 | Key | Value | |
 |---|---|---|
-| `every` | [Quantity](#quantity) or `{ every_steps }` |  |
+| `every` | [Quantity](#quantity) or `{ every_steps }` | How often: a time such as "10 s", or { every_steps = 100 } |
 | `keep` | whole number | How many to retain; default 2 |
 
 ## Runtime
@@ -252,7 +252,7 @@ Dev mode.
 
 | Key | Value | |
 |---|---|---|
-| `enabled` | `true` or `false` |  |
+| `enabled` | `true` or `false` | Dev mode on, as with --dev |
 | `modules` | list of text | Local module folders run unpinned |
 
 ## Expect
@@ -262,10 +262,10 @@ One expected result.
 | Key | Value | |
 |---|---|---|
 | `quantity` | text | What to check, e.g. probe.T[0] |
-| `at` | [Quantity](#quantity) |  |
-| `value` (required) | [Quantity](#quantity) |  |
-| `rtol` | number |  |
-| `atol` | [Quantity](#quantity) |  |
+| `at` | [Quantity](#quantity) | The time to compare at; default: the end |
+| `value` (required) | [Quantity](#quantity) | The value it should have |
+| `rtol` | number | How far off it may be, relative to the value |
+| `atol` | [Quantity](#quantity) | How far off it may be, in the unit of the value |
 
 ## Units
 
@@ -276,7 +276,7 @@ Units settings.
 | `system` | `"si"`, `"nondimensional"` | default si |
 | `check` | `"error"`, `"warn"`, `"off"` | units_check; default error |
 | `aliases` | table of text | name = unit expression |
-| `time_scale` | [Quantity](#quantity) |  |
+| `time_scale` | [Quantity](#quantity) | The time that one unit of t stands for |
 
 ## Nonlinear
 
@@ -300,7 +300,7 @@ An eigenvalue problem K x = lambda M x, in place of [equations]; the module in [
 | `b` (required) | text | Bilinear form of M, e.g. "u*v*dx" |
 | `nev` | whole number | Eigenvalues wanted; default 6 |
 | `which` | `"smallest"`, `"largest"`, `"target"` | Which eigenvalues; default smallest. target: the ones closest to target |
-| `target` | [Quantity](#quantity) |  |
+| `target` | [Quantity](#quantity) | The value to look around, for which = "target" |
 
 ## Equations
 
@@ -309,7 +309,7 @@ What is solved: a weak form, or a formulation module in its place (`use`).
 | Key | Value | |
 |---|---|---|
 | `weak_form` | text or table of text | Weak form; one per field for mixed problems |
-| `use` | [ModuleRef](#moduleref) |  |
+| `use` | [ModuleRef](#moduleref) | A formulation module, in place of weak_form |
 | `timeout` | [Timeout](#timeout) |  |
 | `params` | table | Module parameters; checked against the module's own schema at plan time |
 | `define` | list of text | "name = expression", evaluated in order |
@@ -320,7 +320,7 @@ A module replacing a contiguous range of stages.
 
 | Key | Value | |
 |---|---|---|
-| `use` (required) | [ModuleRef](#moduleref) |  |
+| `use` (required) | [ModuleRef](#moduleref) | The module |
 | `timeout` | [Timeout](#timeout) |  |
 | `params` | table | Module parameters |
 | `replaces` | list of text | Contiguous stage ids |
@@ -331,10 +331,10 @@ About the problem.
 
 | Key | Value | |
 |---|---|---|
-| `name` | text |  |
-| `description` | text |  |
-| `authors` | list of text |  |
-| `tags` | list of text |  |
+| `name` | text | Name of the problem |
+| `description` | text | What it is about |
+| `authors` | list of text | Who wrote it |
+| `tags` | list of text | Words to find it by |
 
 ## Mesh
 
@@ -366,8 +366,8 @@ An observed order and how far it may be off.
 
 | Key | Value | |
 |---|---|---|
-| `value` (required) | number |  |
-| `tol` (required) | number |  |
+| `value` (required) | number | The order, such as 2 |
+| `tol` (required) | number | How far off it may be |
 
 ## RateCheck
 
@@ -376,7 +376,7 @@ One more rate of the same convergence study.
 | Key | Value | |
 |---|---|---|
 | `quantity` (required) | text | error.l2 or error.h1; .&lt;field> picks a field |
-| `rate` (required) | [Rate](#rate) |  |
+| `rate` (required) | [Rate](#rate) | The order to find |
 
 ## Convergence
 
@@ -387,6 +387,6 @@ Runs the problem at several levels and checks how fast an error falls.
 | `quantity` (required) | text | error.l2 or error.h1; .&lt;field> picks a field |
 | `vary` (required) | `"mesh.refine"`, `"time.dt0"` | What is halved from level to level: cells or the time step |
 | `levels` | whole number | How many levels to run, the problem as written first; default 4 |
-| `rate` (required) | [Rate](#rate) |  |
+| `rate` (required) | [Rate](#rate) | The order to find |
 
 Any other key: [RateCheck](#ratecheck).
