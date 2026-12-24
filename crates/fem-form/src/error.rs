@@ -72,6 +72,9 @@ pub enum FormError {
     /// An undefined operator (rendered with location and did-you-mean).
     #[error("{0}")]
     UnknownOp(String),
+    /// A short operator name that two modules provide (D-139).
+    #[error("{0}")]
+    AmbiguousOp(String),
     /// Units disagree (both sides named).
     #[error("{0}")]
     Units(String),
@@ -106,6 +109,7 @@ impl FormError {
             FormError::Parse(_) => codes::FORM_PARSE,
             FormError::UnknownSymbol(_) => codes::FORM_UNKNOWN_SYMBOL,
             FormError::UnknownOp(_) => codes::FORM_UNKNOWN_OP,
+            FormError::AmbiguousOp(_) => codes::PLAN_OPERATOR_AMBIGUOUS,
             FormError::Units(_) => codes::FORM_UNITS,
             FormError::Shape(_) => codes::FORM_SHAPE,
             FormError::NotLinearInTest(_) => codes::FORM_NOT_LINEAR_IN_TEST,
@@ -128,6 +132,7 @@ impl FormError {
             FormError::Parse(m)
             | FormError::UnknownSymbol(m)
             | FormError::UnknownOp(m)
+            | FormError::AmbiguousOp(m)
             | FormError::Units(m)
             | FormError::Shape(m)
             | FormError::NotLinearInTest(m)
@@ -145,6 +150,7 @@ impl FormError {
             FormError::Parse(_) => FormError::Parse(msg),
             FormError::UnknownSymbol(_) => FormError::UnknownSymbol(msg),
             FormError::UnknownOp(_) => FormError::UnknownOp(msg),
+            FormError::AmbiguousOp(_) => FormError::AmbiguousOp(msg),
             FormError::Units(_) => FormError::Units(msg),
             FormError::Shape(_) => FormError::Shape(msg),
             FormError::NotLinearInTest(_) => FormError::NotLinearInTest(msg),

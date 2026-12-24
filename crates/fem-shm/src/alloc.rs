@@ -87,11 +87,13 @@ pub enum HugePages {
 
 /// Creates segments. Holds the release hook, the segment id counter and the
 /// diagnostic lease registry.
+#[derive(Clone)]
 pub struct Allocator {
     hook: Arc<dyn ReleaseHook>,
     registry: Arc<Registry>,
     huge_pages: HugePages,
     huge_pages_min: usize,
+    shared: bool,
 }
 
 impl std::fmt::Debug for Allocator {
@@ -114,6 +116,24 @@ impl Allocator {
             registry: Arc::new(Registry::default()),
             huge_pages: HugePages::Off,
             huge_pages_min: HUGE_PAGES_MIN,
+            shared: false,
+        }
+    }
+
+    /// The same allocator for objects whose reader is a process (`shared`)
+    /// or not: where builders put arrays when they are not told (D-055).
+    pub fn placed(&self, shared: bool) -> Allocator {
+        Allocator {
+            shared,
+            ..self.clone()
+        }
+    }
+
+    /// Where arrays go when nobody says it.
+    pub fn backing(&self) -> Backing {
+        match self.shared {
+            true => Backing::Shared,
+            false => Backing::Heap,
         }
     }
 

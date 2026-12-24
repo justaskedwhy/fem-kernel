@@ -28,6 +28,9 @@ pub struct ModuleForm {
     pub interior: bool,
     /// It applies its matrices itself (operation `action`).
     pub action: bool,
+    /// It assembles the global matrices and vectors itself (operation
+    /// `assemble`), in place of the integrals over blocks of cells.
+    pub whole: bool,
     /// Its matrices are symmetric.
     pub symmetric: bool,
     /// Cells in one call.
@@ -72,12 +75,17 @@ impl ModuleForm {
         let cells = m.capability("max_cells").and_then(Json::as_u64);
         let cells = cells.filter(|n| *n > 0).unwrap_or(BLOCK);
         let facets = on("facets") == Some(true);
+        let whole = on("assembles_global") == Some(true);
+        if whole && !m.manifest.storage.is_empty() {
+            return Err("a module that assembles the global system itself (capability assembles_global) keeps its own state; [[storage]] is for values the kernel hands to `local`".into());
+        }
         Ok(ModuleForm {
             label: m.label(),
             terms,
             facets,
             interior: facets && list("needs").iter().any(|n| n == "interior_facets"),
             action: on("action") == Some(true),
+            whole,
             symmetric: on("symmetric") == Some(true),
             block: match on("multi_block") {
                 Some(false) => cells.min(256),

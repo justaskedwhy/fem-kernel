@@ -754,6 +754,8 @@ fn module_operators_need_a_signature_and_a_derivative() {
     };
     s.op(OpSig {
         name: "ext.mod.f".into(),
+        id: "mod:f".into(),
+        class: "space".into(),
         args: vec![one.clone()],
         result: one.clone(),
         linear: false,
@@ -762,6 +764,8 @@ fn module_operators_need_a_signature_and_a_derivative() {
     });
     s.op(OpSig {
         name: "ext.mod.g".into(),
+        id: "mod:g".into(),
+        class: "space".into(),
         args: vec![one.clone()],
         result: one.clone(),
         linear: false,
@@ -770,6 +774,8 @@ fn module_operators_need_a_signature_and_a_derivative() {
     });
     s.op(OpSig {
         name: "ext.mod.dg".into(),
+        id: "mod:dg".into(),
+        class: "space".into(),
         args: vec![one.clone(), one.clone()],
         result: one,
         linear: false,
@@ -1327,6 +1333,8 @@ fn module_operators_run_in_batches_and_allow_fd_gives_a_jacobian() {
     };
     s.op(OpSig {
         name: "ext.mod.cube".into(),
+        id: "mod:cube".into(),
+        class: "space".into(),
         args: vec![one.clone()],
         result: one,
         linear: false,
@@ -1450,4 +1458,39 @@ fn symmetry_is_seen_in_the_integrand() {
     };
     assert_eq!(check(&jump("-"), id), Some(true));
     assert_eq!(check(&jump("+"), id), Some(false));
+}
+
+#[test]
+fn signs_stand_for_operators() {
+    let mut s = Symbols::new(3, 3);
+    s.trial("u", 3, Unit::ONE).test("v", "u");
+    s.trial("p", 1, Unit::ONE).test("q", "p");
+    let same = |a: &str, b: &str| {
+        let text = |x: &str| {
+            parse_form(x, &s)
+                .unwrap_or_else(|e| panic!("{x}: {e}"))
+                .text()
+        };
+        assert_eq!(text(a), text(b), "{a}");
+    };
+    same("∇p·∇q*dx", "dot(grad(p), grad(q))*dx");
+    same("∇u:∇v*dx", "inner(grad(u), grad(v))*dx");
+    same("∇·u*q*dx", "div(u)*q*dx");
+    same("(∇×u)·(∇×v)*dx", "dot(curl(u), curl(v))*dx");
+    same("∇u.T:∇v*dx", "inner(grad(u).T, grad(v))*dx");
+    same(
+        "(∇p ⊗ ∇q):Identity(3)*dx",
+        "inner(outer(grad(p), grad(q)), Identity(3))*dx",
+    );
+    same("-∇p⋅∇q*p^2*dx", "dot(-grad(p), grad(q))*p^2*dx");
+    s.alias("Δ", "div").alias("eps", "sym");
+    let f = parse_form("Δ∇p*q*dx + eps(∇u):∇v*dx", &s);
+    let f = f.map(|f| f.text());
+    assert_eq!(
+        f.unwrap(),
+        "div(grad(p))*q*dx + inner(sym(grad(u)), grad(v))*dx"
+    );
+    let e = parse_form("∂(p)*q*dx", &s).unwrap_err();
+    assert!(e.to_string().contains("unknown operator '∂'"), "{e}");
+    assert!(is_sign("Δ") && !is_sign("∇") && !is_sign("·") && !is_sign("ab") && !is_sign("β"));
 }

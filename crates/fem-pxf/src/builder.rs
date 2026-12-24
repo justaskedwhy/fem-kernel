@@ -61,7 +61,7 @@ impl<'a> PxfBuilder<'a> {
     pub fn new(alloc: &'a Allocator, schema: &str, meta: Value) -> PxfBuilder<'a> {
         PxfBuilder {
             alloc,
-            backing: Backing::Heap,
+            backing: alloc.backing(),
             header: Header::new(schema, meta),
             slots: Vec::new(),
             segs: None,
@@ -69,7 +69,8 @@ impl<'a> PxfBuilder<'a> {
     }
 
     /// Puts the arrays in shared memory a T1 module can map (D-074).
-    /// Default: private heap.
+    /// Default: what the
+    /// allocator says ([`Allocator::placed`]), else private heap.
     pub fn shared(mut self) -> Self {
         self.backing = Backing::Shared;
         self

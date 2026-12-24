@@ -21,6 +21,8 @@ plans and runs a problem file, and checks its `[expect]`.
 | `--threads <N>` | worker threads |
 | `--deterministic` | the same bits for any number of threads |
 | `--dev` | allows modules that are not in `modules.lock` or have not passed `fem conform` |
+| `--validate <LEVEL>` | what the run checks of its own results: `off`, `basic` (the default) or `strict`; see [When a run fails](diagnosis.md) |
+| `--keep-intermediates` | writes the inputs and outputs of every module call to `objects/`, for `fem replay` |
 | `--deny-warnings` | warnings of the plan are errors |
 | `--all` | shows every error of the problem file, not just the first 20 |
 | `--module-dir <DIR>` | searches this folder for modules first; a relative one counts from the current folder |
@@ -60,6 +62,28 @@ fem report runs/20261224T061248Z_c4cc216e
 ```
 
 prints the timings, the solver calls and the warnings of a run.
+
+## fem diagnose
+
+```sh
+fem diagnose runs/20261224T061248Z_c4cc216e
+```
+
+says what became of a run, what usually leads to that, and what to do next. See
+[When a run fails](diagnosis.md).
+
+## fem replay
+
+```sh
+fem replay runs/fine
+fem replay runs/fine --stage solve
+fem replay runs/fine --call 12
+```
+
+makes the calls that a run kept again, with the modules as they are now, and compares the results:
+all of a run with `--keep-intermediates`, or else the one in which a module failed. `--stage`
+takes only the calls of one stage, `--call` only the one with this number in `run.json`. The exit
+code is 5 when something else comes out. `--project` and `--module-dir` are as for `fem run`.
 
 ## fem explain
 
@@ -152,7 +176,7 @@ and `--module-dir` are as above.
 
 | Command | |
 |---|---|
-| `fem modules list` | installed modules and their state in the lock; `--type <TYPE>` shows those of one type and what they do |
+| `fem modules list` | installed modules and their state in the lock; `--type <TYPE>` shows those of one type and what they do, `--class <CLASS>` the operators of a class |
 | `fem modules show <ID>` | what a module does: its geometry keys and params with types and defaults, an example, its ports and its own errors |
 | `fem modules add <PATH>` | copies a folder or `git+https://host/repo@tag` to `modules/`, tests it and pins it |
 | `fem modules lock` | pins what is installed |
@@ -194,7 +218,7 @@ has one.
 | 2 | the kernel failed |
 | 3 | a module failed, or did not pass its tests |
 | 4 | the memory budget is too small |
-| 5 | the run finished, and `[expect]` found a wrong answer |
+| 5 | the run finished, and `[expect]` found a wrong answer; or a replayed call gave another result |
 | 130 | stopped with Ctrl-C |
 
 Ctrl-C finishes the running step, writes a checkpoint and stops. A second one ends the running

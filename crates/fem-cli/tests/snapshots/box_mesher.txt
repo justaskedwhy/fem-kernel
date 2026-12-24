@@ -11,11 +11,11 @@ fem.ref.box_mesher 1.0.0   mesher   Apache-2.0
   tags    table                     Name = side, such as "x = 0", or a list of sides
 
 params
-  key    value
-  cell   tri | quad | tet | hex  Cell type; default quad in 2D and hex in 3D
+  key    value                   default
+  cell   tri | quad | tet | hex           Cell type; default quad in 2D and hex in 3D
   cells  integer >= 1 or list of integer >= 1
-                                 (required) Cells per axis: one count for all axes, or one per axis
-  order  integer 1..2            Order of the geometry (nodes per cell); default 1
+                                          (required) Cells per axis: one count for all axes, or one per axis
+  order  integer 1..2            1        Order of the geometry (nodes per cell)
 
 example
   [geometry]

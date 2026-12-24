@@ -260,6 +260,94 @@ pub struct Dev {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub modules: ::std::vec::Vec<::std::string::String>,
 }
+#[doc = "Checks and warnings"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Diagnostics {
+    #[doc = "Codes of warnings that are meant to be so, such as plan.free_motion: they are not shown or counted, and only the log has them"]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub allow: ::std::vec::Vec<::std::string::String>,
+    #[doc = "Write what goes into and out of every module call to objects/ of the run folder, so that `fem replay` can make the calls again. This can be large"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub keep_intermediates: ::std::option::Option<bool>,
+    #[doc = "What a run checks of its own results (--validate). off: only what it needs to go on. basic: every solution is finite and does not blow up. strict: also the residual of every linear solve, and compiled kernels against the reference evaluator on cells of the run"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub validate: ::std::option::Option<DiagnosticsValidate>,
+}
+#[doc = "What a run checks of its own results (--validate). off: only what it needs to go on. basic: every solution is finite and does not blow up. strict: also the residual of every linear solve, and compiled kernels against the reference evaluator on cells of the run"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum DiagnosticsValidate {
+    #[serde(rename = "off")]
+    Off,
+    #[serde(rename = "basic")]
+    Basic,
+    #[serde(rename = "strict")]
+    Strict,
+}
+impl ::std::convert::TryFrom<&str> for DiagnosticsValidate {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for DiagnosticsValidate {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for DiagnosticsValidate {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Off => f.write_str("off"),
+            Self::Basic => f.write_str("basic"),
+            Self::Strict => f.write_str("strict"),
+        }
+    }
+}
+impl ::std::str::FromStr for DiagnosticsValidate {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "off" => Ok(Self::Off),
+            "basic" => Ok(Self::Basic),
+            "strict" => Ok(Self::Strict),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
 #[doc = "An eigenvalue problem K x = lambda M x, in place of [equations]; the module in [linalg.eigen] solves it (D-117, D-126)"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
 #[serde(deny_unknown_fields)]
@@ -1691,6 +1779,13 @@ pub struct ProblemFile {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub dev: ::std::option::Option<Dev>,
+    #[doc = "How much a run checks and what it warns about"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub diagnostics: ::std::option::Option<Diagnostics>,
     #[doc = "An eigenvalue problem, in place of [equations]"]
     #[serde(
         default,
@@ -1798,6 +1893,9 @@ pub struct ProblemFile {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub nonlinear: ::std::option::Option<Nonlinear>,
+    #[doc = "Other names for operators in the weak form: name = \"<module id>:<operator>\" or a built-in one. A name is a word or a single sign such as Δ (D-137, D-139)"]
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub operators: ::std::collections::HashMap<::std::string::String, ::std::string::String>,
     #[doc = "When results are written, and which"]
     #[serde(
         default,

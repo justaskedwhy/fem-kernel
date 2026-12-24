@@ -220,6 +220,14 @@
       "returns": "Info",
       "from": "D-115"
     },
+    "core.history.times": {
+      "version": "1.0",
+      "summary": "Times and steps of the stored entries, the newest first, without their vectors",
+      "params": "#/$defs/HistoryTimesParams",
+      "result": "#/$defs/HistoryTimesResult",
+      "returns": "Info",
+      "from": "D-139"
+    },
     "core.history.close": {
       "version": "1.0",
       "summary": "End a history's lifetime",
@@ -1266,6 +1274,44 @@
       "additionalProperties": false,
       "required": [
         "entries"
+      ]
+    },
+    "HistoryTimesParams": {
+      "type": "object",
+      "properties": {
+        "handle": {
+          "$ref": "#/$defs/Handle",
+          "x-type": "Handle"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "handle"
+      ]
+    },
+    "HistoryTimesResult": {
+      "type": "object",
+      "properties": {
+        "times": {
+          "type": "array",
+          "description": "Time of each entry, the newest first, as the weights of core.history.combine",
+          "items": {
+            "type": "number"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "description": "Step of each entry",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "times",
+        "steps"
       ]
     },
     "HistoryCloseParams": {

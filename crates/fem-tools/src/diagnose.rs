@@ -1,0 +1,311 @@
+//! `fem diagnose <run>`: what became of a run and what to do next, from the
+//! files in its folder alone (D-141).
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
+
+use fem_host::record::{self, CALLS};
+use fem_ids::{CatalogEntry, codes};
+use fem_schema::ErrorObject;
+use serde_json::{Value, json};
+
+use crate::tools::{Res, read_json};
+
+/// How many lines of the log to show.
+const LOG_LINES: usize = 8;
+/// How many failures to show in full.
+const ERRORS: usize = 5;
+
+/// What the folder of a run says about it.
+#[derive(Debug, Default)]
+pub struct Diagnosis {
+    /// As in run.json; `unfinished` without one.
+    pub status: String,
+    /// One line on how far it came.
+    pub summary: String,
+    /// Each failure: the lines of its text.
+    pub failures: Vec<Vec<String>>,
+    /// What usually leads to the first of them.
+    pub causes: Vec<String>,
+    /// Warnings by code: how many, and the first.
+    pub warnings: BTreeMap<String, (usize, String)>,
+    /// The last lines of the log that matter.
+    pub log: Vec<String>,
+    /// What to do, the most useful first.
+    pub next: Vec<String>,
+}
+
+fn text<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or_default()
+}
+
+fn entry(code: &str) -> Option<&'static CatalogEntry> {
+    fem_ids::catalog_entry(code)
+}
+
+/// Reads the folder of a run.
+pub fn diagnose(run: &Path) -> Res<Diagnosis> {
+    if !run.is_dir() {
+        let m = format!("there is no run folder {}", run.display());
+        let e = ErrorObject::new(codes::PLAN_PROBLEM, m);
+        return Err(e.with_hint("give a run folder (runs/<name>)"));
+    }
+    let mut d = Diagnosis {
+        log: log_lines(run, |level| matches!(level, "ERROR" | "WARN")),
+        ..Diagnosis::default()
+    };
+    let file = run.join("run.json");
+    if !file.exists() {
+        unfinished(run, &mut d)?;
+        return Ok(d);
+    }
+    let r = read_json(&file)?;
+    d.status = text(&r, "status").to_string();
+    let none = vec![];
+    let list = |k: &str| r[k].as_array().unwrap_or(&none);
+    let steps = r["steps"].as_u64().unwrap_or(0);
+    d.summary = format!(
+        "{} (exit code {}), {steps} steps, {} outputs",
+        d.status,
+        r["exit_code"],
+        list("outputs").len()
+    );
+    for w in list("warnings") {
+        let new = || (0, text(w, "message").to_string());
+        let at = d.warnings.entry(text(w, "code").into()).or_insert_with(new);
+        at.0 += 1;
+    }
+    let errors = list("errors");
+    d.failures = errors.iter().take(ERRORS).map(failure).collect();
+    if errors.len() > ERRORS {
+        let more = format!("and {} more in run.json", errors.len() - ERRORS);
+        d.failures.push(vec![more]);
+    }
+    if let Some(e) = errors.first() {
+        after_error(run, e, &mut d);
+    }
+    expectations(run, list("expect"), &mut d);
+    if d.failures.is_empty() && !d.warnings.is_empty() {
+        d.next.push("read the warnings: fem explain <code> says more on each; [diagnostics] allow = [\"<code>\"] is for those that are fine".into());
+    }
+    Ok(d)
+}
+
+/// A run without run.json: it still goes on, or something ended it.
+fn unfinished(run: &Path, d: &mut Diagnosis) -> Res<()> {
+    let last = log_lines(run, |_| true);
+    if last.is_empty() {
+        let m = format!("{} is not the folder of a run", run.display());
+        let e = ErrorObject::new(codes::PLAN_PROBLEM, m);
+        return Err(e.with_hint("give a run folder (runs/<name>)"));
+    }
+    d.status = "unfinished".into();
+    d.summary = "there is no run.json: the run still goes on, or something from outside ended it before it could write one".into();
+    d.log = last;
+    d.causes = vec![
+        "The system ended it because the memory was full (`dmesg | grep -i oom` shows this on Linux)".into(),
+        "A module of tier T2, which runs inside the kernel, crashed and took it down".into(),
+        "It was killed by hand or by a batch system".into(),
+    ];
+    d.next = vec![
+        "if the memory was full: a smaller --mem, so that the kernel moves objects to disk earlier"
+            .into(),
+        "the last lines of the log above say in which stage it was".into(),
+    ];
+    if run.join("checkpoints").is_dir() {
+        d.next.push(format!(
+            "go on from the last checkpoint: fem run <problem> --resume {}",
+            run.display()
+        ));
+    }
+    Ok(())
+}
+
+/// The text of one error and of what led to it.
+fn failure(e: &Value) -> Vec<String> {
+    let mut out = vec![format!("[{}] {}", text(e, "code"), text(e, "message"))];
+    let place = [
+        ("at", "in the problem file at"),
+        ("stage", "stage"),
+        ("module", "module"),
+    ];
+    let place: Vec<String> = place
+        .iter()
+        .filter(|(k, _)| !text(e, k).is_empty())
+        .map(|(k, say)| format!("{say} {}", text(e, k)))
+        .collect();
+    if !place.is_empty() {
+        out.push(place.join(", "));
+    }
+    let mut above = text(e, "message");
+    for c in e["causes"].as_array().into_iter().flatten() {
+        // A message often quotes its cause already.
+        if !above.contains(text(c, "message")) {
+            out.push(format!(
+                "caused by [{}] {}",
+                text(c, "code"),
+                text(c, "message")
+            ));
+        }
+        above = text(c, "message");
+    }
+    if let Some(m) = e["details"].as_object() {
+        let short = |v: &Value| v.is_number() || v.as_str().is_some_and(|s| s.len() < 60);
+        let l: Vec<String> = m
+            .iter()
+            .filter(|(k, v)| short(v) && *k != "saved")
+            .map(|(k, v)| format!("{k} = {}", v.to_string().trim_matches('"')))
+            .collect();
+        if !l.is_empty() {
+            out.push(l.join(", "));
+        }
+    }
+    out
+}
+
+/// What to do about the first error.
+fn after_error(run: &Path, e: &Value, d: &mut Diagnosis) {
+    let none = vec![];
+    let causes = e["causes"].as_array().unwrap_or(&none);
+    // The hint next to the cause says most.
+    let hint = causes.iter().rev().chain([e]).map(|c| text(c, "hint"));
+    let mut next: Vec<String> = Vec::new();
+    for h in hint {
+        next.extend(h.lines().map(String::from).filter(|l| !l.is_empty()));
+    }
+    let first = causes.last().unwrap_or(e);
+    let known = [first, e].into_iter().find_map(|e| entry(text(e, "code")));
+    if let Some(x) = known {
+        d.causes = x.explain.causes.iter().map(|c| c.to_string()).collect();
+        if next.is_empty() {
+            next.push(x.explain.fix.replace('\n', " "));
+        }
+    }
+    let code = known.map_or(text(first, "code"), |x| x.code.as_str());
+    next.push(format!("read more on it: fem explain {code}"));
+    let bad = run.join("bad");
+    let died = record::read_calls(&bad)
+        .ok()
+        .and_then(|l| l.last().map(|k| k.call));
+    if let Some(call) = died {
+        let again = format!(
+            "make the call again: fem replay {} --call {call}",
+            run.display()
+        );
+        if !next.iter().any(|n| n.contains("fem replay")) {
+            next.push(again);
+        }
+    } else if bad.is_dir() {
+        next.push(format!(
+            "the object that was refused is in {}",
+            bad.display()
+        ));
+    }
+    // A plan error is not in any call.
+    let ran = d.status != "plan_failed" && d.status != "interrupted";
+    if ran && !run.join("objects").join(CALLS).exists() && died.is_none() {
+        next.push("to look at every call on the way: run it again with --keep-intermediates, then fem replay".into());
+    }
+    let mut seen = Vec::new();
+    next.retain(|n| {
+        !seen.contains(n) && {
+            seen.push(n.clone());
+            true
+        }
+    });
+    d.next = next;
+}
+
+/// The checks of `[expect]` that failed.
+fn expectations(run: &Path, all: &[Value], d: &mut Diagnosis) {
+    let failed: Vec<&Value> = all.iter().filter(|x| x["passed"] == false).collect();
+    if failed.is_empty() {
+        return;
+    }
+    for x in &failed {
+        d.failures
+            .push(vec![format!("[expect] {}", crate::tools::expectation(x))]);
+    }
+    d.next.push("the run itself went through: the numbers are not those of [expect]; refine the mesh or dt0 to see whether they come closer".into());
+    d.next.push(format!(
+        "compare the solution with what you expect: fem view {}",
+        run.display()
+    ));
+}
+
+/// The last lines of log.jsonl with a level that is asked for.
+fn log_lines(run: &Path, want: impl Fn(&str) -> bool) -> Vec<String> {
+    let all = std::fs::read_to_string(run.join("log.jsonl")).unwrap_or_default();
+    let mut out = Vec::new();
+    for l in all.lines().rev() {
+        let Ok(v) = serde_json::from_str::<Value>(l) else {
+            continue;
+        };
+        if !want(text(&v, "level")) {
+            continue;
+        }
+        let f = &v["fields"];
+        let who = match text(f, "module") {
+            "" => text(&v, "target").to_string(),
+            m => m.to_string(),
+        };
+        let time = text(&v, "timestamp").get(11..19).unwrap_or_default();
+        out.push(format!("{time} {who}: {}", text(f, "message")));
+        if out.len() == LOG_LINES {
+            break;
+        }
+    }
+    out.reverse();
+    out
+}
+
+impl Diagnosis {
+    /// For people.
+    pub fn text(&self, run: &Path) -> String {
+        let mut o = format!("run      {}\nstatus   {}\n", run.display(), self.summary);
+        let mut part = |title: &str, lines: Vec<String>| {
+            if !lines.is_empty() {
+                let _ = write!(o, "\n{title}\n");
+                for l in lines {
+                    let _ = writeln!(o, "  {}", l.replace('\n', "\n  "));
+                }
+            }
+        };
+        let failures = self.failures.iter().flat_map(|f| {
+            let more = f[1..].iter().map(|l| format!("  {l}"));
+            std::iter::once(f[0].clone()).chain(more)
+        });
+        part("what went wrong", failures.collect());
+        part(
+            "usual causes",
+            self.causes.iter().map(|c| format!("- {c}")).collect(),
+        );
+        let warnings = self.warnings.iter().map(|(code, (n, first))| match n {
+            1 => format!("[{code}] {first}"),
+            n => format!("[{code}] {n} times, first: {first}"),
+        });
+        part("warnings", warnings.collect());
+        part("from the log", self.log.clone());
+        let next = self.next.iter().enumerate();
+        part(
+            "what to do next",
+            next.map(|(i, n)| format!("{}. {n}", i + 1)).collect(),
+        );
+        if self.failures.is_empty() && self.warnings.is_empty() && self.status == "ok" {
+            o += "\nnothing went wrong and there are no warnings\n";
+        }
+        o
+    }
+
+    /// For `--log json`.
+    pub fn json(&self) -> Value {
+        let warnings = self.warnings.iter();
+        let warnings = warnings.map(|(c, (n, m))| json!({"code": c, "count": n, "message": m}));
+        json!({
+            "status": self.status, "summary": self.summary, "failures": self.failures,
+            "causes": self.causes, "warnings": warnings.collect::<Vec<_>>(),
+            "log": self.log, "next": self.next,
+        })
+    }
+}

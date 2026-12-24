@@ -2,12 +2,13 @@
 //! Jacobian (fem-form, D-028, D-030, D-033), with the coefficients and
 //! initial-condition rules (D-036).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use fem_form::{
-    Density, DensityForm, DepSet, FormError, OpSig, Shape, Symbols, TimeAtom, TimeSystem, WeakForm,
-    derivative, parse_form, split_time,
+    Density, DensityForm, DepSet, FormError, NodeKind, Op, OpSig, Shape, Symbols, TimeArg,
+    TimeAtom, TimeSystem, TimeUse, WeakForm, derivative, is_operator, is_sign, parse_form,
+    split_time,
 };
 use fem_host::Registry;
 use fem_ids::{codes, warnings};
@@ -16,6 +17,7 @@ use fem_schema::generated::problem::{
     EquationsWeakForm, Field, FieldComponents, FieldComponentsString, FieldKind, ProblemFile,
     ProblemFileCoefficientsValue, SpaceComponents, SpaceComponentsString,
 };
+use fem_schema::{closest, suggest};
 use fem_units::Unit;
 use serde_json::{Value as Json, json};
 
@@ -234,9 +236,32 @@ pub struct Forms {
     /// The module that computes the integrals in place of the forms, which
     /// then only have the structure of its equation (D-134).
     pub module: Option<ModuleForm>,
+    /// The time operators (D-139), each once.
+    pub time_operators: Vec<TimeOperator>,
+}
+
+/// A use of an operator on the history of a field, ready to be asked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimeOperator {
+    /// The use.
+    pub used: TimeUse,
+    /// Its arguments after the field.
+    pub args: Vec<f64>,
 }
 
 impl Forms {
+    /// Full names of the module operators the equations use.
+    pub fn operators(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for n in self.eqs.iter().flat_map(|e| e.form.graph.nodes()) {
+            if let NodeKind::Op(Op::Ext(name) | Op::Fd(name, _), _) = &n.kind {
+                out.insert(name.clone());
+            }
+        }
+        out.extend(self.time_operators.iter().map(|o| o.used.op.clone()));
+        out
+    }
+
     /// The qp_state fields the formulation module writes.
     pub fn written(&self) -> impl Iterator<Item = &PointDef> {
         let of = |p: &&PointDef| {
@@ -403,7 +428,7 @@ pub fn field_defs(
     names.sort();
     if names.is_empty() {
         d.error(
-            codes::PLAN_PROBLEM,
+            codes::PLAN_MISSING_KEY,
             "fields",
             "the problem has no [fields.<name>] table",
         );
@@ -491,7 +516,7 @@ fn field_def(name: &str, f: &Field, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> F
     };
     if builtin && !(1..=4).contains(&degree) || degree > 20 {
         d.error(
-            codes::PLAN_PROBLEM,
+            codes::PLAN_BAD_VALUE,
             &format!("{p}.space.degree"),
             "Lagrange degree must be 1 to 4",
         );
@@ -545,16 +570,16 @@ pub fn module_ops(reg: &Registry, ucx: &UnitCtx) -> Vec<OpSig> {
     };
     let mut out = Vec::new();
     for m in reg.modules() {
-        let Some(p) = &m.manifest.provides else {
-            continue;
-        };
-        for op in &p.operator {
+        for o in m.operators() {
+            let op = o.entry;
             out.push(OpSig {
-                name: op.name.to_string(),
+                name: o.name.clone(),
+                id: o.id.clone(),
+                class: o.class.to_string(),
                 args: op.args.iter().map(info).collect(),
                 result: info(&op.result),
                 linear: op.linear.unwrap_or(false),
-                derivative: op.derivative.as_ref().map(|d| d.to_string()),
+                derivative: o.derivative.clone(),
                 allow_fd: op.allow_fd.unwrap_or(false),
             });
         }
@@ -586,7 +611,7 @@ pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> (Coeffs,
                     tables.insert(n.clone(), f);
                 }
                 Some(Err(e)) => {
-                    d.error(codes::PLAN_PROBLEM, &p, e);
+                    d.error(codes::PLAN_FILE, &p, e);
                 }
                 None => {}
             },
@@ -595,14 +620,14 @@ pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> (Coeffs,
                     out.insert(n.clone(), v);
                 }
                 Err(e) => {
-                    d.error(codes::PLAN_PROBLEM, &p, e);
+                    d.error(codes::PLAN_BAD_VALUE, &p, e);
                 }
             },
             // An order weight (D-031) is an expression of the weak form.
             ProblemFileCoefficientsValue::Object { of, .. } if of == "alpha" => {}
             ProblemFileCoefficientsValue::Object { of, .. } => {
                 d.error(
-                    codes::PLAN_PROBLEM,
+                    codes::PLAN_BAD_VALUE,
                     &format!("{p}.of"),
                     format!(
                         "weights are functions of alpha, the order of the derivative, not of {of}"
@@ -643,6 +668,9 @@ impl Names {
         let Some(r) = &self.rewriter else {
             return Some(f);
         };
+        // What the time operators stand for is known by name only.
+        let uses = f.time_uses.clone();
+        sym.time_uses(&uses);
         let mut add = |meta: &Json, sym: &mut Symbols| {
             let gdim = sym.gdim;
             let new = fields.declared(meta, ucx, gdim)?;
@@ -653,7 +681,10 @@ impl Names {
             Ok(())
         };
         match r.apply(f, sym, &mut add) {
-            Ok(f) => Some(f),
+            Ok(mut f) => {
+                f.time_uses = uses;
+                Some(f)
+            }
             Err((slot, e)) => {
                 d.object(&e, &slot);
                 d.error(
@@ -686,7 +717,7 @@ pub fn lower(
     match (&doc.equations, &doc.eigen) {
         (None, None) => {
             d.error(
-                codes::PLAN_PROBLEM,
+                codes::PLAN_MISSING_KEY,
                 "equations",
                 "the problem has no [equations] weak_form (or [eigen] table)",
             );
@@ -694,7 +725,7 @@ pub fn lower(
         }
         (Some(e), None) if e.use_.is_some() == e.weak_form.is_some() => {
             d.error(
-                codes::PLAN_PROBLEM,
+                codes::PLAN_MISSING_KEY,
                 "equations",
                 "[equations] needs either a weak_form or a formulation module in `use`",
             );
@@ -753,6 +784,7 @@ pub fn lower(
             d.error(codes::FORM_PARSE, &format!("macros.{k}"), e.to_string());
         }
     }
+    aliases(doc, &mut base, d);
     // (key, text, test function -> field) of each equation.
     let taken = |n: &str| given.has(n) || doc.coefficients.contains_key(n);
     let free: Vec<&str> = TEST_NAMES.into_iter().filter(|n| !taken(n)).collect();
@@ -788,7 +820,7 @@ pub fn lower(
                     }
                     None => {
                         d.error(
-                            codes::PLAN_PROBLEM,
+                            codes::PLAN_MISSING_KEY,
                             "equations.weak_form",
                             format!("no equation for the field {}", f.name),
                         );
@@ -802,12 +834,7 @@ pub fn lower(
             extra.sort();
             for k in extra {
                 let known: Vec<String> = fields.iter().map(|f| f.name.clone()).collect();
-                d.no_field(
-                    codes::PLAN_PROBLEM,
-                    &format!("equations.weak_form.{k}"),
-                    k,
-                    &known,
-                );
+                d.no_field(&format!("equations.weak_form.{k}"), k, &known);
             }
         }
     }
@@ -865,6 +892,7 @@ pub fn lower(
         let forms = (read("a", &e.a), read("b", &e.b));
         eqs.extend(eigen_forms(forms, d));
     }
+    let time_operators = time_operators(&eqs, coeffs, d);
     if eqs.is_empty() || d.has_errors() {
         return None;
     }
@@ -900,7 +928,98 @@ pub fn lower(
         tables: names.tables.clone(),
         eigen: doc.eigen.is_some(),
         module: module.cloned(),
+        time_operators,
     })
+}
+
+/// `[operators]`: what a name in a weak form stands for (D-137, D-139).
+fn aliases(doc: &ProblemFile, sym: &mut Symbols, d: &mut Diags) {
+    let mut names: Vec<(&String, &String)> = doc.operators.iter().collect();
+    names.sort();
+    for (name, to) in names {
+        let at = format!("operators.{name}");
+        let word = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !word && !is_sign(name) {
+            let m = format!("{name} cannot name an operator");
+            d.error(codes::PLAN_PROBLEM, &at, m).help = Some(
+                "a name is a word (letters, digits and _) or a single sign such as Δ; ∇, ·, ×, ⊗ and : have their meaning already"
+                    .into(),
+            );
+            continue;
+        }
+        let taken = if is_operator(name) {
+            Some("a built-in operator")
+        } else if sym.macros.contains_key(name) {
+            Some("a macro")
+        } else {
+            None
+        };
+        if let Some(what) = taken {
+            let m = format!("{name} is {what} already");
+            d.error(codes::PLAN_PROBLEM, &at, m);
+            continue;
+        }
+        if is_operator(to) {
+            sym.alias(name, to);
+            continue;
+        }
+        let found = sym.ops.values().find(|o| o.id == *to || o.name == *to);
+        if let Some(full) = found.map(|o| o.name.clone()) {
+            sym.alias(name, &full);
+            continue;
+        }
+        let known: Vec<String> = sym.ops.values().map(|o| o.id.clone()).collect();
+        let x = d.error(
+            codes::FORM_UNKNOWN_OP,
+            &at,
+            format!("no installed module provides the operator {to}"),
+        );
+        x.suggestion = suggest(to, &known).map(|s| format!("did you mean `{s}`?"));
+        x.help = Some(match known.is_empty() {
+            true => "no installed module provides an operator; a built-in one goes by its name, such as \"grad\"".into(),
+            false => format!("an operator goes by \"<module id>:<name>\"; installed: {}", closest(to, &known)),
+        });
+    }
+}
+
+/// The time operators of all equations, each once, with their arguments as
+/// numbers.
+fn time_operators(eqs: &[Equation], coeffs: &Coeffs, d: &mut Diags) -> Vec<TimeOperator> {
+    let mut out: Vec<TimeOperator> = Vec::new();
+    for (e, u) in eqs
+        .iter()
+        .flat_map(|e| e.form.time_uses.iter().map(move |u| (e, u)))
+    {
+        if out.iter().any(|o| o.used == *u) {
+            continue;
+        }
+        let number = |a: &TimeArg| match a {
+            TimeArg::Number(x) => Ok(*x),
+            TimeArg::Coefficient(c) => match coeffs.get(c).map(|c| &c.1[..]) {
+                Some([Val::Const(x, _)]) => Ok(*x),
+                _ => Err(c.clone()),
+            },
+        };
+        match u.args.iter().map(number).collect() {
+            Ok(args) => out.push(TimeOperator {
+                used: u.clone(),
+                args,
+            }),
+            Err(c) => {
+                let at = match e.key.is_empty() {
+                    true => "equations.weak_form".to_string(),
+                    false => format!("equations.weak_form.{}", e.key),
+                };
+                let op = u.op.trim_start_matches("ext.");
+                let m = format!(
+                    "{op} takes numbers after the field, and the coefficient {c} is not constant"
+                );
+                d.error(codes::PLAN_PROBLEM, &at, m);
+            }
+        }
+    }
+    out
 }
 
 /// Parses one form at `at`. When only its units are wrong and `[units] check`

@@ -56,6 +56,9 @@ public:
                 const fem::Vector before(ctx.wire().object(entries[1]["values"]["x"]["header"]));
                 if (before.values()[0] != last_) throw fem::Error(fem::codes::store::history_range, "not the one before");
             }
+            const auto when = history.times(h);
+            if (when.times.size() != n || when.steps.size() != n)
+                throw fem::Error(fem::codes::store::history_range, "a time and a step for every entry");
             last_ = u.values()[0];
             const fem::Vector sum = history.combine(h, std::vector<double>(n, 1.0));
             std::ranges::copy(sum.values(), out.u_new().begin());

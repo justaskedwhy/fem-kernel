@@ -258,7 +258,7 @@ pub struct Manifest {
     pub entry: ManifestEntry,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub error: ::std::vec::Vec<AuthorError>,
-    #[doc = "Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097). `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key"]
+    #[doc = "Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097). `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key. `x-cells` says how many cells it makes, for the memory estimate of `fem check`: `count`, `cell` and `order` name the parameters with the cells per axis of a box grid, the cell type and the order of the geometry, `default` the cell type of each dimension"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub geometry: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     pub interface: ManifestInterface,
@@ -1001,21 +1001,17 @@ pub struct Operator {
     )]
     pub allow_fd: ::std::option::Option<bool>,
     pub args: ::std::vec::Vec<OperatorArg>,
-    #[doc = "What the operator acts on. Only space: it is evaluated at the points of a cell (D-138)"]
-    #[serde(
-        default,
-        deserialize_with = "::json_serde::deserialize_some",
-        skip_serializing_if = "::std::option::Option::is_none"
-    )]
-    pub class: ::std::option::Option<OperatorClass>,
-    #[doc = "Operator giving the derivative, called as d(args..., d_arg) (D-086)"]
+    #[doc = "What the operator acts on, then labels of your choice, such as time.memory.tempered (D-139). space: values at the points of a cell. time: the history of an unknown field, which is its first argument. The kernel reads the first part only"]
+    #[serde(default = "defaults::operator_class")]
+    pub class: OperatorClass,
+    #[doc = "Operator of the module giving the derivative, called as d(args..., d_arg) (D-086)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub derivative: ::std::option::Option<OperatorDerivative>,
-    #[doc = "Service that evaluates the operator at a batch of points, so the reference evaluator can use it (D-032)"]
+    #[doc = "Service of the module that evaluates the operator: at a batch of points (D-032), or, for the class time, its weight and memory at a time (D-139)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1029,7 +1025,7 @@ pub struct Operator {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub linear: ::std::option::Option<bool>,
-    #[doc = "ext.<module id>.<op>"]
+    #[doc = "What a weak form calls the operator, such as tempered; its identity is <module id>:<name> (D-139). The full form ext.<module id>.<name> is read too"]
     pub name: OperatorName,
     pub result: OperatorArg,
 }
@@ -1117,27 +1113,32 @@ impl<'de> ::serde::Deserialize<'de> for OperatorArgShape {
             })
     }
 }
-#[doc = "What the operator acts on. Only space: it is evaluated at the points of a cell (D-138)"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
-pub enum OperatorClass {
-    #[serde(rename = "space")]
-    Space,
+#[doc = "What the operator acts on, then labels of your choice, such as time.memory.tempered (D-139). space: values at the points of a cell. time: the history of an unknown field, which is its first argument. The kernel reads the first part only"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct OperatorClass(::std::string::String);
+impl ::std::ops::Deref for OperatorClass {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<OperatorClass> for ::std::string::String {
+    fn from(value: OperatorClass) -> Self {
+        value.0
+    }
 }
 impl ::std::convert::TryFrom<&str> for OperatorClass {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^(space|time)(\\.[a-z0-9_]+)*$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^(space|time)(\\.[a-z0-9_]+)*$\"".into());
+        }
+        Ok(Self(value.to_string()))
     }
 }
 impl ::std::convert::TryFrom<::std::string::String> for OperatorClass {
@@ -1145,26 +1146,37 @@ impl ::std::convert::TryFrom<::std::string::String> for OperatorClass {
     fn try_from(
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
-        value.parse()
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::default::Default for OperatorClass {
+    fn default() -> Self {
+        OperatorClass("space".to_string())
     }
 }
 impl ::std::fmt::Display for OperatorClass {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-        match *self {
-            Self::Space => f.write_str("space"),
-        }
+        self.0.fmt(f)
     }
 }
 impl ::std::str::FromStr for OperatorClass {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        match value {
-            "space" => Ok(Self::Space),
-            _ => Err("invalid value".into()),
-        }
+        ::std::convert::TryFrom::try_from(value)
     }
 }
-#[doc = "Operator giving the derivative, called as d(args..., d_arg) (D-086)"]
+impl<'de> ::serde::Deserialize<'de> for OperatorClass {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+#[doc = "Operator of the module giving the derivative, called as d(args..., d_arg) (D-086)"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct OperatorDerivative(::std::string::String);
@@ -1183,9 +1195,11 @@ impl ::std::convert::TryFrom<&str> for OperatorDerivative {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
-            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^ext\\.", "u").unwrap());
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^([A-Za-z_][A-Za-z0-9_]*|ext\\..+)$", "u").unwrap()
+            });
         if PATTERN.find(value).is_none() {
-            return Err("doesn't match pattern \"^ext\\.\"".into());
+            return Err("doesn't match pattern \"^([A-Za-z_][A-Za-z0-9_]*|ext\\..+)$\"".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -1220,7 +1234,7 @@ impl<'de> ::serde::Deserialize<'de> for OperatorDerivative {
             })
     }
 }
-#[doc = "Service that evaluates the operator at a batch of points, so the reference evaluator can use it (D-032)"]
+#[doc = "Service of the module that evaluates the operator: at a batch of points (D-032), or, for the class time, its weight and memory at a time (D-139)"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct OperatorEvalService(::std::string::String);
@@ -1276,7 +1290,7 @@ impl<'de> ::serde::Deserialize<'de> for OperatorEvalService {
             })
     }
 }
-#[doc = "ext.<module id>.<op>"]
+#[doc = "What a weak form calls the operator, such as tempered; its identity is <module id>:<name> (D-139). The full form ext.<module id>.<name> is read too"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
 pub struct OperatorName(::std::string::String);
@@ -1295,9 +1309,11 @@ impl ::std::convert::TryFrom<&str> for OperatorName {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
-            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^ext\\.", "u").unwrap());
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^([A-Za-z_][A-Za-z0-9_]*|ext\\..+)$", "u").unwrap()
+            });
         if PATTERN.find(value).is_none() {
-            return Err("doesn't match pattern \"^ext\\.\"".into());
+            return Err("doesn't match pattern \"^([A-Za-z_][A-Za-z0-9_]*|ext\\..+)$\"".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -1660,6 +1676,12 @@ impl ::std::fmt::Display for StorageShapeItem {
             Self::Integer(x) => x.fmt(f),
             Self::String(x) => x.fmt(f),
         }
+    }
+}
+#[doc = " Generation of default values for serde."]
+pub mod defaults {
+    pub(super) fn operator_class() -> super::OperatorClass {
+        super::OperatorClass("space".to_string())
     }
 }
 #[doc = " Error types."]

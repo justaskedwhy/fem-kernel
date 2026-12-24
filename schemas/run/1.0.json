@@ -104,6 +104,8 @@
         "stage": { "type": "string" },
         "parent": { "type": "integer", "minimum": 0, "description": "The call this one is nested in (D-098)" },
         "inputs": { "type": "object", "additionalProperties": { "type": "string" }, "description": "port or param = BLAKE3 hex of its content" },
+        "version": { "type": "string", "description": "Of a service call: the version of the service" },
+        "provider": { "type": "string", "description": "Of a service call: kernel, or the module that answered" },
         "manifest_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "BLAKE3 of the manifest of the module that was called" },
         "params": { "type": "object", "description": "Params of the call. A value of more than 1 KiB of JSON is { blake3, bytes } of it" },
         "seeds": { "type": "object", "description": "The params named seed or <name>_seed, those of the module's slot too: what a rerun needs for the same random numbers" },
@@ -134,7 +136,12 @@
       "properties": {
         "code": { "type": "string" },
         "message": { "type": "string" },
-        "module": { "type": "string" }
+        "module": { "type": "string" },
+        "at": { "type": "string", "description": "The key of the problem file it is about" },
+        "stage": { "type": "string", "description": "The stage that failed" },
+        "hint": { "type": "string", "description": "How to fix it" },
+        "details": { "type": "object", "description": "The numbers behind it, by name" },
+        "causes": { "type": "array", "items": { "$ref": "#/$defs/Note" }, "description": "What led to it, the first cause last" }
       },
       "additionalProperties": false
     },

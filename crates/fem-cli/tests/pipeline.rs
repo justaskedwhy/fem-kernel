@@ -283,11 +283,24 @@ fn form_compilers_are_checked_and_cached() {
     assert_eq!(builds(), made);
 
     // A kernel that is wrong is not used.
-    let r = p.run("e1_wrong", &(e1 + &slot(1.001)));
+    let r = p.run("e1_wrong", &(e1.clone() + &slot(1.001)));
     same_errors(&kernel, &r, 1e-12);
     assert_eq!(r["stats"]["compiled_kernels"]["compiled"], 0);
     let warned = r["warnings"].to_string();
     assert!(warned.contains("form.compiler_fallback"), "{warned}");
+
+    // One that turns wrong later is found by the checks of a strict run.
+    let late = slot(1.001).replace("scale =", "right = 30, scale =");
+    let own = with(&e1, "cells = 4", "cells = 64");
+    let own = own[..own.find("[expect").unwrap()].to_string()
+        + &late
+        + "[diagnostics]\nvalidate = \"strict\"\n";
+    let out = p.fem("late", &own, &[]);
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(said.contains("form.kernel_mismatch"), "{said}");
+    let r = p.run("e1_strict", &with(&own, "right = 30", "right = 100000"));
+    let seen = r["stats"]["compared_cells"].as_u64();
+    assert!(seen.is_some_and(|n| n > 0), "{}", r["stats"]);
 
     let e4 = example("E04_stokes/problem.toml");
     let e4 = with(&e4, "levels = 4", "levels = 3");
@@ -1046,6 +1059,53 @@ fn formulation_modules_take_the_place_of_the_weak_form() {
     same_errors(&kernel, &p.run("action", &act("")), 1e-9);
     let e = p.refused("half", &act("action = 0.5"));
     assert!(e.contains("FAIL convergence"), "{e}");
+}
+
+/// `assemble` (D-138): the module makes the global system, the kernel folds
+/// the constraints in, runs Newton and the time steps.
+#[test]
+fn a_formulation_module_may_assemble_the_global_system() {
+    let caps =
+        |terms: &str| format!("[capabilities]\nassembles_global = true\nterms = [{terms}]\n");
+    let p = Project::new()
+        .module("test.global", "formulation", &caps("\"dt\", \"linear\""))
+        .module("test.global_rest", "formulation", &caps("\"rest\""));
+    // The matrices of a time problem.
+    let e6 = example("E06_heat/problem.toml");
+    let e6 = with(&e6, "degree = 4", "degree = 1");
+    let e6 = with(&e6, "levels = 4", "levels = 2");
+    let e6 = &e6[..e6.find("[expect.convergence]").unwrap()];
+    let own = formulated(e6, "test.global", "");
+    p.run("e6", e6);
+    p.run("e6_own", &own);
+    let same = |a: &str, b: &str| {
+        let (a, b) = (p.field(a, "u"), p.field(b, "u"));
+        assert!(a.len() == b.len() && !a.is_empty());
+        for (x, y) in a.iter().zip(&b) {
+            assert!((x - y).abs() < 1e-12, "{x} {y}");
+        }
+    };
+    same("e6", "e6_own");
+
+    // Residual and tangent, a coefficient, and boundary values that are not 0.
+    let e1 = example("E01_poisson/problem.toml");
+    let e1 = &e1[..e1.find("[expect.exact]").unwrap()];
+    let e1 = with(e1, "cell = \"tri\"", "cell = \"quad\"");
+    let e1 = with(
+        &e1,
+        "f = { expr = \"2*pi^2*sin(pi*x)*sin(pi*y)\" }",
+        "f = 3",
+    );
+    let e1 = with(&e1, "value = 0", "value = { expr = \"1 + x*y\" }");
+    let own = formulated(&e1, "test.global_rest", "");
+    p.run("e1", &e1);
+    p.run("e1_own", &own);
+    same("e1", "e1_own");
+    assert!(p.field("e1", "u").iter().any(|x| *x > 1.5));
+
+    let wrong = formulated(&e1, "test.global_rest", "bad = \"entry\"");
+    let e = p.refused("entry", &wrong);
+    assert!(e.contains("couples the dofs 0 and"), "{e}");
 }
 
 #[test]

@@ -13,6 +13,7 @@ Every table and key that a problem file can have. A key that is not here is an e
 | `meta` | [Meta](#meta) | Name and authors, for the reports |
 | `units` | [Units](#units) | Unit system, and how strictly units are checked |
 | `macros` | table of text | name = expression |
+| `operators` | table of text | Other names for operators in the weak form: name = "&lt;module id>:&lt;operator>" or a built-in one. A name is a word or a single sign such as Δ |
 | `geometry` | table | Free-form, passed to the mesher as JSON params |
 | `mesher` | [Slot](#slot) | The module that makes or reads the mesh |
 | `mesh_transform` | list of [Slot](#slot) | Run in order |
@@ -40,6 +41,7 @@ Every table and key that a problem file can have. A key that is not here is an e
 | `output` | [Output](#output) | When results are written, and which |
 | `checkpoint` | [Checkpoint](#checkpoint) | When the state is saved, to go on with `fem run --resume` |
 | `failure` | [Failure](#failure) | What a failed time step does |
+| `diagnostics` | [Diagnostics](#diagnostics) | How much a run checks and what it warns about |
 | `runtime` | [Runtime](#runtime) | Threads and other settings of the machine |
 | `memory` | [Memory](#memory) | Memory budget |
 | `modules` | [Modules](#modules) | Where modules are searched, and how they are updated |
@@ -351,6 +353,16 @@ Settings of the function spaces of all fields.
 | Key | Value | Default | |
 |---|---|---|---|
 | `renumber` | `true` or `false` | `true` | Number the unknowns so that neighbours are close together (reverse Cuthill-McKee), which makes matrices faster to use. The numbering of a function_space module is never changed |
+
+## Diagnostics
+
+Checks and warnings.
+
+| Key | Value | Default | |
+|---|---|---|---|
+| `allow` | list of text | `[]` | Codes of warnings that are meant to be so, such as plan.free_motion: they are not shown or counted, and only the log has them |
+| `validate` | `"off"`, `"basic"`, `"strict"` | `"basic"` | What a run checks of its own results (--validate). off: only what it needs to go on. basic: every solution is finite and does not blow up. strict: also the residual of every linear solve, and compiled kernels against the reference evaluator on cells of the run |
+| `keep_intermediates` | `true` or `false` | `false` | Write what goes into and out of every module call to objects/ of the run folder, so that `fem replay` can make the calls again. This can be large |
 
 ## Failure
 

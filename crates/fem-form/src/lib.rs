@@ -57,9 +57,9 @@ pub use interp::{
     LocalKernel, LocalOut, OpEval, OutKind, QpNeed, QpStateView, RefKernel, SideView,
 };
 pub use lower::{Measure, MeasureKind, Term, WeakForm, lower, parse_form, text};
-pub use ops::Op;
-pub use parse::{Ast, AstKind, BinOp, parse};
+pub use ops::{Op, is_operator};
+pub use parse::{Ast, AstKind, BinOp, is_sign, parse};
 pub use pxf::{SCHEMA, from_json, to_json, to_pxf};
 pub use shape::Shape;
-pub use symbols::{FieldInfo, Macro, OpSig, Symbols};
+pub use symbols::{FieldInfo, Macro, OpSig, Symbols, TimeArg, TimeUse};
 pub use time::{ClassicalView, Density, DensityForm, TimeAtom, TimeSystem, split_time};

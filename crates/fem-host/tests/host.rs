@@ -464,12 +464,22 @@ fn nested_services_stop_at_the_depth_limit_with_the_chain() {
         .unwrap_err();
     let s = serde_json::to_string(&e).unwrap();
     assert!(s.contains("host.service_cycle"), "{s}");
-    // Deep enough for the 3/4 warning.
-    assert!(
-        host.warnings()
-            .iter()
-            .all(|w| w.code.as_str() != "host.lease_leak")
-    );
+    let warned = |h: &Host, code: &str| h.warnings().iter().any(|w| w.code.as_str() == code);
+    assert!(!warned(&host, "host.lease_leak"));
+    // Three quarters of the limit.
+    let host = env.host(false, |c| c.max_depth = 4);
+    let mut ids = Vec::new();
+    for i in 0..4 {
+        let id = host.start(&format!("test.c{i}@0.1"), &format!("c{i}"), json!({}));
+        ids.push(id.unwrap());
+        host.register_module_services(ids[i]).unwrap();
+    }
+    let two = CallSpec::run("chain").param("rest", json!([svcs[1], svcs[2]]));
+    host.call(ids[0], two).unwrap();
+    assert!(!warned(&host, "host.nesting_deep"));
+    let three = CallSpec::run("chain").param("rest", json!([svcs[1], svcs[2], svcs[3]]));
+    host.call(ids[0], three).unwrap();
+    assert!(warned(&host, "host.nesting_deep"));
 }
 
 #[test]

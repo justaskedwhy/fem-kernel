@@ -20,7 +20,7 @@ on `fem-ids`.
 | | fem-assembly | units, quadrature, runtime, shm, pxf, mesh, space, form |
 | L4 Orchestration | fem-plan | units, schema, pxf, mesh, form, host |
 | | fem-exec (above fem-plan) | units, schema, runtime, shm, pxf, mesh, store, space, form, host, assembly, plan (transport: test-module binary only) |
-| | fem-tools | schema, pxf, host |
+| | fem-tools | schema, runtime, shm, pxf, host |
 | | fem-conform (above fem-exec) | units, schema, quadrature, shm, pxf, mesh, space, form, fixtures, host, assembly, plan, exec |
 | L5 Entry | fem-cli (the `fem` binary) | schema, host, exec, tools, conform (pxf, shm, transport, units: test-module binary only) |
 
@@ -36,7 +36,8 @@ scratch bytes one block needs, and fem-exec reserves them.
 Layer L4 follows the phases of a run (D-129): fem-plan loads, resolves, checks
 and lowers a problem without running a module, fem-exec executes the plan and
 reports. fem-tools holds the commands that run no problem, so that a run does
-not pull in their dependencies (gix). fem-conform tests modules (LLD 13b): its
+not pull in their dependencies (gix); `fem replay` is one of them: it makes
+kept calls again through fem-host, without the plan. fem-conform tests modules (LLD 13b): its
 suites call them through fem-host and run small problems through fem-exec.
 
 fem-fixtures is data: the meshes, forms, exact solutions and systems that the

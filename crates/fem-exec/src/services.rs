@@ -45,6 +45,7 @@ pub const NAMES: &[&str] = &[
     "core.history.drop_oldest",
     "core.history.drop_newest",
     "core.history.info",
+    "core.history.times",
     "core.history.close",
     "core.cache.put",
     "core.cache.get",
@@ -374,11 +375,22 @@ fn slot(args: &Value) -> String {
 
 fn history(eng: &Engine, v: &Value) -> Res<HistoryId> {
     match eng.get_handle(v)? {
-        Handle::History(h) => Ok(h),
+        Handle::History(h) | Handle::Past(h) => Ok(h),
         _ => Err(bad(
             codes::BATCH_BAD_REF,
             format!("{v} is not a history handle"),
         )),
+    }
+}
+
+/// A history the module may change: one it opened itself.
+fn own_history(eng: &Engine, v: &Value) -> Res<HistoryId> {
+    match eng.get_handle(v)? {
+        Handle::Past(_) => Err(bad(
+            codes::BATCH_BAD_REF,
+            format!("{v} is the kernel's history of a field: a module can only read it"),
+        )),
+        _ => history(eng, v),
     }
 }
 
@@ -432,6 +444,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             let sys = e.system()?;
             let u = opt_values(cx, &a["u"])?;
             let t = t_of(&a);
+            e.time_operators(cx.host, &sys, t)?;
             let s = sys.clone();
             let raw = a["constraints"] == "none";
             let y = e.par("assemble.rhs", move |ctx| match &s.rhs {
@@ -448,6 +461,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             let sys = e.system()?;
             let u = values(cx, &a["u"])?;
             let t = t_of(&a);
+            e.time_operators(cx.host, &sys, t)?;
             let unit = sys.forms.unit();
             let action = a["mode"] == "action";
             let v = opt_values(cx, &a["v"])?;
@@ -818,7 +832,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
     add(
         "core.history.append",
         Box::new(|e, cx, a| {
-            let h = history(e, &a["handle"])?;
+            let h = own_history(e, &a["handle"])?;
             let given = entry(cx, &a)?;
             let targets = e.history_targets(cx, h, &given)?;
             let first = targets.first().copied().unwrap_or(h);
@@ -921,7 +935,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
     add(
         "core.history.drop_oldest",
         Box::new(|e, _, a| {
-            let h = history(e, &a["handle"])?;
+            let h = own_history(e, &a["handle"])?;
             let n = a["n"].as_u64().unwrap_or(0) as usize;
             for id in e.history_group(h) {
                 e.store().history_drop_oldest(id, n).map_err(store_err)?;
@@ -932,7 +946,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
     add(
         "core.history.drop_newest",
         Box::new(|e, _, a| {
-            let h = history(e, &a["handle"])?;
+            let h = own_history(e, &a["handle"])?;
             let n = a["n"].as_u64().unwrap_or(0) as usize;
             for id in e.history_group(h) {
                 e.store().history_drop_newest(id, n).map_err(store_err)?;
@@ -963,9 +977,34 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         }),
     )?;
     add(
-        "core.history.close",
+        "core.history.times",
         Box::new(|e, _, a| {
             let h = history(e, &a["handle"])?;
+            let n = e.history_group(h).first().copied().unwrap_or(h);
+            let n = e.store().history_info(n).map_err(store_err)?.len;
+            let id = match e.history_stamps(h) {
+                Some(id) => id,
+                None if n == 0 => return Ok(json!({"times": [], "steps": []})),
+                None => {
+                    return Err(bad(
+                        codes::BATCH_TYPE_MISMATCH,
+                        "the entries of this history have no times: give step and t to core.history.append",
+                    ));
+                }
+            };
+            let all = e.with_store_ctx("history.times", move |st, ctx| {
+                let read = |k| st.history_read(ctx, id, k).map_err(store_err);
+                (0..n).map(read).collect::<Res<Vec<_>>>()
+            })?;
+            let times: Vec<f64> = all.iter().map(|s| s[1]).collect();
+            let steps: Vec<u64> = all.iter().map(|s| s[0].max(0.0) as u64).collect();
+            Ok(json!({"times": times, "steps": steps}))
+        }),
+    )?;
+    add(
+        "core.history.close",
+        Box::new(|e, _, a| {
+            let h = own_history(e, &a["handle"])?;
             let mut all = e.history_group(h);
             if !all.contains(&h) {
                 all.push(h);

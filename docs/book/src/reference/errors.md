@@ -104,6 +104,7 @@ A code without a category takes the one of the error that caused it.
 | `linalg.breakdown` | `numerical` | Krylov breakdown | Use a solver for general matrices, such as fem.ref.direct. |
 | `linalg.eigen_not_converged` | `numerical` | Fewer eigenpairs converged than requested; details give how many | Ask for fewer in `nev` of [eigen], or raise the iterations of the solver. |
 | `linalg.not_converged` | `numerical` | Iterative linear solve hit its limit | Raise max_iterations in the params of the solver, or use a direct solver such as fem.ref.direct. |
+| `linalg.residual` | `invalid_output` | With --validate strict: the solution of a linear solver does not solve the system | Give an iterative solver a smaller rtol, or try fem.ref.direct. As the author of the solver: run `fem conform` on it. |
 | `linalg.singular` | `numerical` | Matrix singular or factorization broke down | Hold the field somewhere with a [[bc]], and check the coefficients for zeros. |
 
 ## `mesh`
@@ -146,16 +147,23 @@ A code without a category takes the one of the error that caused it.
 
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
+| `plan.bad_value` | `invalid_params` | A value cannot be read, or is outside of what the key can be | The message says what the value can be; `fem keys <table>` shows it for every key. |
 | `plan.budget` | `invalid_input` | Plan-time buffers do not fit the budget | Raise --mem or [memory] budget. |
+| `plan.file` | `invalid_params` | A file named in the problem cannot be used | Check the path and the content of the file that the message names. |
 | `plan.initial_conditions` | `invalid_input` | Initial data missing for the time order, or not matching constraints | Add [initial.&lt;field>], and make it agree with the [[bc]] tables at the start time. |
 | `plan.json` | `internal` | Writing plan.json failed | Check the folder runs/ in the project. |
+| `plan.missing_key` | `invalid_params` | A key or table that this problem needs is not there | Add what the message names. `fem keys <table>` shows what a table can have, `fem new problem` writes a file that has everything. |
 | `plan.module_missing` | `invalid_params` | use does not resolve to an installed module | Name one of the installed modules that the message lists. `fem modules list --type <type>` shows them, `fem modules add <folder>` installs one, --module-dir adds a folder to search. |
 | `plan.not_supported` | `unsupported` | Something the design has and this kernel does not do yet; docs/deferred.md lists each case | Use the other way that the message names, if there is one. docs/deferred.md in the repository says which release brings the feature. |
+| `plan.operator_ambiguous` | `invalid_params` | A weak form names an operator that more than one module provides | Say in [operators] which one each name means. An entry may be written before there is a second one. |
 | `plan.port_mismatch` | `invalid_input` | Ports cannot be wired | Choose a module that fits: `fem modules show <id>` lists what each one can do. |
 | `plan.problem` | `invalid_params` | Problem file fails a plan-time rule | Do what the help line says. `fem check` finds all of these without running anything. |
 | `plan.service_missing` | `unsupported` | A [requires.services] entry has no provider | Add the module that has it as a [[service_provider]]. |
 | `plan.span` | `invalid_input` | Span overlaps or is not contiguous | Correct `replaces`: stages follow each other, and each one is replaced once at most. |
 | `plan.time_system` | `unsupported` | Integrator does not accept the TimeSystem | Fill [time] and [time_integrator]. fem.ref.bdf takes equations with dt(u), fem.ref.newmark those with dt2(u). |
+| `plan.unknown_field` | `invalid_params` | A name that is not a field of the problem | Use one of the names in the message, or add the field. |
+| `plan.unknown_tag` | `invalid_params` | A tag that the mesh does not have | Use one of the tags in the message. `fem modules show <mesher>` says how a mesher names them; a mesh from a file has the names of its physical groups. |
+| `plan.unused_key` | `invalid_params` | A key that does nothing in this problem | Take the key out, or put it where the message says. |
 
 ## `problem`
 
@@ -192,6 +200,12 @@ A code without a category takes the one of the error that caused it.
 | `registry.id_reserved` | `invalid_params` | Id uses fem. or ext. without permission | Choose an id of the form &lt;publisher>.&lt;name>, such as mylab.my_solver. |
 | `registry.update_blocked` | `invalid_params` | Update not allowed by [modules] update | Run `fem modules lock <id>` to accept the new version, or allow such steps with update = "patch", "minor" or "major" in [modules]. |
 | `registry.version_reused` | `invalid_input` | Same id@version, different content hash | In the module: raise the version when you publish a change. |
+
+## `replay`
+
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `replay.differs` | `invalid_output` | A replayed call does something else than it did in the run | Run the problem again with --keep-intermediates and replay that run. |
 
 ## `runtime`
 
@@ -243,9 +257,11 @@ A code without a category takes the one of the error that caused it.
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
 | `step.bad_status` | `invalid_output` | Step result status not accepted, rejected or stop | In the module: return one of the three. |
+| `step.nonfinite` | `numerical` | A new solution has NaN or infinity in it; says who gave it first | The message says what gave the first number that is not finite: look there. Then try a smaller dt0 in [time]. |
 | `step.output_time_missed` | `invalid_output` | An exact integrator did not land on a requested output time | In the module: shorten the step before an output time, or declare output = "grid". |
 | `step.past_end` | `invalid_output` | Integrator stepped past t_end | In the module: make the last step end at t_end. |
 | `step.rejected_too_often` | `numerical` | More than [time] max_rejects rejections in a row | Start with a smaller dt0, loosen the tolerance of the integrator, or raise max_rejects in [time]. |
+| `step.unstable` | `numerical` | The solution blows up because the time step is too large for the integrator | Take a smaller dt0, the message has an estimate, or an implicit integrator. A few very small cells may be what makes the limit so small. |
 
 ## `store`
 
@@ -304,8 +320,12 @@ A code without a category takes the one of the error that caused it.
 | `linalg.fallback` | A linalg module failed and its fallback took over | The result is good. If it happens at every step, put the fallback into `use` and save the failed tries. |
 | `mesh.topology_jit` | Topology not declared, built during the run | Nothing: the results are the same. In the module, declare what it needs in the manifest. |
 | `output.snapped` | An output was written at the nearest step instead of the requested time | Usually nothing. For values at the exact times, set off_grid = "interpolate" in [output]. |
+| `plan.free_motion` | Nothing holds a component of a field: the solution is not unique and the matrix is singular | Hold the component the message names with a [[bc]], on one side at least. If the module you use fixes it in another way, allow the warning. |
+| `plan.idle_params` | Params of a module that this problem never runs | Take the params out, or the whole table. |
 | `plan.initial_extra` | More initial-data entries than the time order needs | Take the entry out: it has no effect. |
 | `plan.output_dt_mismatch` | Fixed dt of a grid integrator does not divide the output interval | Choose dt0 so that it divides the output times, or set off_grid = "interpolate" in [output]. |
+| `plan.state_kept` | A formulation module has qp_state fields that nothing updates | As the author of the module: give it the term `rest`. Otherwise nothing, if the values are meant to stay. |
+| `plan.unchecked_params` | A module's manifest says nothing of the params it was given | Compare the params with the module's own text. As its author: list them in [parameters], then a misspelled one is found here. |
 | `registry.hash_changed` | A module's content hash changed since the last run of this problem | Expect other results, or install the version of the last run: modules.lock in its run folder names it. |
 | `registry.suite_outdated` | The conformance record is from an older major version of the suites | Run `fem conform` on it again. |
 | `registry.unpinned` | Dev-mode module run without a lock entry | Run `fem conform` on the module before you rely on the results, then leave --dev out. |

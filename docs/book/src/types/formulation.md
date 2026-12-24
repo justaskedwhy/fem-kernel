@@ -14,9 +14,9 @@ params = { k = 2.0 }
 
 ## Operations
 
-### `local`
+### `local` (optional)
 
-One pair of a test and a trial field on one block of cells; the block's meta says which term and whether the kernel wants the matrix or the vector. All terms are on the left side of `... = 0`: the vector of `rest` is the residual at the given state (coefficients named like the unknowns), its matrix the derivative. A missing matrix is 0 between two fields. After a solution is accepted, out = qp_state asks once for the new values of the qp_state fields of the module's [[storage]]: a Field per field, with its name, location qp and values (cells, points, ...); a missing one keeps its values. Only the term rest is asked.
+What a module needs unless it has assemble. One pair of a test and a trial field on one block of cells; the block's meta says which term and whether the kernel wants the matrix or the vector. All terms are on the left side of `... = 0`: the vector of `rest` is the residual at the given state (coefficients named like the unknowns), its matrix the derivative. A missing matrix is 0 between two fields. After a solution is accepted, out = qp_state asks once for the new values of the qp_state fields of the module's [[storage]]: a Field per field, with its name, location qp and values (cells, points, ...); a missing one keeps its values. Only the term rest is asked.
 
 - Inputs: `block: CellBatch`
 - Outputs: `matrices: LocalMatrices?`, `qp_state: Field[]?`, `vectors: LocalVectors?`
@@ -35,6 +35,14 @@ The matrices times u, without making them (capability action). u has the trial f
 - Inputs: `block: CellBatch`, `u: Vector`
 - Outputs: `vectors: LocalVectors`
 
+### `assemble` (optional)
+
+In place of the others with the capability assembles_global: the matrix or vector (out) of one term of the whole system at time t, every row and column as assembled: the kernel folds the constraints in. fields has the name, the components and the first dof of each field, in the order of space; state holds all dofs in that numbering. coefficients are Fields with their name: at the mesh nodes, the cells or the dofs of the field they are read into. A matrix may have the entries of pattern, a zero matrix, or fewer.
+
+- Params: `fields: object[]`, `out: string`, `t: number`, `term: string`
+- Inputs: `coefficients: Field[]?`, `mesh: Mesh`, `pattern: CsrMatrix?`, `space: DofMap[]`, `state: Vector?`
+- Outputs: `matrix: CsrMatrix?`, `vector: Vector?`
+
 A `?` marks what may be missing, `[]` a list, and `|` a choice. Next to these, every module answers `configure` with the params of its slot; the SDKs do that.
 
 ## Capabilities
@@ -44,7 +52,7 @@ What `[capabilities]` in the manifest can say:
 | Key | Value | Default | |
 |---|---|---|---|
 | `action` | `bool` | `false` |  |
-| `assembles_global` | `bool` | `false` |  |
+| `assembles_global` | `bool` | `false` | It has assemble and makes the global matrices and vectors itself |
 | `deterministic` | `bool` | `true` | Same inputs give bit-identical outputs |
 | `facets` | `bool` | `false` |  |
 | `max_cells` | `int` | `0` | Largest block the module accepts; 0 = no limit |

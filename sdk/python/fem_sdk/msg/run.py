@@ -24,8 +24,10 @@ class CallRecord(Closed):
     params: dict[str, Any] | None = _F(default=None, description="Params of the call. A value of more than 1 KiB of JSON is { blake3, bytes } of it")
     parent: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The call this one is nested in (D-098)")
     peak_memory: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Most memory the process of the module held so far, in bytes. T2 modules are in the kernel's process; not known for T0")
+    provider: str | None = _F(default=None, description="Of a service call: kernel, or the module that answered")
     seeds: dict[str, Any] | None = _F(default=None, description="The params named seed or <name>_seed, those of the module's slot too: what a rerun needs for the same random numbers")
     stage: str | None = None
+    version: str | None = _F(default=None, description="Of a service call: the version of the service")
 
 
 class ExpectResult(Closed):
@@ -48,9 +50,14 @@ class ModuleUse(Closed):
 
 
 class Note(Closed):
+    at: str | None = _F(default=None, description="The key of the problem file it is about")
+    causes: list[Note] | None = _F(default=None, description="What led to it, the first cause last")
     code: str
+    details: dict[str, Any] | None = _F(default=None, description="The numbers behind it, by name")
+    hint: str | None = _F(default=None, description="How to fix it")
     message: str
     module: str | None = None
+    stage: str | None = _F(default=None, description="The stage that failed")
 
 
 class Output(Closed):

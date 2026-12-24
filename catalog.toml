@@ -176,6 +176,12 @@ returns = "Info"
 from    = "D-115"
 summary = "Stored entry count, bytes in RAM and on disk"
 
+[services."core.history.times"]
+version = "1.0"
+returns = "Info"
+from    = "D-139"
+summary = "Times and steps of the stored entries, the newest first, without their vectors"
+
 [services."core.history.close"]
 version = "1.0"
 returns = "none"

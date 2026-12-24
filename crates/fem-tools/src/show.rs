@@ -396,6 +396,13 @@ pub fn module_text(scope: &ModulesScope, id: &str) -> Res<String> {
             let _ = write!(out, "\nparams: none\n");
         }
     }
+    let operators = crate::tools::operators(&m);
+    if !operators.is_empty() {
+        out += "\noperators for the weak form\n";
+        for o in operators {
+            let _ = writeln!(out, "  {}  (class {})", o.usage, o.class);
+        }
+    }
     let _ = write!(out, "\nexample\n");
     for l in example(&m).lines() {
         out += format!("  {l}").trim_end();

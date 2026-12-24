@@ -133,7 +133,7 @@
     },
     "geometry": {
       "type": "object",
-      "description": "Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097). `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key"
+      "description": "Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097). `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key. `x-cells` says how many cells it makes, for the memory estimate of `fem check`: `count`, `cell` and `order` name the parameters with the cells per axis of a box grid, the cell type and the order of the geometry, `default` the cell type of each dimension"
     },
     "memory": {
       "type": "object",
@@ -555,8 +555,8 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "ext.<module id>.<op>",
-          "pattern": "^ext\\."
+          "description": "What a weak form calls the operator, such as tempered; its identity is <module id>:<name> (D-139). The full form ext.<module id>.<name> is read too",
+          "pattern": "^([A-Za-z_][A-Za-z0-9_]*|ext\\..+)$"
         },
         "args": {
           "type": "array",
@@ -569,10 +569,9 @@
         },
         "class": {
           "type": "string",
-          "enum": [
-            "space"
-          ],
-          "description": "What the operator acts on. Only space: it is evaluated at the points of a cell (D-138)"
+          "pattern": "^(space|time)(\\.[a-z0-9_]+)*$",
+          "default": "space",
+          "description": "What the operator acts on, then labels of your choice, such as time.memory.tempered (D-139). space: values at the points of a cell. time: the history of an unknown field, which is its first argument. The kernel reads the first part only"
         },
         "linear": {
           "type": "boolean",
@@ -580,8 +579,8 @@
         },
         "derivative": {
           "type": "string",
-          "pattern": "^ext\\.",
-          "description": "Operator giving the derivative, called as d(args..., d_arg) (D-086)"
+          "pattern": "^([A-Za-z_][A-Za-z0-9_]*|ext\\..+)$",
+          "description": "Operator of the module giving the derivative, called as d(args..., d_arg) (D-086)"
         },
         "allow_fd": {
           "type": "boolean",
@@ -590,7 +589,7 @@
         "eval_service": {
           "type": "string",
           "pattern": "^ext\\.",
-          "description": "Service that evaluates the operator at a batch of points, so the reference evaluator can use it (D-032)"
+          "description": "Service of the module that evaluates the operator: at a batch of points (D-032), or, for the class time, its weight and memory at a time (D-139)"
         }
       },
       "additionalProperties": false

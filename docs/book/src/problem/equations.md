@@ -43,9 +43,45 @@ shows a complete problem with two fields.
 | Between cells | `jump(u)`, `avg(u)`, `u('+')`, `u('-')` |
 | Known values | the coefficients, `x`, `t`, the normal `n` and the cell size `h` |
 
+Some operators have a sign, for forms that look as they do on paper:
+
+| Sign | is | Sign | is |
+|---|---|---|---|
+| `∇u` | `grad(u)` | `a·b` | `dot(a, b)` |
+| `∇·u` | `div(u)` | `A:B` | `inner(A, B)` |
+| `∇×u` | `curl(u)` | `a×b` | `cross(a, b)` |
+| | | `a⊗b` | `outer(a, b)` |
+
 The form is checked before anything runs: shapes, units, and that every term has exactly
 one test function. It may be nonlinear in the unknowns; the kernel derives the Jacobian
 itself.
+
+## Operators of modules
+
+An installed module may add operators. In the form they are called by their name, like the
+built-in ones:
+
+```toml
+[equations]
+weak_form = "dt(u)*v*dx + q*past(u, c)*v*dx = f*v*dx"
+```
+
+Every operator has a class, which says what it acts on. An operator of the class `space` gets
+the values at the points of a cell. One of the class `time` gets the whole history of an
+unknown, which is its first argument, for equations with memory. More labels may follow, such as
+`time.memory.exponential`. `fem modules list --class time` lists the installed operators of a
+class and of those below it.
+
+The full name of an operator is `<module id>:<name>`. When two modules have an operator of the
+same name, or when you want a shorter one or a sign, `[operators]` says which is meant:
+
+```toml
+[operators]
+past = "mylab.memory:past"
+"Ψ" = "mylab.memory:past"
+```
+
+A name of your own cannot be the one of a built-in operator.
 
 ## Boundary conditions
 

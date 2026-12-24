@@ -35,6 +35,7 @@ use fem_plan::units::Val;
 use crate::conditions::Conditions;
 use crate::files::Data;
 use crate::points::{Held, Writer};
+use crate::whole::Whole;
 
 type Res<T> = Result<T, ErrorObject>;
 
@@ -129,6 +130,8 @@ pub struct Op {
     pub parts: Vec<Part>,
     /// Matrix or vector.
     pub out: OutKind,
+    /// The term it is to a module that assembles it as a whole.
+    pub whole: Option<&'static str>,
 }
 
 /// Plans and pattern without constraints, for unfolded matrices.
@@ -177,7 +180,21 @@ pub struct System {
     pub(crate) writers: Vec<Writer>,
     /// The last sum of named matrices, with its terms.
     last_sum: Mutex<Option<(Terms, CsrMatrix)>>,
+    /// What the time operators are at the times asked for since the last
+    /// accepted step (D-139).
+    time_values: Mutex<Vec<(u64, TimeValues)>>,
+    /// The formulation module that assembles the global system itself.
+    whole: Option<Whole>,
+    /// Cells a kernel gets at once, by the memory budget.
+    batch: usize,
 }
+
+/// Memory and weight of the time operators at one time, by the names the
+/// forms know them under.
+pub type TimeValues = Arc<BTreeMap<String, Vec<f64>>>;
+
+/// How many times a step may ask for before the oldest is asked again.
+const TIMES_KEPT: usize = 4;
 
 /// Coefficient and name of each matrix in a sum.
 type Terms = Vec<(f64, String)>;
@@ -223,7 +240,8 @@ impl Splitter<'_> {
         let bad = |m: String| ErrorObject::new(codes::PLAN_PROBLEM, m);
         let mut groups: BTreeMap<PlanKey, Vec<usize>> = BTreeMap::new();
         for (i, t) in form.terms.iter().enumerate() {
-            let tags = tag_ids(self.mesh, &t.measure.tags).map_err(bad)?;
+            let tags = tag_ids(self.mesh, &t.measure.tags)
+                .map_err(|m| ErrorObject::new(codes::PLAN_UNKNOWN_TAG, m))?;
             let test = test_of(&form.graph, t.expr)
                 .and_then(|v| form.test_fields.get(v))
                 .and_then(|f| self.field(f))
@@ -266,6 +284,7 @@ impl Splitter<'_> {
         Ok(Op {
             parts,
             out: OutKind::Vector,
+            whole: None,
         })
     }
 
@@ -282,6 +301,7 @@ impl Splitter<'_> {
         Ok(Op {
             parts,
             out: OutKind::Matrix,
+            whole: None,
         })
     }
 }
@@ -395,6 +415,8 @@ pub struct Operators {
     jacobian: Op,
     rhs: Option<Op>,
     rhs_jacobian: Option<Op>,
+    /// The module that assembles the global system itself.
+    whole: Option<(Arc<fem_host::Host>, fem_host::host::InstanceId, String)>,
 }
 
 impl Operators {
@@ -414,7 +436,11 @@ impl Operators {
                 None
             }
         };
-        let empty = |out| Op { parts: vec![], out };
+        let empty = |out| Op {
+            parts: vec![],
+            out,
+            whole: None,
+        };
         let mut named = BTreeMap::new();
         for &order in &forms.orders {
             let atoms = forms.eqs.iter().flat_map(|e| &e.time.atoms);
@@ -456,6 +482,7 @@ impl Operators {
             jacobian,
             rhs,
             rhs_jacobian,
+            whole: None,
         })
     }
 }
@@ -487,7 +514,14 @@ impl Operators {
             symmetric: m.symmetric,
             turn: Mutex::default(),
         });
-        let set = |op: &mut Op, term: &str| {
+        if m.whole {
+            self.whole = Some((host.clone(), id, m.label.clone()));
+        }
+        let set = |op: &mut Op, term: &'static str| {
+            if m.whole {
+                op.whole = Some(term);
+                return;
+            }
             for p in &mut op.parts {
                 let facets = p.kernel.needs().measure != MeasureKind::Dx;
                 p.kernel.need_geometry(GeomNeeds {
@@ -526,13 +560,18 @@ impl Operators {
 
     /// For a system that a module solved: nothing to assemble.
     pub fn none() -> Operators {
-        let empty = |out| Op { parts: vec![], out };
+        let empty = |out| Op {
+            parts: vec![],
+            out,
+            whole: None,
+        };
         Operators {
             named: BTreeMap::new(),
             residual: empty(OutKind::Vector),
             jacobian: empty(OutKind::Matrix),
             rhs: None,
             rhs_jacobian: None,
+            whole: None,
         }
     }
 }
@@ -551,7 +590,16 @@ impl System {
         ops: Operators,
         d: &mut Diags,
     ) -> Option<System> {
+        let budget = {
+            let st = store.lock().unwrap_or_else(|e| e.into_inner());
+            st.budget().limit()
+        };
+        let sizes = fields.iter().map(|f| {
+            let all = f.space.elements().iter();
+            all.map(|e| e.ndofs() * e.block_size()).max().unwrap_or(0)
+        });
         let mut sys = System {
+            batch: fem_assembly::batch_for(budget, sizes.max().unwrap_or(0)),
             mesh,
             fields,
             forms,
@@ -578,6 +626,8 @@ impl System {
             points: vec![],
             writers: vec![],
             last_sum: Mutex::default(),
+            time_values: Mutex::default(),
+            whole: None,
         };
         for (n, (_, v)) in &sys.forms.coeffs {
             let numbers: Option<Vec<f64>> = v
@@ -611,6 +661,17 @@ impl System {
         if sys.files.len() < sys.forms.tables.len() {
             return None;
         }
+        if let Some((host, id, label)) = ops.whole {
+            let (coeffs, files) = (&sys.forms.coeffs, &sys.files);
+            let w = Whole::new(host, id, label, &sys.mesh, &sys.fields, coeffs, files);
+            match w {
+                Ok(w) => sys.whole = Some(w),
+                Err(e) => {
+                    d.object(&e, "equations.use");
+                    return None;
+                }
+            }
+        }
         match sys.make_plans(ctx, true) {
             Ok(u) => {
                 sys.plans = u.plans;
@@ -639,7 +700,7 @@ impl System {
             })
             .collect::<Res<Vec<Constraints>>>()?;
         let mut plans = BTreeMap::new();
-        let size = self.forms.module.as_ref().map_or(0, |m| m.block);
+        let size = self.block_size();
         for p in self.ops().flat_map(|o| &o.parts) {
             if plans.contains_key(&p.key) {
                 continue;
@@ -648,7 +709,7 @@ impl System {
             let space = &self.fields[*f].space;
             let plan =
                 AssemblyPlan::new(ctx, space, *kind, tags, Some(&local[*f]), size).map_err(asm)?;
-            plans.insert(p.key.clone(), plan);
+            plans.insert(p.key.clone(), plan.batched(self.batch));
         }
         let mut blocks: BTreeMap<(&PlanKey, usize), Block<'_>> = BTreeMap::new();
         for p in self.ops().flat_map(|o| &o.parts) {
@@ -672,12 +733,13 @@ impl System {
     /// Has every kernel compiled (D-030). The reference evaluator stays for
     /// what the compiler does not take or gets wrong.
     pub fn compile(&mut self, c: &crate::compile::Compiler) -> Res<crate::compile::Counts> {
-        let zero = vec![0.0; self.n()];
+        let (zero, none) = (vec![0.0; self.n()], self.no_past());
         let mut counts = crate::compile::Counts::default();
         let mut done = Vec::new();
         for op in self.ops() {
             let at = At {
                 u: Some(&zero),
+                past: Some(&none),
                 ..At::time(self.conditions.start)
             };
             let made = self.with_integrals(&self.plans, &[(1.0, op)], at, |ints| {
@@ -694,6 +756,93 @@ impl System {
         }
         self.find_writers()?;
         Ok(counts)
+    }
+
+    /// Evaluates every compiled kernel and the reference evaluator on some
+    /// cells, at time `t` and state `u`: how many cells, and what differs.
+    pub fn compare_compiled(
+        &self,
+        ctx: &TaskCtx,
+        u: &[f64],
+        t: f64,
+    ) -> Res<(usize, Option<String>)> {
+        const BLOCKS: usize = 4;
+        const CELLS: usize = 8;
+        let few = |p: &AssemblyPlan| {
+            let step = p.work.len() / BLOCKS + 1;
+            let mut work: Vec<_> = p.work.iter().step_by(step).cloned().collect();
+            for w in &mut work {
+                w.cells.truncate(CELLS);
+                if let Some(m) = &mut w.minus {
+                    m.cells.truncate(CELLS);
+                }
+            }
+            AssemblyPlan {
+                measure: p.measure,
+                colours: (0..work.len() as u32).map(|k| vec![k]).collect(),
+                work,
+                at_once: p.at_once,
+                scratch: p.scratch,
+            }
+        };
+        let plans: BTreeMap<_, _> = self
+            .plans
+            .iter()
+            .map(|(k, p)| (k.clone(), few(p)))
+            .collect();
+        let (mut cells, mut worst) = (0, None);
+        for op in self.ops() {
+            if !op
+                .parts
+                .iter()
+                .any(|p| p.compiled.iter().any(Option::is_some))
+            {
+                continue;
+            }
+            cells += op.parts.iter().map(|p| plans[&p.key].len()).sum::<usize>();
+            let by = |compiled: bool| -> Res<Vec<f64>> {
+                self.with_integrals(&plans, &[(1.0, op)], At::state(t, u), |ints| {
+                    let ints: Vec<_> = ints
+                        .iter()
+                        .map(|(p, i)| {
+                            let own = if compiled { i.compiled } else { &[] };
+                            (
+                                *p,
+                                Integral {
+                                    compiled: own,
+                                    ..*i
+                                },
+                            )
+                        })
+                        .collect();
+                    match op.out {
+                        OutKind::Matrix => {
+                            let cons = self.constraints(t, 0)?;
+                            assemble_matrix(ctx, &self.pattern, &ints, Some(&cons)).map(|m| m.data)
+                        }
+                        _ => assemble_vector(ctx, &ints, None),
+                    }
+                    .map_err(asm)
+                })
+            };
+            let (a, b) = (by(true)?, by(false)?);
+            let most = b.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+            let off = a
+                .iter()
+                .zip(&b)
+                .map(|(x, y)| (x - y).abs())
+                .fold(0.0, f64::max);
+            // Sums of cells that cancel leave more rounding than one cell.
+            if !(off <= 1e-9 * most || off < f64::MIN_POSITIVE) && worst.is_none() {
+                let names: Vec<_> = op.parts.iter().map(|p| p.form.text()).collect();
+                worst = Some(format!(
+                    "at t = {t} the compiled kernels of {} differ from the reference evaluator by {:.1e} of the largest entry",
+                    names.join(" + "),
+                    off / most
+                ));
+            }
+        }
+        Ok((cells, worst))
     }
 
     fn place(&self, test: usize, trial: Option<usize>) -> Place {
@@ -771,6 +920,7 @@ impl System {
         u: Option<&'a [f64]>,
         extra: &'a BTreeMap<String, Vec<f64>>,
         held: &'a Held<'a>,
+        past: &'a BTreeMap<String, Vec<f64>>,
     ) -> Res<Vec<CoeffSource<'a>>> {
         let mut out = Vec::new();
         for c in &k.needs().coefficients {
@@ -814,6 +964,14 @@ impl System {
                         ));
                     }
                 }
+            } else if let Some(v) = past.get(&c.name) {
+                match self.remembered(&c.name) {
+                    Some(f) => CoeffSource::Field {
+                        space: &f.space,
+                        values: v,
+                    },
+                    None => CoeffSource::Constant(v),
+                }
             } else if let Some(v) = self.consts.get(&c.name) {
                 CoeffSource::Constant(v)
             } else if let Some((size, f)) = self.funcs.get(&c.name) {
@@ -832,6 +990,47 @@ impl System {
             out.push(s);
         }
         Ok(out)
+    }
+
+    /// The field whose memory a form knows as `name`.
+    fn remembered(&self, name: &str) -> Option<&FieldSpace> {
+        let mut all = self.forms.time_operators.iter();
+        let of = all.find(|o| o.used.memory == name)?;
+        self.field(&of.used.field)
+    }
+
+    /// What the time operators are at `t`, if somebody asked since the last
+    /// accepted step.
+    pub fn time_values(&self, t: f64) -> Option<TimeValues> {
+        let all = self.time_values.lock().unwrap_or_else(|e| e.into_inner());
+        let of = all.iter().find(|(at, _)| *at == t.to_bits());
+        of.map(|(_, v)| v.clone())
+    }
+
+    /// Sets them.
+    pub fn set_time_values(&self, t: f64, v: TimeValues) {
+        let mut all = self.time_values.lock().unwrap_or_else(|e| e.into_inner());
+        if all.len() == TIMES_KEPT {
+            all.remove(0);
+        }
+        all.push((t.to_bits(), v));
+    }
+
+    /// The history has grown: they are to be asked again.
+    pub fn forget_time_values(&self) {
+        let mut all = self.time_values.lock().unwrap_or_else(|e| e.into_inner());
+        all.clear();
+    }
+
+    /// Without a history: no memory, no weight.
+    pub(crate) fn no_past(&self) -> TimeValues {
+        let mut out = BTreeMap::new();
+        for o in &self.forms.time_operators {
+            let n = self.field(&o.used.field).map_or(0, |f| f.space.num_dofs());
+            out.insert(o.used.memory.clone(), vec![0.0; n]);
+            out.insert(o.used.weight.clone(), vec![0.0]);
+        }
+        Arc::new(out)
     }
 
     /// The operator of a weak-form term with coefficient fields a module
@@ -853,6 +1052,15 @@ impl System {
             sym.coefficient(n, ncomp, *unit);
         }
         let form = fem_form::parse_form(text, &sym).map_err(frm)?;
+        if let Some(u) = form.time_uses.first() {
+            return Err(ErrorObject::new(
+                codes::FORM_UNSUPPORTED,
+                format!(
+                    "{} acts on the history of a field; only the equations of the problem can use it",
+                    u.op
+                ),
+            ));
+        }
         let split = Splitter {
             fields: &self.fields,
             mesh: &self.mesh,
@@ -873,8 +1081,9 @@ impl System {
                 let cons = self.field_constraints(*f, self.conditions.start, 0)?;
                 let space = &self.fields[*f].space;
                 let plan =
-                    AssemblyPlan::new(ctx, space, *kind, tags, Some(&cons), 0).map_err(asm)?;
-                out.insert(p.key.clone(), plan);
+                    AssemblyPlan::new(ctx, space, *kind, tags, Some(&cons), self.block_size())
+                        .map_err(asm)?;
+                out.insert(p.key.clone(), plan.batched(self.batch));
             }
         }
         Ok(out)
@@ -943,7 +1152,10 @@ impl System {
                 Some(f) => f.source().order(0, test),
                 None => 0,
             },
-            _ => self.field(&c.name).map_or(0, order),
+            _ => {
+                let f = self.field(&c.name).or_else(|| self.remembered(&c.name));
+                f.map_or(0, order)
+            }
         });
         test + trial + coef.max().unwrap_or(0)
     }
@@ -963,9 +1175,14 @@ impl System {
             .flat_map(|(c, op)| op.parts.iter().map(move |p| (*c, p)))
             .collect();
         let held = self.held(terms)?;
+        let past = match at.past {
+            _ if self.forms.time_operators.is_empty() => Arc::default(),
+            Some(v) => v.clone(),
+            None => self.time_values(at.t).unwrap_or_default(),
+        };
         let sources = parts
             .iter()
-            .map(|(_, p)| self.sources(&p.kernel, at.u, extra, &held))
+            .map(|(_, p)| self.sources(&p.kernel, at.u, extra, &held, &past))
             .collect::<Res<Vec<_>>>()?;
         let ints: Vec<(&AssemblyPlan, Integral<'_>)> = parts
             .iter()
@@ -998,6 +1215,10 @@ impl System {
     /// dofs, D-090).
     pub fn matrix(&self, ctx: &TaskCtx, terms: &[(f64, &Op)], at: At<'_>) -> Res<CsrMatrix> {
         let cons = self.constraints(at.t, 0)?;
+        if self.by_module(terms).is_some() {
+            let raw = self.raw_matrix(ctx, terms, at)?;
+            return fem_assembly::fold_matrix(&cons, &raw, &self.pattern).map_err(asm);
+        }
         self.with_integrals(&self.plans, terms, at, |ints| {
             if ints.is_empty() {
                 let mut m = CsrMatrix::zeros(self.pattern.clone());
@@ -1029,6 +1250,17 @@ impl System {
         Ok(m)
     }
 
+    /// Cells per block; a module may take fewer than usual (0: any number).
+    fn block_size(&self) -> usize {
+        self.forms.module.as_ref().map_or(0, |m| m.block)
+    }
+
+    /// Whether a module makes the global matrices: then there is another
+    /// one, without the constraints, next to each.
+    pub fn is_whole(&self) -> bool {
+        self.whole.is_some()
+    }
+
     /// `sum c_k op_k` with every row and column as assembled, constraints
     /// not applied. It has a pattern of its own.
     pub fn raw_matrix(&self, ctx: &TaskCtx, terms: &[(f64, &Op)], at: At<'_>) -> Res<CsrMatrix> {
@@ -1037,6 +1269,13 @@ impl System {
             let _ = self.unfolded.set(u);
         }
         let raw = self.unfolded.get().expect("just set");
+        if let Some((w, terms)) = self.by_module(terms) {
+            let mut m = CsrMatrix::zeros(raw.pattern.clone());
+            for (c, term) in terms {
+                w.add_matrix(term, c, at, &mut m)?;
+            }
+            return Ok(m);
+        }
         self.with_integrals(&raw.plans, terms, at, |ints| {
             if ints.is_empty() {
                 return Ok(CsrMatrix::zeros(raw.pattern.clone()));
@@ -1045,9 +1284,20 @@ impl System {
         })
     }
 
+    /// The terms of a sum that a module assembles as a whole.
+    fn by_module(&self, terms: &[(f64, &Op)]) -> Option<(&Whole, Vec<(f64, &'static str)>)> {
+        let of: Option<Vec<_>> = terms.iter().map(|(c, op)| Some((*c, op.whole?))).collect();
+        Some((self.whole.as_ref()?, of.filter(|l| !l.is_empty())?))
+    }
+
     /// The diagonal lumped matrix of an operator (HRZ, D-101): constrained
     /// entries are 1.
     pub fn lumped(&self, ctx: &TaskCtx, op: &Op, t: f64) -> Res<Vec<f64>> {
+        if op.whole.is_some() {
+            let m = "a lumped matrix is made of element matrices, and the formulation module assembles the global system itself";
+            let e = ErrorObject::new(codes::FORM_UNSUPPORTED, m);
+            return Err(e.with_hint("take the consistent matrix (params of the time integrator)"));
+        }
         let cons = self.constraints(t, 0)?;
         self.with_integrals(&self.plans, &[(1.0, op)], At::time(t), |ints| {
             fem_assembly::assemble_hrz(ctx, ints, Some(&cons)).map_err(asm)
@@ -1062,12 +1312,15 @@ impl System {
         x: &[f64],
         at: At<'_>,
     ) -> Res<Vec<f64>> {
-        let y = self.with_integrals(&self.plans, terms, at, |ints| {
-            if ints.is_empty() {
-                return Ok(vec![0.0; self.n()]);
-            }
-            apply_action(ctx, ints, x, None).map_err(asm)
-        })?;
+        let y = match self.by_module(terms) {
+            Some(_) => self.raw_matrix(ctx, terms, at)?.matvec(x),
+            None => self.with_integrals(&self.plans, terms, at, |ints| {
+                if ints.is_empty() {
+                    return Ok(vec![0.0; self.n()]);
+                }
+                apply_action(ctx, ints, x, None).map_err(asm)
+            })?,
+        };
         fold_vector(&self.constraints(at.t, 0)?, &y).map_err(asm)
     }
 
@@ -1119,6 +1372,9 @@ impl System {
 
     /// The same as it is assembled, the constraints not folded in.
     pub fn raw_vector(&self, ctx: &TaskCtx, op: &Op, at: At<'_>) -> Res<Vec<f64>> {
+        if let Some((w, terms)) = self.by_module(&[(1.0, op)]) {
+            return w.vector(terms[0].1, self.n(), at);
+        }
         self.with_integrals(&self.plans, &[(1.0, op)], at, |ints| {
             if ints.is_empty() {
                 return Ok(vec![0.0; self.n()]);
@@ -1257,6 +1513,8 @@ pub struct At<'a> {
     pub u: Option<&'a [f64]>,
     /// Coefficients a module built, by name (core.assemble.term).
     pub coefficients: Option<&'a BTreeMap<String, Vec<f64>>>,
+    /// The time operators, when not those of `t`.
+    pub past: Option<&'a TimeValues>,
 }
 
 impl<'a> At<'a> {
@@ -1270,7 +1528,7 @@ impl<'a> At<'a> {
         At {
             t,
             u: Some(u),
-            coefficients: None,
+            ..At::default()
         }
     }
 
@@ -1278,8 +1536,8 @@ impl<'a> At<'a> {
     pub fn with(t: f64, coefficients: &'a BTreeMap<String, Vec<f64>>) -> At<'a> {
         At {
             t,
-            u: None,
             coefficients: Some(coefficients),
+            ..At::default()
         }
     }
 
@@ -1288,7 +1546,7 @@ impl<'a> At<'a> {
         At {
             t,
             u,
-            coefficients: None,
+            ..At::default()
         }
     }
 }

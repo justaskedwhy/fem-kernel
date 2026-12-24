@@ -11,6 +11,12 @@
 #define SCALE 1.0
 #endif
 
+/* Calls that are right all the same, for one that goes wrong in the run. */
+#ifndef RIGHT
+#define RIGHT 0
+#endif
+static int calls;
+
 typedef struct {
     char *s;
     size_t n, room;
@@ -63,9 +69,10 @@ static int call(void *state, const fem_host_api *host, const char *method, const
     if (rc == 0) {
         double *y = (double *)result->ptr;
         const char *p = reply + 1;
+        double scale = __atomic_add_fetch(&calls, 1, __ATOMIC_RELAXED) > RIGHT ? SCALE : 1.0;
         for (size_t k = 0; k < result->len / 8; k++) {
             char *end;
-            y[k] = SCALE * strtod(p, &end);
+            y[k] = scale * strtod(p, &end);
             p = end + 1;
         }
     } else {

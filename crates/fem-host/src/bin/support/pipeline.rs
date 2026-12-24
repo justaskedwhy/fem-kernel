@@ -37,7 +37,7 @@ impl Call<'_> {
         a.and_then(|a| a.to_vec()).map_err(|e| fail(e.to_string()))
     }
 
-    fn indices(&self, port: &str, path: &str) -> Res<Vec<i32>> {
+    pub fn indices(&self, port: &str, path: &str) -> Res<Vec<i32>> {
         let a = self.input(port)?.array(path);
         a.and_then(|a| a.to_vec()).map_err(|e| fail(e.to_string()))
     }
@@ -118,11 +118,11 @@ impl<'a> Make<'a> {
         self.with(path, shape, Data::F64(unit, v.to_vec()))
     }
 
-    fn i32(self, path: &str, shape: &[usize], v: &[i32]) -> Make<'a> {
+    pub fn i32(self, path: &str, shape: &[usize], v: &[i32]) -> Make<'a> {
         self.with(path, shape, Data::I32(v.to_vec()))
     }
 
-    fn i64(self, path: &str, shape: &[usize], v: &[i64]) -> Make<'a> {
+    pub fn i64(self, path: &str, shape: &[usize], v: &[i64]) -> Make<'a> {
         self.with(path, shape, Data::I64(v.to_vec()))
     }
 
@@ -181,7 +181,7 @@ pub fn run(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Option<Res<(Value, Ou
         "values" => one("values", bc_values(a, c)),
         "constraints" => one("constraints", bc_rows(a, c)),
         "compile" => one("library", compile(a, c)),
-        "local" | "local_facets" | "action" => Some(formulation::run(a, c)),
+        "local" | "local_facets" | "action" | "assemble" => Some(formulation::run(a, c)),
         "run" if c.module.starts_with("test.whole") => Some(whole(a, m, c)),
         "apply" if c.module.starts_with("test.cells") => one("mesh", own_cells(a, c)),
         "describe" | "tabulate" | "rule" if c.module.starts_with("test.big") => big(a, c),
@@ -587,7 +587,8 @@ fn poisson(points: &[f64], cells: &[i32]) -> Vec<f64> {
 
 /// Builds `kernel.c` around the form with the C compiler. The slot's params
 /// say where the reference evaluator's library is (`reference`) and give a
-/// `scale` for a kernel that is wrong. It counts its builds in `log`.
+/// `scale` for a kernel that is wrong, from the first call on or after some
+/// that are `right`. It counts its builds in `log`.
 fn compile(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
     let io = |e: std::io::Error| fail(e.to_string());
     let conf = |k: &str| c.params["config"][k].as_str().unwrap_or_default();
@@ -611,6 +612,10 @@ fn compile(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
         .arg(format!(
             "-DSCALE={}",
             c.params["config"]["scale"].as_f64().unwrap_or(1.0)
+        ))
+        .arg(format!(
+            "-DRIGHT={}",
+            c.params["config"]["right"].as_u64().unwrap_or(0)
         ))
         .arg(format!("-I{}", here.join("fem-host/include").display()))
         .arg(format!(

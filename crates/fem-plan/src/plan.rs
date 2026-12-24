@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::checks;
 use crate::diag::Diags;
+use crate::estimate::{Estimate, estimate};
 use crate::expect::Expectations;
 use crate::formulation::ModuleForm;
 use crate::graph::{self, TaskGraph};
@@ -37,6 +38,10 @@ pub struct Plan {
     pub expect: Expectations,
     /// What runs, in what order: fem-exec runs from this (D-131).
     pub graph: TaskGraph,
+    /// What the run will hold, when the problem file tells.
+    pub estimate: Option<Estimate>,
+    /// Objects made in shared memory, for modules that are processes.
+    pub shared: std::collections::BTreeSet<String>,
     /// plan.json.
     pub json: Value,
 }
@@ -89,7 +94,7 @@ pub fn plan(
     if let Some(m) = &formulation {
         if !m.writes.is_empty() && !m.is_asked() {
             d.warn(
-                codes::PLAN_PROBLEM,
+                fem_ids::warnings::PLAN_STATE_KEPT,
                 "equations.use",
                 format!(
                     "{} is not asked for new values of {}, because it has no term rest; they stay as they start",
@@ -150,9 +155,14 @@ pub fn plan(
         d,
     );
     checks::conditions(&problem.doc, ucx, &pipe, &forms, d);
+    if let Some(t) = &times {
+        checks::start(&problem.doc, ucx, &forms, t.start, d);
+    }
+    checks::free_motion(&problem.doc, &pipe, &forms, d);
     checks::pairing(&pipe, &forms, d);
     checks::settings(&problem.doc, &pipe, &forms, d);
     checks::finite_differences(&forms, d);
+    checks::operators(host, &pipe, &forms, times.is_some(), d);
     if let Some(s) = pipe.solver().filter(|_| problem.resume) {
         let m = format!(
             "{} solves on its own, so there is no checkpoint to go on from",
@@ -184,6 +194,16 @@ pub fn plan(
         cores,
     });
     let mut json = plan_json(problem, &pipe, &forms, times.as_ref(), &graph, cores);
+    let shared = graph.shared(&|slot| {
+        let all = pipe.uses();
+        let u = all.into_iter().find(|u| u.slot == slot)?;
+        host.planned_tier(&u.record)
+    });
+    json["memory"]["shared"] = json!(shared);
+    let estimate = estimate(&pipe, &forms, expect.study.as_ref(), dims[0]);
+    if let Some(e) = &estimate {
+        json["memory"]["estimate"] = e.json();
+    }
     if !forms.stepped() && !forms.eigen {
         json["nonlinear"] = json!({
             "rtol": nonlinear.rtol, "atol": nonlinear.atol,
@@ -199,6 +219,8 @@ pub fn plan(
         nonlinear,
         expect,
         graph,
+        estimate,
+        shared,
         json,
     })
 }
@@ -281,6 +303,7 @@ fn plan_json(
             "orders": forms.orders,
             "classical": forms.classical(),
             "nonlinear": forms.nonlinear,
+            "operators": forms.operators(),
         },
         "time": times.map(|t| json!({
             "start": t.start, "end": t.end, "dt0": t.dt0, "max_rejects": t.max_rejects,
@@ -293,7 +316,7 @@ fn plan_json(
                 MemLimit::Bytes(b) => json!(b),
                 MemLimit::Percent(p) => json!(format!("{p}%")),
             },
-            "estimate": "sized after the mesh stage (mesh size is known only then): pattern, state, outputs and kernel scratch are reserved before the solve starts",
+            "estimate": Value::Null,
         },
         "grants": {
             "cores": cores, "scheduler_threads": 1, "io_threads": s.io_threads,

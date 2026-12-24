@@ -11,7 +11,7 @@ use fem_mesh::{RefCell, RefCellRegistry};
 use fem_schema::generated::problem::{
     ConstraintKind, ConvergenceVary, Eigen, OutputTimes, ProblemFile, Slot,
 };
-use fem_schema::{ErrorObject, suggest};
+use fem_schema::{ErrorObject, Severity, closest, suggest};
 use serde_json::{Map, Value as Json, json};
 
 use crate::diag::Diags;
@@ -255,7 +255,7 @@ fn slot(
         match fem_host::negotiate::seconds(t, fem_units::UnitTable::builtin()) {
             Ok(t) => host.set_timeout(name, t),
             Err(e) => {
-                d.error(codes::PLAN_PROBLEM, &format!("{name}.timeout"), e);
+                d.error(codes::PLAN_BAD_VALUE, &format!("{name}.timeout"), e);
             }
         }
     }
@@ -509,7 +509,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             _ if !kept("bc") => {}
             ConstraintKind::Periodic if c.pairs.is_empty() => {
                 let msg = "a periodic constraint needs pairs of boundary tags: pairs = [[\"left\", \"right\"]]";
-                d.error(codes::PLAN_PROBLEM, &name, msg);
+                d.error(codes::PLAN_MISSING_KEY, &name, msg);
             }
             ConstraintKind::Periodic => {}
             kind => {
@@ -861,7 +861,7 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
                     };
                     if v < start || v > end {
                         d.error(
-                            codes::PLAN_PROBLEM,
+                            codes::PLAN_BAD_VALUE,
                             &format!("output.times.at[{k}]"),
                             "output time outside [start, end]",
                         );
@@ -1036,6 +1036,10 @@ pub fn check_forms(
     match (&pipe.integrator, transient) {
         _ if pipe.solver().is_some() => {}
         (_, true) if forms.eigen => {}
+        // Its module was looked for and has an error of its own.
+        (None, true)
+            if d.of(Severity::Error)
+                .any(|x| x.path.starts_with("time_integrator")) => {}
         (None, true) => {
             let m = "the weak form has time derivatives, and no time integrator is chosen";
             let x = d.error(codes::PLAN_TIME_SYSTEM, "time_integrator", m);
@@ -1141,9 +1145,13 @@ pub fn check_forms(
             continue;
         };
         let names: Vec<String> = forms.fields.iter().map(|x| x.name.clone()).collect();
-        let x = d.error(codes::PLAN_PROBLEM, &format!("output.fields[{k}]"), msg);
+        let x = d.error(
+            codes::PLAN_UNKNOWN_FIELD,
+            &format!("output.fields[{k}]"),
+            msg,
+        );
         x.suggestion = suggest(f, &names).map(|s| format!("did you mean `{s}`?"));
-        x.help = Some(format!("the fields are {}", names.join(", ")));
+        x.help = Some(format!("the fields are {}", closest(f, &names)));
     }
     // Initial conditions (D-036).
     let need = forms.max_order.ceil() as usize;
@@ -1169,12 +1177,7 @@ pub fn check_forms(
         let points = forms.points.iter().map(|f| f.name.clone());
         let all = forms.fields.iter().map(|f| f.name.clone());
         let all: Vec<String> = all.chain(points).collect();
-        d.no_field(
-            codes::PLAN_INITIAL_CONDITIONS,
-            &format!("initial.{n}"),
-            n,
-            &all,
-        );
+        d.no_field(&format!("initial.{n}"), n, &all);
     }
     for f in &forms.fields {
         let name = &f.name;
@@ -1300,13 +1303,13 @@ pub fn newton(doc: &ProblemFile, forms: &Forms, d: &mut Diags) -> NewtonSettings
     };
     if forms.stepped() || forms.eigen {
         d.error(
-            codes::PLAN_PROBLEM,
+            codes::PLAN_UNUSED_KEY,
             "nonlinear",
             "[nonlinear] is for stationary problems: a time integrator has its own Newton settings (its params), an eigenvalue problem has none",
         );
     }
     let mut bad = |key: &str, m: &str| {
-        d.error(codes::PLAN_PROBLEM, &format!("nonlinear.{key}"), m);
+        d.error(codes::PLAN_BAD_VALUE, &format!("nonlinear.{key}"), m);
     };
     if let Some(v) = n.rtol {
         if !(v > 0.0 && v.is_finite()) {
@@ -1420,7 +1423,7 @@ fn check_eigen(
         }
     }
     let mut bad = |at: &str, m: &str| {
-        d.error(codes::PLAN_PROBLEM, at, m);
+        d.error(codes::PLAN_BAD_VALUE, at, m);
     };
     match (&e.target, which == "target") {
         (None, true) => bad("eigen.which", "which = \"target\" needs a target"),

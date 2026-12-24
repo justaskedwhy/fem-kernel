@@ -22,7 +22,7 @@ pub enum TransportError {
         msg: String,
     },
     /// The process died or closed its socket.
-    #[error("module {module} stopped (exit code {code:?}, signal {signal:?}); last stderr lines:\n{}", stderr.join("\n"))]
+    #[error("module {module} stopped ({}){}", how(*code, *signal), said(stderr))]
     Closed {
         /// The module.
         module: ModuleId,
@@ -61,7 +61,7 @@ pub enum TransportError {
     #[error("passing a memory descriptor failed: {0}")]
     FdPass(String),
     /// A T0 program exited with an error.
-    #[error("T0 command {command:?} failed (exit code {code:?}); last stderr lines:\n{}", stderr.join("\n"))]
+    #[error("T0 command `{}` failed ({}){}", command.join(" "), how(*code, None), said(stderr))]
     T0Failed {
         /// The command line.
         command: Vec<String>,
@@ -115,5 +115,32 @@ impl TransportError {
             msg: msg.into(),
             bytes: String::from_utf8_lossy(&bytes[..n]).into_owned(),
         }
+    }
+}
+
+/// How a process ended.
+fn how(code: Option<i32>, signal: Option<i32>) -> String {
+    let name = |s| match s {
+        4 => " (illegal instruction)",
+        6 => " (abort)",
+        7 => " (bus error)",
+        8 => " (arithmetic error)",
+        9 => " (killed, often for lack of memory)",
+        11 => " (segmentation fault)",
+        15 => " (terminated)",
+        _ => "",
+    };
+    match (code, signal) {
+        (_, Some(s)) => format!("signal {s}{}", name(s)),
+        (Some(c), _) => format!("exit code {c}"),
+        _ => "it closed the connection".into(),
+    }
+}
+
+/// What a process wrote last.
+fn said(stderr: &[String]) -> String {
+    match stderr {
+        [] => " and wrote nothing to stderr".into(),
+        l => format!("; its last lines on stderr:\n{}", l.join("\n")),
     }
 }

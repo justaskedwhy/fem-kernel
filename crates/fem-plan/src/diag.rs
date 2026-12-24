@@ -3,7 +3,7 @@
 
 use fem_ids::{ErrorCode, codes};
 use fem_schema::diag::{Span, locate_in};
-use fem_schema::{Diagnostic, Diagnostics, ErrorObject, Severity, suggest};
+use fem_schema::{Diagnostic, Diagnostics, ErrorObject, Severity, closest, is_cut, suggest};
 
 /// What the user wrote: the files that make up a problem, and the values
 /// given on the command line.
@@ -42,6 +42,8 @@ pub struct Diags {
     pub list: Diagnostics,
     /// What they point into.
     pub sources: Sources,
+    /// Codes of warnings nobody wants to see (`[diagnostics] allow`).
+    pub allow: Vec<String>,
 }
 
 impl Diags {
@@ -50,6 +52,7 @@ impl Diags {
         Diags {
             list: Diagnostics::default(),
             sources,
+            allow: vec![],
         }
     }
 
@@ -107,10 +110,11 @@ impl Diags {
     }
 
     /// An error about a field that is not there, with the ones that are.
-    pub fn no_field(&mut self, code: ErrorCode, path: &str, name: &str, known: &[String]) {
+    pub fn no_field(&mut self, path: &str, name: &str, known: &[String]) {
+        let code = codes::PLAN_UNKNOWN_FIELD;
         let d = self.error(code, path, format!("{name} is not an unknown field"));
         d.suggestion = suggest(name, known).map(|s| format!("did you mean `{s}`?"));
-        d.help = Some(format!("the unknowns are {}", known.join(", ")));
+        d.help = Some(format!("the unknowns are {}", closest(name, known)));
     }
 
     /// An error object from another crate, at `path`.
@@ -129,8 +133,29 @@ impl Diags {
                 x.span = span;
                 x.notes.extend(notes);
             }
+            if let Some(h) = x.help.as_mut().filter(|h| is_cut(h)) {
+                h.push_str(" (`fem keys` lists them)");
+            }
             self.list.0.push(x);
         }
+    }
+
+    /// Takes out the warnings with these codes, and later ones.
+    pub fn allow(&mut self, codes: &[String]) {
+        self.allow = codes.to_vec();
+        self.sift();
+    }
+
+    /// Takes out the warnings that are allowed; the log keeps them.
+    pub fn sift(&mut self) {
+        let allow = &self.allow;
+        self.list.0.retain(|x| {
+            let keep = x.severity == Severity::Error || !allow.iter().any(|c| c == x.code.as_str());
+            if !keep {
+                tracing::info!(target: "plan", code = x.code.as_str(), "allowed: {}", x.message);
+            }
+            keep
+        });
     }
 
     /// True if any is an error.
@@ -177,21 +202,9 @@ impl Diags {
             .collect()
     }
 
-    /// As error objects, for run.json.
-    pub fn notes(&self, severity: Severity) -> Vec<(String, String)> {
-        self.list
-            .0
-            .iter()
-            .filter(|d| d.severity == severity)
-            .map(|d| {
-                let at = if d.path.is_empty() {
-                    String::new()
-                } else {
-                    format!(" (at {})", d.path)
-                };
-                (d.code.as_str().to_string(), format!("{}{at}", d.message))
-            })
-            .collect()
+    /// The findings of one severity.
+    pub fn of(&self, severity: Severity) -> impl Iterator<Item = &Diagnostic> {
+        self.list.0.iter().filter(move |d| d.severity == severity)
     }
 }
 

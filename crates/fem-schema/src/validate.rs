@@ -74,6 +74,8 @@ fn collect(
     strictness: Strictness,
 ) -> Vec<Problem> {
     let mut out: Vec<Problem> = Vec::new();
+    // Keys that are not there, and keys that look like a slip for another.
+    let (mut absent, mut meant) = (Vec::new(), Vec::new());
     for err in validator.iter_errors(value) {
         let segments: Vec<String> = err.instance_path().iter().map(|s| s.to_string()).collect();
         let path = dotted(value, &segments);
@@ -90,6 +92,8 @@ fn collect(
                         Strictness::Strict => codes::SCHEMA_UNKNOWN_KEY,
                         Strictness::Lenient => continue,
                     };
+                    let near = suggest(key, &allowed);
+                    meant.extend(near.clone().map(|n| (path.clone(), n)));
                     let place = if path.is_empty() {
                         "the document".to_string()
                     } else {
@@ -99,9 +103,9 @@ fn collect(
                         code,
                         path: key_path,
                         message: format!("unknown key `{key}` in {place}"),
-                        suggestion: suggest(key, &allowed).map(|s| format!("did you mean `{s}`?")),
+                        suggestion: near.map(|s| format!("did you mean `{s}`?")),
                         help: (!allowed.is_empty())
-                            .then(|| format!("keys allowed here: {}", allowed.join(", "))),
+                            .then(|| format!("keys allowed here: {}", closest(key, &allowed))),
                         key: Some(key.clone()),
                     });
                 }
@@ -115,7 +119,16 @@ fn collect(
                 let mut p = Problem::invalid(path, format!("{given} is not a value of this key"));
                 let near = given.as_str().and_then(|g| suggest(g, &names));
                 p.suggestion = near.map(|s| format!("did you mean \"{s}\"?"));
-                p.help = Some(format!("one of {}", names.join(", ")));
+                let given = given.as_str().unwrap_or_default();
+                p.help = Some(format!("one of {}", closest(given, &names)));
+                out.push(p);
+            }
+            jsonschema::error::ValidationErrorKind::Required { property } => {
+                let key = property.as_str().unwrap_or_default().to_string();
+                absent.push((out.len(), (path.clone(), key)));
+                let mut p = Problem::invalid(path, err.to_string());
+                p.help = description_at(schema, err.schema_path().as_str())
+                    .map(|d| format!("expected: {d}"));
                 out.push(p);
             }
             _ => {
@@ -124,6 +137,12 @@ fn collect(
                     .map(|d| format!("expected: {d}"));
                 out.push(p);
             }
+        }
+    }
+    // A misspelled key is one mistake, not also a missing one.
+    for (at, key) in absent.iter().rev() {
+        if meant.contains(key) {
+            out.remove(*at);
         }
     }
     // One report per place and message, in document order of discovery.
@@ -196,6 +215,27 @@ pub fn suggest(key: &str, allowed: &[String]) -> Option<String> {
         .filter(|(d, a)| near(*d, a))
         .min_by_key(|(d, a)| (*d, a.chars().last() != key.chars().last(), (*a).clone()))
         .map(|(_, a)| a.clone())
+}
+
+/// The names for a help line: all of a short list, the three closest to
+/// `key` of a long one, with the number of the others.
+pub fn closest(key: &str, all: &[String]) -> String {
+    if all.len() <= 8 {
+        return all.join(", ");
+    }
+    let mut by: Vec<&String> = all.iter().collect();
+    by.sort_by_key(|a| (edit_distance(key, a), (*a).clone()));
+    let first = [by[0].as_str(), by[1], by[2]].join(", ");
+    format!("{first}{}{} more", AND, all.len() - 3)
+}
+
+/// Stands before the number of names that [`closest`] left out.
+const AND: &str = " and ";
+
+/// True if a help line ends in a list that [`closest`] cut.
+pub fn is_cut(help: &str) -> bool {
+    let n = help.strip_suffix(" more").and_then(|h| h.rsplit_once(AND));
+    n.is_some_and(|(_, n)| n.parse::<usize>().is_ok())
 }
 
 /// Levenshtein distance over characters.

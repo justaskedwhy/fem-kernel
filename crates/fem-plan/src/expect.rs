@@ -219,13 +219,13 @@ impl Expectations {
                             out.exact.insert(f.clone(), v);
                         }
                         Err(e) => {
-                            d.error(codes::PLAN_PROBLEM, &p, e);
+                            d.error(codes::PLAN_BAD_VALUE, &p, e);
                         }
                     }
                     continue;
                 }
                 let known: Vec<String> = names.iter().map(|n| n.0.clone()).collect();
-                d.no_field(codes::PLAN_PROBLEM, &p, f, &known);
+                d.no_field(&p, f, &known);
                 continue;
             };
             match ucx.values(v, *ncomp) {
@@ -234,7 +234,7 @@ impl Expectations {
                     out.exact.insert(f.clone(), v);
                 }
                 Err(e) => {
-                    d.error(codes::PLAN_PROBLEM, &p, e);
+                    d.error(codes::PLAN_BAD_VALUE, &p, e);
                 }
             }
         }
@@ -249,7 +249,7 @@ impl Expectations {
                     if let Some(f) = needs {
                         if !exact.contains_key(f) {
                             d.error(
-                                codes::PLAN_PROBLEM,
+                                codes::PLAN_MISSING_KEY,
                                 p,
                                 format!("{s} needs the exact solution: add [expect.exact] {f} = {{ expr = ... }}"),
                             );
@@ -258,7 +258,7 @@ impl Expectations {
                     Some(q)
                 }
                 Err(e) => {
-                    d.error(codes::PLAN_PROBLEM, p, e);
+                    d.error(codes::PLAN_BAD_VALUE, p, e);
                     None
                 }
             }
@@ -303,7 +303,7 @@ impl Expectations {
             let (value, unit) = match ucx.quantity(&e.value) {
                 Ok(v) => v,
                 Err(m) => {
-                    d.error(codes::PLAN_PROBLEM, &p, m);
+                    d.error(codes::PLAN_BAD_VALUE, &p, m);
                     continue;
                 }
             };
@@ -313,7 +313,7 @@ impl Expectations {
                     a
                 }),
                 Err(m) => {
-                    d.error(codes::PLAN_PROBLEM, &p, m);
+                    d.error(codes::PLAN_BAD_VALUE, &p, m);
                     continue;
                 }
             };
@@ -327,7 +327,7 @@ impl Expectations {
             }
             if e.rtol.is_none() && atol.is_none() {
                 d.error(
-                    codes::PLAN_PROBLEM,
+                    codes::PLAN_MISSING_KEY,
                     &p,
                     "say how close: add rtol, atol or both",
                 );

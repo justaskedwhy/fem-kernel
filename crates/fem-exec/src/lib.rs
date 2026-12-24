@@ -31,6 +31,7 @@ pub mod points;
 mod sched;
 pub mod services;
 pub mod system;
+mod whole;
 
 use std::path::PathBuf;
 
@@ -40,6 +41,7 @@ use serde_json::Value;
 
 pub use arbiter::TaskArbiter;
 pub use exec::Prepared;
+pub use fem_plan::estimate::line as memory_line;
 pub use fem_plan::{Diags, PlanOptions, RunFolder};
 
 /// How a run ended; maps onto exit codes (D-092, L-54).

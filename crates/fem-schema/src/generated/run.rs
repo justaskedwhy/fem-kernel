@@ -65,6 +65,13 @@ pub struct CallRecord {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub peak_memory: ::std::option::Option<u64>,
+    #[doc = "Of a service call: kernel, or the module that answered"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub provider: ::std::option::Option<::std::string::String>,
     #[doc = "The params named seed or <name>_seed, those of the module's slot too: what a rerun needs for the same random numbers"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub seeds: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
@@ -74,6 +81,13 @@ pub struct CallRecord {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub stage: ::std::option::Option<::std::string::String>,
+    #[doc = "Of a service call: the version of the service"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub version: ::std::option::Option<::std::string::String>,
 }
 #[doc = "BLAKE3 of the manifest of the module that was called"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -300,20 +314,30 @@ impl ::std::str::FromStr for ModuleUseTier {
     }
 }
 #[doc = "`Note`"]
-#[derive(
-    :: serde :: Deserialize,
-    :: serde :: Serialize,
-    Clone,
-    Debug,
-    Eq,
-    Hash,
-    Ord,
-    PartialEq,
-    PartialOrd,
-)]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Note {
+    #[doc = "The key of the problem file it is about"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub at: ::std::option::Option<::std::string::String>,
+    #[doc = "What led to it, the first cause last"]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub causes: ::std::vec::Vec<Note>,
     pub code: ::std::string::String,
+    #[doc = "The numbers behind it, by name"]
+    #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
+    pub details: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    #[doc = "How to fix it"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub hint: ::std::option::Option<::std::string::String>,
     pub message: ::std::string::String,
     #[serde(
         default,
@@ -321,6 +345,13 @@ pub struct Note {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub module: ::std::option::Option<::std::string::String>,
+    #[doc = "The stage that failed"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub stage: ::std::option::Option<::std::string::String>,
 }
 #[doc = "`Output`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]

@@ -17,6 +17,15 @@ use crate::{AssemblyError, Block, Result};
 /// Default cells (or facets) per block of work.
 pub const DEFAULT_BLOCK: usize = 256;
 
+/// Cells (or facets) a kernel with `dofs` rows gets at once, so that the
+/// local matrices of 32 threads take no more than an eighth of the memory
+/// budget; at most [`DEFAULT_BLOCK`].
+pub fn batch_for(budget: u64, dofs: usize) -> usize {
+    let each = (dofs * dofs * 8).max(1) as u64;
+    let n = budget / 8 / 32 / each;
+    usize::try_from(n).map_or(DEFAULT_BLOCK, |n| n.clamp(1, DEFAULT_BLOCK))
+}
+
 /// The '-' side of a block of interior facets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MinusSide {
@@ -46,6 +55,24 @@ pub struct Work {
     pub minus: Option<MinusSide>,
 }
 
+impl Work {
+    /// The same work, `n` cells (or facets) at a time.
+    pub(crate) fn pieces(&self, n: usize) -> impl Iterator<Item = Work> + '_ {
+        let n = n.max(1);
+        self.cells.chunks(n).enumerate().map(move |(k, cells)| {
+            let minus = self.minus.as_ref().map(|m| MinusSide {
+                cells: m.cells[k * n..][..cells.len()].to_vec(),
+                ..m.clone()
+            });
+            Work {
+                cells: cells.to_vec(),
+                minus,
+                ..self.clone()
+            }
+        })
+    }
+}
+
 /// Cells or facets of one measure, cut into blocks and coloured (LLD 12
 /// `AssemblyPlan`). Built once per (space, measure, tags, constraints) and
 /// reused every step.
@@ -57,6 +84,10 @@ pub struct AssemblyPlan {
     pub work: Vec<Work>,
     /// Indices into `work` per colour; colours run in order.
     pub colours: Vec<Vec<u32>>,
+    /// Cells (or facets) a kernel gets at once. A block with more is done
+    /// in pieces, one after the other, so that a small budget changes
+    /// neither the colours nor the order of any sum.
+    pub at_once: usize,
     /// Bytes of scratch one block needs at most (an estimate for the
     /// memory budget; fem-plan reserves it).
     pub scratch: usize,
@@ -132,8 +163,19 @@ impl AssemblyPlan {
             measure,
             work,
             colours,
+            at_once: usize::MAX,
             scratch: max_cells * max_dofs * max_dofs * 8,
         })
+    }
+
+    /// The same plan with at most `n` cells per kernel call.
+    pub fn batched(mut self, n: usize) -> AssemblyPlan {
+        let largest = self.work.iter().map(|w| w.cells.len()).max().unwrap_or(0);
+        if n < largest {
+            self.scratch = self.scratch / largest * n;
+            self.at_once = n;
+        }
+        self
     }
 
     /// Items (cells or facets) in the plan.
@@ -424,4 +466,17 @@ pub(crate) fn sparsity(
         indices,
         key: fem_ids::Hash256(*h.finalize().as_bytes()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DEFAULT_BLOCK, batch_for};
+
+    #[test]
+    fn blocks_shrink_only_when_memory_is_short() {
+        assert_eq!(batch_for(8 << 30, 24), DEFAULT_BLOCK);
+        // 32 blocks of 28 cells with 24 x 24 numbers: an eighth of 32 MiB.
+        assert_eq!(batch_for(32 << 20, 24), 28);
+        assert_eq!(batch_for(1 << 10, 24), 1);
+    }
 }

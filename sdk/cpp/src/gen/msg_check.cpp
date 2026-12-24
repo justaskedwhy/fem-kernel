@@ -105,6 +105,11 @@ bool check_service(const std::string& name, const json* params, const json* resu
         if (result != nullptr) core::HistoryReadResult::parse(*result, "core.history.read");
         return true;
     }
+    if (name == "core.history.times") {
+        if (params != nullptr) core::HistoryTimesParams::parse(*params, "core.history.times");
+        if (result != nullptr) core::HistoryTimesResult::parse(*result, "core.history.times");
+        return true;
+    }
     if (name == "core.linalg.eigen") {
         if (params != nullptr) core::LinalgEigenParams::parse(*params, "core.linalg.eigen");
         if (result != nullptr) core::LinalgEigenResult::parse(*result, "core.linalg.eigen");

@@ -19,6 +19,8 @@ struct HistoryInfoResult;
 struct HistoryOpenParams;
 struct HistoryOpenResult;
 struct HistoryReadParams;
+struct HistoryTimesParams;
+struct HistoryTimesResult;
 struct LinalgFactorizeResult;
 struct LogMessageParams;
 struct LogProgressParams;
@@ -200,6 +202,25 @@ struct HistoryReadParams {
 
     /// Reads and checks it; throws `schema.invalid`.
     static HistoryReadParams parse(const json& j, const std::string& at = "HistoryReadParams");
+    json to_json() const;
+};
+
+struct HistoryTimesParams {
+    Handle handle{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static HistoryTimesParams parse(const json& j, const std::string& at = "HistoryTimesParams");
+    json to_json() const;
+};
+
+struct HistoryTimesResult {
+    /// Step of each entry
+    std::vector<std::int64_t> steps{};
+    /// Time of each entry, the newest first, as the weights of core.history.combine
+    std::vector<double> times{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static HistoryTimesResult parse(const json& j, const std::string& at = "HistoryTimesResult");
     json to_json() const;
 };
 

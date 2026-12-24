@@ -119,6 +119,8 @@ class linalg:
     eigen_not_converged = Code("linalg.eigen_not_converged", "numerical")
     #: Iterative linear solve hit its limit
     not_converged = Code("linalg.not_converged", "numerical")
+    #: With --validate strict: the solution of a linear solver does not solve the system
+    residual = Code("linalg.residual", "invalid_output")
     #: Matrix singular or factorization broke down
     singular = Code("linalg.singular", "numerical")
 
@@ -168,16 +170,24 @@ class nonlinear:
 
 
 class plan:
+    #: A value cannot be read, or is outside of what the key can be
+    bad_value = Code("plan.bad_value", "invalid_params")
     #: Plan-time buffers do not fit the budget
     budget = Code("plan.budget", "invalid_input")
+    #: A file named in the problem cannot be used
+    file = Code("plan.file", "invalid_params")
     #: Initial data missing for the time order, or not matching constraints
     initial_conditions = Code("plan.initial_conditions", "invalid_input")
     #: Writing plan.json failed
     json_ = Code("plan.json", "internal")
+    #: A key or table that this problem needs is not there
+    missing_key = Code("plan.missing_key", "invalid_params")
     #: use does not resolve to an installed module
     module_missing = Code("plan.module_missing", "invalid_params")
     #: Something the design has and this kernel does not do yet; docs/deferred.md lists each case
     not_supported = Code("plan.not_supported", "unsupported")
+    #: A weak form names an operator that more than one module provides
+    operator_ambiguous = Code("plan.operator_ambiguous", "invalid_params")
     #: Ports cannot be wired
     port_mismatch = Code("plan.port_mismatch", "invalid_input")
     #: Problem file fails a plan-time rule
@@ -188,6 +198,12 @@ class plan:
     span = Code("plan.span", "invalid_input")
     #: Integrator does not accept the TimeSystem
     time_system = Code("plan.time_system", "unsupported")
+    #: A name that is not a field of the problem
+    unknown_field = Code("plan.unknown_field", "invalid_params")
+    #: A tag that the mesh does not have
+    unknown_tag = Code("plan.unknown_tag", "invalid_params")
+    #: A key that does nothing in this problem
+    unused_key = Code("plan.unused_key", "invalid_params")
 
 
 class problem:
@@ -239,6 +255,11 @@ class registry:
     update_blocked = Code("registry.update_blocked", "invalid_params")
     #: Same id@version, different content hash
     version_reused = Code("registry.version_reused", "invalid_input")
+
+
+class replay:
+    #: A replayed call does something else than it did in the run
+    differs = Code("replay.differs", "invalid_output")
 
 
 class runtime:
@@ -306,12 +327,16 @@ class space:
 class step:
     #: Step result status not accepted, rejected or stop
     bad_status = Code("step.bad_status", "invalid_output")
+    #: A new solution has NaN or infinity in it; says who gave it first
+    nonfinite = Code("step.nonfinite", "numerical")
     #: An exact integrator did not land on a requested output time
     output_time_missed = Code("step.output_time_missed", "invalid_output")
     #: Integrator stepped past t_end
     past_end = Code("step.past_end", "invalid_output")
     #: More than [time] max_rejects rejections in a row
     rejected_too_often = Code("step.rejected_too_often", "numerical")
+    #: The solution blows up because the time step is too large for the integrator
+    unstable = Code("step.unstable", "numerical")
 
 
 class store:
@@ -418,10 +443,18 @@ class warnings:
 
 
     class plan:
+        #: Nothing holds a component of a field: the solution is not unique and the matrix is singular
+        free_motion = Code("plan.free_motion", None)
+        #: Params of a module that this problem never runs
+        idle_params = Code("plan.idle_params", None)
         #: More initial-data entries than the time order needs
         initial_extra = Code("plan.initial_extra", None)
         #: Fixed dt of a grid integrator does not divide the output interval
         output_dt_mismatch = Code("plan.output_dt_mismatch", None)
+        #: A formulation module has qp_state fields that nothing updates
+        state_kept = Code("plan.state_kept", None)
+        #: A module's manifest says nothing of the params it was given
+        unchecked_params = Code("plan.unchecked_params", None)
 
 
     class registry:
@@ -495,6 +528,7 @@ ALL = {
     "linalg.breakdown": linalg.breakdown,
     "linalg.eigen_not_converged": linalg.eigen_not_converged,
     "linalg.not_converged": linalg.not_converged,
+    "linalg.residual": linalg.residual,
     "linalg.singular": linalg.singular,
     "mesh.array": mesh.array,
     "mesh.cellmap_missing": mesh.cellmap_missing,
@@ -512,16 +546,23 @@ ALL = {
     "module.unhandled_exception": module.unhandled_exception,
     "nonlinear.diverged": nonlinear.diverged,
     "nonlinear.not_converged": nonlinear.not_converged,
+    "plan.bad_value": plan.bad_value,
     "plan.budget": plan.budget,
+    "plan.file": plan.file,
     "plan.initial_conditions": plan.initial_conditions,
     "plan.json": plan.json_,
+    "plan.missing_key": plan.missing_key,
     "plan.module_missing": plan.module_missing,
     "plan.not_supported": plan.not_supported,
+    "plan.operator_ambiguous": plan.operator_ambiguous,
     "plan.port_mismatch": plan.port_mismatch,
     "plan.problem": plan.problem,
     "plan.service_missing": plan.service_missing,
     "plan.span": plan.span,
     "plan.time_system": plan.time_system,
+    "plan.unknown_field": plan.unknown_field,
+    "plan.unknown_tag": plan.unknown_tag,
+    "plan.unused_key": plan.unused_key,
     "problem.empty": problem.empty,
     "problem.include_conflict": problem.include_conflict,
     "problem.include_missing": problem.include_missing,
@@ -543,6 +584,7 @@ ALL = {
     "registry.id_reserved": registry.id_reserved,
     "registry.update_blocked": registry.update_blocked,
     "registry.version_reused": registry.version_reused,
+    "replay.differs": replay.differs,
     "runtime.budget": runtime.budget,
     "runtime.cancelled": runtime.cancelled,
     "runtime.invalid_config": runtime.invalid_config,
@@ -569,9 +611,11 @@ ALL = {
     "space.share_mismatch": space.share_mismatch,
     "space.units": space.units,
     "step.bad_status": step.bad_status,
+    "step.nonfinite": step.nonfinite,
     "step.output_time_missed": step.output_time_missed,
     "step.past_end": step.past_end,
     "step.rejected_too_often": step.rejected_too_often,
+    "step.unstable": step.unstable,
     "store.alloc": store.alloc,
     "store.cache_corrupt": store.cache_corrupt,
     "store.checkpoint": store.checkpoint,

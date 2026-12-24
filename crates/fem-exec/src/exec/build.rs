@@ -162,7 +162,12 @@ impl Run {
         if blocks.all(|b| known.contains(&b["cell_type"])) {
             return Ok(mesh);
         }
-        let new = rename_cells(&mesh, Rename::BuiltIn, &self.pipe.cells, &self.eng.alloc);
+        let new = rename_cells(
+            &mesh,
+            Rename::BuiltIn,
+            &self.pipe.cells,
+            &self.eng.alloc_of("mesh"),
+        );
         let new = new.map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
         Ok(new.map_or(mesh, Arc::new))
     }
@@ -174,7 +179,13 @@ impl Run {
         match from {
             "pxf-1" => Ok(mesh),
             _ => fem_mesh::Orderings::builtin()
-                .convert(&mesh, from, "pxf-1", &self.pipe.cells, &self.eng.alloc)
+                .convert(
+                    &mesh,
+                    from,
+                    "pxf-1",
+                    &self.pipe.cells,
+                    &self.eng.alloc_of("mesh"),
+                )
                 .map(Arc::new)
                 .map_err(|e| {
                     ErrorObject::new(e.code(), e.to_string())
@@ -202,7 +213,7 @@ impl Run {
             &new,
             Rename::LikeIn(&mesh),
             &self.pipe.cells,
-            &self.eng.alloc,
+            &self.eng.alloc_of("mesh"),
         );
         let own = own.map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
         self.mesh = Some(own.map_or(new, Arc::new));
@@ -299,10 +310,14 @@ impl Run {
     /// The messages of a pool task that called the module `u`. Errors are
     /// the node's own as long as another module can take over.
     fn note_of(&mut self, u: &SlotUse, d: Diags) -> Res<Flow> {
-        let first = d.notes(fem_schema::Severity::Error).into_iter().next();
+        let first = d.of(fem_schema::Severity::Error).next();
         match first {
-            Some((code, m)) if !u.fallback.is_empty() => {
-                let e = ErrorObject::new(fem_plan::diag::static_code(&code), m);
+            Some(x) if !u.fallback.is_empty() => {
+                let m = match x.path.as_str() {
+                    "" => x.message.clone(),
+                    at => format!("{} (at {at})", x.message),
+                };
+                let e = ErrorObject::new(x.code, m);
                 Err(e.with_module(u.record.id.as_str()).with_stage(u.stage))
             }
             _ => Ok(self.note(d)),
@@ -314,6 +329,7 @@ impl Run {
         for x in d.list.0 {
             self.d.list.push(x);
         }
+        self.d.sift();
         self.checked()
     }
 
@@ -656,6 +672,10 @@ impl Run {
         // largest plan must fit next to what is live.
         let scratch = sys.plans.values().map(|p| p.scratch as u64).max();
         let need = sys.pattern.nnz() as u64 * 8 * 2 + sys.n() as u64 * 8 * 8 + scratch.unwrap_or(0);
+        let need = match sys.is_whole() {
+            true => need + sys.pattern.nnz() as u64 * 8 * 2,
+            false => need,
+        };
         {
             let mut st = self.eng.store();
             // Without room for the stored matrices they are applied

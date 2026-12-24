@@ -35,6 +35,7 @@ pub(super) struct TimeLoop {
     /// The energy at the start and its largest relative change, when asked
     /// for.
     energy: Option<(f64, f64)>,
+    pub trend: watch::Trend,
 }
 
 /// The load loop.
@@ -53,7 +54,7 @@ pub(super) struct Start {
     pub next_out: usize,
 }
 
-fn no_loop() -> ErrorObject {
+pub(super) fn no_loop() -> ErrorObject {
     ErrorObject::new(codes::PLAN_PROBLEM, "a step outside of the time loop")
 }
 
@@ -201,6 +202,7 @@ impl Run {
     }
 
     pub(super) fn commit_solution(&mut self) -> Res<Flow> {
+        self.compare_kernels(&self.u.clone(), self.t)?;
         self.commit_points(&self.u, self.t)?;
         self.due.push(Due::now(self.u.clone(), self.t, 0));
         self.last = Some((std::mem::take(&mut self.u), self.t));
@@ -211,7 +213,9 @@ impl Run {
     pub(super) fn begin_newton(&mut self) -> Res<()> {
         let u = std::mem::take(&mut self.u);
         let set = self.eng.newton_settings();
-        self.newton = Some(Newton::new(self.eng.system()?, &u, self.t, set)?);
+        let sys = self.eng.system()?;
+        self.eng.time_operators(&self.host, &sys, self.t)?;
+        self.newton = Some(Newton::new(sys, &u, self.t, set)?);
         Ok(())
     }
 
@@ -234,16 +238,9 @@ impl Run {
                     return Err(e);
                 }
             }
-            let (it, norms) = (n.iterations(), n.norms.clone());
+            let e = n.gave_up(t);
             r.end_newton();
-            Err(ErrorObject::new(
-                codes::NONLINEAR_NOT_CONVERGED,
-                format!(
-                    "Newton did not converge in {it} iterations at t = {t} (residuals {norms:?})"
-                ),
-            )
-            .with_stage("solve")
-            .with_hint("raise [nonlinear] max_iterations, loosen its rtol or atol, set its line_search = true, or start closer with [initial] or load steps"))
+            Err(e)
         }))
     }
 
@@ -293,6 +290,7 @@ impl Run {
         self.t = times.start;
         self.u = self.initial_state(&sys, 0, self.t, false)?;
         self.start_points(&sys, self.t)?;
+        self.eng.remember(&sys, &self.u, self.t, 0)?;
         self.due.push(Due::now(self.u.clone(), self.t, 0));
         let n = ((times.end - times.start) / times.dt0 - 1e-9).ceil();
         self.loads = Loads {
@@ -328,10 +326,12 @@ impl Run {
 
     pub(super) fn commit_load(&mut self) -> Res<Flow> {
         self.written.clear();
+        self.compare_kernels(&self.u.clone(), self.t)?;
         self.commit_points(&self.u, self.t)?;
         let times = self.times.as_ref().expect("stepped");
         let (k, t) = (self.loads.k, self.t);
         self.steps = k;
+        self.eng.remember(&*self.eng.system()?, &self.u, t, k)?;
         // An output time between two steps is written at the later one.
         let due = times.outputs[self.loads.next_out..]
             .iter()
@@ -484,6 +484,7 @@ impl Run {
             .map(|k| self.initial_state(&sys, k, t, true))
             .collect::<Res<Vec<_>>>()?;
         self.start_points(&sys, t)?;
+        self.eng.remember(&sys, &states[0], t, 0)?;
         self.due.push(Due::now(states[0].clone(), t, 0));
         self.start_loop(Start {
             states,
@@ -520,6 +521,7 @@ impl Run {
             step: None,
             stopped: false,
             energy,
+            trend: watch::Trend::default(),
         });
         Ok(Flow::Next)
     }
@@ -561,21 +563,28 @@ impl Run {
         let l = self.time.as_ref().ok_or_else(no_loop)?;
         let times = self.times.as_ref().expect("transient");
         let t_next_output = times.outputs.get(l.next_out).copied().unwrap_or(times.end);
-        let mut spec = CallSpec::run("step")
-            .param("t", json!(l.t))
-            .param("dt", json!(l.dt))
-            .param("t_next_output", json!(t_next_output))
-            .param("t_end", json!(times.end));
+        let mut states = Vec::new();
         for (k, slot) in l.state.committed().iter().enumerate() {
             let v = self.eng.vector(&Engine::read_slot(slot)?, unit)?;
-            spec = spec.input(&list_item("state", k), v);
+            states.push((list_item("state", k), v));
         }
-        spec.stage = Some(fem_ids::StageId::new("solve"));
+        let (t, dt, end) = (l.t, l.dt, times.end);
+        let spec = || CallSpec {
+            inputs: states.clone(),
+            stage: Some(fem_ids::StageId::new("solve")),
+            ..CallSpec::run("step")
+                .param("t", json!(t))
+                .param("dt", json!(dt))
+                .param("t_next_output", json!(t_next_output))
+                .param("t_end", json!(end))
+        };
         let id = l
             .integrator
             .ok_or_else(|| blame(ErrorObject::new(codes::PLAN_PROBLEM, "not initialized"), m))?;
         let stage = self.eng.store().begin_step().map_err(store_err)?;
-        match self.host.call(id, spec) {
+        let out = self.host.call(id, spec());
+        let out = out.and_then(|o| self.finite_step(&o, m, t).map(|()| o));
+        match out {
             Ok(out) => {
                 self.time.as_mut().ok_or_else(no_loop)?.step = Some((stage, out));
                 Ok(Flow::Next)
@@ -591,7 +600,7 @@ impl Run {
                     return retry;
                 }
                 let _ = self.checkpoint();
-                Err(e)
+                Err(self.first_nonfinite(id, spec(), e))
             }
         }
     }
@@ -624,7 +633,7 @@ impl Run {
         Ok(Flow::EndIteration)
     }
 
-    fn discard(&self, stage: StepStage) {
+    pub(super) fn discard(&self, stage: StepStage) {
         stage.discard(&mut self.eng.store());
         self.eng.take_emitted();
     }
@@ -740,7 +749,10 @@ impl Run {
                 return Err(blame(e, m));
             }
         };
-        if let Err(e) = self.write_points(&sys, &u, t_new) {
+        let old = Engine::read_slot(&l.state.committed()[0])?;
+        let sound = self.steady(m, &old, &u, t_new, taken);
+        let sound = sound.and_then(|()| self.compare_kernels(&u, t_new));
+        if let Err(e) = sound.and_then(|()| self.write_points(&sys, &u, t_new)) {
             self.discard(stage);
             return Err(e);
         }
@@ -753,6 +765,7 @@ impl Run {
         l.rejects = 0;
         l.t = t_new;
         self.steps += 1;
+        self.eng.remember(&sys, &u, t_new, self.steps)?;
         self.eng.store().end_iteration();
         for (te, ue) in self.eng.take_emitted() {
             self.due.push(Due::now(ue, te, self.steps));

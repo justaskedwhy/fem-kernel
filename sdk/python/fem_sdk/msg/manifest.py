@@ -46,7 +46,7 @@ class Manifest(Closed):
     conformance: ManifestConformance | None = _F(default=None, description="What `fem conform` needs to know about this module (D-116)")
     entry: ManifestEntry
     error: list[AuthorError] | None = None
-    geometry: dict[str, Any] | None = _F(default=None, description="Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097). `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key")
+    geometry: dict[str, Any] | None = _F(default=None, description="Meshers: JSON Schema (as TOML) for the problem file's [geometry] table (D-097). `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key. `x-cells` says how many cells it makes, for the memory estimate of `fem check`: `count`, `cell` and `order` name the parameters with the cells per axis of a box grid, the cell type and the order of the geometry, `default` the cell type of each dimension")
     interface: ManifestInterface
     macros: dict[str, str] | None = None
     manifest_version: Annotated[int, _F(ge=1)] = _F(description="1 for this spec")
@@ -131,11 +131,11 @@ class Operator(Closed):
 
     allow_fd: bool | None = _F(default=None, description="Without a derivative, the kernel may take central differences of the operator for a Jacobian; without either, form.no_derivative at plan time (D-086, L-37)")
     args: list[OperatorArg]
-    class_: Literal["space"] | None = _F(default=None, alias="class", description="What the operator acts on. Only space: it is evaluated at the points of a cell (D-138)")
-    derivative: Annotated[str, _F(pattern="^ext\\.")] | None = _F(default=None, description="Operator giving the derivative, called as d(args..., d_arg) (D-086)")
-    eval_service: Annotated[str, _F(pattern="^ext\\.")] | None = _F(default=None, description="Service that evaluates the operator at a batch of points, so the reference evaluator can use it (D-032)")
+    class_: Annotated[str, _F(pattern="^(space|time)(\\.[a-z0-9_]+)*$")] | None = _F(default=None, alias="class", description="What the operator acts on, then labels of your choice, such as time.memory.tempered (D-139). space: values at the points of a cell. time: the history of an unknown field, which is its first argument. The kernel reads the first part only")
+    derivative: Annotated[str, _F(pattern="^([A-Za-z_][A-Za-z0-9_]*|ext\\..+)$")] | None = _F(default=None, description="Operator of the module giving the derivative, called as d(args..., d_arg) (D-086)")
+    eval_service: Annotated[str, _F(pattern="^ext\\.")] | None = _F(default=None, description="Service of the module that evaluates the operator: at a batch of points (D-032), or, for the class time, its weight and memory at a time (D-139)")
     linear: bool | None = _F(default=None, description="Linear in all arguments jointly")
-    name: Annotated[str, _F(pattern="^ext\\.")] = _F(description="ext.<module id>.<op>")
+    name: Annotated[str, _F(pattern="^([A-Za-z_][A-Za-z0-9_]*|ext\\..+)$")] = _F(description="What a weak form calls the operator, such as tempered; its identity is <module id>:<name> (D-139). The full form ext.<module id>.<name> is read too")
     result: OperatorArg
 
 

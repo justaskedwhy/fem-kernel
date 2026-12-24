@@ -80,14 +80,14 @@ fn boundary_conditions_are_checked_while_planning() {
     wrong(
         &p,
         &bad,
-        "plan.problem",
+        "plan.unknown_field",
         &["checked.toml:", "did you mean `u`"],
     );
     let bad = with(&e1, "\"left\", \"right\"", "\"lfet\", \"right\"");
     wrong(
         &p,
         &bad,
-        "plan.problem",
+        "plan.unknown_tag",
         &["checked.toml:", "did you mean \"left\""],
     );
     // Tags the geometry names itself.
@@ -96,7 +96,7 @@ fn boundary_conditions_are_checked_while_planning() {
     wrong(
         &p,
         &bad,
-        "plan.problem",
+        "plan.unknown_tag",
         &["\"left\"", "its tags are inlet"],
     );
 }
@@ -182,12 +182,10 @@ fn modules_that_do_not_fit_are_refused_while_planning() {
     let sym = "[capabilities]\nmatrix_kinds = [\"spd\"]\n";
     let low = "[capabilities]\ncell_types = [\"tri\", \"quad\"]\nmax_degree = 1\n";
     let wedges = "[capabilities]\ncell_types = [\"wedge\"]\nmax_degree = 9\n";
-    let whole = "[capabilities]\nassembles_global = true\n";
     let p = Project::new()
         .module("test.spd", "linalg", sym)
         .module("test.low", "quadrature", low)
-        .module("test.wedges", "quadrature", wedges)
-        .module("test.global", "formulation", whole);
+        .module("test.wedges", "quadrature", wedges);
     let e1 = e1();
     // The convection term makes the matrix unsymmetric.
     let skew = with(
@@ -221,9 +219,6 @@ fn modules_that_do_not_fit_are_refused_while_planning() {
         "plan.port_mismatch",
         &["works on wedge cells"],
     );
-    let form = "weak_form = \"inner(grad(u), grad(v))*dx = f*v*dx\"";
-    let own = with(&e1, form, "use = \"test.global@^0.1\"");
-    wrong(&p, &own, "plan.not_supported", &["assembles_global"]);
     let order = format!(
         "{e1}\n[output]\nnode_ordering = \"gmsh\"\n[[writer]]\nuse = \"fem.ref.vtkhdf@^1\"\n"
     );
@@ -237,7 +232,7 @@ fn modules_that_do_not_fit_are_refused_while_planning() {
     wrong(
         &p,
         &retry,
-        "plan.problem",
+        "plan.unused_key",
         &["checked.toml:42:16", "needs a [time_integrator]"],
     );
     let idle =
@@ -462,11 +457,7 @@ eval_service = "ext.test.op.square.eval"
         &p,
         &own,
         "host.manifest",
-        &[
-            "class",
-            "\"time\" is not a value of this key",
-            "one of space",
-        ],
+        &["ext.test.op.square", "class time"],
     );
 }
 

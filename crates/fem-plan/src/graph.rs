@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use fem_host::Tier;
 use serde_json::{Value, json};
 
 use crate::expect::{Study, Vary};
@@ -304,6 +305,21 @@ impl TaskGraph {
     /// The first node that needs `object`.
     pub fn first_use(&self, object: &str) -> Option<u32> {
         self.uses.get(object)?.first().copied()
+    }
+
+    /// The objects that a module in another process reads: they are made in
+    /// shared memory, so that no call has to copy them (D-055). `tier` says
+    /// how the module of a slot will be called.
+    pub fn shared(&self, tier: &dyn Fn(&str) -> Option<Tier>) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for n in self.walk() {
+            if let NodeKind::Call { slot, .. } | NodeKind::Span { slot } = &n.kind {
+                if tier(slot) == Some(Tier::T1) {
+                    out.extend(n.reads.iter().cloned());
+                }
+            }
+        }
+        out
     }
 
     /// Every node, those of the loops after their loop.

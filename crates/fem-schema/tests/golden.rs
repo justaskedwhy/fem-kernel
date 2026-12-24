@@ -195,7 +195,8 @@ fn the_fourteen_descriptors() {
         assert!(types.contains(t), "{t}");
         assert_eq!(d.interface.as_str(), format!("{t}/1.0"));
         assert!(
-            d.operation.iter().any(|o| o.required == Some(true)),
+            // local or assemble, by the capability assembles_global.
+            *t == "formulation" || d.operation.iter().any(|o| o.required == Some(true)),
             "{t}: no required operation"
         );
         // every capability key has a default (interfaces doc, descriptor rules)

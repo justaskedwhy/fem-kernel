@@ -127,6 +127,11 @@ pub(crate) const BUILTINS: &[(&str, usize)] = &[
     ("dt_dist", 4),
 ];
 
+/// True for the name of a built-in operator.
+pub fn is_operator(name: &str) -> bool {
+    BUILTINS.iter().any(|(n, _)| *n == name)
+}
+
 impl Op {
     /// The operator for a built-in name called from the text.
     pub(crate) fn from_name(name: &str) -> Option<Op> {

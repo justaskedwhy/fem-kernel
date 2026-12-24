@@ -51,6 +51,54 @@ pub struct OpSig {
     /// `derivative` is given (D-086, L-37). Without either, a Jacobian
     /// that needs one fails with form.no_derivative.
     pub allow_fd: bool,
+    /// Who it is: `<module id>:<op>` (D-139).
+    pub id: String,
+    /// `space` or `time`, then labels for people: `time.memory.tempered`
+    /// (D-139). The kernel reads the first part only.
+    pub class: String,
+}
+
+impl OpSig {
+    /// The name without its module: what a weak form may write.
+    pub fn short(&self) -> &str {
+        self.id.rsplit(':').next().unwrap_or(&self.id)
+    }
+
+    /// True for an operator on the history of a field, not on its values at
+    /// a point.
+    pub fn in_time(&self) -> bool {
+        self.class.split('.').next() == Some("time")
+    }
+}
+
+/// An argument of a time operator after the field.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TimeArg {
+    /// A number.
+    Number(f64),
+    /// A constant scalar coefficient.
+    Coefficient(String),
+}
+
+/// One use of a time operator (class `time`, D-139). Its value at time t is
+/// `memory + weight * u(t)`: the memory comes from the states before t, the
+/// weight from the time steps. Both are known values of the form.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimeUse {
+    /// The operator, `ext.<module id>.<op>`.
+    pub op: String,
+    /// The unknown it acts on.
+    pub field: String,
+    /// The arguments after the field.
+    pub args: Vec<TimeArg>,
+    /// Name of the known field with the memory.
+    pub memory: String,
+    /// Name of the known number with the weight.
+    pub weight: String,
+    /// Shape and unit of the memory.
+    pub value: FieldInfo,
+    /// Unit of the weight.
+    pub weight_unit: Unit,
 }
 
 /// Every name a weak form may use.
@@ -78,6 +126,9 @@ pub struct Symbols {
     pub macros: BTreeMap<String, Macro>,
     /// Module operators by full name.
     pub ops: BTreeMap<String, OpSig>,
+    /// `[operators]`: other names for operators (D-137, D-139). The value is
+    /// the full name of a module operator or the name of a built-in one.
+    pub aliases: BTreeMap<String, String>,
 }
 
 impl Symbols {
@@ -96,6 +147,7 @@ impl Symbols {
             defines: Vec::new(),
             macros: BTreeMap::new(),
             ops: BTreeMap::new(),
+            aliases: BTreeMap::new(),
         }
     }
 
@@ -202,6 +254,26 @@ impl Symbols {
     pub fn op(&mut self, sig: OpSig) -> &mut Self {
         self.ops.insert(sig.name.clone(), sig);
         self
+    }
+
+    /// Lets a form write `name` for the operator `to`.
+    pub fn alias(&mut self, name: &str, to: &str) -> &mut Self {
+        self.aliases.insert(name.into(), to.into());
+        self
+    }
+
+    /// Lets a form read what the time operators of another one stand for.
+    pub fn time_uses(&mut self, uses: &[TimeUse]) -> &mut Self {
+        for u in uses {
+            self.known(&u.memory, u.value.shape, u.value.unit);
+            self.known(&u.weight, Shape::Scalar, u.weight_unit);
+        }
+        self
+    }
+
+    /// The module operators whose short name is `name`.
+    pub fn ops_called(&self, name: &str) -> Vec<&OpSig> {
+        self.ops.values().filter(|o| o.short() == name).collect()
     }
 
     /// The field a test function belongs to.

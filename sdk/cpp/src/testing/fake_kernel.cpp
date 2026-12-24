@@ -689,6 +689,15 @@ struct FakeKernel::Impl {
             else h.entries.erase(h.entries.end() - n, h.entries.end());
             return json::object();
         }
+        if (verb == "times") {
+            Values times;
+            std::vector<std::uint64_t> steps;
+            for (auto e = h.entries.rbegin(); e != h.entries.rend(); ++e) {
+                times.push_back(e->t.is_null() ? 0.0 : e->t.get<double>());
+                steps.push_back(e->step.is_null() ? 0 : e->step.get<std::uint64_t>());
+            }
+            return {{"times", times}, {"steps", steps}};
+        }
         if (verb == "info") {
             return {{"entries", have}, {"len", h.size}, {"bytes_ram", 8 * have * h.size}, {"bytes_disk", 0}};
         }

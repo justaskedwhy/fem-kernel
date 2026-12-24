@@ -11,8 +11,8 @@ checks = [
 
 [[operation]]
 name     = "local"
-required = true
-summary  = "One pair of a test and a trial field on one block of cells; the block's meta says which term and whether the kernel wants the matrix or the vector. All terms are on the left side of `... = 0`: the vector of `rest` is the residual at the given state (coefficients named like the unknowns), its matrix the derivative. A missing matrix is 0 between two fields. After a solution is accepted, out = qp_state asks once for the new values of the qp_state fields of the module's [[storage]]: a Field per field, with its name, location qp and values (cells, points, ...); a missing one keeps its values. Only the term rest is asked"
+required = false
+summary  = "What a module needs unless it has assemble. One pair of a test and a trial field on one block of cells; the block's meta says which term and whether the kernel wants the matrix or the vector. All terms are on the left side of `... = 0`: the vector of `rest` is the residual at the given state (coefficients named like the unknowns), its matrix the derivative. A missing matrix is 0 between two fields. After a solution is accepted, out = qp_state asks once for the new values of the qp_state fields of the module's [[storage]]: a Field per field, with its name, location qp and values (cells, points, ...); a missing one keeps its values. Only the term rest is asked"
 inputs   = { block = "CellBatch" }
 outputs  = { matrices = "LocalMatrices?", vectors = "LocalVectors?", qp_state = "Field[]?" }
 
@@ -30,6 +30,14 @@ summary  = "The matrices times u, without making them (capability action). u has
 inputs   = { block = "CellBatch", u = "Vector" }
 outputs  = { vectors = "LocalVectors" }
 
+[[operation]]
+name     = "assemble"
+required = false
+summary  = "In place of the others with the capability assembles_global (D-138): the matrix or vector (out) of one term of the whole system at time t, every row and column as assembled: the kernel folds the constraints in. fields has the name, the components and the first dof of each field, in the order of space; state holds all dofs in that numbering. coefficients are Fields with their name: at the mesh nodes, the cells or the dofs of the field they are read into. A matrix may have the entries of pattern, a zero matrix, or fewer"
+params   = { t = "number", term = "string", out = "string", fields = "object[]" }
+inputs   = { mesh = "Mesh", space = "DofMap[]", state = "Vector?", coefficients = "Field[]?", pattern = "CsrMatrix?" }
+outputs  = { matrix = "CsrMatrix?", vector = "Vector?" }
+
 [capabilities]
 deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
 max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
@@ -39,4 +47,4 @@ needs            = { type = "string[]", default = [], description = "interior_fa
 facets           = { type = "bool", default = false }
 action           = { type = "bool", default = false }
 multi_block      = { type = "bool", default = true, description = "false: a pipelined stream instead of one call per block (O-1)" }
-assembles_global = { type = "bool", default = false }
+assembles_global = { type = "bool", default = false, description = "It has assemble and makes the global matrices and vectors itself" }

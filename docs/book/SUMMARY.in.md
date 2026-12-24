@@ -38,5 +38,6 @@
 - [Commands and exit codes](reference/cli.md)
 - [Settings](reference/settings.md)
 - [The run folder](reference/run-folder.md)
+- [When a run fails](reference/diagnosis.md)
 - [Services](reference/services.md)
 - [Error codes](reference/errors.md)

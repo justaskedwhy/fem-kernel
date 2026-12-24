@@ -109,6 +109,7 @@ SERVICES = """
 "core.history.combine" = ">=1.0"
 "core.history.info" = ">=1.0"
 "core.history.read" = ">=1.0"
+"core.history.times" = ">=1.0"
 """
 
 
@@ -216,6 +217,7 @@ def test_history_entries_with_names_count_from_the_newest(module):
             assert [(e["k"], e["step"], e["t"]) for e in r.entries] == [(0, 2, 2.0), (1, 1, 1.0)]
             assert np.asarray(r.entries[1]["values"]["v"]).tolist() == [20.0]
             assert ctx.core.history.combine(h, [1.0, 0.0, 5.0], name="u")[0] == 8.0
+            assert ctx.core.history.times(h).times == [2.0, 1.0, 0.0]
             with pytest.raises(FemError):
                 ctx.core.history.append(h, u)
         return {"result": accept(), "state_new": [np.array(u) + 1]}

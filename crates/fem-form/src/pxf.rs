@@ -280,9 +280,12 @@ impl Reader<'_> {
                     FormError::UnknownOp(format!("WeakForm/1.0: unknown operator '{name}'"))
                 })?;
                 if let Op::Ext(n) = &o {
-                    if !self.sym.ops.contains_key(n) {
-                        return Err(FormError::UnknownOp(format!(
-                            "WeakForm/1.0: unknown operator '{n}'"
+                    let sig = self.sym.ops.get(n).ok_or_else(|| {
+                        FormError::UnknownOp(format!("WeakForm/1.0: unknown operator '{n}'"))
+                    })?;
+                    if sig.in_time() {
+                        return Err(FormError::Unsupported(format!(
+                            "WeakForm/1.0: '{n}' acts on the history of a field: a rewritten form can keep one, but not add one"
                         )));
                     }
                 }
@@ -398,6 +401,7 @@ pub fn from_json(meta: &Value, sym: &Symbols) -> Result<WeakForm> {
         fields: sym.trial.iter().cloned().collect(),
         terms,
         unit: Unit::ONE,
+        time_uses: vec![],
     };
     form.check_terms(None)?;
     form.unit = form.first_unit()?.unwrap_or(Unit::ONE);

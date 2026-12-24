@@ -14,7 +14,7 @@ use crate::graph::{ExprId, GeomQty, Graph, GraphCtx, NodeKind, Side, TimeOp};
 use crate::ops::{BUILTINS, Op};
 use crate::parse::{Ast, AstKind, BinOp, parse, parse_expr, split_define};
 use crate::shape::Shape;
-use crate::symbols::{FieldInfo, Symbols};
+use crate::symbols::{FieldInfo, OpSig, Symbols, TimeArg, TimeUse};
 
 /// Where a term is integrated.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -84,6 +84,8 @@ pub struct WeakForm {
     pub terms: Vec<Term>,
     /// Unit of every integrated term (integrand unit times measure unit).
     pub unit: Unit,
+    /// The time operators it uses (D-139), each once.
+    pub time_uses: Vec<TimeUse>,
 }
 
 impl WeakForm {
@@ -136,6 +138,7 @@ impl WeakForm {
             fields: base.fields.clone(),
             terms,
             unit: base.unit,
+            time_uses: base.time_uses.clone(),
         };
         form.check_terms(None)?;
         form.unit = form.first_unit()?.unwrap_or(base.unit);
@@ -232,6 +235,7 @@ struct Lower<'a> {
     g: Graph,
     defines: HashMap<String, ExprId>,
     env: Vec<HashMap<String, ExprId>>,
+    time_uses: Vec<TimeUse>,
 }
 
 const MAX_MACRO_DEPTH: usize = 32;
@@ -453,6 +457,10 @@ impl Lower<'_> {
                     .map_err(|e| at(src, sp, e));
             }
         }
+        let name = match self.sym.aliases.get(name) {
+            Some(n) => n.as_str(),
+            None => name,
+        };
         match name {
             "dt" | "dt2" => {
                 arity(1)?;
@@ -501,19 +509,20 @@ impl Lower<'_> {
                     .map_err(|e| at(src, sp, e))
             }
             _ => {
-                let op = if name.starts_with("ext.") {
-                    if self.sym.ops.contains_key(name) {
-                        Some(Op::Ext(name.into()))
-                    } else {
-                        None
+                let op = match Op::from_name(name) {
+                    Some(op) => Some(op),
+                    None => {
+                        module_op(self.sym, src, name, name_span)?.map(|o| Op::Ext(o.name.clone()))
                     }
-                } else {
-                    Op::from_name(name)
                 };
                 let Some(op) = op else {
                     let mut cands: Vec<&str> = BUILTINS.iter().map(|(n, _)| *n).collect();
                     cands.extend(self.sym.macros.keys().map(String::as_str));
-                    cands.extend(self.sym.ops.keys().map(String::as_str));
+                    cands.extend(self.sym.aliases.keys().map(String::as_str));
+                    match name.starts_with("ext.") {
+                        true => cands.extend(self.sym.ops.keys().map(String::as_str)),
+                        false => cands.extend(self.sym.ops.values().map(OpSig::short)),
+                    }
                     cands.extend(["dx", "ds", "dS"]);
                     let hint = did_you_mean(name, cands.into_iter())
                         .map(|s| format!("; did you mean '{s}'?"))
@@ -526,10 +535,138 @@ impl Lower<'_> {
                 for a in args {
                     ids.push(self.expr(src, a)?);
                 }
+                if let Op::Ext(n) = &op {
+                    let sig = &self.sym.ops[n];
+                    if sig.in_time() {
+                        return self.in_time(sig, &ids).map_err(|e| at(src, sp, e));
+                    }
+                }
                 self.g.op(op, &ids).map_err(|e| at(src, sp, e))
             }
         }
     }
+
+    /// A use of a time operator: `memory + weight * u` (D-139).
+    fn in_time(&mut self, sig: &OpSig, ids: &[ExprId]) -> Result<ExprId> {
+        let name = &sig.id;
+        let node = |id: &ExprId| self.g.node(*id);
+        if ids.len() != sig.args.len() || ids.is_empty() {
+            return Err(FormError::Shape(format!(
+                "{name} takes {} argument(s), found {}",
+                sig.args.len(),
+                ids.len()
+            )));
+        }
+        let NodeKind::Trial(field) = node(&ids[0]).kind.clone() else {
+            let s = sig.short();
+            return Err(FormError::TimeTerm(format!(
+                "{name} acts on the history of an unknown field, which its first argument has to be; for a derivative in space write grad({s}(u)), not {s}(grad(u))"
+            )));
+        };
+        let (shape, unit) = (node(&ids[0]).shape, node(&ids[0]).unit);
+        let mut args = Vec::new();
+        for (i, (id, want)) in ids.iter().zip(&sig.args).enumerate().skip(1) {
+            let n = node(id);
+            args.push(match &n.kind {
+                NodeKind::Const(x) => TimeArg::Number(*x),
+                NodeKind::Coef(c) if n.shape == Shape::Scalar => TimeArg::Coefficient(c.clone()),
+                _ => {
+                    return Err(FormError::TimeTerm(format!(
+                        "{name}: argument {} must be a number or a constant coefficient",
+                        i + 1
+                    )));
+                }
+            });
+            if n.unit != want.unit {
+                return Err(FormError::Units(format!(
+                    "{name}: argument {} must be in {}, found {}",
+                    i + 1,
+                    want.unit.canonical(),
+                    n.unit.canonical()
+                )));
+            }
+        }
+        // The operator is linear, so its units say what it multiplies by.
+        let units = |e: fem_units::UnitsError| FormError::Units(e.to_string());
+        let weight_unit = sig.result.unit.div(sig.args[0].unit).map_err(units)?;
+        let value = FieldInfo {
+            shape,
+            unit: unit.mul(weight_unit).map_err(units)?,
+        };
+        // One name per operator, field and arguments: every equation that
+        // has the same reads the same.
+        let mut key = format!("{}_{field}", sig.name.trim_start_matches("ext."));
+        for a in &args {
+            let _ = match a {
+                TimeArg::Number(x) => write!(key, "_{x}"),
+                TimeArg::Coefficient(c) => write!(key, "_{c}"),
+            };
+        }
+        let key: String = key
+            .chars()
+            .map(|c| match c {
+                '.' | ':' => '_',
+                '-' => 'm',
+                c => c,
+            })
+            .collect();
+        let used = TimeUse {
+            op: sig.name.clone(),
+            field,
+            args,
+            memory: format!("{key}_memory"),
+            weight: format!("{key}_weight"),
+            value,
+            weight_unit,
+        };
+        let g = &mut self.g;
+        let memory = g.leaf(NodeKind::Known(used.memory.clone()), shape, used.value.unit);
+        let weight = NodeKind::Known(used.weight.clone());
+        let weight = g.leaf(weight, Shape::Scalar, weight_unit);
+        let now = g.op(Op::Mul, &[weight, ids[0]])?;
+        let sum = g.op(Op::Add, &[memory, now])?;
+        if !self.time_uses.contains(&used) {
+            self.time_uses.push(used);
+        }
+        Ok(sum)
+    }
+}
+
+/// The module operator a form calls `name`: its full name, or its short
+/// one when only one module has it.
+fn module_op<'a>(sym: &'a Symbols, src: &str, name: &str, span: Span) -> Result<Option<&'a OpSig>> {
+    if let Some(o) = sym.ops.get(name) {
+        return Ok(Some(o));
+    }
+    let all: Vec<&'a OpSig> = sym.ops_called(name);
+    if all.len() < 2 {
+        return Ok(all.first().copied());
+    }
+    let many = match all.len() {
+        2 => "two".into(),
+        3 => "three".into(),
+        n => n.to_string(),
+    };
+    let wide = all.iter().map(|o| o.id.len()).max().unwrap_or(0);
+    let mut m = span.render(
+        src,
+        &format!("{many} modules provide the operator `{name}`"),
+    );
+    for o in &all {
+        let _ = write!(m, "\n  = {:wide$}   (class {})", o.id, o.class);
+    }
+    m.push_str("\n  = help: name each one in [operators], e.g.\n          [operators]");
+    for (i, o) in all.iter().enumerate() {
+        // Two owners may start with the same letter.
+        let key = match i {
+            0 => name.to_string(),
+            1 => format!("{name}_{}", o.id.chars().next().unwrap_or('2')),
+            _ => format!("{name}_{}", i + 1),
+        };
+        let pad = name.len() + 2;
+        let _ = write!(m, "\n          {key:pad$} = \"{}\"", o.id);
+    }
+    Err(FormError::AmbiguousOp(m))
 }
 
 fn flatten_sum<'a>(a: &'a Ast, sign: bool, out: &mut Vec<(bool, &'a Ast)>) {
@@ -604,6 +741,7 @@ pub fn lower(ast: &Ast, src: &str, sym: &Symbols) -> Result<WeakForm> {
         g: Graph::new(ctx),
         defines: HashMap::new(),
         env: Vec::new(),
+        time_uses: Vec::new(),
     };
     for d in &sym.defines {
         let (name, body) = split_define(d)?;
@@ -693,6 +831,7 @@ pub fn lower(ast: &Ast, src: &str, sym: &Symbols) -> Result<WeakForm> {
         fields,
         terms,
         unit: Unit::ONE,
+        time_uses: lw.time_uses,
     };
     form.check_terms(Some((src, &spans)))?;
     form.unit = form.first_unit()?.unwrap_or(Unit::ONE);
