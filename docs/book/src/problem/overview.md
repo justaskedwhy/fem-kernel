@@ -150,8 +150,18 @@ output is that of the last mesh, and it has the estimate of every cell. `report.
 cells, unknowns and estimate of every mesh under `adapt`. A problem in time is solved from its
 start on every mesh; the mesh does not change between time steps.
 
-`fem.ref.refine` splits only cells with straight sides, and leaves hanging nodes, to which the
-kernel fits the solution. [E15](../examples/E15_adaptive_l_shape.md) is an example.
+Here `fem.ref.refine` splits only cells with straight sides, and leaves hanging nodes, to which
+the kernel fits the solution. [E15](../examples/E15_adaptive_l_shape.md) is an example.
+
+## Surfaces and polygons
+
+The cells of a mesh file may have fewer dimensions than their coordinates: triangles in space
+make a surface. `grad` is then the gradient along the cells. `fem.ref.refine` can move the points
+of a surface out to a sphere, as in [E16](../examples/E16_sphere.md).
+
+A mesh of a module may also have polygons, convex and with 3 to 32 sides. The kernel has linear
+functions for them, and [element](../types/element.md) and [quadrature](../types/quadrature.md)
+modules with the capability `polytopes` can bring their own.
 
 ## Several files
 

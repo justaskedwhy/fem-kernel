@@ -151,6 +151,15 @@ def test_decay():
     assert abs(run.u[-1][0] - np.exp(-2.0)) < 0.1
 ```
 
+`FakeKernel("path/to/module")` takes the module by its folder, with the params its manifest
+allows. `fem_sdk.testing.fixtures` has the meshes of the kernel's own tests: `fixtures.names()`,
+`fixtures.mesh("square_tri")` and `fixtures.cell_batch("square_tri")`, the cells of a mesh as a
+formulation gets them. [A test that fails](testing.md#a-test-that-fails) in `fem conform` can be
+made again with `FakeKernel.replay`.
+
+Times such as `call.dt` are plain numbers in the unit `call.time_unit`; `call.quantity("dt")`
+has both.
+
 `fem_sdk.testing.conformance(folder, level="strict")` runs `fem conform` from a test.
 
 The [README of the SDK](https://github.com/justaskedwhy/fem-kernel/tree/main/sdk/python) has

@@ -62,6 +62,12 @@ develop.
 | `ctx.check_cancel()` | for long loops: throws when the user stops the run. Nothing else can stop a T2 module |
 | `throw fem::Error(fem::codes::linalg::singular, "...")` | what went wrong, with a [code](../reference/errors.md) |
 
+`in.dt()` and other times are plain numbers; `in.time_unit()` is their unit.
+
+A function that the kernel calls for every block of cells, such as `eval_cells`, runs thousands
+of times. With `--dev` the kernel warns once when it asks for a service, starts a batch or takes
+memory with `ctx.alloc` there. Do that in `setup` instead.
+
 `fem/eigen.hpp` and `fem/petsc.hpp` show the kernel's vectors and matrices to Eigen and PETSc
 without copies.
 
@@ -80,7 +86,12 @@ FEM_TEST(agrees_with_the_weak_form) {
 FEM_TEST_MAIN
 ```
 
-`reference` asks the kernel's own evaluator. `fem_add_conformance_tests()` adds `fem conform`
+`reference` asks the kernel's own evaluator. `fixtures::cell_batch("cube_hex")` gives the cells
+of a mesh of the kernel's own tests instead of random ones, and `fixtures::names()` lists the
+meshes. `FakeKernel` also takes the folder of a module, and then reads its manifest and finds the
+library. `#include <fem/replay.hpp>` makes the calls of a
+[failed test](testing.md#a-test-that-fails) again, under a debugger if you like; that header needs
+HDF5. `fem_add_conformance_tests()` adds `fem conform`
 and the standard examples to `ctest` when `fem` is on the PATH, and
 `fem::testing::conformance(folder, "strict")` does the first inside a test.
 

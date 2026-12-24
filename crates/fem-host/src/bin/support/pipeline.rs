@@ -251,13 +251,13 @@ fn space(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Res<PxfObject> {
 fn same_edges(c: &Call<'_>, cells: &[Vec<i32>]) -> Res<()> {
     let t = c.input("topology")?;
     if t.meta()["tables"] != json!(["cells_edges", "edges_vertices", "edges_cells"]) {
-        return Err(fail(&format!("tables {}", t.meta()["tables"])));
+        return Err(fail(format!("tables {}", t.meta()["tables"])));
     }
     let row = |name: &str, i: usize| -> Res<Vec<i32>> {
         let o = t
             .array(&format!("tables/{name}/offsets"))
-            .map_err(|e| fail(&e.to_string()))?;
-        let o = o.to_vec::<i64>().map_err(|e| fail(&e.to_string()))?;
+            .map_err(|e| fail(e.to_string()))?;
+        let o = o.to_vec::<i64>().map_err(|e| fail(e.to_string()))?;
         let all = c.indices("topology", &format!("tables/{name}/targets"))?;
         Ok(all[o[i] as usize..o[i + 1] as usize].to_vec())
     };
@@ -271,7 +271,7 @@ fn same_edges(c: &Call<'_>, cells: &[Vec<i32>]) -> Res<()> {
                 || !own
                 || !row("edges_cells", e as usize)?.contains(&(k as i32))
             {
-                return Err(fail(&format!("edge {e} of cell {k}")));
+                return Err(fail(format!("edge {e} of cell {k}")));
             }
         }
     }

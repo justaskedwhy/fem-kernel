@@ -8,8 +8,11 @@ A module is a folder, so a git repository is all it takes:
 3. Give it a licence: `license` in the manifest is an SPDX name such as `Apache-2.0`.
 4. Commit, tag and push: `git tag v1.2.0 && git push --tags`.
 
-Compiled modules must be built on the machine that uses them, or bring libraries for each
-platform; `[[entry.driver]]` can list several.
+A C++ module can come as source: when a file that `[[entry.driver]]` names is missing and there is
+a `CMakeLists.txt`, `fem modules add` builds and installs it with CMake. It needs the
+[C++ SDK](../start/install.md#the-c-sdk) on that machine, and runs the build script of the
+module. A compiled module without source must bring libraries for each platform;
+`[[entry.driver]]` can list several.
 
 ## Using one
 

@@ -149,6 +149,11 @@ For one operation there is `k.call("solve", {{"rhs", b}}).vector("solution")`; f
 time integrator, set `k.system = systems::scalar_decay()` and use `k.integrate(...)`.
 The checks throw, so they also work inside GoogleTest or Catch2.
 
+`FakeKernel` also takes the folder of a module. `fixtures::mesh(name)` and
+`fixtures::cell_batch(name)` have the meshes of the kernel's own tests. With
+`#include <fem/replay.hpp>`, `replay(k, folder)` makes the calls again that
+`fem conform --keep` kept; that header needs the C library of HDF5.
+
 ## Tests with the kernel
 
 `fem conform . --level strict` tests a module with the real kernel, and

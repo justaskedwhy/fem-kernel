@@ -139,7 +139,10 @@ def test_decay():
     assert abs(run.u[-1][0] - np.exp(-2.0)) < 1e-3
 ```
 
-For one operation: `k.call("solve", rhs=np.ones(4)).solution`.
+For one operation: `k.call("solve", rhs=np.ones(4)).solution`. `FakeKernel(".")` takes the
+module in a folder. `fem_sdk.testing.fixtures` has the meshes of the kernel's own tests and
+their cells as a formulation gets them, and `k.replay(folder)` makes the calls again that
+`fem conform --keep` kept (this needs h5py).
 
 ## Tests with the kernel
 

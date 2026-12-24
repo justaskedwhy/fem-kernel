@@ -203,7 +203,7 @@ fn fem_test_runs_what_the_ci_of_a_module_does() {
     let o = test("--examples");
     code(&o, 0);
     let s = text(&o);
-    assert!(s.contains("2 passed, 0 failed"), "{s}");
+    assert!(s.contains("3 passed, 0 failed"), "{s}");
     assert!(s.contains("skip E01_poisson/problem"), "{s}");
 
     // E7 measures the order that the manifest claims.
