@@ -14,3 +14,8 @@ output = "exact"                # it lands on the output times itself
 [parameters]
 type = "object"
 additionalProperties = false
+
+# What `fem conform` expects of the scheme with these params.
+[[conformance.cases]]
+order = 1
+a_stable = true

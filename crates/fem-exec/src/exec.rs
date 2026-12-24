@@ -19,6 +19,7 @@ use std::time::Instant;
 
 use fem_host::{
     CallSpec, Host, HostConfig, ModulesLock, Registry, SearchPath, UnitsCheck, UpdatePolicy,
+    list_item,
 };
 use fem_ids::{ObjectId, codes, warnings};
 use fem_mesh::Mesh;
@@ -56,14 +57,6 @@ fn asm_err(e: fem_assembly::AssemblyError) -> ErrorObject {
 
 fn pxf_err(e: fem_pxf::PxfError) -> ErrorObject {
     ErrorObject::new(e.code(), e.to_string())
-}
-
-/// `port`, then `port[1]`, `port[2]`, ...: the objects of a list port.
-fn item(port: &str, k: usize) -> String {
-    match k {
-        0 => port.into(),
-        _ => format!("{port}[{k}]"),
-    }
 }
 
 /// One output kept in the store until the report (D-079: it may spill).

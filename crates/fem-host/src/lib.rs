@@ -41,7 +41,7 @@ pub use arbiter::ModuleArbiter;
 pub use batch::{BatchExecutor, EntryResult};
 pub use handle::{
     CallbackReply, Callbacks, ModuleHandle, NoCallbacks, Request, Response, T0Handle, T1Handle,
-    Tier,
+    Tier, list_item,
 };
 pub use host::{
     CallLog, CallOutput, CallSpec, Called, Host, HostConfig, Instance, InstanceId, KERNEL_API,

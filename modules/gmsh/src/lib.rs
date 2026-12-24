@@ -40,7 +40,14 @@ fn types() -> BTreeMap<i32, (String, u8, usize)> {
     let table = OrderingTable::gmsh();
     let entry = |(name, ty): (&String, &u32)| {
         let (id, order, nodes) = reg.resolve(name).ok()?;
-        Some((*ty as i32, (reg.get(id).name.clone(), order, nodes)))
+        // The number of nodes is part of the name above order 1.
+        let cell = reg.get(id).name.clone();
+        let cell = if order > 1 {
+            format!("{cell}{nodes}")
+        } else {
+            cell
+        };
+        Some((*ty as i32, (cell, order, nodes)))
     };
     table.cell_types.iter().filter_map(entry).collect()
 }

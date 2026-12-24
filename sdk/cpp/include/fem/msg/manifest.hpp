@@ -38,12 +38,18 @@ struct AuthorError {
 };
 
 struct ConformanceCase {
+    /// For time integrators: with these params the solution stays bounded for every step size (A-stable)
+    std::optional<bool> a_stable{};
     /// For meshers: the exact length, area or volume of the domain, in the mesh's length unit
     std::optional<double> measure{};
+    /// For time integrators: the convergence order with these params
+    std::optional<double> order{};
     /// Params of the module's slot
     std::optional<std::map<std::string, json>> params{};
     /// A problem file in the module's folder to test it in, for modules that the common test problems do not fit. The suite puts the module into its slot. For a formulation it holds the weak form of the same equation, which the module is compared with (D-134)
     std::optional<std::string> problem{};
+    /// For formulations: field = its new value as an expression of the unknowns and the old values, e.g. "alpha + u*u"
+    std::optional<std::map<std::string, std::string>> qp_state{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static ConformanceCase parse(const json& j, const std::string& at = "ConformanceCase");

@@ -1,0 +1,200 @@
+//! `fem conform` through the command line: the reference modules pass, and
+//! only a module with a passing record runs outside development mode.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::Mutex;
+
+use serde_json::Value;
+
+mod support;
+use support::{copy_dir, modules, root, text};
+
+fn fem(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_fem"))
+        .current_dir(dir)
+        .env("FEM_BUILTIN_MODULES", modules())
+        .args(args)
+        .output()
+        .expect("fem runs")
+}
+
+fn code(o: &Output, code: i32) {
+    assert_eq!(o.status.code(), Some(code), "{}", text(o));
+}
+
+#[test]
+fn every_reference_module_passes_strict() {
+    let mut all: Vec<PathBuf> = std::fs::read_dir(modules())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.join(fem_host::MANIFEST_FILE).is_file())
+        .collect();
+    assert_eq!(all.len(), 12);
+    all.sort();
+    let (left, failed) = (Mutex::new(all), Mutex::new(String::new()));
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                let project = tempfile::tempdir().unwrap();
+                loop {
+                    let Some(m) = left.lock().unwrap().pop() else {
+                        break;
+                    };
+                    let m = m.to_str().unwrap();
+                    let o = fem(project.path(), &["conform", m, "--level", "strict"]);
+                    if !o.status.success() {
+                        *failed.lock().unwrap() += &text(&o);
+                    }
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    assert!(failed.is_empty(), "{failed}");
+}
+
+const ID: &str = "mylab.a.direct";
+
+/// The direct solver under the id of somebody else.
+fn third_party(parent: &Path, more: &str) -> PathBuf {
+    let dir = parent.join(ID);
+    let of = |p: &Path| std::fs::read_to_string(p.join(fem_host::MANIFEST_FILE));
+    let direct = std::fs::read_dir(modules())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| of(p).is_ok_and(|t| t.contains("\"fem.ref.direct\"")))
+        .expect("the direct solver");
+    copy_dir(&direct, &dir);
+    // The library answers with its id too, so the new one is as long as the old one.
+    let old = b"fem.ref.direct";
+    assert_eq!(old.len(), ID.len());
+    for f in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
+        if !f.is_file() {
+            continue;
+        }
+        let mut bytes = std::fs::read(&f).unwrap();
+        let mut at = 0;
+        while let Some(i) = bytes[at..].windows(old.len()).position(|w| w == old) {
+            at += i + old.len();
+            bytes[at - old.len()..at].copy_from_slice(ID.as_bytes());
+        }
+        if f.ends_with(fem_host::MANIFEST_FILE) {
+            bytes.extend(more.as_bytes());
+        }
+        std::fs::write(&f, bytes).unwrap();
+    }
+    dir
+}
+
+/// Example E1 in the project, with that solver.
+fn run_e1(project: &Path, args: &[&str]) -> Output {
+    let e1 = root().join("examples/E01_poisson/problem.toml");
+    std::fs::copy(e1, project.join("problem.toml")).unwrap();
+    let mut all = vec!["run", "problem.toml"];
+    all.extend(["--set", "linalg.default.use=mylab.a.direct@^1"]);
+    all.extend(args);
+    fem(project, &all)
+}
+
+fn lock(project: &Path) -> Value {
+    let text = std::fs::read_to_string(project.join("modules.lock")).unwrap();
+    let all: Value = toml::from_str(&text).unwrap();
+    let find = |v: &Value| {
+        let list = v["module"].as_array().or(v["modules"].as_array())?;
+        list.iter().find(|m| m["id"] == "mylab.a.direct").cloned()
+    };
+    find(&all).unwrap_or_else(|| panic!("{text}"))
+}
+
+#[test]
+fn a_module_runs_once_it_has_passed() {
+    let (there, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let project = project.path();
+    let src = third_party(there.path(), "");
+
+    // Copied by hand, there is no record.
+    copy_dir(&src, &project.join("modules/mylab.a.direct"));
+    let o = run_e1(project, &[]);
+    code(&o, 1);
+    assert!(text(&o).contains("host.not_conformant"), "{}", text(&o));
+    code(&run_e1(project, &["--dev"]), 0);
+
+    // `--only` says nothing about the module.
+    let only = ["conform", "mylab.a.direct", "--only", "conform.linalg.001"];
+    code(&fem(project, &only), 0);
+    code(&run_e1(project, &[]), 1);
+
+    code(&fem(project, &["conform", "mylab.a.direct"]), 0);
+    let record = &lock(project)["conformance"];
+    assert_eq!(record["level"], "basic");
+    assert_eq!(record["passed"], true);
+    let report = project.join(".fem/conformance/mylab.a.direct@1.0.0.json");
+    let report: Value = serde_json::from_slice(&std::fs::read(report).unwrap()).unwrap();
+    assert_eq!(record["tree_hash"], report["module"]["tree_hash"]);
+    code(&run_e1(project, &[]), 0);
+
+    // A basic run does not take a strict record away.
+    code(
+        &fem(project, &["conform", "mylab.a.direct", "--level", "strict"]),
+        0,
+    );
+    code(&fem(project, &["conform", "mylab.a.direct"]), 0);
+    assert_eq!(lock(project)["conformance"]["level"], "strict");
+
+    // Another content is another module.
+    std::fs::write(project.join("modules/mylab.a.direct/notes.txt"), "new").unwrap();
+    code(&run_e1(project, &[]), 1);
+}
+
+#[test]
+fn installing_a_module_tests_it() {
+    let (there, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let project = project.path();
+    let src = third_party(there.path(), "");
+    let o = fem(project, &["modules", "add", src.to_str().unwrap()]);
+    code(&o, 0);
+    assert_eq!(lock(project)["conformance"]["passed"], true);
+    code(&run_e1(project, &[]), 0);
+}
+
+#[test]
+fn a_module_that_fails_has_an_exit_code_and_kept_calls() {
+    let (there, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let project = project.path();
+    // No solver is that accurate.
+    let more = "\n[conformance.tolerances]\n\"conform.linalg.005\" = 1e-300\n";
+    let src = third_party(there.path(), more);
+    let args = [
+        "conform",
+        src.to_str().unwrap(),
+        "--level",
+        "strict",
+        "--keep",
+    ];
+    let o = fem(project, &args);
+    println!("{}", text(&o));
+    code(&o, 3);
+    let kept = project.join(".fem/conformance/failures");
+    assert!(std::fs::read_dir(kept).unwrap().next().is_some());
+    // It is not installed here, so nothing says it passed or failed.
+    assert!(!project.join("modules.lock").exists());
+}
+
+#[test]
+fn tests_are_listed_and_explained() {
+    let here = tempfile::tempdir().unwrap();
+    let o = fem(here.path(), &["conform", "--list"]);
+    code(&o, 0);
+    let s = text(&o);
+    assert!(s.contains("conform.common.001") && s.contains("conform.monolithic.001"));
+    let o = fem(here.path(), &["conform", "--explain", "conform.linalg.002"]);
+    code(&o, 0);
+    code(
+        &fem(here.path(), &["conform", "--explain", "conform.no.1"]),
+        1,
+    );
+    let o = fem(here.path(), &["conform", "not.here"]);
+    code(&o, 1);
+    assert!(text(&o).contains("neither a folder nor the id"));
+}

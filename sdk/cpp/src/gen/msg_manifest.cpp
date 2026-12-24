@@ -23,19 +23,25 @@ json AuthorError::to_json() const {
 }
 
 ConformanceCase ConformanceCase::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"measure", "params", "problem"}, true);
+    const Fields f(j, at, {"a_stable", "measure", "order", "params", "problem", "qp_state"}, true);
     ConformanceCase o;
+    f.maybe("a_stable", o.a_stable, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("measure", o.measure, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("order", o.order, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
     f.maybe("problem", o.problem, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("qp_state", o.qp_state, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     return o;
 }
 
 json ConformanceCase::to_json() const {
     json o = json::object();
+    put(o, "a_stable", a_stable);
     put(o, "measure", measure);
+    put(o, "order", order);
     put(o, "params", params);
     put(o, "problem", problem);
+    put(o, "qp_state", qp_state);
     return o;
 }
 

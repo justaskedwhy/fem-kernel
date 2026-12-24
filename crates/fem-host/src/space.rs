@@ -154,7 +154,7 @@ impl SpaceBuilder for ModuleSpace {
             .output("parts", "SpaceParts");
         for (k, e) in elems.iter().enumerate() {
             let s = element_spec(self.module.host.allocator(), e.as_ref()).map_err(pxf)?;
-            spec = spec.input(&format!("elements[{k}]"), Arc::new(s));
+            spec = spec.input(&crate::list_item("elements", k), Arc::new(s));
         }
         let out = self.module.call(spec)?;
         let o = out

@@ -10,9 +10,9 @@ const InterfaceSpec& spec() {
         "element",
         "element/1.0",
         {
-            {"describe", true, {}, {{"spec", "ElementSpec", false, false, true}}},
-            {"tabulate", true, {{"points", "Array", false, false, true}}, {{"table", "BasisTable", false, false, true}}},
-            {"evaluate", false, {{"dofs", "Array", false, false, true}, {"points", "Array", false, false, true}}, {{"values", "Array", false, false, true}}},
+            {"describe", true, {}, {{"spec", "ElementSpec", false, false, true}}, {{"cell_type", "string"}, {"order", "int"}}},
+            {"tabulate", true, {{"points", "Array", false, false, true}}, {{"table", "BasisTable", false, false, true}}, {{"cell_type", "string"}, {"nderiv", "int"}, {"order", "int"}}},
+            {"evaluate", false, {{"dofs", "Array", false, false, true}, {"points", "Array", false, false, true}}, {{"values", "Array", false, false, true}}, {}},
         }};
     return s;
 }

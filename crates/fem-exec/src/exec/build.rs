@@ -70,7 +70,7 @@ impl Run {
     /// The mesher's own reference cells (D-042).
     fn register_cells(&mut self, out: &fem_host::CallOutput, m: &SlotUse) -> Res<()> {
         for k in 0.. {
-            let Some(o) = out.output(&item("refcells", k)) else {
+            let Some(o) = out.output(&list_item("refcells", k)) else {
                 break;
             };
             let cells = RefCell::from_descriptor(o.meta())

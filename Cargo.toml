@@ -20,6 +20,7 @@ members = [
     "crates/fem-assembly",
     "crates/fem-plan",
     "crates/fem-fixtures",
+    "crates/fem-conform",
     "crates/fem-exec",
     "crates/fem-tools",
     "crates/fem-cli",
@@ -68,6 +69,7 @@ fem-host = { path = "crates/fem-host" }
 fem-assembly = { path = "crates/fem-assembly" }
 fem-plan = { path = "crates/fem-plan" }
 fem-fixtures = { path = "crates/fem-fixtures" }
+fem-conform = { path = "crates/fem-conform" }
 fem-exec = { path = "crates/fem-exec" }
 fem-tools = { path = "crates/fem-tools" }
 # Shared by the reference modules in modules/, not part of the kernel.

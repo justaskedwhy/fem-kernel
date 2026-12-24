@@ -77,3 +77,11 @@ exclusiveMinimum = 0
 description = "Newton iterations before the step is rejected and halved; default 12"
 type = "integer"
 minimum = 1
+
+[[conformance.cases]]
+order = 2
+a_stable = true
+
+[[conformance.cases]]
+params = { method = "central_difference" }
+order = 2

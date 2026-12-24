@@ -1,0 +1,31 @@
+# The equation of this module written as a weak form. `fem conform` runs it as it stands and
+# with the module in place of [equations], and compares the matrices and vectors.
+schema = "fem.problem/1.0"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 4, cell = "tri" }
+
+[fields.u]
+space = { degree = 1 }
+units = "1"
+
+[coefficients]
+k = 2.0
+
+[equations]
+weak_form = "k*inner(grad(u), grad(v))*dx = 0"
+
+[[bc]]
+field = "u"
+on = ["left", "right", "bottom", "top"]
+value = 0
+
+[linalg.default]
+use = "fem.ref.direct@^1"

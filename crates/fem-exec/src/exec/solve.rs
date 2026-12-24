@@ -548,7 +548,7 @@ impl Run {
             .param("t_end", json!(times.end));
         for (k, slot) in l.state.committed().iter().enumerate() {
             let v = self.eng.vector(&Engine::read_slot(slot)?, unit)?;
-            spec = spec.input(&item("state", k), v);
+            spec = spec.input(&list_item("state", k), v);
         }
         spec.stage = Some(fem_ids::StageId::new("solve"));
         let id = l
@@ -661,7 +661,7 @@ impl Run {
                 ));
             }
             for (k, slot) in l.state.scratch().iter().enumerate() {
-                let port = item("state_new", k);
+                let port = list_item("state_new", k);
                 let o = out.output(&port).ok_or_else(|| {
                     ErrorObject::new(codes::HOST_PORT_TYPE, format!("step returned no {port}"))
                 })?;

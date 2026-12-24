@@ -120,7 +120,7 @@ impl Env {
         if !dev {
             for r in reg.modules() {
                 lock.pin(r);
-                lock.set_conformance(&r.id, passed(&r));
+                lock.set_conformance(&r.id, passed(r));
             }
         }
         let mut cfg = HostConfig::new(self.root.join("run"));
@@ -650,7 +650,7 @@ fn a_hash_mismatch_blocks_the_run_and_dev_mode_runs_it_with_a_warning() {
     let mut lock = ModulesLock::empty();
     for r in reg.modules() {
         lock.pin(r);
-        lock.set_conformance(&r.id, passed(&r));
+        lock.set_conformance(&r.id, passed(r));
     }
     // The files change after the lock was written.
     std::fs::write(dir.join("extra.txt"), "edited").unwrap();

@@ -104,6 +104,13 @@ impl ::std::str::FromStr for AuthorErrorCategory {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ConformanceCase {
+    #[doc = "For time integrators: with these params the solution stays bounded for every step size (A-stable)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub a_stable: ::std::option::Option<bool>,
     #[doc = "For meshers: the exact length, area or volume of the domain, in the mesh's length unit"]
     #[serde(
         default,
@@ -111,6 +118,13 @@ pub struct ConformanceCase {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub measure: ::std::option::Option<f64>,
+    #[doc = "For time integrators: the convergence order with these params"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub order: ::std::option::Option<f64>,
     #[doc = "Params of the module's slot"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub params: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
@@ -121,6 +135,9 @@ pub struct ConformanceCase {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub problem: ::std::option::Option<::std::string::String>,
+    #[doc = "For formulations: field = its new value as an expression of the unknowns and the old values, e.g. \"alpha + u*u\""]
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub qp_state: ::std::collections::HashMap<::std::string::String, ::std::string::String>,
 }
 #[doc = "One way to start the module"]
 #[derive(

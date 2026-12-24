@@ -10,9 +10,9 @@ const InterfaceSpec& spec() {
         "linalg",
         "linalg/1.0",
         {
-            {"setup", true, {{"dof_coords", "Array", false, true, true}, {"field_split", "FieldSplit", false, true, true}, {"matrix", "", false, false, true}, {"near_nullspace", "Array", false, true, true}}, {}},
-            {"solve", false, {{"rhs", "Vector", false, false, true}, {"x0", "Vector", false, true, true}}, {{"report", "LinalgReport", false, false, true}, {"solution", "Vector", false, false, true}}},
-            {"eigen", false, {{"a", "", false, false, true}, {"b", "CsrMatrix", false, true, true}}, {{"report", "LinalgReport", false, false, true}, {"result", "EigenResult", false, false, true}}},
+            {"setup", true, {{"dof_coords", "Array", false, true, true}, {"field_split", "FieldSplit", false, true, true}, {"matrix", "", false, false, true}, {"near_nullspace", "Array", false, true, true}}, {}, {}},
+            {"solve", false, {{"rhs", "Vector", false, false, true}, {"x0", "Vector", false, true, true}}, {{"report", "LinalgReport", false, false, true}, {"solution", "Vector", false, false, true}}, {}},
+            {"eigen", false, {{"a", "", false, false, true}, {"b", "CsrMatrix", false, true, true}}, {{"report", "LinalgReport", false, false, true}, {"result", "EigenResult", false, false, true}}, {{"nev", "int"}, {"target", "number"}, {"which", "string"}}},
         }};
     return s;
 }

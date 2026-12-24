@@ -74,3 +74,16 @@ exclusiveMinimum = 0
 description = "Newton iterations before the step is rejected and halved; default 12"
 type = "integer"
 minimum = 1
+
+[[conformance.cases]]
+params = { order = 1 }
+order = 1
+a_stable = true
+
+[[conformance.cases]]
+params = { order = 2 }
+order = 2
+a_stable = true
+
+[[conformance.cases]]
+params = { order = 2, adaptive = true }

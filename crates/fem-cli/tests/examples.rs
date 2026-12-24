@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 mod support;
-use support::{modules, root, text};
+use support::{copy_dir, modules, root, text};
 
 fn fem(problem: &Path, args: &[&str]) -> (Output, tempfile::TempDir) {
     let project = tempfile::tempdir().expect("a folder");
@@ -63,18 +63,6 @@ fn e02_poisson_3d() {
 #[test]
 fn e03_cooks_membrane() {
     example("E03_cooks_membrane");
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
-        let to = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_dir(&e.path(), &to);
-        } else {
-            std::fs::copy(e.path(), to).unwrap();
-        }
-    }
 }
 
 /// E3 with CG and multigrid: the kernel tells the module the rigid-body

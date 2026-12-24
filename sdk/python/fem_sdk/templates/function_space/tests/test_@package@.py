@@ -19,6 +19,6 @@ def test_neighbours_share_their_dofs():
             "continuity": "H1",
         },
     )
-    parts = FakeKernel(mod).call("build", mesh=mesh, elements=[linear]).parts
+    parts = FakeKernel(mod).call("build", components=1, mesh=mesh, elements=[linear]).parts
     assert parts.meta["num_dofs"] == 4
     assert len(set(parts.cell_dofs[0]) & set(parts.cell_dofs[1])) == 2

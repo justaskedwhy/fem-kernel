@@ -19,9 +19,12 @@ class AuthorError(Closed):
 
 
 class ConformanceCase(Closed):
+    a_stable: bool | None = _F(default=None, description="For time integrators: with these params the solution stays bounded for every step size (A-stable)")
     measure: float | None = _F(default=None, description="For meshers: the exact length, area or volume of the domain, in the mesh's length unit")
+    order: float | None = _F(default=None, description="For time integrators: the convergence order with these params")
     params: dict[str, Any] | None = _F(default=None, description="Params of the module's slot")
     problem: str | None = _F(default=None, description="A problem file in the module's folder to test it in, for modules that the common test problems do not fit. The suite puts the module into its slot. For a formulation it holds the weak form of the same equation, which the module is compared with (D-134)")
+    qp_state: dict[str, str] | None = _F(default=None, description="For formulations: field = its new value as an expression of the unknowns and the old values, e.g. \"alpha + u*u\"")
 
 
 class Driver(Closed):

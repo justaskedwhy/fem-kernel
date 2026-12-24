@@ -19,7 +19,9 @@ class FormTransform(Interface):
     CAPABILITIES = {
         "accepts": [],
         "deterministic": True,
+        "idempotent": False,
         "max_cells": 0,
+        "preserves": "none",
         "produces": [],
     }
     OPERATIONS = {

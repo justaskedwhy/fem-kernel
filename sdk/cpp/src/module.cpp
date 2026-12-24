@@ -3,6 +3,8 @@
 #include <fem/transport.hpp>
 #include <fem/version.hpp>
 
+#include <algorithm>
+
 namespace fem {
 
 const OperationSpec* InterfaceSpec::find(std::string_view operation) const {
@@ -152,6 +154,27 @@ json Out::finish(std::optional<StepResult> step) {
     return result;
 }
 
+void OperationSpec::check(const json& given) const {
+    const auto fits = [](const json& v, std::string_view type) {
+        if (type.ends_with('?')) type.remove_suffix(1);
+        if (type == "number") return v.is_number();
+        if (type == "int") return v.is_number_integer();
+        if (type == "string") return v.is_string();
+        if (type == "string[]")
+            return v.is_array() && std::all_of(v.begin(), v.end(), [](const json& x) { return x.is_string(); });
+        return true;
+    };
+    const auto look = [&](std::string_view key, const auto& ok, std::string_view want) {
+        const auto i = given.find(key);
+        if (i == given.end() || i->is_null() || ok(*i)) return;
+        throw Error(codes::schema::invalid,
+                    std::string(name) + "." + std::string(key) + ": " + i->dump() + " is not a value of type " + std::string(want));
+    };
+    for (const auto& p : params) look(p.name, [&](const json& v) { return fits(v, p.type); }, p.type);
+    for (const auto& p : inputs)
+        if (!p.object && !p.list) look(p.name, [](const json& v) { return v.is_structured(); }, "table");
+}
+
 // --------------------------------------------------------------- module
 
 json Module::dispatch(Ctx& ctx, const std::string& operation, const json& params) {
@@ -226,7 +249,11 @@ json Session::handle(const std::string& method, const json& params) {
         ~Forget() { w.forget_units(); }
     } const forget{ctx.wire()};
 
-    if (method == "run") return module_->dispatch(ctx, params.value("operation", ""), params);
+    if (method == "run") {
+        const std::string operation = params.value("operation", "");
+        if (const OperationSpec* op = module_->interface().find(operation)) op->check(params);
+        return module_->dispatch(ctx, operation, params);
+    }
     if (method == "initialize") return initialize(params);
     if (method == "configure") {
         module_->configure(ctx, Params(params));

@@ -1016,11 +1016,14 @@ fn interface(i: &Interface, known: &BTreeSet<&str>) -> (String, String) {
     for op in &i.operations {
         writeln!(
             c,
-            "            {{{}, {}, {{{}}}, {{{}}}}},",
+            "            {{{}, {}, {{{}}}, {{{}}}, {{{}}}}},",
             quoted(&op.name),
             op.required,
             table(&op.inputs),
-            table(&op.outputs)
+            table(&op.outputs),
+            list(&op.params, |(n, t)| {
+                format!("{{{}, {}}}", quoted(n), quoted(t.trim_end_matches('?')))
+            })
         )
         .unwrap();
     }

@@ -1,0 +1,36 @@
+[package]
+name = "fem-conform"
+description = "Conformance suites for the module types: fem conform and fem test."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+fem-ids.workspace = true
+fem-units.workspace = true
+fem-schema.workspace = true
+fem-runtime.workspace = true
+fem-shm.workspace = true
+fem-pxf.workspace = true
+fem-mesh.workspace = true
+fem-store.workspace = true
+fem-quadrature.workspace = true
+fem-space.workspace = true
+fem-form.workspace = true
+fem-fixtures.workspace = true
+fem-host.workspace = true
+fem-assembly.workspace = true
+fem-plan.workspace = true
+fem-exec.workspace = true
+blake3.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

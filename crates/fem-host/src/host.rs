@@ -101,6 +101,8 @@ pub struct Called<'a> {
     pub outcome: &'a Result<CallOutput, ErrorObject>,
     /// Seconds it took.
     pub seconds: f64,
+    /// Services the module asked for without declaring them (D-029).
+    pub undeclared: &'a [String],
 }
 
 /// Sees every call to a module: `fem conform` records them.
@@ -957,6 +959,7 @@ impl Host {
                 .flat_map(|(_, o)| fem_pxf::shm::segments(o))
                 .collect(),
             allocated: Vec::new(),
+            undeclared: Vec::new(),
         };
         let req = Request {
             method: &spec.method,
@@ -966,6 +969,7 @@ impl Host {
             deadline: spec.deadline,
         };
         let r = inst.handle.request(req, &mut cb);
+        let undeclared = std::mem::take(&mut cb.undeclared);
         drop(cb);
         // Safety net (D-064, D-107): whatever route the call took.
         let left = self.arbiter.release_all(call.0);
@@ -1043,6 +1047,7 @@ impl Host {
                 spec: &spec,
                 outcome: &out,
                 seconds,
+                undeclared: &undeclared,
             });
         }
         self.log
@@ -1419,6 +1424,7 @@ struct HostCallbacks<'h> {
     tree: Tree,
     inputs: Vec<Segment>,
     allocated: Vec<Segment>,
+    undeclared: Vec<String>,
 }
 
 impl HostCallbacks<'_> {
@@ -1569,6 +1575,7 @@ impl HostCallbacks<'_> {
             );
         }
         if !self.inst.requires.contains(method) && !ALWAYS_ALLOWED.contains(&method) {
+            self.undeclared.push(method.to_string());
             return Err(ErrorObject::new(
                 codes::HOST_SERVICE_MISSING,
                 format!(

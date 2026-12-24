@@ -48,9 +48,8 @@ impl Run {
         let id = self.slot_instance(u)?;
         let problem = serde_json::to_value(&self.problem.doc)
             .map_err(|e| ErrorObject::new(codes::PLAN_JSON, e.to_string()))?;
-        let mut spec = CallSpec::run("run")
-            .param("problem", problem)
-            .param("level", json!(self.level));
+        let mut spec =
+            CallSpec::run("run").param("params", json!({"problem": problem, "level": self.level}));
         let mesh = self.mesh.take();
         if let Some(m) = &mesh {
             spec = spec.input("mesh", m.clone());
@@ -64,7 +63,7 @@ impl Run {
         self.solved.clear();
         let fields = self.forms.fields.iter().filter(|_| s.replaces("solve"));
         for (k, f) in fields.enumerate() {
-            let port = item("solution", k);
+            let port = list_item("solution", k);
             let o = out.output(&port).cloned().ok_or_else(|| {
                 let m = format!("{} returned no {port} ({})", u.record.label(), f.name);
                 blame(s, codes::HOST_PORT_TYPE, m)

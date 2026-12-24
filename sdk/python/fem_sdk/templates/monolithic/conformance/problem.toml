@@ -1,0 +1,23 @@
+# -u'' = 1 on (0, 1), u = 0 at both ends: u = x (1 - x) / 2, at most 1/8. The module gets this
+# whole file in params.problem; it takes the place of the stages from the mesh to the solve.
+schema = "fem.problem/1.0"
+
+[geometry]
+dim = 1
+
+[fields.u]
+space = { degree = 1 }
+units = "1"
+
+[equations]
+weak_form = "inner(grad(u), grad(v))*dx = f*v*dx"
+
+[coefficients]
+f = { value = 1, units = "m^-2" }
+
+[monolithic]
+use = "@id@@^0.1"
+
+[expect]
+max = { value = 0.125, atol = 1e-9 }
+min = { value = 0, atol = 1e-12 }

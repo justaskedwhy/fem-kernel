@@ -6,7 +6,7 @@ version = "0.1.0"
 type = "formulation"
 license = "Apache-2.0"
 language = "cpp"
-description = "Element matrices of -div(k0 grad u), as an example of a formulation in C++."
+description = "Element matrices and vectors of -div(k0 grad u), as an example of a formulation in C++."
 
 [interface]
 implements = ["formulation/1"]
@@ -27,3 +27,8 @@ description = "The conductivity"
 type = "number"
 exclusiveMinimum = 0
 default = 1.0
+
+# The same equation written as a weak form, which `fem conform` compares the module with.
+[[conformance.cases]]
+problem = "conformance/problem.toml"
+params = { k0 = 2.0 }

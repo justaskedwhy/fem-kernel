@@ -280,6 +280,22 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "description": "For meshers: the exact length, area or volume of the domain, in the mesh's length unit"
+        },
+        "order": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "For time integrators: the convergence order with these params"
+        },
+        "a_stable": {
+          "type": "boolean",
+          "description": "For time integrators: with these params the solution stays bounded for every step size (A-stable)"
+        },
+        "qp_state": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "For formulations: field = its new value as an expression of the unknowns and the old values, e.g. \"alpha + u*u\""
         }
       },
       "additionalProperties": false

@@ -11,7 +11,7 @@ use fem_host::{CallSpec, Host, InstanceId};
 use fem_ids::codes;
 use fem_mesh::Mesh;
 use fem_schema::ErrorObject;
-use fem_space::Element;
+use fem_space::{Element, MapKind};
 use serde_json::{Value, json};
 
 use crate::engine::Res;
@@ -86,6 +86,17 @@ pub fn elements(host: &Arc<Host>, u: &SlotUse, def: &FieldDef, mesh: &Mesh) -> R
             ErrorObject::new(codes::PLAN_PROBLEM, m)
         })?;
         let e = ModuleElement::new(host.clone(), id, cell, def.degree)?;
+        let s = e.spec();
+        // Assembly takes values as they are on the reference cell and has
+        // no signs for the dofs of shared edges and faces.
+        if s.mapping != MapKind::Identity || !s.value_shape.is_empty() {
+            let m = format!(
+                "{} elements with vector values or the {} map are not supported yet by the assembly",
+                s.family,
+                s.mapping.as_str()
+            );
+            return Err(ErrorObject::new(codes::FORM_UNSUPPORTED, m).with_module(&u.module_ref));
+        }
         Ok(Arc::new(e.blocked(def.ncomp)) as Arc<dyn Element>)
     };
     mesh.blocks().iter().map(one).collect()

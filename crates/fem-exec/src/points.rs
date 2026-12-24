@@ -298,6 +298,59 @@ impl System {
         Ok(out)
     }
 
+    /// The value of an expression, written like one of the weak form, at
+    /// every quadrature point of the qp_state field `name`: what a module
+    /// should write there, by the reference evaluator (D-134).
+    pub fn point_values(&self, ctx: &TaskCtx, name: &str, expr: &str, at: At<'_>) -> Res<Vec<f64>> {
+        let f = self.points.iter().find(|f| f.def.name == name);
+        let f = f.ok_or_else(|| wrong(format!("{name} is not a qp_state field")))?;
+        let (n, unit) = (f.def.ncomp, f.def.unit);
+        // A test function of the field's own shape beside those of the form.
+        let mut sym = self.forms.symbols.clone();
+        sym.trial("conform_u", n, unit)
+            .test("conform_v", "conform_u");
+        let text = format!("inner({expr}, conform_v)*dx");
+        let form = fem_form::parse_form(&text, &sym).map_err(frm)?;
+        let node = match &form.terms[..] {
+            [t] => beside_test(&form.graph, t.expr),
+            _ => None,
+        };
+        let node = node.ok_or_else(|| wrong(format!("{expr} is not one expression")))?;
+        let kernel = RefKernel::qp_update(&form, name, node).map_err(frm)?;
+        let op = Op {
+            parts: vec![Part {
+                key: (0, MeasureKind::Dx, vec![]),
+                trial: None,
+                form,
+                kernel,
+                compiled: vec![],
+            }],
+            out: OutKind::Vector,
+        };
+        let plan = fem_assembly::AssemblyPlan::new(
+            ctx,
+            &self.fields[0].space,
+            MeasureKind::Dx,
+            &[],
+            None,
+            0,
+        );
+        let plans = [(op.parts[0].key.clone(), plan.map_err(asm)?)].into();
+        let old = f.read()?;
+        let mut out = old.clone();
+        let (degree, rules) = f.rule();
+        self.with_integrals(&plans, &[(1.0, &op)], at, |ints| {
+            let (plan, i) = &ints[0];
+            let i = fem_assembly::Integral {
+                degree: Some(degree),
+                rules,
+                ..*i
+            };
+            fem_assembly::update_points(ctx, plan, &i, f.view(&old), &mut out).map_err(asm)
+        })?;
+        Ok(out)
+    }
+
     /// What field `i` starts with: `given` at every quadrature point.
     pub fn first_points(
         &self,
@@ -344,6 +397,16 @@ impl System {
         let old = out.clone();
         fem_assembly::update_points(ctx, &plan, &integral, f.view(&old), &mut out).map_err(asm)?;
         Ok(out)
+    }
+}
+
+/// The other factor of a term `expr * v` or `inner(expr, v)`.
+fn beside_test(g: &fem_form::Graph, id: fem_form::ExprId) -> Option<fem_form::ExprId> {
+    let args = g.args(id);
+    let test = |a: &fem_form::ExprId| matches!(g.node(*a).kind, NodeKind::Test(_));
+    match args.len() == 2 && args.iter().any(test) {
+        true => args.into_iter().find(|a| !test(a)),
+        false => None,
     }
 }
 

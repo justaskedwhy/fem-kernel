@@ -10,7 +10,7 @@ const InterfaceSpec& spec() {
         "mesh_transform",
         "mesh_transform/1.0",
         {
-            {"apply", true, {{"indicator", "Field", false, true, true}, {"mesh", "Mesh", false, false, true}}, {{"constraints", "Constraints", false, true, true}, {"mesh", "Mesh", false, false, true}, {"parent", "CellMap", false, true, true}}},
+            {"apply", true, {{"indicator", "Field", false, true, true}, {"mesh", "Mesh", false, false, true}}, {{"constraints", "Constraints", false, true, true}, {"mesh", "Mesh", false, false, true}, {"parent", "CellMap", false, true, true}}, {}},
         }};
     return s;
 }

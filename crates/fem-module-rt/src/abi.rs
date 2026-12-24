@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use fem_schema::generated::iface::Interface;
 use serde_json::{Map, Value, json};
 
 use crate::{Cx, ErrorObject, Module, Obj, Res, codes, fail};
@@ -250,6 +251,39 @@ impl HostCalls for Host<'_> {
 struct State<M> {
     module: M,
     manifest: &'static str,
+    /// What its type says about the operations.
+    interface: Option<&'static Interface>,
+}
+
+/// The interface of the type in the manifest.
+fn interface(manifest: &str) -> Option<&'static Interface> {
+    let m: fem_schema::Manifest = fem_schema::from_toml(manifest).ok()?;
+    fem_schema::iface::descriptor(&m.module.type_.to_string())
+}
+
+/// Refuses params of another type than the interface gives them, as the
+/// SDKs do.
+fn check_params(i: &Interface, op: &str, given: &Map<String, Value>) -> Res<()> {
+    let Some(o) = fem_schema::iface::operation(i, op) else {
+        return Ok(());
+    };
+    for (key, ty) in &o.params {
+        let Some(v) = given.get(key).filter(|v| !v.is_null()) else {
+            continue;
+        };
+        let ok = match ty.trim_end_matches('?') {
+            "number" => v.is_number(),
+            "int" => v.is_i64() || v.is_u64(),
+            "string" => v.is_string(),
+            "string[]" => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
+            _ => true,
+        };
+        if !ok {
+            let m = format!("{op}.{key}: {v} is not a value of type {ty}");
+            return Err(fail(codes::SCHEMA_INVALID, m));
+        }
+    }
+    Ok(())
 }
 
 /// The answer to `initialize`: who the module is, from its manifest.
@@ -271,6 +305,7 @@ fn dispatch<M: Module>(
     State {
         module: m,
         manifest,
+        interface,
     }: &mut State<M>,
     host: &dyn HostCalls,
     method: &str,
@@ -289,6 +324,9 @@ fn dispatch<M: Module>(
                 .and_then(|v| v.as_str().map(str::to_string))
                 .unwrap_or_default();
             p.remove("outputs");
+            if let Some(i) = interface {
+                check_params(i, &op, &p)?;
+            }
             let mut inputs = BTreeMap::new();
             for (port, v) in p
                 .remove("inputs")
@@ -410,6 +448,7 @@ pub unsafe fn open<M: Module>(out: *mut FemModuleV1, manifest: &'static str) -> 
     let m = Box::new(State {
         module: m,
         manifest,
+        interface: interface(manifest),
     });
     // SAFETY: see the function's contract.
     unsafe {

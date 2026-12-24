@@ -9,7 +9,7 @@ use fem_ids::codes;
 use fem_schema::{ErrorObject, Schema};
 use serde_json::Value;
 
-type Res<T> = Result<T, ErrorObject>;
+pub(crate) type Res<T> = Result<T, ErrorObject>;
 
 /// Where the `fem modules` commands look.
 #[derive(Clone, Debug)]
@@ -23,7 +23,7 @@ pub struct ModulesScope {
 }
 
 impl ModulesScope {
-    fn registry(&self) -> Result<Registry, Vec<ErrorObject>> {
+    pub(crate) fn registry(&self) -> Result<Registry, Vec<ErrorObject>> {
         Registry::scan(&SearchPath::of_project(
             &self.project,
             &self.extra,
@@ -31,11 +31,11 @@ impl ModulesScope {
         ))
     }
 
-    fn lock_path(&self) -> PathBuf {
+    pub(crate) fn lock_path(&self) -> PathBuf {
         self.project.join(fem_host::LOCK_FILE)
     }
 
-    fn lock(&self) -> Res<ModulesLock> {
+    pub(crate) fn lock(&self) -> Res<ModulesLock> {
         ModulesLock::load(&self.lock_path())
     }
 }

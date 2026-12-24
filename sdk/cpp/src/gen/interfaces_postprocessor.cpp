@@ -10,7 +10,7 @@ const InterfaceSpec& spec() {
         "postprocessor",
         "postprocessor/1.0",
         {
-            {"run", true, {{"mesh", "Mesh", false, false, true}, {"solution", "Solution", false, false, true}, {"space", "DofMap", false, true, true}}, {{"fields", "Field", true, false, true}, {"indicator", "ErrorIndicator", false, true, true}, {"scalars", "Scalars", false, false, false}}},
+            {"run", true, {{"mesh", "Mesh", false, false, true}, {"solution", "Solution", false, false, true}, {"space", "DofMap", false, true, true}}, {{"fields", "Field", true, false, true}, {"indicator", "ErrorIndicator", false, true, true}, {"scalars", "Scalars", false, false, false}}, {}},
         }};
     return s;
 }

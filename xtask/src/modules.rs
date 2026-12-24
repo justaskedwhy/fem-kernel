@@ -1,5 +1,6 @@
 //! `cargo xtask modules`: builds every reference module and lays out one
-//! folder per module (manifest and library) in `target/share/fem/modules`,
+//! folder per module (manifest, library and the
+//! data of its conformance cases) in `target/share/fem/modules`,
 //! where a `fem` binary in `target/<profile>` looks for the modules it
 //! ships with.
 
@@ -74,6 +75,18 @@ pub fn stage(root: &Path, args: &[String]) -> Result<PathBuf, String> {
             (built.join(&lib), lib.as_str()),
         ] {
             replace(&from, &to.join(file))?;
+        }
+        // Problems and data `fem conform` tests it with.
+        let cases = s.dir.join("conformance");
+        if cases.is_dir() {
+            let to = to.join("conformance");
+            let io = |e: std::io::Error| format!("{}: {e}", to.display());
+            std::fs::create_dir_all(&to).map_err(io)?;
+            for e in std::fs::read_dir(&cases).map_err(io)? {
+                let from = e.map_err(io)?.path();
+                let name = from.file_name().ok_or("a file without a name")?;
+                replace(&from, &to.join(name))?;
+            }
         }
     }
     Ok(out)
