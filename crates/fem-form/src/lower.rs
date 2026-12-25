@@ -92,7 +92,8 @@ impl WeakForm {
     /// One term as text, e.g. `rho_c*dt(u)*v*dx`.
     pub fn term_text(&self, i: usize) -> String {
         let t = &self.terms[i];
-        let mut s = text(&self.graph, t.expr);
+        // A sum without parentheses would leave its first parts without a measure.
+        let mut s = wrap(&self.graph, t.expr, 20);
         s.push('*');
         s.push_str(t.measure.kind.name());
         if !t.measure.tags.is_empty() {

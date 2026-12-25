@@ -1715,3 +1715,21 @@ fn signs_stand_for_operators() {
     assert!(e.to_string().contains("unknown operator '∂'"), "{e}");
     assert!(is_sign("Δ") && !is_sign("∇") && !is_sign("·") && !is_sign("ab") && !is_sign("β"));
 }
+
+/// Found by fuzzing: two signs cancel after the sum was split into terms, so
+/// that a term is itself a sum.
+#[test]
+fn a_term_that_is_a_sum_keeps_its_parentheses() {
+    let s = heat();
+    let form = parse_form("f*v*dx - (-(f*v + f*v))*dx", &s).unwrap();
+    let text = form.text();
+    assert_eq!(text, "f*v*dx + (f*v + f*v)*dx");
+    assert_eq!(parse_form(&text, &s).unwrap(), form);
+}
+
+/// Found by fuzzing: such a number was read as infinity.
+#[test]
+fn a_number_beyond_a_float_is_refused() {
+    let e = parse_form("1e400*f*v*dx", &heat()).unwrap_err().to_string();
+    assert!(e.contains("'1e400' is too large"), "{e}");
+}

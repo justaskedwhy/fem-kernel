@@ -170,7 +170,13 @@ fn lex(src: &str) -> Result<Vec<(Tok, Span)>> {
             }
             let text = &src[start..i];
             match text.parse::<f64>() {
-                Ok(x) => Tok::Num(x),
+                Ok(x) if x.is_finite() => Tok::Num(x),
+                Ok(_) => {
+                    return Err(FormError::Parse(Span::new(start, i).render(
+                        src,
+                        &format!("the number '{text}' is too large; the largest is about 1.8e308"),
+                    )));
+                }
                 Err(_) => {
                     return Err(FormError::Parse(
                         Span::new(start, i).render(src, &format!("invalid number '{text}'")),
