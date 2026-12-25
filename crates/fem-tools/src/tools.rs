@@ -450,7 +450,7 @@ pub fn report_text(run: &Path) -> Res<String> {
         let report = read_json(&run.join("report.json")).unwrap_or_default();
         if let Some(n) = report["memory"]["process_peak"].as_f64() {
             s.push_str(&format!(
-                "         {:.1} MiB with all the processes hold\n",
+                "         {:.1} MiB in all processes, their heap included\n",
                 n / 1048576.0
             ));
         }
