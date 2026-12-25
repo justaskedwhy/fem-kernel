@@ -1,0 +1,1 @@
+w[0]*z[1]*dx(degree=4) + ifelse(u > 0, u, 0)*v*dx

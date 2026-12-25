@@ -26,5 +26,8 @@ fem-units.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 
+[target.'cfg(fem_loom)'.dependencies]
+loom.workspace = true
+
 [lints]
 workspace = true

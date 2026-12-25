@@ -55,6 +55,34 @@ impl Form {
         }
         f
     }
+
+    /// The form `= 0` as a problem file on the unit square or cube without
+    /// boundary conditions, for its matrices; not made to be solved. The
+    /// caller adds the modules as for [`Solution::problem`].
+    pub fn problem(&self, dim: usize) -> Table {
+        let f = self.at(dim);
+        let n = if self.vector { dim } else { 1 };
+        let still = vec!["0".to_string(); n];
+        let s = Solution {
+            name: f.name,
+            about: f.about,
+            form: self.name.clone(),
+            dim,
+            define: f.define,
+            weak_form: format!("{} = 0", f.weak_form),
+            coefficients: f.coefficients,
+            exact: still.clone(),
+            free: true,
+            order: usize::from(self.orders.iter().any(|o| *o > 0.0)),
+            initial: still,
+            rate: Vec::new(),
+            end: 1.0,
+            example: None,
+        };
+        let mut p = s.problem();
+        p.remove("expect");
+        p
+    }
 }
 
 /// An equation with a known solution.

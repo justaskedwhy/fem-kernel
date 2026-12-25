@@ -122,8 +122,8 @@ pub trait ModuleHandle: Send + Sync + std::fmt::Debug {
     fn request(&self, req: Request<'_>, cb: &mut dyn Callbacks) -> Result<Response, ErrorObject>;
     /// Stops the module: polite `shutdown`, then kill after `grace`.
     fn shutdown(&self, grace: Duration);
-    /// The most memory its process held so far, in bytes. The kernel's own
-    /// for a library.
+    /// The most memory its process held during the last request, in bytes.
+    /// The kernel's own for a library.
     fn peak_memory(&self) -> Option<u64> {
         None
     }
@@ -436,6 +436,11 @@ impl ModuleHandle for T1Handle {
                     false,
                 );
             };
+            // Counts the peak from here (`/proc/<pid>/clear_refs`, Linux);
+            // elsewhere there is none.
+            if let Some(pid) = p.pid() {
+                let _ = std::fs::write(format!("/proc/{pid}/clear_refs"), "5");
+            }
             for s in &share {
                 if let Err(e) = p.share(s).await {
                     return (Err(transport_error(module, &e)), true);

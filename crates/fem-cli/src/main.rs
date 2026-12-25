@@ -89,6 +89,20 @@ enum Command {
     Test(conform::TestArgs),
     /// Export the JSON Schemas and interface descriptors (editors, SDKs).
     Schema(SchemaArgs),
+    /// Time and memory of a standard example, stage by stage, as it is and
+    /// with your modules in it.
+    Bench(conform::BenchArgs),
+    /// The services modules may ask for, with versions and providers (D-115).
+    Services {
+        /// Only this one, or those whose names begin like this, e.g.
+        /// core.vector.
+        name: Option<String>,
+        #[command(flatten)]
+        scope: ScopeArgs,
+    },
+    /// The artifact cache of a project, in .fem/cache (D-039).
+    #[command(subcommand)]
+    Cache(CacheCmd),
     /// Print a run's report in readable form.
     Report(RunFolderArg),
     /// What became of a run, why, and what to do next.
@@ -222,6 +236,46 @@ enum ModulesCmd {
         #[command(flatten)]
         scope: ScopeArgs,
     },
+    /// Take the newest versions: of a module from git, its newest tag; of
+    /// another, the newer one that is installed. Pins them and runs the basic
+    /// conformance tests.
+    Update {
+        /// Only these module ids (default: all of modules.lock).
+        ids: Vec<String>,
+        /// How far the version may move.
+        #[arg(long, value_enum, default_value_t = UpdateLevel::Minor)]
+        to: UpdateLevel,
+        /// Say what there is and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        #[command(flatten)]
+        scope: ScopeArgs,
+    },
+    /// Where a module is from, whether it may run, what it runs on, its
+    /// services and its own errors.
+    Info {
+        /// The module's id, e.g. fem.ref.box_mesher.
+        id: String,
+        #[command(flatten)]
+        scope: ScopeArgs,
+    },
+    /// Sign the result of the last `fem conform` of a module and put it into
+    /// its folder as attestation.json, for others who trust your key.
+    Attest {
+        /// The module: its folder, or the id of an installed one.
+        module: String,
+        /// The file with your private key.
+        #[arg(long, value_name = "FILE")]
+        key: PathBuf,
+        /// Your name, or that of your lab.
+        #[arg(long, value_name = "NAME")]
+        signer: String,
+        /// Make the key; the file must not be there yet.
+        #[arg(long)]
+        new_key: bool,
+        #[command(flatten)]
+        scope: ScopeArgs,
+    },
     /// What changed between two copies of a module.
     Diff {
         /// First folder.
@@ -229,6 +283,26 @@ enum ModulesCmd {
         /// Second folder.
         b: PathBuf,
     },
+}
+
+#[derive(Subcommand, Debug)]
+enum CacheCmd {
+    /// Empty it. What was in it is made again when it is needed.
+    Clear {
+        /// Project folder (default: the current folder).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+enum UpdateLevel {
+    /// Only fixes: 1.2.3 to 1.2.4.
+    Patch,
+    /// Nothing that breaks: 1.2.3 to 1.3.0.
+    Minor,
+    /// Anything.
+    Major,
 }
 
 #[derive(Args, Debug)]
@@ -399,6 +473,8 @@ fn install_log(path: &std::path::Path, con: &Console) {
     let file_layer = file.map(|f| {
         tracing_subscriber::fmt::layer()
             .json()
+            // The end of a span has the time it took.
+            .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE)
             .with_writer(std::sync::Mutex::new(f))
             .with_filter(file_level)
     });
@@ -688,6 +764,29 @@ fn modules(con: &Console, cmd: &ModulesCmd) -> i32 {
                 Err(e) => fail(con, &[e]),
             }
         }
+        ModulesCmd::Update {
+            ids,
+            to,
+            dry_run,
+            scope: s,
+        } => update(con, s, ids, *to, *dry_run),
+        ModulesCmd::Info { id, scope: s } => match con.json {
+            true => print_json(con, tools::info_json(&scope(s), id)),
+            false => print_text(con, tools::info_text(&scope(s), id)),
+        },
+        ModulesCmd::Attest {
+            module,
+            key,
+            signer,
+            new_key,
+            scope: s,
+        } => match tools::modules_attest(&scope(s), module, key, signer, *new_key) {
+            Ok((path, public)) => {
+                println!("wrote {}\npublic key {public}", path.display());
+                0
+            }
+            Err(e) => fail(con, &[e]),
+        },
         ModulesCmd::Diff { a, b } => match tools::modules_diff(a, b) {
             Ok(t) => {
                 print!("{t}");
@@ -696,6 +795,44 @@ fn modules(con: &Console, cmd: &ModulesCmd) -> i32 {
             Err(e) => fail(con, &[e]),
         },
     }
+}
+
+/// `fem modules update`; the worst exit code of the tests.
+fn update(con: &Console, s: &ScopeArgs, ids: &[String], to: UpdateLevel, dry: bool) -> i32 {
+    let level = match to {
+        UpdateLevel::Patch => fem_host::UpdatePolicy::Patch,
+        UpdateLevel::Minor => fem_host::UpdatePolicy::Minor,
+        UpdateLevel::Major => fem_host::UpdatePolicy::Major,
+    };
+    let all = match tools::modules_update(&scope(s), ids, level, dry, &|m| con.say(m)) {
+        Ok(a) => a,
+        Err(e) => return fail(con, &e),
+    };
+    let mut code = 0;
+    for u in &all {
+        if con.json {
+            println!(
+                "{}",
+                json!({"module": u.id, "from": u.from, "to": u.to, "held_back": u.held_back, "dry_run": dry})
+            );
+        } else {
+            let what = match (&u.to, dry) {
+                (Some(v), true) => format!("{} -> {v} is there", u.from),
+                (Some(v), false) => format!("{} -> {v}", u.from),
+                (None, _) => format!("{} is up to date", u.from),
+            };
+            let more = u.held_back.as_ref();
+            let more = more.map(|v| format!(" ({v} needs --to major)"));
+            println!("{} {what}{}", u.id, more.unwrap_or_default());
+        }
+        if let (Some(v), false) = (&u.to, dry) {
+            code = code.max(conform::installed(con, s, &format!("{}@{v}", u.id)));
+        }
+    }
+    if all.is_empty() && !con.json {
+        println!("no modules in modules.lock to update");
+    }
+    code
 }
 
 /// Writes to stdout; a reader that stops early (`| head`) is no error.
@@ -862,6 +999,32 @@ fn main() {
         Command::Conform(a) => conform::conform(&con, a),
         Command::Test(a) => conform::test_module(&con, a),
         Command::Schema(a) => schema(&con, a),
+        Command::Bench(a) => conform::bench(&con, a),
+        Command::Services { name, scope: s } => match con.json {
+            true => match tools::services_json(&scope(s), name.as_deref()) {
+                Ok(all) => {
+                    all.iter().for_each(|s| out(&format!("{s}\n")));
+                    0
+                }
+                Err(e) => fail(&con, &[e]),
+            },
+            false => print_text(&con, tools::services_text(&scope(s), name.as_deref())),
+        },
+        Command::Cache(CacheCmd::Clear { project }) => match tools::cache_clear(project) {
+            Ok(c) => {
+                let mib = c.bytes as f64 / 1048576.0;
+                match con.json {
+                    true => println!("{}", json!({"files": c.files, "bytes": c.bytes})),
+                    false => println!(
+                        "{}: {} files, {mib:.1} MiB removed",
+                        c.dir.display(),
+                        c.files
+                    ),
+                }
+                0
+            }
+            Err(e) => fail(&con, &[e]),
+        },
         Command::Report(a) => match tools::report_text(&a.run) {
             Ok(t) => {
                 print!("{t}");

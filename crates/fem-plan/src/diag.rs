@@ -5,6 +5,7 @@ use fem_form::FormError;
 use fem_ids::{ErrorCode, codes};
 use fem_schema::diag::{Span, locate_in, span};
 use fem_schema::{Diagnostic, Diagnostics, ErrorObject, Severity, closest, is_cut, suggest};
+use fem_units::UnitTable;
 
 /// What the user wrote: the files that make up a problem, and the values
 /// given on the command line.
@@ -45,6 +46,8 @@ pub struct Diags {
     pub sources: Sources,
     /// Codes of warnings nobody wants to see (`[diagnostics] allow`).
     pub allow: Vec<String>,
+    /// The aliases messages about units use (D-067).
+    pub units: UnitTable,
 }
 
 impl Diags {
@@ -54,6 +57,7 @@ impl Diags {
             list: Diagnostics::default(),
             sources,
             allow: vec![],
+            units: UnitTable::default(),
         }
     }
 
@@ -77,6 +81,12 @@ impl Diags {
         msg: String,
     ) -> &mut Diagnostic {
         let (span, notes) = self.place(code, path);
+        // The lines after the first show the text of a form as written.
+        let msg = match (code.as_str().contains("units"), msg.split_once('\n')) {
+            (false, _) => msg,
+            (true, None) => self.units.name_in(&msg),
+            (true, Some((m, shown))) => format!("{}\n{shown}", self.units.name_in(m)),
+        };
         self.list.push(Diagnostic {
             severity,
             code,

@@ -1,0 +1,1 @@
+2*c*inner(sym(grad(w)), sym(grad(z)))*dx + div(w)*div(z)*dx

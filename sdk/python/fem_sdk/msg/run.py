@@ -11,6 +11,7 @@ from ._base import Closed
 
 
 class CallRecord(Closed):
+    around_s: Annotated[float, _F(ge=0)] | None = _F(default=None, description="Of duration_s, what the kernel took around the module: checks, leases and copies into shared memory")
     bytes_in: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Size of the input objects")
     bytes_out: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Size of the output objects")
     call: Annotated[int, _F(ge=0)]
@@ -23,7 +24,7 @@ class CallRecord(Closed):
     ok: bool | None = None
     params: dict[str, Any] | None = _F(default=None, description="Params of the call. A value of more than 1 KiB of JSON is { blake3, bytes } of it")
     parent: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The call this one is nested in (D-098)")
-    peak_memory: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Most memory the process of the module held so far, in bytes. T2 modules are in the kernel's process; not known for T0")
+    peak_memory: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Most memory the process of the module held during the call, in bytes. T2 modules are in the kernel's process; not known for T0")
     provider: str | None = _F(default=None, description="Of a service call: kernel, or the module that answered")
     seeds: dict[str, Any] | None = _F(default=None, description="The params named seed or <name>_seed, those of the module's slot too: what a rerun needs for the same random numbers")
     stage: str | None = None

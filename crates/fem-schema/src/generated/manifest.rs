@@ -129,6 +129,13 @@ pub struct ConformanceCase {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub a_stable: ::std::option::Option<bool>,
+    #[doc = "For formulations, in the place of a problem: the form of the common test problems that the module computes, which it is then compared with on several cells and orders"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub form: ::std::option::Option<ConformanceCaseForm>,
     #[doc = "For meshers: the exact length, area or volume of the domain, in the mesh's length unit"]
     #[serde(
         default,
@@ -156,6 +163,73 @@ pub struct ConformanceCase {
     #[doc = "For formulations: field = its new value as an expression of the unknowns and the old values, e.g. \"alpha + u*u\""]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub qp_state: ::std::collections::HashMap<::std::string::String, ::std::string::String>,
+}
+#[doc = "For formulations, in the place of a problem: the form of the common test problems that the module computes, which it is then compared with on several cells and orders"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ConformanceCaseForm {
+    #[serde(rename = "mass")]
+    Mass,
+    #[serde(rename = "laplace")]
+    Laplace,
+    #[serde(rename = "elasticity")]
+    Elasticity,
+    #[serde(rename = "advection")]
+    Advection,
+    #[serde(rename = "neo_hookean")]
+    NeoHookean,
+    #[serde(rename = "fractional")]
+    Fractional,
+}
+impl ::std::convert::TryFrom<&str> for ConformanceCaseForm {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ConformanceCaseForm {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for ConformanceCaseForm {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Mass => f.write_str("mass"),
+            Self::Laplace => f.write_str("laplace"),
+            Self::Elasticity => f.write_str("elasticity"),
+            Self::Advection => f.write_str("advection"),
+            Self::NeoHookean => f.write_str("neo_hookean"),
+            Self::Fractional => f.write_str("fractional"),
+        }
+    }
+}
+impl ::std::str::FromStr for ConformanceCaseForm {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "mass" => Ok(Self::Mass),
+            "laplace" => Ok(Self::Laplace),
+            "elasticity" => Ok(Self::Elasticity),
+            "advection" => Ok(Self::Advection),
+            "neo_hookean" => Ok(Self::NeoHookean),
+            "fractional" => Ok(Self::Fractional),
+            _ => Err("invalid value".into()),
+        }
+    }
 }
 #[doc = "One way to start the module"]
 #[derive(
@@ -1033,7 +1107,7 @@ pub struct ManifestRequires {
 pub struct ManifestSpan {
     pub replaces: ::std::vec::Vec<::std::string::String>,
 }
-#[doc = "`ManifestTests`"]
+#[doc = "The tests of this module (D-138)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -1048,12 +1122,14 @@ pub struct ManifestSpan {
 )]
 #[serde(deny_unknown_fields)]
 pub struct ManifestTests {
+    #[doc = "The conformance suite of the module, such as \"mesher/1\": one of the interfaces it implements"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub conformance: ::std::option::Option<::std::string::String>,
+    #[doc = "Programs in the module's folder that `fem test --conformance` runs after the suite, in that folder, with FEM set to the path of `fem`; one fails when it ends with an exit code"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub extra: ::std::vec::Vec<::std::string::String>,
 }
@@ -1461,6 +1537,7 @@ pub struct Port {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Service {
+    #[doc = "How long a call takes; for a pure service that is expensive the log of a run suggests `cache`"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1482,7 +1559,7 @@ pub struct Service {
     pub pure: ::std::option::Option<bool>,
     pub version: ::std::string::String,
 }
-#[doc = "`ServiceCost`"]
+#[doc = "How long a call takes; for a pure service that is expensive the log of a run suggests `cache`"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,

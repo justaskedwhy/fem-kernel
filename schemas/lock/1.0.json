@@ -104,6 +104,10 @@
             },
             "kernel_api": {
               "type": "string"
+            },
+            "attested_by": {
+              "type": "string",
+              "description": "Taken from the attestation.json of this trusted signer; the tests did not run here"
             }
           },
           "additionalProperties": false

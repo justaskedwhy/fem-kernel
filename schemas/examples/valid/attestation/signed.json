@@ -1,0 +1,12 @@
+{
+  "attestation_version": 1,
+  "module": "mylab.my_solver",
+  "version": "1.2.0",
+  "tree_hash": "b24f7b3d75cb25e9d1678369f6033884b7d2857572a0acefe06c7b38491252b5",
+  "suite": "1.0.0",
+  "level": "strict",
+  "signer": "Example lab",
+  "signed": "2026-12-25T06:45:06Z",
+  "key": "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+  "signature": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+}

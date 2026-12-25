@@ -4,6 +4,11 @@
 
 use std::fmt;
 use std::sync::Arc;
+
+// Not `cfg(loom)`: tokio reads that flag too, and then does not build here.
+#[cfg(fem_loom)]
+use loom::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(fem_loom))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use fem_ids::{ErrorCode, HistoryId, ModuleId, SegmentId, TaskId};
@@ -67,6 +72,7 @@ pub struct Budget {
     used: AtomicU64,
     reserved: AtomicU64,
     peak: AtomicU64,
+    window: AtomicU64,
     warn_at: f32,
 }
 
@@ -79,6 +85,7 @@ impl Budget {
             used: AtomicU64::new(0),
             reserved: AtomicU64::new(0),
             peak: AtomicU64::new(0),
+            window: AtomicU64::new(0),
             warn_at,
         })
     }
@@ -101,6 +108,13 @@ impl Budget {
     /// The highest `used` seen so far.
     pub fn peak(&self) -> u64 {
         self.peak.load(Ordering::Acquire)
+    }
+
+    /// The highest `used` since the last call of this, for the peak of a
+    /// stage.
+    pub fn take_window(&self) -> u64 {
+        let now = self.used();
+        self.window.swap(now, Ordering::AcqRel).max(now)
     }
 
     /// The warning threshold as a fraction of the limit.
@@ -127,6 +141,7 @@ impl Budget {
     fn add_used(&self, n: u64) {
         let now = self.used.fetch_add(n, Ordering::AcqRel) + n;
         self.peak.fetch_max(now, Ordering::AcqRel);
+        self.window.fetch_max(now, Ordering::AcqRel);
     }
 
     fn sub_used(&self, n: u64) {
@@ -283,4 +298,63 @@ fn physical_ram() -> Option<u64> {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn physical_ram() -> Option<u64> {
     None
+}
+
+#[cfg(all(test, fem_loom))]
+mod loom_tests {
+    //! Every interleaving of the budget's counters (D-137). Run with
+    //! `RUSTFLAGS="--cfg fem_loom" cargo test -p fem-store --release --lib loom`.
+    use super::*;
+
+    /// Threads that allocate and free at once: the count never goes below
+    /// zero (`sub_used` checks it), ends at zero, and the peak is at least
+    /// the largest allocation and at most all of them together.
+    #[test]
+    fn loom_budget_counts_every_byte() {
+        loom::model(|| {
+            let budget = Budget::new(100, 0.85);
+            let hs: Vec<_> = [10usize, 20]
+                .map(|n| {
+                    let hook = StoreHook::new(budget.clone());
+                    loom::thread::spawn(move || {
+                        hook.allocated(SegmentId(n as u64), n, BackingKind::Heap);
+                        hook.released(SegmentId(n as u64), n, BackingKind::Heap);
+                    })
+                })
+                .into();
+            for h in hs {
+                h.join().unwrap();
+            }
+            assert_eq!(budget.used(), 0);
+            assert!((20..=30).contains(&budget.peak()), "{}", budget.peak());
+        });
+    }
+
+    /// The scheduler turns a promise into an allocation while another
+    /// thread frees a segment: the bytes promised come back, and the peak
+    /// of the stage is taken without losing one of the next.
+    #[test]
+    fn loom_reservations_and_windows() {
+        loom::model(|| {
+            let budget = Budget::new(100, 0.85);
+            let hook = StoreHook::new(budget.clone());
+            hook.allocated(SegmentId(1), 40, BackingKind::Shared);
+            let freed = {
+                let hook = hook.clone();
+                loom::thread::spawn(move || {
+                    hook.released(SegmentId(1), 40, BackingKind::Shared);
+                })
+            };
+            let mut r = Reservation::new(30, Owner::Kernel("mesh"), budget.clone());
+            assert!(budget.free() <= 70);
+            assert_eq!(r.claim(20), 20);
+            hook.allocated(SegmentId(2), 20, BackingKind::Heap);
+            let window = budget.take_window();
+            assert!((40..=60).contains(&window), "{window}");
+            drop(r);
+            freed.join().unwrap();
+            assert_eq!((budget.used(), budget.reserved()), (20, 0));
+            assert!((20..=60).contains(&budget.take_window()));
+        });
+    }
 }

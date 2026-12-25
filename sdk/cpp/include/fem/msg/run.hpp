@@ -17,6 +17,8 @@ struct Setting;
 struct RunRecord;
 
 struct CallRecord {
+    /// Of duration_s, what the kernel took around the module: checks, leases and copies into shared memory
+    std::optional<double> around_s{};
     /// Size of the input objects
     std::optional<std::int64_t> bytes_in{};
     /// Size of the output objects
@@ -37,7 +39,7 @@ struct CallRecord {
     std::optional<std::map<std::string, json>> params{};
     /// The call this one is nested in (D-098)
     std::optional<std::int64_t> parent{};
-    /// Most memory the process of the module held so far, in bytes. T2 modules are in the kernel's process; not known for T0
+    /// Most memory the process of the module held during the call, in bytes. T2 modules are in the kernel's process; not known for T0
     std::optional<std::int64_t> peak_memory{};
     /// Of a service call: kernel, or the module that answered
     std::optional<std::string> provider{};

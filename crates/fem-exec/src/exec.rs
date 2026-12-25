@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 use self::build::Build;
 use self::outputs::{Due, Written};
 use self::solve::{Loads, TimeLoop};
-use self::stages::NodeRuns;
+use self::stages::{NodeRuns, Running};
 use crate::engine::{Engine, LinalgSlot, Newton, Res, store_err};
 use crate::expect::{ExpectResult, Level};
 use crate::sched::{Flow, Scheduler};
@@ -145,6 +145,12 @@ struct Run {
     clock: Instant,
     plan: Value,
     stats: BTreeMap<&'static str, Value>,
+    /// Nodes that run now, for their memory.
+    running: Vec<Running>,
+    /// How often the kept results of pure services were of use.
+    cached: BTreeMap<String, Arc<crate::pure::Count>>,
+    /// Modules that changed since the last run of this problem.
+    changed: Vec<Value>,
 }
 
 /// The runtime as `[runtime]` asks for it (D-071, D-072, D-094).
@@ -280,6 +286,9 @@ fn begin(
     dry: bool,
 ) -> Result<Run, Box<Outcome>> {
     let mut d = Diags::new(problem.sources.clone());
+    // Old keys, and a file written for a newer kernel (D-070).
+    let old = fem_schema::diag::usage_toml::<fem_schema::ProblemFile>("", &problem.text);
+    d.extend(old);
     let started = rfc3339();
     let clock = Instant::now();
     let _ = folder.write("problem.toml", problem.text.as_bytes());
@@ -293,6 +302,7 @@ fn begin(
             )));
         }
     };
+    d.units = ucx.table.clone();
     // Runtime: one shared pool, two I/O threads (D-052, D-071, D-073).
     let rt = match runtime_config(s).and_then(Runtime::new) {
         Ok(r) => r,
@@ -367,6 +377,7 @@ fn begin(
         fem_plan::units::Check::Warn => UnitsCheck::Warn,
         fem_plan::units::Check::Off => UnitsCheck::Off,
     };
+    hc.units = ucx.table.clone();
     hc.time_unit = ucx.time_unit().to_string();
     // Rates and times in the run's time unit.
     eng.time_unit = ucx.time_unit();
@@ -409,6 +420,19 @@ fn begin(
         );
         let x = d.error(codes::PLAN_BUDGET, "memory.budget", m);
         x.help = Some("raise --mem or [memory] budget, or take fewer cells".into());
+    }
+    for (module, service) in &pipe.dear {
+        tracing::info!(target: "plan", "{service} of {module} is pure and expensive: `cache = [\"{service}\"]` in its [[service_provider]] keeps the results from run to run");
+    }
+    // Not in dev mode: a module that is being written is not pure yet.
+    let mut cached = BTreeMap::new();
+    for c in pipe.cached.iter().filter(|_| !problem.settings.dev) {
+        let count = Arc::new(crate::pure::Count::default());
+        cached.insert(c.name.clone(), count.clone());
+        let keep = |inner| crate::pure::keep(inner, c.clone(), eng.clone(), count);
+        if let Err(e) = host.wrap_service(&c.name, keep) {
+            d.object(&e, "service_provider");
+        }
     }
     let _ = eng.nonlinear.set(nonlinear);
     let _ = eng.shared.set(shared);
@@ -455,6 +479,8 @@ fn begin(
     for w in host.warnings() {
         d.warned(&w);
     }
+    let runs = folder.root.parent().unwrap_or(&folder.root);
+    let changed = crate::since::changed(runs, &folder.root, &problem.path, &pipe.uses());
     let mut run = Run {
         first_dt: times.as_ref().map_or(0.0, |t| t.dt0),
         opts,
@@ -506,9 +532,20 @@ fn begin(
         clock,
         plan,
         stats: BTreeMap::new(),
+        running: vec![],
+        cached,
+        changed: vec![],
     };
     run.d.sift();
     let deny = run.opts.deny_warnings && run.d.list.counts().1 > 0;
+    // Said after the count: an update that was asked for is no mistake. In
+    // dev mode modules change all the time, so only the report has it.
+    for c in changed.iter().filter(|_| !run.problem.settings.dev) {
+        run.d
+            .warn(warnings::REGISTRY_HASH_CHANGED, "", crate::since::text(c));
+    }
+    run.changed = changed;
+    run.d.sift();
     if run.d.has_errors() || deny {
         if deny {
             run.d.error(
@@ -528,6 +565,23 @@ fn begin(
         return Err(Box::new(run.finish(status, dry)));
     }
     Ok(run)
+}
+
+/// The findings before the run, for the log: they come before there is a
+/// module or a node that could say them.
+fn log_all(d: &Diags) {
+    for (x, line) in d.list.0.iter().zip(d.json_lines()) {
+        let code = x.code.as_str();
+        match x.severity {
+            fem_schema::Severity::Error => {
+                tracing::error!(target: "plan", code, finding = %line, "{}", x.message)
+            }
+            fem_schema::Severity::Warning => {
+                tracing::warn!(target: "plan", code, finding = %line, "{}", x.message)
+            }
+            _ => tracing::info!(target: "plan", code, finding = %line, "{}", x.message),
+        }
+    }
 }
 
 /// A finding of the plan phase, for run.json.
@@ -601,6 +655,7 @@ fn finish_failed(
             .as_bytes(),
     );
     let _ = opts;
+    log_all(&d);
     Outcome {
         status: Status::PlanFailed,
         run_dir: Some(folder.root.clone()),
@@ -910,7 +965,68 @@ impl Run {
             .map_err(|e| ErrorObject::new(e.code(), e.to_string()))
     }
 
+    /// What each module cost: its calls, their time and data, and the most
+    /// memory its process held in one of them. A call made during another
+    /// counts in both.
+    fn module_calls(&self) -> Value {
+        #[derive(Default)]
+        struct Sum {
+            calls: u64,
+            services: u64,
+            seconds: f64,
+            around: f64,
+            bytes: (u64, u64),
+            peak: Option<u64>,
+        }
+        let mut all: BTreeMap<String, Sum> = BTreeMap::new();
+        for c in self.host.call_log() {
+            let s = all.entry(c.module).or_default();
+            if c.service.is_some() {
+                s.services += 1;
+                continue;
+            }
+            s.calls += 1;
+            s.seconds += c.duration_s;
+            s.around += c.around_s;
+            s.bytes = (s.bytes.0 + c.bytes.0, s.bytes.1 + c.bytes.1);
+            s.peak = s.peak.max(c.peak_memory);
+        }
+        let one = |(id, s): (String, Sum)| {
+            json!({"module": id, "calls": s.calls, "services": s.services, "seconds": s.seconds,
+                   "around_s": s.around, "bytes_in": s.bytes.0, "bytes_out": s.bytes.1,
+                   "peak_memory": s.peak})
+        };
+        all.into_iter().map(one).collect()
+    }
+
+    /// Leases given to module calls, and the ones still held: there are
+    /// none when all went well.
+    fn leases(&self) -> Value {
+        let held = self.host.allocator().leases();
+        // Guards without a lease are the kernel's own.
+        let held = held
+            .iter()
+            .filter_map(|l| Some((l, l.holder?)))
+            .map(|(l, h)| {
+                json!({"segment": l.segment.0, "lease": h.0,
+                   "mode": format!("{:?}", l.mode).to_lowercase(),
+                   "seconds": l.since.elapsed().as_secs_f64()})
+            });
+        json!({"given": self.host.arbiter().given(), "held": held.collect::<Vec<_>>()})
+    }
+
+    /// Modules that say that the same inputs may give other results (D-054).
+    fn nondeterministic(&self) -> Vec<String> {
+        let uses = self.pipe.uses();
+        let no = |u: &&&SlotUse| u.record.capability("deterministic") == Some(&json!(false));
+        let mut all: Vec<String> = uses.iter().filter(no).map(|u| u.record.label()).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
     fn finish(mut self, status: Status, dry: bool) -> Outcome {
+        log_all(&self.d);
         for w in self.eng.store().take_warnings() {
             let e = ErrorObject::new(w.code, w.message);
             self.host.warn(e.with_hint(w.hint));
@@ -1000,6 +1116,9 @@ impl Run {
                 }
                 if let Some(p) = c.peak_memory {
                     v["peak_memory"] = json!(p);
+                }
+                if c.service.is_none() {
+                    v["around_s"] = json!(c.around_s);
                 }
                 if let Some(s) = &c.stage {
                     v["stage"] = json!(s);
@@ -1100,6 +1219,15 @@ impl Run {
             "memory": {"budget": budget, "peak": peak, "spilled_bytes": spilled, "spills": spills},
             "linalg": linalg,
             "stages": self.node_report(),
+            "module_calls": self.module_calls(),
+            "leases": self.leases(),
+            "nondeterministic": self.nondeterministic(),
+            "changed_modules": self.changed,
+            "reloaded": self.host.reloaded().iter()
+                .map(|(slot, now)| json!({"slot": slot, "now": now})).collect::<Vec<_>>(),
+            "service_cache": self.cached.iter().map(|(k, c)| {
+                (k.clone(), json!({"hits": c.hits.load(Ordering::Relaxed), "misses": c.misses.load(Ordering::Relaxed)}))
+            }).collect::<serde_json::Map<_, _>>(),
             "stats": self.stats,
             "modules": modules,
             "warnings": warns,

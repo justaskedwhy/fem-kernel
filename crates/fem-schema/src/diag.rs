@@ -275,6 +275,23 @@ pub fn check_toml<T: Schema>(file: &str, text: &str) -> Result<T, Diagnostics> {
         .map_err(|e| Diagnostics::from_toml_error(&e, file, text))
 }
 
+/// The warnings about a TOML document that [`check_toml`] takes: old keys and
+/// a newer minor version (D-070).
+pub fn usage_toml<T: Schema>(file: &str, text: &str) -> Diagnostics {
+    let value = toml_to_json(text).unwrap_or_default();
+    let one = |p: Problem| Diagnostic {
+        severity: Severity::Warning,
+        code: p.code,
+        span: locate(file, text, &p.path, p.key.is_some()),
+        path: p.path,
+        message: p.message,
+        suggestion: p.suggestion,
+        help: p.help,
+        notes: vec![],
+    };
+    Diagnostics(crate::usage::<T>(&value).into_iter().map(one).collect())
+}
+
 /// Where the dotted `path` (`a.b[2].c`) is in TOML `text`: its value, or
 /// its key when `key` is set, falling back to the closest parent. For
 /// checks outside fem-schema (fem-plan's plan-time checks) that report

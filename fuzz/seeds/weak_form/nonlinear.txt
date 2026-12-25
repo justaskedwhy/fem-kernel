@@ -1,0 +1,1 @@
+(1 + u^2)*inner(grad(u), grad(v))*dx = sin(u)*exp(-c)*v*dx

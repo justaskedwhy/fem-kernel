@@ -34,7 +34,7 @@ Every table and key that a problem file can have. A key that is not here is an e
 | `eigen` | [Eigen](#eigen) | An eigenvalue problem, in place of [equations] |
 | `nonlinear` | [Nonlinear](#nonlinear) | When Newton's method stops |
 | `linalg` | table of [Slot](#slot) | Named linalg slots; default is required when any solve happens |
-| `service_provider` | list of [Slot](#slot) | Modules providing ext.* services |
+| `service_provider` | list of [ServiceSlot](#serviceslot) | Modules providing ext.* services |
 | `hooks` | [Hooks](#hooks) | Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] |
 | `monolithic` | [Span](#span) | One module that does the whole solve |
 | `span` | list of [Span](#span) | Modules that each take over several stages in a row |
@@ -76,7 +76,18 @@ The hooks of the output.
 
 | Key | Value | |
 |---|---|---|
-| `interpolate` | [Slot](#slot) | The values at an output time between two steps, with [output] off_grid = "interpolate". Without this table the time integrator answers when it provides the hook, else fem.ref.interp |
+| `interpolate` | [HookSlot](#hookslot) | The values at an output time between two steps, with [output] off_grid = "interpolate". Without this table the time integrator answers when it provides the hook, else fem.ref.interp |
+
+## HookSlot
+
+The modules at one hook.
+
+| Key | Value | |
+|---|---|---|
+| `use` (required) | [ModuleRef](#moduleref) or list of [ModuleRef](#moduleref) | The module, e.g. "mylab.interp@^1". A hook of the kind event takes a list too; the kernel calls its modules in this order |
+| `timeout` | [Timeout](#timeout) |  |
+| `params` | table | Parameters of the module; with a list in `use`, one table per module id: params."mylab.monitor" = { ... } |
+| `fallback` | [ModuleRef](#moduleref) | The module that takes over when this one fails; only of a hook of the kind answer |
 
 ## ModuleRef
 
@@ -120,6 +131,18 @@ A pipeline slot filled by one module.
 | `timeout` | [Timeout](#timeout) |  |
 | `params` | table | Module parameters; checked against the module's own schema at plan time |
 | `fallback` | [ModuleRef](#moduleref) | The module that takes over when this one fails |
+
+## ServiceSlot
+
+A module with services for the others.
+
+| Key | Value | |
+|---|---|---|
+| `use` (required) | [ModuleRef](#moduleref) |  |
+| `timeout` | [Timeout](#timeout) |  |
+| `params` | table | Module parameters; checked against the module's own schema at plan time |
+| `fallback` | [ModuleRef](#moduleref) | The module that takes over when this one fails |
+| `cache` | list of text | Services of the module whose results are kept from run to run, in .fem/cache. Its manifest must say `pure = true` of each |
 
 ## Adapt
 
@@ -255,7 +278,7 @@ Machine settings: cores.
 | `threads` | whole number or `"auto"` | `"auto"` | "auto" = physical cores minus one, or a number |
 | `io_threads` | whole number | `2` | Threads that read, write and talk to modules |
 | `chunk` | whole number | `1024` | chunk used with --deterministic |
-| `deterministic_chunk` | whole number | | alias kept from the LLD: chunk used with --deterministic |
+| `deterministic_chunk` | whole number | | old name of `chunk` |
 | `deterministic` | `true` or `false` | `false` | same result for any thread count |
 | `affinity` | text | `"off"` | off \| compact \| spread \| a core list such as "0-7" |
 | `module_reserve` | whole number | `0` | cores kept back for modules |

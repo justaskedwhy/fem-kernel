@@ -9,6 +9,7 @@
     clippy::pedantic
 )]
 
+pub mod attestation;
 pub mod conformance;
 pub mod envelope;
 pub mod error;

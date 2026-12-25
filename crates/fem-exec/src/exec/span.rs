@@ -17,13 +17,18 @@ fn blame(s: &SpanUse, code: fem_ids::ErrorCode, m: String) -> ErrorObject {
 }
 
 /// The values of one field from the module's object, checked.
-fn nodal(s: &SpanUse, f: &FieldSpace, o: &PxfObject, units: bool) -> Res<Vec<f64>> {
+fn nodal(
+    s: &SpanUse,
+    f: &FieldSpace,
+    o: &PxfObject,
+    units: Option<&fem_units::UnitTable>,
+) -> Res<Vec<f64>> {
     let name = &f.def.name;
     let unit = o.get("values").and_then(|a| a.unit()).unwrap_or(Unit::ONE);
-    if units && unit != f.def.unit {
+    if let Some(table) = units.filter(|_| unit != f.def.unit) {
         let (got, want) = (unit.canonical(), f.def.unit.canonical());
         let m = format!("the solution {name} is in {got}, the field in {want}");
-        return Err(blame(s, codes::UNITS_MISMATCH, m));
+        return Err(blame(s, codes::UNITS_MISMATCH, table.name_in(&m)));
     }
     let v = fem_assembly::vector_from_pxf(o).map_err(asm_err)?;
     let want = f.space.mesh().num_points() * f.def.ncomp;
@@ -101,7 +106,8 @@ impl Run {
         let b = std::mem::take(&mut self.build);
         let solved = std::mem::take(&mut self.solved);
         let emitted = self.eng.take_emitted();
-        let units = self.ucx.check == fem_plan::units::Check::Error;
+        let units =
+            (self.ucx.check == fem_plan::units::Check::Error).then(|| self.ucx.table.clone());
         let end = self.times.as_ref().map_or(0.0, |t| t.end);
         let store = self.eng.store.clone();
         Ok(Work::pool(
@@ -112,7 +118,7 @@ impl Run {
                 for (f, o) in fields.iter().zip(&solved) {
                     let dofs = node_dofs(&f.space, f.def.ncomp)?;
                     to.extend(dofs.into_iter().map(|d| d.saturating_add(f.start)));
-                    u.extend(nodal(&s, f, o, units)?);
+                    u.extend(nodal(&s, f, o, units.as_ref())?);
                 }
                 let mut d = Diags::default();
                 let (held, ops) = (Conditions::default(), Operators::none());

@@ -10,9 +10,13 @@
 //! let h = fem_schema::hook::descriptor("output.interpolate").unwrap();
 //! assert_eq!(h.hook.as_str(), "output.interpolate/1.0");
 //! ```
+//!
+//! A hook is of one of two kinds (D-148). At an `answer` hook one module is
+//! asked and the kernel uses what it returns. At an `event` hook any number
+//! of modules hear what happened, and what they return is not used.
 
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use crate::generated::hook::Hook;
 
@@ -36,9 +40,26 @@ fn all() -> &'static BTreeMap<&'static str, Hook> {
     })
 }
 
+/// Hooks that only a test has.
+static OF_TESTS: Mutex<Vec<(&str, &Hook)>> = Mutex::new(Vec::new());
+
+/// Adds a hook for the tests of this process. Only [`descriptor`] knows it:
+/// it is in no list and no problem file can name it.
+#[doc(hidden)]
+pub fn add_for_tests(name: &'static str, source: &str) {
+    let d: Hook = crate::from_toml(source).unwrap_or_else(|e| panic!("hook {name}: {e}"));
+    let mut g = OF_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    if !g.iter().any(|(n, _)| *n == name) {
+        g.push((name, Box::leak(Box::new(d))));
+    }
+}
+
 /// The descriptor of a hook.
 pub fn descriptor(name: &str) -> Option<&'static Hook> {
-    all().get(name)
+    all().get(name).or_else(|| {
+        let g = OF_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        g.iter().find(|(n, _)| *n == name).map(|(_, h)| *h)
+    })
 }
 
 /// Every descriptor, by name.

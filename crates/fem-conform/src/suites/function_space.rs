@@ -12,7 +12,9 @@ use fem_units::Unit;
 
 use super::Suite;
 use super::mesh_transform::lagrange;
-use crate::ctx::{Ctx, R, Rig, Stop, difference, innermost, kernel_mesh, largest, skip, within};
+use crate::ctx::{
+    Ctx, R, Rig, Stop, contract, difference, ensure, innermost, kernel_mesh, largest, skip, within,
+};
 use crate::geo::{Point, Trace, field, inside, jump, numbers, space, straight};
 use crate::{Level, Test, always, problems};
 
@@ -79,7 +81,7 @@ const TESTS: &[Test] = &[
     },
     Test {
         id: "conform.function_space.007",
-        purpose: "Extraction turns the element functions into a basis that sums to one",
+        purpose: "Extraction turns the element functions into a global basis: independent functions that sum to one",
         level: Level::Strict,
         needs: extraction,
         expects: codes::CONFORMANCE_ACCURACY,
@@ -387,10 +389,81 @@ fn jacobian(cx: &mut Ctx) -> R {
     Ok(())
 }
 
+/// The largest space whose global basis is written out.
+const WRITTEN_OUT: usize = 600;
+
+/// Every dof has a function of its own: the values of all global functions
+/// at the points of a rule on every cell have full rank.
+fn independent(m: &Made) -> R {
+    let s = &m.space;
+    let (n, bs) = (s.dofmap().num_nodes(), s.dofmap().block_size());
+    if n * bs > WRITTEN_OUT {
+        return Ok(());
+    }
+    // The Gram matrix of those values, scaled to a unit diagonal, by the
+    // functions of the first component.
+    let mut gram = vec![0.0; n * n];
+    let starts = s.mesh().block_starts();
+    for (b, el) in s.elements().iter().enumerate() {
+        let degree = (2 * m.order + 2).max(4);
+        let Some(rule) = fem_quadrature::rule(&el.refcell().name, degree) else {
+            return Ok(());
+        };
+        for c in starts[b]..starts[b + 1] {
+            let mut on: Vec<usize> = s.dofmap().cell(c).iter().map(|d| *d as usize).collect();
+            on.sort_unstable();
+            on.dedup();
+            let mut rows = Vec::with_capacity(on.len());
+            for &d in &on {
+                let mut e = vec![0.0; n * bs];
+                e[d * bs] = 1.0;
+                let v = field(s, c, &rule.points, &e)?;
+                rows.push(v.into_iter().step_by(bs).collect::<Vec<f64>>());
+            }
+            for (i, x) in on.iter().zip(&rows) {
+                for (j, y) in on.iter().zip(&rows) {
+                    gram[i * n + j] += x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
+                }
+            }
+        }
+    }
+    let size: Vec<f64> = (0..n).map(|i| gram[i * n + i].sqrt()).collect();
+    if let Some(d) = size.iter().position(|v| *v <= 1e-12) {
+        let m = format!(
+            "{}: the global function of dof {d} is zero everywhere",
+            m.name
+        );
+        return contract(m);
+    }
+    // Cholesky; a function made of those before it leaves nothing.
+    for i in 0..n {
+        for j in 0..=i {
+            let dot: f64 = (0..j).map(|k| gram[i * n + k] * gram[j * n + k]).sum();
+            let a = match i == j {
+                true => 1.0,
+                false => gram[j * n + i] / (size[i] * size[j]),
+            } - dot;
+            if i == j {
+                ensure(a > 1e-10, || {
+                    format!(
+                        "{}: the global function of dof {i} is a combination of those before it",
+                        m.name
+                    )
+                })?;
+                gram[i * n + i] = a.sqrt();
+            } else {
+                gram[i * n + j] = a / gram[j * n + j];
+            }
+        }
+    }
+    Ok(())
+}
+
 fn extracts(cx: &mut Ctx) -> R {
     let tol = cx.tol(1e-10);
     let all = spaces(cx)?;
     for m in &all {
+        independent(m)?;
         // One in every dof is the function one: B-splines, NURBS and
         // Lagrange functions sum to one.
         let ones = vec![1.0; m.space.num_dofs()];

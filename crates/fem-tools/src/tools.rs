@@ -281,7 +281,7 @@ fn install(
 }
 
 /// Builds a module that comes as source.
-fn built(rec: &ModuleRecord, say: &dyn Fn(&str)) -> Res<Option<crate::build::Built>> {
+pub(crate) fn built(rec: &ModuleRecord, say: &dyn Fn(&str)) -> Res<Option<crate::build::Built>> {
     if !crate::build::is_needed(rec) {
         return Ok(None);
     }
@@ -289,12 +289,12 @@ fn built(rec: &ModuleRecord, say: &dyn Fn(&str)) -> Res<Option<crate::build::Bui
     crate::build::build(rec).map(Some)
 }
 
-fn place(b: &crate::build::Built, dest: &Path) -> Res<()> {
+pub(crate) fn place(b: &crate::build::Built, dest: &Path) -> Res<()> {
     let bad = |e| ErrorObject::new(codes::PLAN_PROBLEM, format!("{}: {e}", dest.display()));
     b.copy_to(dest).map_err(bad)
 }
 
-fn copy_dir(from: &Path, to: &Path) -> Res<()> {
+pub(crate) fn copy_dir(from: &Path, to: &Path) -> Res<()> {
     let io = |p: &Path, e: std::io::Error| {
         ErrorObject::new(codes::PLAN_PROBLEM, format!("{}: {e}", p.display()))
     };
@@ -341,8 +341,9 @@ pub fn modules_diff(a: &Path, b: &Path) -> Res<String> {
 /// for `fem schema --out DIR` (editors and SDK generators, D-070).
 pub fn schema_files() -> Vec<(String, &'static str)> {
     use fem_schema::generated::{
-        conformance::ConformanceReport, envelope::Message, error::ErrorObject as E,
-        iface::Interface, lock::Lock, manifest::Manifest, problem::ProblemFile, run::RunRecord,
+        attestation::Attestation, conformance::ConformanceReport, envelope::Message,
+        error::ErrorObject as E, iface::Interface, lock::Lock, manifest::Manifest,
+        problem::ProblemFile, run::RunRecord,
     };
     let mut v: Vec<(String, &'static str)> = vec![
         ("problem/1.0.json".into(), ProblemFile::SOURCE),
@@ -355,6 +356,7 @@ pub fn schema_files() -> Vec<(String, &'static str)> {
             "conformance/report/1.0.json".into(),
             ConformanceReport::SOURCE,
         ),
+        ("attestation/1.0.json".into(), Attestation::SOURCE),
         ("msg/envelope/1.0.json".into(), Message::SOURCE),
         (
             "msg/services/core/1.0.json".into(),
@@ -506,6 +508,7 @@ pub fn report_text(run: &Path) -> Res<String> {
     if let Some(l) = stages["stages"].as_array().filter(|l| !l.is_empty()) {
         s.push_str(&stage_times(l));
     }
+    s.push_str(&metrics(&stages));
     for (k, label) in [("errors", "error"), ("warnings", "warning")] {
         if let Some(Value::Array(es)) = r.get(k) {
             for e in es {
@@ -518,6 +521,62 @@ pub fn report_text(run: &Path) -> Res<String> {
         }
     }
     Ok(s)
+}
+
+/// What report.json says about the modules and the memory of the run.
+fn metrics(r: &Value) -> String {
+    let mib = |v: &Value| v.as_f64().unwrap_or(0.0) / 1048576.0;
+    let secs = |v: &Value| v.as_f64().unwrap_or(0.0);
+    let list = |k: &str| r[k].as_array().cloned().unwrap_or_default();
+    let text = |v: &Value| v.as_str().unwrap_or("-").to_string();
+    let mut s = String::new();
+    let calls = list("module_calls");
+    if !calls.is_empty() {
+        s += "module calls             calls   seconds    around  moved MiB   peak MiB\n";
+    }
+    for c in &calls {
+        s += &format!(
+            "  {:<20} {:>7} {:>9.3} {:>9.3} {:>10.1} {:>10.1}\n",
+            text(&c["module"]),
+            c["calls"],
+            secs(&c["seconds"]),
+            secs(&c["around_s"]),
+            mib(&c["bytes_in"]) + mib(&c["bytes_out"]),
+            mib(&c["peak_memory"]),
+        );
+    }
+    for (name, c) in r["service_cache"].as_object().into_iter().flatten() {
+        s += &format!(
+            "cache    {name}: {} found, {} computed\n",
+            c["hits"], c["misses"]
+        );
+    }
+    for m in list("nondeterministic") {
+        s += &format!(
+            "differs  {} may give other bits in another run (deterministic = false)\n",
+            text(&m)
+        );
+    }
+    for m in list("changed_modules") {
+        let (old, new) = (&m["old"], &m["new"]);
+        let short = |v: &Value| text(v).chars().take(12).collect::<String>();
+        s += &format!(
+            "changed  {} since the last run: {} ({}), was {} ({})\n",
+            text(&m["id"]),
+            text(&new["version"]),
+            short(&new["hash"]),
+            text(&old["version"]),
+            short(&old["hash"]),
+        );
+    }
+    for m in list("reloaded") {
+        s += &format!("reloaded {}: {}\n", text(&m["slot"]), text(&m["now"]));
+    }
+    let held = r["leases"]["held"].as_array().map_or(0, Vec::len);
+    if held > 0 {
+        s += &format!("leases   {held} not given back at the end\n");
+    }
+    s
 }
 
 /// Values printed after a run; the report has them all.

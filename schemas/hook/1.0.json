@@ -4,12 +4,16 @@
   "title": "Hook",
   "description": "One hook descriptor, schemas/hook/<name>/<major>.toml (D-145): a fixed point inside a stage where the kernel calls a module. The kernel defines the name and the signature; a module says in [[provides.hook]] that it answers.",
   "type": "object",
-  "required": ["hook", "summary", "when", "reference", "outputs"],
+  "required": ["hook", "kind", "summary", "when", "outputs"],
   "properties": {
     "hook": {
       "type": "string",
       "description": "<name>/<major>.<minor>, e.g. output.interpolate/1.0",
       "pattern": "^[a-z_]+\\.[a-z_]+/[0-9]+\\.[0-9]+$"
+    },
+    "kind": {
+      "enum": ["answer", "event"],
+      "description": "answer: one module, whose outputs the kernel uses. event: any number of modules, called one after another in the order of the problem file, all with the same inputs; what they return is not used, and an error of one ends the run (D-148)"
     },
     "summary": { "type": "string" },
     "when": {
@@ -18,7 +22,7 @@
     },
     "reference": {
       "type": "string",
-      "description": "The module that answers when nothing else is chosen, as id@range"
+      "description": "The module that answers when nothing else is chosen, as id@range; only of an answer hook"
     },
     "order": {
       "type": "array",

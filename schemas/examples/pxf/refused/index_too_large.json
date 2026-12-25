@@ -1,0 +1,9 @@
+{
+  "about": "Dof 3 of 3",
+  "type": "DofMap",
+  "meta": {"block_size": 1, "num_dofs": 3},
+  "code": "pxf.index_range",
+  "arrays": {
+    "cell_dofs": {"dtype": "i32", "shape": [1, 3], "values": [0, 1, 3]}
+  }
+}

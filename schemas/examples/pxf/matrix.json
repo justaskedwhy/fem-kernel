@@ -1,0 +1,11 @@
+{
+  "about": "tridiag(-1, 2, -1)",
+  "type": "CsrMatrix",
+  "meta": {"shape": [3, 3], "spd_hint": true, "symmetric": true},
+  "hash": "04ba753759146336e35920176bf0feda7c366d10e9316ca8093a9e82c3f7c37c",
+  "arrays": {
+    "indptr": {"dtype": "i64", "shape": [4], "values": [0, 2, 5, 7]},
+    "indices": {"dtype": "i32", "shape": [7], "values": [0, 1, 0, 1, 2, 1, 2]},
+    "data": {"dtype": "f64", "shape": [7], "unit": "kg*s^-2", "values": [2.0, -1.0, -1.0, 2.0, -1.0, -1.0, 2.0]}
+  }
+}

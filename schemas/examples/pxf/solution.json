@@ -1,0 +1,9 @@
+{
+  "about": "Two components per node, row by row",
+  "type": "Solution",
+  "meta": {"space_id": "u", "time": 1.0},
+  "hash": "75226bc52725805a987205f4a4f3c78905233783ff073f68f3ab208c1ee1078b",
+  "arrays": {
+    "values": {"dtype": "f64", "shape": [3, 2], "unit": "m", "values": [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]}
+  }
+}

@@ -10,7 +10,7 @@ use super::Suite;
 use crate::ctx::{Case, Ctx, R, Rig, Stop, contract, difference, ensure, largest, skip, within};
 use crate::geo::numbers;
 use crate::systems::{
-    Assembled, assemble, bare, distorted, interior, same, skewness, state, weak_form,
+    Assembled, assemble, bare, distorted, interior, refusal, same, skewness, state, weak_form,
 };
 use crate::{Level, Test, always, problems};
 
@@ -112,13 +112,19 @@ fn stores(cx: &Ctx) -> Result<(), String> {
 
 /// What the module needs before it can be tested further.
 const HINT: &str = "give the module a problem of the same equation written as a weak form: \
-[[conformance.cases]] problem = \"conformance/problem.toml\"";
+[[conformance.cases]] problem = \"conformance/problem.toml\", or name a common one, such as \
+form = \"laplace\"";
+
+/// Whether the case says which equation it is.
+fn written(case: &Case) -> bool {
+    case.problem.is_some() || case.form.is_some()
+}
 
 /// A case with its problem; without one, Laplace's equation.
 fn of_case(cx: &Ctx, case: &Case) -> R<Table> {
-    match case.problem {
-        Some(_) => cx.problem(case),
-        None => Ok(problems::solution("linear_2d", "tri", 4, 1)),
+    match written(case) {
+        true => cx.problem(case),
+        false => Ok(problems::solution("linear_2d", "tri", 4, 1)),
     }
 }
 
@@ -181,7 +187,7 @@ fn symmetry(cx: &mut Ctx) -> R {
 
 /// The kernel's own system for a case with a weak form.
 fn by_kernel(cx: &mut Ctx, case: &Case) -> R<Option<Rig>> {
-    if case.problem.is_none() {
+    if !written(case) {
         return Ok(None);
     }
     let p = cx.problem(case)?;
@@ -202,6 +208,29 @@ fn reference(cx: &mut Ctx) -> R {
         seen += 1;
         same(&a, &b, tol, "against the weak form")
     })?;
+    // A form of the pack fits every mesh.
+    for case in cx.cases.clone() {
+        let Some(form) = case.form.as_deref().and_then(fem_fixtures::form) else {
+            continue;
+        };
+        for (cell, degree) in [("tri", 2), ("quad", 1), ("quad", 2), ("tet", 1), ("hex", 1)] {
+            let p = problems::form(form, cell, 2, degree);
+            let rig = match cx.prepared(&formulated(cx, &case, &p)?) {
+                Err(Stop::Fail(e)) if refusal(&e) => continue,
+                r => r?,
+            };
+            let kernel = cx.reference_rig(&bare(&p))?;
+            let u = state(size(&kernel)?);
+            let (a, b) = match assemble(&rig, 0.0, &u) {
+                Err(Stop::Fail(e)) if refusal(&e) => continue,
+                a => (a?, assemble(&kernel, 0.0, &u)?),
+            };
+            let what = format!("{} on {cell} with order {degree}", form.name);
+            same(&a, &b, tol, &what)?;
+            cx.done(rig);
+            cx.done(kernel);
+        }
+    }
     ensure(seen > 0, || HINT.into())
 }
 

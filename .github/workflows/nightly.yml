@@ -1,0 +1,105 @@
+name: Nightly
+
+# What takes too long for a pull request (D-050): fuzzing, replays of whole
+# runs and large meshes. A failure mails whoever changed this file last.
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds of fuzzing for each target
+        default: "900"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # ci.yml checks that every target of fuzz/ is in this list.
+        target:
+          - units_parse
+          - schema_from_json
+          - pxf_bin
+          - pxf_header
+          - transport_message
+          - problem_file
+          - manifest
+          - weak_form
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - run: sudo apt-get update && sudo apt-get install -y libhdf5-dev
+      - run: cargo install cargo-fuzz --version 0.13.2 --locked
+      # What earlier nights found out goes on.
+      - uses: actions/cache@v4
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: corpus-${{ matrix.target }}-
+      - run: fuzz/run.sh "$SECONDS_EACH" ${{ matrix.target }}
+        env:
+          SECONDS_EACH: ${{ inputs.seconds || '900' }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: crash-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
+
+  # Every example with everything it computed kept, and every module call made
+  # again: the same inputs must give the same bits.
+  replay:
+    name: replay every example
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libhdf5-dev
+      - run: cargo build --release --locked -p fem-cli
+      - run: cargo xtask modules --release --out target/modules
+      - name: run and replay
+        run: |
+          for f in examples/*/*.toml; do
+            name=$(basename "$(dirname "$f")")-$(basename "$f" .toml)
+            echo "== $name"
+            target/release/fem run "$f" --project target/replay --out "$name" --keep-intermediates -q
+            target/release/fem replay "target/replay/runs/$name" > replay.log || { cat replay.log; exit 1; }
+            tail -1 replay.log
+            rm -r "target/replay/runs/$name"
+          done
+        env:
+          FEM_BUILTIN_MODULES: ${{ github.workspace }}/target/modules
+
+  # Examples on finer meshes than their files have, and the kernel's own work
+  # on ten million cells. The tables are in the job's log.
+  large:
+    name: large meshes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libhdf5-dev
+      - run: cargo build --release --locked -p fem-cli
+      - run: cargo xtask modules --release --out target/modules
+      - name: examples
+        run: |
+          fem() { target/release/fem bench --project target/large --repeat 1 "$@"; }
+          fem --from E02 --refine 3 4
+          fem --from E03 --refine 4 5
+          fem --from E06 --refine 3 4
+        env:
+          FEM_BUILTIN_MODULES: ${{ github.workspace }}/target/modules
+      - name: topology of 10M cells
+        run: cargo bench --locked -p fem-mesh --bench topology
+      - name: assembly of 10M cells
+        run: cargo bench --locked -p fem-assembly --bench assembly

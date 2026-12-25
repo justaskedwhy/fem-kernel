@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 use crate::abi::T2Handle;
 use crate::arbiter::ModuleArbiter;
 use crate::batch::{BatchExecutor, DEFAULT_MAX_ENTRIES};
+use crate::dev::{Stamp, Trace};
 use crate::handle::{CallbackReply, Callbacks, ModuleHandle, Request, T0Handle, T1Handle, Tier};
 use crate::record::{Answers, Asked, Kept, Recorder};
 use crate::registry::{
@@ -81,6 +82,8 @@ pub struct HostConfig {
     pub hash_check: bool,
     /// D-015.
     pub units_check: UnitsCheck,
+    /// The aliases messages about units use (D-067).
+    pub units: fem_units::UnitTable,
     /// The unit of the times in calls. A module gets it as `time_unit`.
     pub time_unit: String,
     /// Threads offered to each module in `initialize`.
@@ -140,6 +143,7 @@ impl HostConfig {
             shutdown_grace: Duration::from_secs(5),
             hash_check: true,
             units_check: UnitsCheck::Error,
+            units: fem_units::UnitTable::default(),
             time_unit: "1".into(),
             threads: 1,
             given: Vec::new(),
@@ -173,9 +177,18 @@ pub struct Instance {
     seeds: Map<String, Value>,
     /// The capabilities it took back in the handshake.
     narrowed: OnceLock<Map<String, Value>>,
+    /// Dev mode: every message, and what its files looked like.
+    dev: Option<(Option<Trace>, Stamp)>,
 }
 
 impl Instance {
+    /// Adds a message to the protocol trace, if there is one.
+    fn trace(&self, from: &str, call: CallId, body: impl FnOnce() -> Value) {
+        if let Some((Some(t), _)) = &self.dev {
+            t.write(from, call.0, body());
+        }
+    }
+
     /// A capability: what the module said when it started, else what its
     /// manifest says.
     pub fn capability(&self, key: &str) -> Option<&Value> {
@@ -307,10 +320,13 @@ pub struct CallLog {
     pub seeds: Map<String, Value>,
     /// Size of the inputs and outputs.
     pub bytes: (u64, u64),
-    /// Most memory the module's process held so far.
+    /// Most memory the module's process held during the call.
     pub peak_memory: Option<u64>,
     /// Seconds.
     pub duration_s: f64,
+    /// Of these, what the kernel took around the module: checks, leases,
+    /// and copies into shared memory.
+    pub around_s: f64,
     /// What the module measured itself (`metrics` of its result).
     pub metrics: Map<String, Value>,
     /// Succeeded.
@@ -331,8 +347,14 @@ pub struct Host {
     batch: BatchExecutor,
     next_call: AtomicU64,
     log: Mutex<Vec<CallLog>>,
+    /// Bytes in the inputs and the outputs of all calls so far.
+    moved: (AtomicU64, AtomicU64),
     warnings: Mutex<Vec<ErrorObject>>,
     unverified: Mutex<BTreeSet<String>>,
+    /// Modules started again in dev mode: slot and what runs now.
+    reloaded: Mutex<Vec<(String, String)>>,
+    /// Warnings of [`crate::usage`] that were given.
+    said: Mutex<BTreeSet<String>>,
     /// Timeouts of the problem file, by slot.
     timeouts: Mutex<BTreeMap<String, Duration>>,
     /// Where all calls go, if they are kept.
@@ -470,8 +492,11 @@ impl Host {
             batch,
             next_call: AtomicU64::new(1),
             log: Mutex::new(Vec::new()),
+            moved: Default::default(),
             warnings: Mutex::new(Vec::new()),
             unverified: Mutex::new(BTreeSet::new()),
+            reloaded: Mutex::default(),
+            said: Mutex::default(),
             timeouts: Mutex::default(),
             kept,
             watch: Mutex::default(),
@@ -546,6 +571,13 @@ impl Host {
         g.iter().cloned().collect()
     }
 
+    /// Modules whose files changed during a run in dev mode and that were
+    /// started again: the slot, and `id@version` with the new hash.
+    pub fn reloaded(&self) -> Vec<(String, String)> {
+        let g = self.reloaded.lock().unwrap_or_else(|e| e.into_inner());
+        g.clone()
+    }
+
     /// A list capability of a started module: the names in it.
     pub fn capability_list(&self, id: InstanceId, key: &str) -> Vec<String> {
         let inst = self.instance(id);
@@ -564,6 +596,19 @@ impl Host {
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .register(p)
+    }
+
+    /// Puts another provider in the place of one, such as one that keeps
+    /// the results (D-137).
+    pub fn wrap_service(
+        &self,
+        name: &str,
+        f: impl FnOnce(Arc<dyn ServiceProvider>) -> Arc<dyn ServiceProvider>,
+    ) -> Result<(), ErrorObject> {
+        let old = self.provider(name)?;
+        let mut all = self.services.write().unwrap_or_else(|e| e.into_inner());
+        all.replace(f(old));
+        Ok(())
     }
 
     /// A copy of the service table.
@@ -587,9 +632,19 @@ impl Host {
             .push(w);
     }
 
+    /// The same for things that would be said again at every call.
+    fn warn_once(&self, w: ErrorObject) {
+        let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
+        if said.insert(w.message.clone()) {
+            drop(said);
+            self.warn(w);
+        }
+    }
+
     /// What `units_check` makes of a wrong unit: nothing, a warning, or
     /// the error (D-015).
-    pub fn unit_mismatch(&self, e: ErrorObject) -> Result<(), ErrorObject> {
+    pub fn unit_mismatch(&self, mut e: ErrorObject) -> Result<(), ErrorObject> {
+        e.message = self.cfg.units.name_in(&e.message);
         match self.cfg.units_check {
             UnitsCheck::Off => {}
             UnitsCheck::Error => return Err(e),
@@ -635,6 +690,12 @@ impl Host {
         self.log.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Bytes that went to modules and came back, all calls so far.
+    pub fn bytes_moved(&self) -> (u64, u64) {
+        let (a, b) = (&self.moved.0, &self.moved.1);
+        (a.load(Ordering::Relaxed), b.load(Ordering::Relaxed))
+    }
+
     /// The instance behind an id.
     pub fn instance(&self, id: InstanceId) -> Option<Arc<Instance>> {
         self.read_instances().get(id.0 as usize).cloned()
@@ -651,6 +712,9 @@ impl Host {
     /// Built-in modules (`fem.*`) are part of the kernel and always admitted.
     pub fn admit(&self, rec: &ModuleRecord) -> Result<(), ErrorObject> {
         crate::negotiate::check_versions(rec)?;
+        for w in crate::usage::manifest(rec) {
+            self.warn_once(w);
+        }
         if rec.origin == Origin::Builtin {
             return Ok(());
         }
@@ -764,26 +828,52 @@ impl Host {
         // Copies are opened by several threads: one number for each.
         let mut all = self.instances.write().unwrap_or_else(|e| e.into_inner());
         let id = InstanceId(all.len() as u32);
-        let inst = Arc::new(Instance {
+        let inst = Arc::new(self.instance_of(id, rec, name, config, handle));
+        all.push(inst.clone());
+        drop(all);
+        self.greet(&inst)?;
+        Ok(id)
+    }
+
+    fn instance_of(
+        &self,
+        id: InstanceId,
+        rec: Arc<ModuleRecord>,
+        name: &str,
+        config: Value,
+        handle: Box<dyn ModuleHandle>,
+    ) -> Instance {
+        let dir = self.cfg.run_dir.join("modules").join(sanitize(name));
+        let dev = self.cfg.dev.then(|| {
+            let trace = Trace::open(&dir).map_err(|e| {
+                tracing::warn!(target: "host", "no protocol trace of {name}: {e}");
+            });
+            (trace.ok(), Stamp::of(&rec.root))
+        });
+        Instance {
             id,
             requires: requires_of(&rec),
-            record: rec.clone(),
+            timeout: self.timeout_of(&rec, name),
+            record: rec,
             name: name.to_string(),
             handle,
             busy: AtomicBool::new(false),
             turn: Mutex::default(),
-            timeout: self.timeout_of(&rec, name),
             config: config.as_object().cloned().unwrap_or_default(),
             seeds: config.as_object().map(seeds).unwrap_or_default(),
             narrowed: OnceLock::new(),
-        });
-        all.push(inst.clone());
-        drop(all);
+            dev,
+        }
+    }
+
+    /// The first two calls of an instance: `initialize` and `configure`.
+    fn greet(&self, inst: &Instance) -> Result<(), ErrorObject> {
         let run = self.cfg.run_dir.file_name().unwrap_or_default();
         let run = run.to_string_lossy();
-        let mut offer = crate::negotiate::offer(&rec, &run, self.cfg.threads);
+        let rec = &inst.record;
+        let mut offer = crate::negotiate::offer(rec, &run, self.cfg.threads);
         offer["module"] = json!(rec.id.as_str());
-        offer["instance"] = json!(name);
+        offer["instance"] = json!(inst.name);
         offer["threads"] = json!(self.cfg.threads);
         offer["dev"] = json!(self.cfg.dev);
         let init = CallSpec {
@@ -791,19 +881,77 @@ impl Host {
             params: offer.as_object().cloned().unwrap_or_default(),
             ..CallSpec::default()
         };
-        let answer = self.call(id, init)?;
+        let answer = self.call(inst.id, init)?;
         let _ = inst
             .narrowed
-            .set(crate::negotiate::accept(&rec, &answer.result)?);
-        let mut conf = CallSpec {
+            .set(crate::negotiate::accept(rec, &answer.result)?);
+        let root = <fem_schema::Message as fem_schema::Schema>::schema_value();
+        let part = (root, "InitializeResult");
+        let what = "the answer to initialize";
+        for w in crate::usage::message(rec, part, what, &answer.result) {
+            self.warn_once(w);
+        }
+        let conf = CallSpec {
             method: "configure".into(),
+            params: inst.config.clone(),
             ..CallSpec::default()
         };
-        if let Value::Object(m) = config {
-            conf.params = m;
+        self.call(inst.id, conf).map(|_| ())
+    }
+
+    /// Dev mode: a module whose files changed is started again before its
+    /// next call and gets its state back (D-023). One that does not start
+    /// leaves the old one at work, with a warning.
+    fn reload(&self, inst: &Arc<Instance>) -> Result<(), ErrorObject> {
+        let rec = &inst.record;
+        let stamp = inst.dev.as_ref().map(|(_, s)| s);
+        if rec.origin == Origin::Builtin || !stamp.is_some_and(|s| s.changed(&rec.root)) {
+            return Ok(());
         }
-        self.call(id, conf)?;
-        Ok(id)
+        let put = |i: Arc<Instance>| {
+            let mut all = self.instances.write().unwrap_or_else(|e| e.into_inner());
+            all[inst.id.0 as usize] = i;
+        };
+        let kept = self.cfg.run_dir.join("modules").join(sanitize(&inst.name));
+        let kept = kept.join("reload");
+        let stateful = self.save_state(inst.id, &kept)?;
+        let renew = || -> Result<Arc<Instance>, ErrorObject> {
+            let new = crate::registry::load_module(&rec.root, rec.origin)?;
+            if new.id != rec.id {
+                let m = format!("{} is now {}", rec.label(), new.label());
+                return Err(ErrorObject::new(codes::HOST_MANIFEST, m));
+            }
+            let handle = self.open_handle(&new, &inst.name, Some(inst.tier()))?;
+            let config = Value::Object(inst.config.clone());
+            let new = self.instance_of(inst.id, Arc::new(new), &inst.name, config, handle);
+            let new = Arc::new(new);
+            put(new.clone());
+            self.greet(&new)?;
+            if stateful {
+                self.load_state(inst.id, &kept)?;
+            }
+            Ok(new)
+        };
+        match renew() {
+            Ok(new) => {
+                inst.handle.shutdown(self.shutdown_grace(rec));
+                let now = format!("{} {}", new.record.label(), new.record.hash.to_hex());
+                tracing::info!(target: "host", slot = %inst.name, "reloaded {now}");
+                let mut all = self.reloaded.lock().unwrap_or_else(|e| e.into_inner());
+                all.push((inst.name.clone(), now));
+            }
+            Err(e) => {
+                put(inst.clone());
+                let m = format!(
+                    "{}: its files changed, but it does not start: {}; the one that runs goes on",
+                    inst.name, e.message
+                );
+                let w = ErrorObject::new(warnings::HOST_MODULE_WARNING, m);
+                let w = w.with_module(rec.id.as_str());
+                self.warn(w.with_hint("the next change of its files is tried again"));
+            }
+        }
+        Ok(())
     }
 
     fn open_handle(
@@ -1131,12 +1279,34 @@ impl Host {
         })
     }
 
+    /// In development mode loads the module again when its files changed
+    /// (D-023). Returns how often that happened to its slot: what the module
+    /// had before without saving it is gone each time.
+    pub fn refresh(&self, id: InstanceId) -> Result<usize, ErrorObject> {
+        if !self.cfg.dev {
+            return Ok(0);
+        }
+        let inst = self.known(id)?;
+        // Not while it waits for an answer.
+        if !inst.busy.load(Ordering::Acquire) {
+            self.reload(&inst)?;
+        }
+        let all = self.reloaded.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(all.iter().filter(|(slot, _)| *slot == inst.name).count())
+    }
+
     fn call_in(
         &self,
         id: InstanceId,
         spec: CallSpec,
         tree: &Tree,
     ) -> Result<CallOutput, ErrorObject> {
+        // A solve needs what the module kept of its setup: `refresh` comes
+        // before that.
+        let solves = spec.operation.as_deref() == Some("solve");
+        if spec.method == "run" && !solves {
+            self.refresh(id)?;
+        }
         let inst = self.known(id)?;
         let what = match &spec.operation {
             Some(op) => format!("{}.{op}", inst.name),
@@ -1159,6 +1329,18 @@ impl Host {
         let _busy = BusyGuard(&inst.busy);
         let call = CallId(self.next_call.fetch_add(1, Ordering::Relaxed));
         let t0 = Instant::now();
+        let span = tracing::info_span!(
+            target: "host", "host.call", call = call.0, module = %inst.record.label(),
+            slot = %inst.name, method = spec.operation.as_deref().unwrap_or(&spec.method),
+        );
+        let _span = span.enter();
+        if let Some(w) = spec
+            .operation
+            .as_deref()
+            .and_then(|op| crate::usage::operation(&inst.record, op))
+        {
+            self.warn_once(w);
+        }
         if spec.method == "run" {
             self.check_ports(&inst, &spec)?;
             self.check_cells(&inst, &spec)?;
@@ -1235,7 +1417,17 @@ impl Host {
             outputs: &spec.outputs,
             deadline: spec.deadline.or(inst.timeout),
         };
+        inst.trace("kernel", call, || {
+            let inputs = crate::dev::sketches(&spec.inputs);
+            json!({"kind": "request", "method": req.method, "params": req.params, "inputs": inputs})
+        });
+        let asked_at = Instant::now();
         let r = inst.handle.request(req, &mut cb);
+        let away = asked_at.elapsed().as_secs_f64();
+        inst.trace("module", call, || match &r {
+            Ok(a) => json!({"kind": "response", "method": spec.method, "result": a.result}),
+            Err(e) => json!({"kind": "response", "method": spec.method, "error": e}),
+        });
         let undeclared = std::mem::take(&mut cb.undeclared);
         let (asked, served) = (std::mem::take(&mut cb.asked), cb.served);
         drop(cb);
@@ -1325,7 +1517,10 @@ impl Host {
         let seconds = t0.elapsed().as_secs_f64();
         let out = self.keep(&inst, &spec, call, tree.parent, asked, served, out);
         let size = |l: &[(String, Arc<PxfObject>)]| l.iter().map(|(_, o)| o.nbytes() as u64).sum();
+        let bytes_in: u64 = size(&spec.inputs);
         let bytes_out = out.as_ref().map_or(0, |o| size(&o.outputs));
+        self.moved.0.fetch_add(bytes_in, Ordering::Relaxed);
+        self.moved.1.fetch_add(bytes_out, Ordering::Relaxed);
         if let Some(o) = &self.cfg.observer {
             o.0(&Called {
                 call,
@@ -1362,9 +1557,10 @@ impl Host {
                     .into_iter()
                     .chain(seeds(&spec.params))
                     .collect(),
-                bytes: (size(&spec.inputs), bytes_out),
+                bytes: (bytes_in, bytes_out),
                 peak_memory: inst.handle.peak_memory(),
                 duration_s: seconds,
+                around_s: (seconds - away).max(0.0),
                 metrics,
                 ok: out.is_ok(),
             });
@@ -2194,7 +2390,18 @@ impl HostCallbacks<'_> {
                 e.category = fem_ids::Category::InvalidParams.into();
                 return Err(e);
             }
+            let root = fem_schema::services::schema();
+            let def = root["x-services"][method]["params"].as_str();
+            let def = def.unwrap_or_default().trim_start_matches("#/$defs/");
+            let what = format!("a request for {method}");
+            for w in crate::usage::message(&self.inst.record, (root, def), &what, &params) {
+                self.host.warn_once(w);
+            }
         }
+        let _span = tracing::debug_span!(
+            target: "host", "host.service", call = self.call.0, service = method
+        )
+        .entered();
         let p = match self.host.cfg.replay {
             Some(_) => Ok(None),
             None => self.host.provider(method).map(Some),
@@ -2261,6 +2468,7 @@ impl HostCallbacks<'_> {
                 bytes: (size(&sent), size(&got)),
                 peak_memory: None,
                 duration_s: t0.elapsed().as_secs_f64(),
+                around_s: 0.0,
                 metrics: Map::new(),
                 ok: r.is_ok(),
             });
@@ -2388,6 +2596,36 @@ impl HostCallbacks<'_> {
 impl Callbacks for HostCallbacks<'_> {
     fn request(&mut self, method: &str, params: Value, tier: Tier) -> CallbackReply {
         let _ = tier;
+        let inst = self.inst.clone();
+        inst.trace(
+            "module",
+            self.call,
+            || json!({"kind": "request", "method": method, "params": params}),
+        );
+        let reply = self.answer(method, params);
+        inst.trace("kernel", self.call, || match &reply.result {
+            Ok(v) => json!({"kind": "response", "method": method, "result": v}),
+            Err(e) => json!({"kind": "response", "method": method, "error": e}),
+        });
+        reply
+    }
+
+    fn notification(&mut self, method: &str, params: Value) {
+        self.inst.trace(
+            "module",
+            self.call,
+            || json!({"kind": "notification", "method": method, "params": params}),
+        );
+        self.said(method, params);
+    }
+
+    fn segments(&self) -> Vec<Segment> {
+        self.allocated.clone()
+    }
+}
+
+impl HostCallbacks<'_> {
+    fn answer(&mut self, method: &str, params: Value) -> CallbackReply {
         match method {
             "lease.acquire" | "lease.release" => CallbackReply {
                 result: self.lease(method, &params),
@@ -2404,7 +2642,7 @@ impl Callbacks for HostCallbacks<'_> {
                 },
             },
             "core.log.message" | "core.log.progress" => {
-                self.notification(method, params);
+                self.said(method, params);
                 CallbackReply {
                     result: Ok(json!({})),
                     share: vec![],
@@ -2423,7 +2661,7 @@ impl Callbacks for HostCallbacks<'_> {
         }
     }
 
-    fn notification(&mut self, method: &str, params: Value) {
+    fn said(&mut self, method: &str, params: Value) {
         let msg = params
             .get("message")
             .and_then(Value::as_str)
@@ -2441,12 +2679,6 @@ impl Callbacks for HostCallbacks<'_> {
         }
     }
 
-    fn segments(&self) -> Vec<Segment> {
-        self.allocated.clone()
-    }
-}
-
-impl HostCallbacks<'_> {
     fn batch(&mut self, params: Value) -> CallbackReply {
         let ex = self.host.batch;
         let entries = match ex

@@ -17,11 +17,13 @@ are generated from these files.
 | `hook/1.0.json` | the format of a hook descriptor (D-145) | `Hook` |
 | `hook/<name>/1.toml` | the hooks: when the kernel calls them, who answers, params and ports | read at run time (`fem_schema::hook`) |
 | `run/1.0.json` | `run.json` in a run folder (D-061, D-091) | `RunRecord` |
+| `attestation/1.0.json` | a signed result of `fem conform`, `attestation.json` in the folder of a module (D-116) | `Attestation` |
 | `conformance/report/1.0.json` | what `fem conform` found, in `.fem/conformance/` (D-116) | `ConformanceReport` |
 | `pxf/<Type>/1.0.json` | the PXF object types (Mesh, CsrMatrix, ...): the JSON Schema checks the header's `meta`, the `x-pxf` block lists the arrays with dtype, shape symbols, unit rule and index rules | read at run time by fem-pxf (`spec_for`) |
 | `error/catalog.toml` | every error and warning code with its category | constants in `fem_ids::codes` |
 | `examples/valid/`, `examples/invalid/` | samples every reader must accept or reject | used by the golden tests of the kernel and of every SDK |
 | `examples/frames/` | frames of the T1 protocol, recorded from a run: `frames.bin` holds the bytes one after another, `frames.json` says for each who sent it, which message it is and which type its params or result have. Read by fem-transport and every SDK |
+| `examples/pxf/` | PXF objects: `<name>.json` says what is in `<name>.h5`, which the kernel wrote. The kernel, the Python and the C++ SDK read both. `refused/` holds headers no reader may accept |
 
 Each invalid example has a `.expect` file next to it listing the problems it
 must produce, one `code path` per line.

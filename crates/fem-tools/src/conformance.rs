@@ -53,7 +53,7 @@ pub struct Recorded {
 }
 
 /// The highest level without a failed test, when every test of it ran.
-fn reached(r: &ConformanceReport) -> Option<&'static str> {
+pub(crate) fn reached(r: &ConformanceReport) -> Option<&'static str> {
     if r.complete != Some(true) {
         return None;
     }

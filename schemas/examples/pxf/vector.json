@@ -1,0 +1,9 @@
+{
+  "about": "One number per dof, with a unit",
+  "type": "Vector",
+  "meta": {"step": 3, "time": 0.25},
+  "hash": "c6f97674748ce5b43dc8b4b3f2c803ba4a20b010ea430b03ecee67c590e9d98f",
+  "arrays": {
+    "values": {"dtype": "f64", "shape": [4], "unit": "m*s^-1", "values": [1.5, -2.0, 1e-300, 0.1]}
+  }
+}

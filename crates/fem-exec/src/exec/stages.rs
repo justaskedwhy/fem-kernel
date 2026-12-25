@@ -17,6 +17,18 @@ pub(super) struct NodeRuns {
     pub cores: usize,
     pub runs: u64,
     pub seconds: f64,
+    /// Most memory of the budget in use while it ran.
+    pub peak: u64,
+    /// Bytes that went to modules and came back.
+    pub moved: (u64, u64),
+}
+
+/// A node that runs now: its peak so far, and what had moved before.
+#[derive(Debug)]
+pub(super) struct Running {
+    id: NodeId,
+    peak: u64,
+    moved: (u64, u64),
 }
 
 /// Every output so far; read by the report only.
@@ -173,6 +185,12 @@ impl Stages for Run {
     fn starts(&mut self, at: &Frame<'_>, now: u64) {
         let node = at.node();
         self.eng.set_grant(node.grant);
+        self.note_peak();
+        self.running.push(Running {
+            id: node.id.clone(),
+            peak: self.eng.store().budget().used(),
+            moved: self.host.bytes_moved(),
+        });
         let now = StageTick(now);
         let mut st = self.eng.store();
         st.set_tick(now);
@@ -183,13 +201,25 @@ impl Stages for Run {
 
     fn ended(&mut self, at: &Frame<'_>, now: u64, took: Duration) {
         let node = at.node();
+        self.note_peak();
+        // A loop stays in the list while the nodes in it come and go.
+        let at_start = self.running.iter().rposition(|r| r.id == node.id);
+        let was = at_start.map(|k| self.running.remove(k));
+        let now_moved = self.host.bytes_moved();
         let r = self.nodes.entry(node.id.clone()).or_insert(NodeRuns {
             name: node.name.clone(),
             stage: node.stage,
             cores: node.grant,
             runs: 0,
             seconds: 0.0,
+            peak: 0,
+            moved: (0, 0),
         });
+        if let Some(w) = was {
+            r.peak = r.peak.max(w.peak);
+            r.moved.0 += now_moved.0 - w.moved.0;
+            r.moved.1 += now_moved.1 - w.moved.1;
+        }
         r.runs += 1;
         r.seconds += took.as_secs_f64();
         // When each object it used, and each it made, is needed again.
@@ -232,11 +262,20 @@ impl Run {
         self.settled.extend(old);
     }
 
+    /// The memory in use since the last look counts for every node that runs.
+    fn note_peak(&mut self) {
+        let peak = self.eng.store().budget().take_window();
+        for r in &mut self.running {
+            r.peak = r.peak.max(peak);
+        }
+    }
+
     /// The nodes that ran, in graph order, for the report.
     pub(super) fn node_report(&self) -> Value {
         let one = |(id, r): (&NodeId, &NodeRuns)| {
             json!({"id": id.to_string(), "name": r.name, "stage": r.stage,
-                   "cores": r.cores, "runs": r.runs, "seconds": r.seconds})
+                   "cores": r.cores, "runs": r.runs, "seconds": r.seconds, "peak": r.peak,
+                   "bytes_in": r.moved.0, "bytes_out": r.moved.1})
         };
         self.nodes.iter().map(one).collect()
     }

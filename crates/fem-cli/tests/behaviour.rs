@@ -1240,6 +1240,11 @@ fn a_module_of_choice_gives_the_outputs_between_steps() {
         e.contains("test.plain") && e.contains("output.interpolate"),
         "{e}"
     );
+    // The kernel uses one answer.
+    let two = "use = [\"fem.ref.interp@^1\", \"test.marks@^0.1\"]";
+    let e = p.refused("two", &with_table(bdf, two));
+    assert!(e.contains("plan.hook_ambiguous"), "{e}");
+    assert!(e.contains("test.marks") && e.contains("fallback"), "{e}");
     // Without outputs between steps nothing asks.
     let idle = with_table(bdf, "use = \"test.marks@^0.1\"");
     let idle = with(&idle, "off_grid = \"interpolate\"\n", "");
@@ -1259,7 +1264,12 @@ fn a_module_of_choice_gives_the_outputs_between_steps() {
     let show = p.cli(&["modules", "show", "fem.ref.interp"]);
     assert!(show.contains("[hooks.output.interpolate]"), "{show}");
     let keys = p.cli(&["keys", "hooks"]);
-    for w in ["output.interpolate", "values: Vector[]", "u: Vector"] {
+    for w in [
+        "output.interpolate",
+        "answer",
+        "values: Vector[]",
+        "u: Vector",
+    ] {
         assert!(keys.contains(w), "no {w} in {keys}");
     }
     let marks = p.path().join("modules/test.marks");

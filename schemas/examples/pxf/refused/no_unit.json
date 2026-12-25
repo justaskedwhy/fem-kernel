@@ -1,0 +1,9 @@
+{
+  "about": "Numbers say their unit",
+  "type": "Vector",
+  "meta": {},
+  "code": "pxf.unit_missing",
+  "arrays": {
+    "values": {"dtype": "f64", "shape": [2], "values": [1.0, 2.0]}
+  }
+}

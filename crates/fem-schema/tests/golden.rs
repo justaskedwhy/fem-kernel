@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use fem_schema::{
-    BatchParams, ErrorObject, Interface, Lock, Manifest, Message, ProblemFile, RunRecord, Schema,
-    SchemaError,
+    Attestation, BatchParams, ConformanceReport, ErrorObject, Interface, Lock, Manifest, Message,
+    ProblemFile, RunRecord, Schema, SchemaError,
 };
 use serde_json::Value;
 
@@ -143,6 +143,18 @@ fn messages() {
 fn run_records() {
     round_trip::<RunRecord>("run");
     expect_invalid::<RunRecord>("run");
+}
+
+#[test]
+fn conformance_reports() {
+    round_trip::<ConformanceReport>("conformance");
+    expect_invalid::<ConformanceReport>("conformance");
+}
+
+#[test]
+fn attestations() {
+    round_trip::<Attestation>("attestation");
+    expect_invalid::<Attestation>("attestation");
 }
 
 #[test]

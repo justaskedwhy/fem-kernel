@@ -150,6 +150,7 @@ A code without a category takes the one of the error that caused it.
 | `plan.bad_value` | `invalid_params` | A value cannot be read, or is outside of what the key can be | The message says what the value can be; `fem keys <table>` shows it for every key. |
 | `plan.budget` | `invalid_input` | Plan-time buffers do not fit the budget | Raise --mem or [memory] budget. |
 | `plan.file` | `invalid_params` | A file named in the problem cannot be used | Check the path and the content of the file that the message names. |
+| `plan.hook_ambiguous` | `invalid_params` | More than one module for a hook that takes the answer of one | Name one module. To go on with a second one when the first fails, use `fallback`. `fem keys hooks` shows the kind of each hook; only those of the kind event take a list. |
 | `plan.hook_missing` | `unsupported` | No module answers a hook that the run needs, or the one chosen for it does not | Name a module that provides the hook: `fem modules list --hook output.interpolate` shows them. As the author of a module, add [[provides.hook]] to its manifest. |
 | `plan.initial_conditions` | `invalid_input` | Initial data missing for the time order, or not matching constraints | Add [initial.&lt;field>], and make it agree with the [[bc]] tables at the start time. |
 | `plan.json` | `internal` | Writing plan.json failed | Check the folder runs/ in the project. |

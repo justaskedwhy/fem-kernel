@@ -213,18 +213,24 @@ jobs:
       - run: sdk/test-e1.sh cpp
 
   # Model-checks every interleaving of readers, writers and seal on the
-  # fem-shm lease state word (LLD fem-shm, Tests).
+  # fem-shm lease state word, and of the counters of the memory budget in
+  # fem-store (D-137).
   loom:
-    name: loom (fem-shm lease word)
+    name: loom (lease word, memory budget)
     runs-on: ubuntu-latest
     env:
-      RUSTFLAGS: --cfg loom -D warnings
       LOOM_MAX_PREEMPTIONS: 3
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libhdf5-dev
       - run: cargo test -p fem-shm --release --lib --locked loom
+        env:
+          RUSTFLAGS: --cfg loom -D warnings
+      - run: cargo test -p fem-store --release --lib --locked loom
+        env:
+          RUSTFLAGS: --cfg fem_loom -D warnings
 
   # Miri detects undefined behaviour in unsafe code. OS calls are skipped
   # under Miri; everything else in fem-shm runs.
@@ -237,3 +243,25 @@ jobs:
         with:
           components: miri, rust-src
       - run: cargo miri test -p fem-shm --lib --locked
+
+  # The fuzz targets build, so that the nightly job can run them.
+  fuzz:
+    name: fuzz targets build
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - run: sudo apt-get update && sudo apt-get install -y libhdf5-dev
+      - run: cargo install cargo-fuzz --version 0.13.2 --locked
+      - run: cargo fuzz build
+      - name: the nightly job runs every target
+        run: |
+          for t in $(cargo fuzz list); do
+            grep -qx "          - $t" .github/workflows/nightly.yml || { echo "$t is not in nightly.yml"; exit 1; }
+          done
+      - run: fuzz/run.sh 5

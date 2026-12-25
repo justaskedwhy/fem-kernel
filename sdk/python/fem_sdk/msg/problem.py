@@ -121,6 +121,15 @@ class Field(Closed):
     units: str | None = _F(default=None, description="Unit of the field (D-015)")
 
 
+class HookSlot(Closed):
+    """The modules at one hook (D-148)"""
+
+    fallback: ModuleRef | None = _F(default=None, description="The module that takes over when this one fails; only of a hook of the kind answer")
+    params: dict[str, Any] | None = _F(default=None, description="Parameters of the module; with a list in `use`, one table per module id: params.\"mylab.monitor\" = { ... }")
+    timeout: Timeout | None = None
+    use: Union[ModuleRef, Annotated[list[ModuleRef], _F(min_length=1)]] = _F(description="The module, e.g. \"mylab.interp@^1\". A hook of the kind event takes a list too; the kernel calls its modules in this order")
+
+
 class Hooks(Closed):
     """One table per hook"""
 
@@ -130,7 +139,7 @@ class Hooks(Closed):
 class HooksOutput(Closed):
     """The hooks of the output"""
 
-    interpolate: Slot | None = _F(default=None, description="The values at an output time between two steps, with [output] off_grid = \"interpolate\". Without this table the time integrator answers when it provides the hook, else fem.ref.interp")
+    interpolate: HookSlot | None = _F(default=None, description="The values at an output time between two steps, with [output] off_grid = \"interpolate\". Without this table the time integrator answers when it provides the hook, else fem.ref.interp")
 
 
 class Initial(Open):
@@ -251,7 +260,7 @@ class ProblemFile(Closed):
     postprocessor: list[Slot] | None = _F(default=None, description="Modules that compute values and fields from the solution")
     runtime: Runtime | None = _F(default=None, description="Threads and other settings of the machine")
     schema_: Annotated[str, _F(pattern="^fem\\.problem/1\\.[0-9]+$")] = _F(alias="schema", description="Which problem schema the file follows: \"fem.problem/1.0\"")
-    service_provider: list[Slot] | None = _F(default=None, description="Modules providing ext.* services (D-029)")
+    service_provider: list[ServiceSlot] | None = _F(default=None, description="Modules providing ext.* services (D-029)")
     space: SpaceSettings | None = _F(default=None, description="How the unknowns are numbered")
     span: list[Span] | None = _F(default=None, description="Modules that each take over several stages in a row")
     time: Time | None = _F(default=None, description="Start, end and first step of a problem in time, or the load steps of a stationary one")
@@ -304,11 +313,21 @@ class Runtime(Closed):
     batch_max_entries: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Most service calls in one batch (D-100)")
     chunk: Annotated[int, _F(ge=1)] | None = _F(default=None, description="chunk used with --deterministic (D-071)")
     deterministic: bool | None = _F(default=None, description="same result for any thread count (D-054)")
-    deterministic_chunk: Annotated[int, _F(ge=1)] | None = _F(default=None, description="alias kept from the LLD: chunk used with --deterministic")
+    deterministic_chunk: Annotated[int, _F(ge=1)] | None = _F(default=None, description="old name of `chunk`")
     io_threads: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Threads that read, write and talk to modules (D-071)")
     max_service_depth: Annotated[int, _F(ge=1)] | None = _F(default=None, description="How deep service calls may nest, module to module (D-098)")
     module_reserve: Annotated[int, _F(ge=0)] | None = _F(default=None, description="cores kept back for modules (D-094)")
     threads: Union[Annotated[int, _F(ge=1)], Literal["auto"]] | None = _F(default=None, description="\"auto\" = physical cores minus one (D-072), or a number")
+
+
+class ServiceSlot(Closed):
+    """A module with services for the others (D-029)"""
+
+    cache: list[Annotated[str, _F(pattern="^ext\\.")]] | None = _F(default=None, description="Services of the module whose results are kept from run to run, in .fem/cache. Its manifest must say `pure = true` of each (D-137)")
+    fallback: ModuleRef | None = _F(default=None, description="The module that takes over when this one fails")
+    params: dict[str, Any] | None = _F(default=None, description="Module parameters; checked against the module's own schema at plan time")
+    timeout: Timeout | None = None
+    use: ModuleRef
 
 
 class Slot(Closed):

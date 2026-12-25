@@ -129,6 +129,8 @@ pub mod codes {
     pub const PLAN_BUDGET: ErrorCode = ErrorCode("plan.budget");
     /// A file named in the problem cannot be used
     pub const PLAN_FILE: ErrorCode = ErrorCode("plan.file");
+    /// More than one module for a hook that takes the answer of one
+    pub const PLAN_HOOK_AMBIGUOUS: ErrorCode = ErrorCode("plan.hook_ambiguous");
     /// No module answers a hook that the run needs, or the one chosen for it does not
     pub const PLAN_HOOK_MISSING: ErrorCode = ErrorCode("plan.hook_missing");
     /// Initial data missing for the time order, or not matching constraints
@@ -1335,6 +1337,23 @@ pub const ERRORS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &["schema.syntax"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::PLAN_HOOK_AMBIGUOUS,
+        category: Some(Category::InvalidParams),
+        meaning: "More than one module for a hook that takes the answer of one",
+        from: "D-148",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "`use` in [hooks.<name>] is a list, and the hook is of the kind answer: the kernel uses what one module returns",
+            ],
+            fix: "Name one module. To go on with a second one when the first fails, use `fallback`. `fem keys hooks` shows the kind of each hook; only those of the kind event take a list.",
+            before: "[hooks.output.interpolate]\nuse = [\"fem.ref.interp@^1\", \"mylab.interp@^1\"]",
+            after: "[hooks.output.interpolate]\nuse = \"mylab.interp@^1\"\nfallback = \"fem.ref.interp@^1\"",
+            related: &["plan.hook_missing"],
             details: &[],
         },
     },

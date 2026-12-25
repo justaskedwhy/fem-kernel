@@ -20,6 +20,8 @@
 //!   `ext.*.past`: a time operator, the integral of `exp(-c (t - s)) u(s)`;
 //! - `leak`: takes a lease on its input and returns without releasing it;
 //! - `crash_with_lease`: takes a lease and exits with code 3;
+//! - `test.heard`: a hook of the kind event that only tests have; appends
+//!   what it got to the file `to`;
 //! - `tamper`: writes into its input `x` and returns.
 //!
 //! `support/pipeline.rs` has the operations of the other module types.
@@ -596,6 +598,26 @@ fn run(
                 std::process::exit(3);
             }
             (json!({}), vec![])
+        }
+        // Notes what it heard, one line per call.
+        ("test.heard", _) => {
+            if st.config["fail"] == true {
+                return Err(fail("this one fails"));
+            }
+            if st.config["write"] == true {
+                env.tamper("x")?;
+            }
+            let x = values(input("x")?, "values");
+            let line =
+                json!({"by": st.module, "say": st.config["say"], "step": params["step"], "x": x});
+            let to = st.config["to"].as_str().unwrap_or_default();
+            let file = std::fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(to);
+            let mut file = file.map_err(|e| fail(format!("{to}: {e}")))?;
+            writeln!(file, "{line}").map_err(|e| fail(e.to_string()))?;
+            (json!({"step": 1000}), vec![])
         }
         ("tamper", _) => {
             env.tamper("x")?;

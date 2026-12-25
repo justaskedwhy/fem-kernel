@@ -9,7 +9,8 @@ use fem_host::{Host, ModuleRecord};
 use fem_ids::{codes, warnings};
 use fem_mesh::{OrderingTable, Orderings, RefCell, RefCellRegistry};
 use fem_schema::generated::problem::{
-    ConstraintKind, ConvergenceVary, Eigen, OutputTimes, ProblemFile, Slot,
+    ConstraintKind, ConvergenceVary, Eigen, HookSlot, HookSlotUse, ModuleRef, OutputTimes,
+    ProblemFile, Slot,
 };
 use fem_schema::{ErrorObject, Severity, closest, suggest};
 use serde_json::{Map, Value as Json, json};
@@ -92,6 +93,17 @@ impl SlotUse {
     }
 }
 
+/// A pure service whose results are kept from run to run (D-137).
+#[derive(Clone, Debug)]
+pub struct CachedService {
+    /// `ext.<module id>.<name>`.
+    pub name: String,
+    /// The module that provides it.
+    pub record: Arc<ModuleRecord>,
+    /// Its params.
+    pub params: Map<String, Json>,
+}
+
 /// The modules of one field's space; `None` = the kernel default.
 #[derive(Clone, Debug, Default)]
 pub struct SpaceSlots {
@@ -155,6 +167,11 @@ pub struct Pipeline {
     pub cell_rules: BTreeMap<String, SlotUse>,
     /// Modules with services for the others (D-029).
     pub providers: Vec<SlotUse>,
+    /// Their services whose results are kept (D-137).
+    pub cached: Vec<CachedService>,
+    /// Module and name of the services that would gain from it: pure and,
+    /// by their author's `cost`, expensive.
+    pub dear: Vec<(String, String)>,
     /// Stage -> what fills it, for plan.json.
     pub stages: Vec<(&'static str, String)>,
 }
@@ -395,7 +412,7 @@ fn fill(host: &Host, table: &str, ty: &str, x: &mut fem_schema::Diagnostic) {
 /// Phase 2 and the module checks of phase 3.
 pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     let mut stages: Vec<(&'static str, String)> = Vec::new();
-    let providers = providers(doc, host, d);
+    let (providers, cached, dear) = providers(doc, host, d);
     let (cells, cell_types, cell_rules) = cell_types(doc, host, d);
     let spans = spans(doc, host, d);
     let by_span = |stage: &str| spans.iter().find(|s| s.replaces(stage));
@@ -657,6 +674,8 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         cell_types,
         cell_rules,
         providers,
+        cached,
+        dear,
         stages,
     }
 }
@@ -785,8 +804,12 @@ fn interpolate(
             return None;
         }
     }
-    let reference = fem_schema::hook::descriptor(HOOK).map(|h| h.reference.as_str());
+    let reference = fem_schema::hook::descriptor(HOOK).and_then(|h| h.reference.as_deref());
     let default = module_slot(reference?);
+    let given = match given {
+        Some(g) => Some(one_answer(HOOK, g, d)?),
+        None => None,
+    };
     let with = || {
         let all = host.registry().modules().filter(|m| m.hook(HOOK).is_some());
         let all: Vec<String> = all.map(ModuleRecord::label).collect();
@@ -804,7 +827,7 @@ fn interpolate(
         x.notes.push(with());
         return None;
     }
-    let s = given.unwrap_or(&default);
+    let s = given.as_ref().unwrap_or(&default);
     let u = slot(host, s, SLOT, "solve", ANY, d)?;
     // Those that may take over have to answer the hook as well.
     for r in std::iter::once(&u.module_ref).chain(&u.fallback) {
@@ -825,6 +848,87 @@ fn interpolate(
     of(u)
 }
 
+/// The table of an `answer` hook: one module.
+fn one_answer(hook: &str, h: &HookSlot, d: &mut Diags) -> Option<Slot> {
+    let use_ = match &h.use_ {
+        HookSlotUse::ModuleRef(m) => m.clone(),
+        HookSlotUse::Array(all) => {
+            let names: Vec<&str> = all.iter().map(|m| m.as_str()).collect();
+            let m = format!(
+                "the kernel uses the answer of one module at {hook}, and use names {}: {}",
+                names.len(),
+                names.join(", ")
+            );
+            let x = d.error(codes::PLAN_HOOK_AMBIGUOUS, &format!("hooks.{hook}.use"), m);
+            x.help = Some(format!(
+                "name one module, use = \"{}\"; `fallback` can name a second one for when it fails",
+                names[0]
+            ));
+            return None;
+        }
+    };
+    Some(Slot {
+        use_,
+        timeout: h.timeout.clone(),
+        params: h.params.clone(),
+        fallback: h.fallback.clone(),
+    })
+}
+
+/// The modules that hear of an `event` hook, in the order of the problem
+/// file, as the slots `hooks.<hook>[k]` (D-148).
+pub fn subscribers(host: &Host, hook: &str, h: &HookSlot, d: &mut Diags) -> Vec<SlotUse> {
+    let place = format!("hooks.{hook}");
+    if h.fallback.is_some() {
+        let m =
+            "`fallback` has no use at a hook of the kind event: every module of `use` is called";
+        d.error(codes::PLAN_UNUSED_KEY, &format!("{place}.fallback"), m);
+    }
+    let (all, many): (&[ModuleRef], bool) = match &h.use_ {
+        HookSlotUse::ModuleRef(m) => (std::slice::from_ref(m), false),
+        HookSlotUse::Array(l) => (l, true),
+    };
+    let id = |m: &ModuleRef| m.split('@').next().unwrap_or_default().to_string();
+    for k in h.params.keys().filter(|_| many) {
+        if !all.iter().any(|m| id(m) == **k) {
+            let m = format!("params has a table for {k}, which `use` does not name");
+            d.error(codes::PLAN_UNUSED_KEY, &format!("{place}.params"), m);
+        }
+    }
+    let mut out = Vec::new();
+    for (k, m) in all.iter().enumerate() {
+        let params = match many {
+            false => h.params.clone(),
+            true => match h.params.get(&id(m)) {
+                None => Map::new(),
+                Some(Json::Object(p)) => p.clone(),
+                Some(_) => {
+                    let e = format!("the params of {} must be a table", id(m));
+                    d.error(codes::PLAN_BAD_VALUE, &format!("{place}.params"), e);
+                    continue;
+                }
+            },
+        };
+        let s = Slot {
+            use_: m.clone(),
+            timeout: h.timeout.clone(),
+            params,
+            fallback: None,
+        };
+        let name = format!("{place}[{k}]");
+        let Some(u) = slot(host, &s, &name, "event", ANY, d) else {
+            continue;
+        };
+        if u.record.hook(hook).is_none() {
+            let m = format!("{} does not provide the hook {hook}", u.record.label());
+            d.error(codes::PLAN_HOOK_MISSING, &format!("{place}.use"), m);
+            continue;
+        }
+        out.push(u);
+    }
+    out
+}
+
 /// `off_grid = "interpolate"`.
 fn between_steps(doc: &ProblemFile) -> bool {
     let grid = doc.output.as_ref().and_then(|o| o.off_grid.as_ref());
@@ -833,7 +937,12 @@ fn between_steps(doc: &ProblemFile) -> bool {
 
 /// `[[service_provider]]`: their services are there for every module of
 /// the run, each other included (D-029). None starts before it is asked.
-fn providers(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Vec<SlotUse> {
+fn providers(
+    doc: &ProblemFile,
+    host: &Host,
+    d: &mut Diags,
+) -> (Vec<SlotUse>, Vec<CachedService>, Vec<(String, String)>) {
+    let (mut cached, mut dear) = (Vec::new(), Vec::new());
     let list = doc.service_provider.iter().enumerate();
     let list: Vec<_> = list
         .map(|(k, s)| (format!("service_provider[{k}]"), s))
@@ -852,11 +961,56 @@ fn providers(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Vec<SlotUse> {
             Ok(_) => {}
             Err(e) => d.object(&e, &format!("{name}.use")),
         }
+        for x in rec.manifest.provides.iter().flat_map(|p| &p.service) {
+            let costs = x.cost.is_some_and(|c| c.to_string() == "expensive");
+            let kept = s.cache.iter().any(|c| c.as_str() == x.name.as_str());
+            if x.pure == Some(true) && costs && !kept {
+                dear.push((rec.label(), x.name.to_string()));
+            }
+        }
+        for (k, service) in s.cache.iter().enumerate() {
+            if pure(rec, service.as_str(), &format!("{name}.cache[{k}]"), d) {
+                cached.push(CachedService {
+                    name: service.to_string(),
+                    record: Arc::new(rec.clone()),
+                    params: s.params.clone(),
+                });
+            }
+        }
     }
-    let named = list.iter();
-    named
-        .filter_map(|(name, s)| slot(host, s, name, "problem", ANY, d))
-        .collect()
+    let named = list.iter().filter_map(|(name, s)| {
+        let s = Slot {
+            fallback: s.fallback.clone(),
+            params: s.params.clone(),
+            timeout: s.timeout.clone(),
+            use_: s.use_.clone(),
+        };
+        slot(host, &s, name, "problem", ANY, d)
+    });
+    (named.collect(), cached, dear)
+}
+
+/// Whether the results of a service may be kept: its author says that the
+/// same arguments give the same result.
+fn pure(rec: &ModuleRecord, service: &str, at: &str, d: &mut Diags) -> bool {
+    let all = rec.manifest.provides.iter().flat_map(|p| &p.service);
+    let names: Vec<String> = all.clone().map(|s| s.name.to_string()).collect();
+    let Some(s) = all.into_iter().find(|s| s.name.as_str() == service) else {
+        let m = format!("{} has no service {service}", rec.label());
+        let x = d.error(codes::PLAN_BAD_VALUE, at, m);
+        x.suggestion = suggest(service, &names).map(|n| format!("did you mean \"{n}\"?"));
+        return false;
+    };
+    let pure = s.pure == Some(true);
+    if !pure {
+        let m = format!("{service} is not pure, so its results cannot be kept");
+        let x = d.error(codes::PLAN_BAD_VALUE, at, m);
+        x.help = Some(format!(
+            "take it out of `cache`; only the author of {} can say `pure = true` in its manifest",
+            rec.id.as_str()
+        ));
+    }
+    pure
 }
 
 /// `[monolithic]` and `[[span]]`: which stages each module replaces, and

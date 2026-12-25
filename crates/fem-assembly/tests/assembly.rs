@@ -634,3 +634,155 @@ fn a_curved_cell_that_folds_over_is_an_error() {
         assert!(e.to_string().contains("block 0, cell 0"), "{e}");
     });
 }
+
+/// Linear elasticity in 2D: `C(eps(u)) : eps(v)` with two components.
+fn elasticity(ctx: &TaskCtx, sp: &FunctionSpace, block: usize) -> CsrMatrix {
+    let mut s = Symbols::new(2, 2);
+    s.length_unit = Unit::ONE;
+    s.trial("u", 2, Unit::ONE)
+        .test("v", "u")
+        .coefficient("mu", 1, Unit::ONE)
+        .coefficient("lmbda", 1, Unit::ONE);
+    let f = "2*mu*inner(sym(grad(u)), sym(grad(v)))*dx + lmbda*div(u)*div(v)*dx";
+    let f = parse_form(f, &s).unwrap();
+    let k = RefKernel::new(&f, &[0, 1], OutKind::Matrix).unwrap();
+    let mu = |x: &[f64], _t: f64, out: &mut [f64]| out[0] = 1.0 + x[0];
+    let cf: Vec<CoeffSource> = k
+        .needs()
+        .coefficients
+        .iter()
+        .map(|c| match c.name.as_str() {
+            "mu" => CoeffSource::Function { size: 1, f: &mu },
+            _ => CoeffSource::Constant(&[0.7]),
+        })
+        .collect();
+    let plan = AssemblyPlan::new(ctx, sp, MeasureKind::Dx, &[], None, block).unwrap();
+    let pat = Arc::new(sparsity(sp, sp, &[&plan], None).unwrap());
+    assemble_matrix(ctx, &pat, &[(&plan, integral(&k, sp, &cf, 1.0))], None).unwrap()
+}
+
+/// The matrix of a vector equation: symmetric, zero on rigid motions, and
+/// the same bits on 1, 2 and 16 threads as serially.
+#[test]
+fn elasticity_is_bit_identical_across_threads() {
+    let on = |cores: usize| {
+        with_ctx(cores, |ctx| {
+            let m = square(9, 7, 0.4, 13);
+            let cell = m.blocks()[0].refcell().unwrap().clone();
+            let el: Arc<dyn Element> = Arc::new(Lagrange::on(cell, 2).unwrap().blocked(2));
+            let sp = FunctionSpace::build(
+                ctx,
+                Arc::new(Topology::new(m)),
+                vec![el],
+                Arc::new(DefaultSpace { renumber: true }),
+                Unit::ONE,
+            )
+            .unwrap();
+            let x = sp.dofmap().dof_coords().unwrap().to_vec();
+            (elasticity(ctx, &sp, 5), x, sp.num_dofs())
+        })
+    };
+    let (serial, x, n) = on(1);
+    for r in 0..n {
+        for c in 0..r {
+            assert!((serial.get(r, c) - serial.get(c, r)).abs() < 1e-12);
+        }
+    }
+    // Two shifts and a turn.
+    let node = |d: usize| x[d * x.len() / n];
+    for mode in [
+        |_: [f64; 3], c: usize| if c == 0 { 1.0 } else { 0.0 },
+        |_: [f64; 3], c: usize| if c == 1 { 1.0 } else { 0.0 },
+        |x: [f64; 3], c: usize| if c == 0 { -x[1] } else { x[0] },
+    ] {
+        let u: Vec<f64> = (0..n).map(|d| mode(node(d), d % 2)).collect();
+        assert!(serial.matvec(&u).iter().all(|f| f.abs() < 1e-11));
+    }
+    let bits = |a: &CsrMatrix| a.data.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+    for cores in [1, 2, 16] {
+        let (a, _, _) = on(cores);
+        assert_eq!(a.pattern, serial.pattern, "{cores} threads");
+        assert_eq!(bits(&a), bits(&serial), "{cores} threads");
+    }
+}
+
+/// A coarse cell beside two fine ones: with the constraints of the hanging
+/// node, a solution in the space comes out exactly, linear for order 1 and
+/// quadratic for order 2.
+#[test]
+fn a_solve_with_hanging_nodes_is_exact() {
+    let a = Allocator::new(Arc::new(NoopHook));
+    let meta = json!({
+        "dim": 2, "gdim": 2, "node_ordering": "pxf-1", "hanging_faces": true,
+        "cell_blocks": [{"cell_type": "quad4", "order": 1}],
+    });
+    let mut b = PxfBuilder::of::<types::Mesh>(&a, meta);
+    let unit = Some(Unit::parse("m").unwrap());
+    let p = b.array("points", DType::F64, &[14, 3], unit).unwrap();
+    let c = b
+        .array("blocks/0/connectivity", DType::I32, &[7, 4], None)
+        .unwrap();
+    // Three coarse cells around one that is cut in four.
+    let pts = [
+        [0., 0.],
+        [1., 0.],
+        [2., 0.], // y = 0
+        [0., 1.],
+        [1., 1.],
+        [1.5, 1.],
+        [2., 1.], // y = 1, 5 hangs
+        [1., 1.5],
+        [1.5, 1.5],
+        [2., 1.5], // y = 1.5, 7 hangs
+        [0., 2.],
+        [1., 2.],
+        [1.5, 2.],
+        [2., 2.], // y = 2
+    ];
+    let flat: Vec<f64> = pts.iter().flat_map(|x| [x[0], x[1], 0.0]).collect();
+    b.fill_from(p, &flat).unwrap();
+    #[rustfmt::skip]
+    b.fill_from(c, &[
+        0, 1, 3, 4,  1, 2, 4, 6,  3, 4, 10, 11,
+        4, 5, 7, 8,  5, 6, 8, 9,  7, 8, 11, 12,  8, 9, 12, 13,
+    ]).unwrap();
+    let m = Arc::new(Mesh::from_pxf(b.finish().unwrap(), &RefCellRegistry::builtin()).unwrap());
+    with_ctx(2, move |ctx| {
+        // (order, the solution, its -laplacian)
+        type Exact = fn([f64; 3]) -> f64;
+        let linear: Exact = |x| 0.3 + 2.0 * x[0] - x[1];
+        let square: Exact = |x| x[0] * x[0] - 3.0 * x[1] * x[1] + x[0] * x[1];
+        for (order, exact, load) in [(1, linear, 0.0), (2, square, 4.0)] {
+            let sp = space(ctx, m.clone(), order);
+            let mut bc = sp.constraints().clone();
+            let hanging = bc.len();
+            assert!(hanging >= 2, "order {order}: {hanging} hanging rows");
+            let x = sp.dofmap().dof_coords().unwrap();
+            for (d, x) in x.iter().enumerate() {
+                let on = |v: f64| v.min(2.0 - v) < 1e-12;
+                if on(x[0]) || on(x[1]) {
+                    bc.push(d as i32, &[], Some(exact(*x)));
+                }
+            }
+            let plan = AssemblyPlan::new(ctx, &sp, MeasureKind::Dx, &[], Some(&bc), 0).unwrap();
+            let pat = Arc::new(sparsity(&sp, &sp, &[&plan], Some(&bc)).unwrap());
+            let ka = kernel("inner(grad(u), grad(v))*dx", OutKind::Matrix);
+            let kb = kernel("f*v*dx", OutKind::Vector);
+            let load = [load];
+            let cf = [CoeffSource::Constant(&load)];
+            let (a, b) = assemble_system(
+                ctx,
+                &pat,
+                &[(&plan, integral(&ka, &sp, &[], 1.0))],
+                &[(&plan, integral(&kb, &sp, &cf, 1.0))],
+                Some(&bc),
+            )
+            .unwrap();
+            let mut u = solve(&a, &b);
+            distribute(&bc, &mut u).unwrap();
+            for (u, x) in u.iter().zip(x) {
+                assert!((u - exact(*x)).abs() < 1e-12, "order {order} at {x:?}: {u}");
+            }
+        }
+    });
+}

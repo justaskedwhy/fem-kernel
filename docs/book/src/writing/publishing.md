@@ -42,6 +42,30 @@ built files, `fem modules add` with the same source builds them again.
 A module from somebody else is a program that runs with your rights. The tests check that it
 works, not that it means well.
 
+## A signed test result
+
+Whoever adds a module runs its basic tests. When they trust you, they can take over your result, the
+strict one too:
+
+```sh
+fem conform . --level strict
+fem modules attest . --key ~/mylab.key --signer "My lab" --new-key
+```
+
+The first call with `--new-key` makes the key and prints the public one; keep the file to yourself. The
+signature goes into `attestation.json` in the module's folder, for exactly the files that are there now,
+so sign last. The others write your public key to a file in their home folder,
+`~/.fem/trusted-signers.toml`:
+
+```toml
+[signers]
+"My lab" = "<the public key>"
+```
+
+From then on `fem modules add` takes your result over and notes in `modules.lock` who signed it. A
+signature that does not fit the files is an error; one by somebody unknown changes nothing, and the
+tests run as always.
+
 ## Names
 
 The part before the dot is the publisher, for example your group. `fem.` and `ext.` are

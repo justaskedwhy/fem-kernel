@@ -17,7 +17,7 @@ use crate::problems::{at, spaces, to_toml};
 macro_rules! examples {
     ($($folder:literal: $($file:literal)*;)*) => {
         /// The files of `examples/`: folder, name and content.
-        const FILES: &[(&str, &str, &str)] = &[$($(
+        pub(crate) const FILES: &[(&str, &str, &str)] = &[$($(
             ($folder, $file, include_str!(concat!("../../../examples/", $folder, "/", $file))),
         )*)*];
     };
@@ -109,7 +109,7 @@ fn merge(a: &mut Table, b: Table) {
 }
 
 /// A problem file with its includes in it.
-fn problem(folder: &str, file: &str) -> Table {
+pub(crate) fn problem(folder: &str, file: &str) -> Table {
     let of = |f: &&(&str, &str, &str)| f.0 == folder && f.1 == file;
     let text = FILES.iter().find(of).expect("a file of the examples").2;
     let mut own: Table = toml::from_str(text).expect("an example is valid TOML");
@@ -123,7 +123,7 @@ fn problem(folder: &str, file: &str) -> Table {
 }
 
 /// What fills the slots.
-struct Module<'a> {
+pub(crate) struct Module<'a> {
     m: &'a ModuleRecord,
     /// `id@=version`.
     reference: String,
@@ -131,7 +131,15 @@ struct Module<'a> {
     id: &'a str,
 }
 
-impl Module<'_> {
+impl<'a> Module<'a> {
+    pub(crate) fn new(m: &'a ModuleRecord) -> Module<'a> {
+        Module {
+            reference: format!("{}@={}", m.id, m.version),
+            id: m.id.as_str(),
+            m,
+        }
+    }
+
     /// Its slot: of the params that stood there, those it knows, and those it
     /// cannot do without from the first case of its manifest.
     fn slot(&self, old: Option<&Value>) -> Table {
@@ -193,7 +201,7 @@ impl Module<'_> {
     }
 
     /// Fills the slots of the problem; the error says why it has none.
-    fn fill(&self, name: &str, p: &mut Table) -> Result<(), String> {
+    pub(crate) fn fill(&self, name: &str, p: &mut Table) -> Result<(), String> {
         let ty = self.m.module_type();
         let conformance = self.m.manifest.conformance.iter();
         let folder = name.split('/').next().unwrap_or(name);
@@ -430,11 +438,7 @@ pub fn run(
     // Modules named fem.* are the kernel's own, which finds them itself.
     let own = |r: &ModuleRecord| r.id.as_str().starts_with("fem.");
     let m = registry::load_module(&folder, Origin::Builtin)?;
-    let module = Module {
-        reference: format!("{}@={}", m.id, m.version),
-        id: m.id.as_str(),
-        m: &m,
-    };
+    let module = Module::new(&m);
     let work = tempfile::tempdir().map_err(io)?;
     let modules = work.path().join("modules-under-test");
     std::fs::create_dir(&modules).map_err(io)?;

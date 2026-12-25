@@ -1,0 +1,9 @@
+{
+  "about": "A vector is f64",
+  "type": "Vector",
+  "meta": {},
+  "code": "pxf.dtype",
+  "arrays": {
+    "values": {"dtype": "f32", "shape": [2], "unit": "1", "values": [1.0, 2.0]}
+  }
+}

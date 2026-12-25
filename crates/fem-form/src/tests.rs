@@ -623,6 +623,16 @@ fn elasticity_annihilates_rigid_body_modes() {
 /// Residual R(u) and the matrix of derivative(): J du must match the
 /// central difference of R.
 fn check_derivative(src: &str, s: &Symbols, bs: usize, coefs: Vec<(Vec<f64>, Vec<f64>)>) {
+    check_derivative_to(1e-7, src, s, bs, coefs);
+}
+
+fn check_derivative_to(
+    tol: f64,
+    src: &str,
+    s: &Symbols,
+    bs: usize,
+    coefs: Vec<(Vec<f64>, Vec<f64>)>,
+) {
     let tri = Tri::new([[0.0, 0.0], [1.1, 0.2], [0.3, 0.8]]);
     let f = parse_form(src, s).unwrap();
     let res = RefKernel::new(&f, &all_terms(&f), OutKind::Vector).unwrap();
@@ -662,7 +672,7 @@ fn check_derivative(src: &str, s: &Symbols, bs: usize, coefs: Vec<(Vec<f64>, Vec
         let jd: f64 = (0..n).map(|j| jm[i * n + j] * du[j]).sum();
         let fd = (rp[i] - rm[i]) / (2.0 * h);
         assert!(
-            (jd - fd).abs() < 1e-7 * (1.0 + fd.abs()),
+            (jd - fd).abs() < tol * (1.0 + fd.abs()),
             "{src}: row {i}: {jd} vs {fd}"
         );
     }
@@ -803,6 +813,217 @@ fn module_operators_need_a_signature_and_a_derivative() {
             .ext_ops,
         ["ext.mod.g"]
     );
+}
+
+// ------------------------------------------------------- random forms
+
+/// A smooth scalar expression of u and its gradient.
+fn scalar() -> impl proptest::strategy::Strategy<Value = String> {
+    use proptest::prelude::*;
+    let leaf = prop_oneof![
+        Just("u".to_string()),
+        Just("c".to_string()),
+        Just("inner(grad(u), grad(u))".to_string()),
+        Just("dot(b, grad(u))".to_string()),
+        Just("tr(outer(grad(u), b))".to_string()),
+        (1..9i32).prop_map(|k| format!("{}", f64::from(k) / 4.0)),
+    ];
+    leaf.prop_recursive(4, 24, 2, |e| {
+        let two = (e.clone(), e.clone());
+        prop_oneof![
+            two.clone().prop_map(|(a, b)| format!("({a} + {b})")),
+            two.clone().prop_map(|(a, b)| format!("({a} - {b})")),
+            two.clone().prop_map(|(a, b)| format!("{a}*{b}")),
+            two.prop_map(|(a, b)| format!("{a}/(3 + sin({b}))")),
+            e.clone().prop_map(|a| format!("sin({a})")),
+            e.clone().prop_map(|a| format!("exp(cos({a}))")),
+            e.clone().prop_map(|a| format!("sqrt(2 + cos({a}))")),
+            e.clone().prop_map(|a| format!("log(3 + sin({a}))")),
+            e.clone().prop_map(|a| format!("(-({a}))")),
+            e.prop_map(|a| format!("({a})^2")),
+        ]
+    })
+}
+
+/// A form linear in v with a nonlinear source, flux and conductivity.
+fn random_form() -> impl proptest::strategy::Strategy<Value = String> {
+    use proptest::prelude::*;
+    (scalar(), scalar(), scalar()).prop_map(|(a, b, d)| {
+        format!("{a}*v*dx + sin({b})*inner(grad(u), grad(v))*dx - cos({d})*dot(b, grad(v))*dx")
+    })
+}
+
+fn for_random_forms() -> Symbols {
+    let mut s = Symbols::new(2, 2);
+    s.length_unit = Unit::ONE;
+    s.trial("u", 1, Unit::ONE)
+        .test("v", "u")
+        .coefficient("c", 1, Unit::ONE)
+        .coefficient("b", 2, Unit::ONE);
+    s
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(200))]
+
+    /// The text and the JSON of a form give the same form again, and equal
+    /// text gives equal bytes.
+    #[test]
+    fn random_forms_survive_text_and_json(src in random_form()) {
+        let s = for_random_forms();
+        let f = parse_form(&src, &s).unwrap();
+        let again = parse_form(&f.text(), &s).unwrap();
+        proptest::prop_assert_eq!(again.text(), f.text());
+        let j = to_json(&f);
+        let back = from_json(&j, &s).unwrap();
+        proptest::prop_assert_eq!(&back, &f);
+        proptest::prop_assert_eq!(to_json(&back).to_string(), j.to_string());
+    }
+
+    /// The symbolic derivative is the slope of the residual.
+    #[test]
+    fn random_forms_have_the_right_derivative(src in random_form()) {
+        let s = for_random_forms();
+        let b = (vec![0.6, -0.4, 0.6, -0.4, 0.6, -0.4], vec![0.0; 12]);
+        // The coefficients in the order of their names in `s`.
+        let of = |n: &String| if n == "b" { b.clone() } else { constant(0.8) };
+        let coefs = s.coefficients.keys().map(of).collect();
+        check_derivative_to(2e-5, &src, &s, 1, coefs);
+    }
+
+    /// Whatever the text is, the parser answers.
+    #[test]
+    fn the_parser_answers_any_text(src in "[a-z0-9 ()+*^/.,'\"=-]{0,60}") {
+        let _ = parse_form(&src, &for_random_forms());
+    }
+}
+
+// ----------------------------------------------- matrices worked out by hand
+
+/// Gradients of the three hat functions on a triangle, and its area.
+fn hats(v: [[f64; 2]; 3]) -> ([[f64; 2]; 3], f64) {
+    let twice =
+        (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[2][0] - v[0][0]) * (v[1][1] - v[0][1]);
+    // The gradient of a hat is normal to the opposite side.
+    let g = |a: usize| {
+        let (p, q) = (v[(a + 1) % 3], v[(a + 2) % 3]);
+        [(p[1] - q[1]) / twice, (q[0] - p[0]) / twice]
+    };
+    ([g(0), g(1), g(2)], 0.5 * twice)
+}
+
+const BY_HAND: [[f64; 2]; 3] = [[0.2, 0.1], [1.4, 0.3], [0.5, 1.1]];
+
+/// `D^(1/2) u + distributed order + diffusion`: the matrix of the atoms and
+/// of the density are the mass matrix, `A/12 (1 + delta_ij)`; that of the
+/// order zero is `A grad(phi_i) . grad(phi_j)`.
+#[test]
+fn matrices_of_a_fractional_equation_by_hand() {
+    let mut s = Symbols::new(2, 2);
+    s.length_unit = Unit::ONE;
+    s.dimensionless_time();
+    s.trial("u", 1, Unit::ONE)
+        .test("v", "u")
+        .coefficient("a", 1, Unit::ONE);
+    s.define("w = gamma(3 - alpha)*exp(-alpha)");
+    let f = parse_form(
+        "a*dt_frac(u, 0.5)*v*dx + dt_dist(u, w, 0, 1)*v*dx + inner(grad(u), grad(v))*dx",
+        &s,
+    )
+    .unwrap();
+    let ts = split_time(&f).unwrap();
+    let (g, area) = hats(BY_HAND);
+    let tri = Tri::new(BY_HAND);
+    let matrix = |f: &WeakForm, terms: &[usize]| {
+        let k = RefKernel::new(f, terms, OutKind::Matrix).unwrap();
+        run(
+            &k,
+            &tri,
+            &vec![constant(1.7); k.needs().coefficients.len()],
+            1,
+        )
+    };
+    let mass = |c: f64, i: usize, j: usize| c * area / 12.0 * if i == j { 2.0 } else { 1.0 };
+    let stiff = |i: usize, j: usize| area * (g[i][0] * g[j][0] + g[i][1] * g[j][1]);
+    let check = |m: &[f64], want: &dyn Fn(usize, usize) -> f64, what: &str| {
+        for i in 0..3 {
+            for j in 0..3 {
+                let (m, w) = (m[i * 3 + j], want(i, j));
+                assert!((m - w).abs() < 1e-14, "{what} [{i}, {j}]: {m} {w}");
+            }
+        }
+    };
+    assert_eq!(ts.atoms.len(), 2);
+    let half = &ts.atoms[0];
+    assert_eq!(half.order, 0.5);
+    check(
+        &matrix(&half.form, &all_terms(&half.form)),
+        &|i, j| mass(1.7, i, j),
+        "order 1/2",
+    );
+    let zero = &ts.atoms[1];
+    check(
+        &matrix(&zero.form, &all_terms(&zero.form)),
+        &stiff,
+        "order 0",
+    );
+    let d = &ts.densities[0];
+    assert_eq!((d.kind, d.range), (DensityForm::Separable, (0.0, 1.0)));
+    check(
+        &matrix(&d.form, &all_terms(&d.form)),
+        &|i, j| mass(1.0, i, j),
+        "the density",
+    );
+    // gamma(3) = 2, gamma(2.5) = 3 sqrt(pi) / 4, gamma(2) = 1.
+    let root = std::f64::consts::PI.sqrt();
+    for (alpha, want) in [
+        (0.0, 2.0),
+        (0.5, 0.75 * root * (-0.5f64).exp()),
+        (1.0, (-1.0f64).exp()),
+    ] {
+        let w = eval_scalar(&d.weight, d.weight_expr, alpha, 0.0).unwrap();
+        assert!((w - want).abs() < 1e-13, "w({alpha}) = {w}, not {want}");
+    }
+}
+
+/// The tangent of the Neo-Hookean solid at rest is that of linear
+/// elasticity: `A (mu (g_a . g_b d_ij + g_a_j g_b_i) + lambda g_a_i g_b_j)`.
+#[test]
+fn matrix_of_a_neo_hookean_solid_at_rest_by_hand() {
+    let mut s = Symbols::new(2, 2);
+    s.length_unit = Unit::ONE;
+    s.trial("u", 2, Unit::ONE)
+        .test("v", "u")
+        .coefficient("mu", 1, Unit::ONE)
+        .coefficient("lmbda", 1, Unit::ONE);
+    s.define("F = Identity(2) + grad(u)");
+    s.define("P = mu*(F - inv(F).T) + lmbda*log(det(F))*inv(F).T");
+    let f = parse_form("inner(P, grad(v))*dx", &s).unwrap();
+    let k = derivative(&f, "u").unwrap();
+    let k = RefKernel::new(&k, &all_terms(&k), OutKind::Matrix).unwrap();
+    let (mu, la) = (1.3, 0.7);
+    let tri = Tri::new(BY_HAND);
+    let coefs = k
+        .needs()
+        .coefficients
+        .iter()
+        .map(|c| match c.name.as_str() {
+            "u" => tri.field(&[0.0; 6], 2),
+            "mu" => constant(mu),
+            _ => constant(la),
+        });
+    let m = run(&k, &tri, &coefs.collect::<Vec<_>>(), 2);
+    let (g, area) = hats(BY_HAND);
+    for (a, i, b, j) in (0..36).map(|n| (n / 12, n / 6 % 2, n % 6 / 2, n % 2)) {
+        let same = if i == j { 1.0 } else { 0.0 };
+        let dot = g[a][0] * g[b][0] + g[a][1] * g[b][1];
+        let want = area * (mu * (dot * same + g[a][j] * g[b][i]) + la * g[a][i] * g[b][j]);
+        let have = m[(a * 2 + i) * 6 + b * 2 + j];
+        assert!(
+            (have - want).abs() < 1e-13,
+            "[{a} {i}, {b} {j}]: {have} {want}"
+        );
+    }
 }
 
 // ------------------------------------------------------------- JSON

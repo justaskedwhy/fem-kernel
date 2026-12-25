@@ -34,10 +34,12 @@ struct Field;
 struct SpaceSettings;
 struct Time;
 struct Equations;
-struct Slot;
-struct Adapt;
+struct HookSlot;
 struct HooksOutput;
 struct Hooks;
+struct ServiceSlot;
+struct Slot;
+struct Adapt;
 struct SlotOptional;
 struct Span;
 struct Units;
@@ -370,7 +372,7 @@ struct Runtime {
     std::optional<std::int64_t> chunk{};
     /// same result for any thread count (D-054)
     std::optional<bool> deterministic{};
-    /// alias kept from the LLD: chunk used with --deterministic
+    /// old name of `chunk`
     std::optional<std::int64_t> deterministic_chunk{};
     /// Threads that read, write and talk to modules (D-071)
     std::optional<std::int64_t> io_threads{};
@@ -469,6 +471,56 @@ struct Equations {
     json to_json() const;
 };
 
+/// The modules at one hook (D-148)
+struct HookSlot {
+    /// The module that takes over when this one fails; only of a hook of the kind answer
+    std::optional<ModuleRef> fallback{};
+    /// Parameters of the module; with a list in `use`, one table per module id: params."mylab.monitor" = { ... }
+    std::optional<std::map<std::string, json>> params{};
+    std::optional<Timeout> timeout{};
+    /// The module, e.g. "mylab.interp@^1". A hook of the kind event takes a list too; the kernel calls its modules in this order
+    std::variant<ModuleRef, std::vector<ModuleRef>> use{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static HookSlot parse(const json& j, const std::string& at = "HookSlot");
+    json to_json() const;
+};
+
+/// The hooks of the output
+struct HooksOutput {
+    /// The values at an output time between two steps, with [output] off_grid = "interpolate". Without this table the time integrator answers when it provides the hook, else fem.ref.interp
+    std::optional<HookSlot> interpolate{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static HooksOutput parse(const json& j, const std::string& at = "HooksOutput");
+    json to_json() const;
+};
+
+/// One table per hook
+struct Hooks {
+    std::optional<HooksOutput> output{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Hooks parse(const json& j, const std::string& at = "Hooks");
+    json to_json() const;
+};
+
+/// A module with services for the others (D-029)
+struct ServiceSlot {
+    /// Services of the module whose results are kept from run to run, in .fem/cache. Its manifest must say `pure = true` of each (D-137)
+    std::optional<std::vector<std::string>> cache{};
+    /// The module that takes over when this one fails
+    std::optional<ModuleRef> fallback{};
+    /// Module parameters; checked against the module's own schema at plan time
+    std::optional<std::map<std::string, json>> params{};
+    std::optional<Timeout> timeout{};
+    ModuleRef use{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static ServiceSlot parse(const json& j, const std::string& at = "ServiceSlot");
+    json to_json() const;
+};
+
 /// A pipeline slot filled by one module
 struct Slot {
     /// The module that takes over when this one fails
@@ -500,25 +552,6 @@ struct Adapt {
 
     /// Reads and checks it; throws `schema.invalid`.
     static Adapt parse(const json& j, const std::string& at = "Adapt");
-    json to_json() const;
-};
-
-/// The hooks of the output
-struct HooksOutput {
-    /// The values at an output time between two steps, with [output] off_grid = "interpolate". Without this table the time integrator answers when it provides the hook, else fem.ref.interp
-    std::optional<Slot> interpolate{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static HooksOutput parse(const json& j, const std::string& at = "HooksOutput");
-    json to_json() const;
-};
-
-/// One table per hook
-struct Hooks {
-    std::optional<HooksOutput> output{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static Hooks parse(const json& j, const std::string& at = "Hooks");
     json to_json() const;
 };
 
@@ -721,7 +754,7 @@ struct ProblemFile {
     /// Which problem schema the file follows: "fem.problem/1.0"
     std::string schema{};
     /// Modules providing ext.* services (D-029)
-    std::optional<std::vector<Slot>> service_provider{};
+    std::optional<std::vector<ServiceSlot>> service_provider{};
     /// How the unknowns are numbered
     std::optional<SpaceSettings> space{};
     /// Modules that each take over several stages in a row

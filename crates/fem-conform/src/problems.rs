@@ -55,16 +55,25 @@ pub fn at<'a>(p: &'a mut Table, path: &[&str]) -> &'a mut Table {
 /// all its slots filled with modules of this program.
 pub fn solution(name: &str, cell: &str, n: usize, degree: usize) -> Table {
     let s = fem_fixtures::solution(name).expect("a solution of the pack");
-    let mut p = s.problem();
+    around(s.problem(), cell, n, degree)
+}
+
+/// A form of the pack in the same way, for its matrices.
+pub fn form(f: &fem_fixtures::Form, cell: &str, n: usize, degree: usize) -> Table {
+    let dim = if ["tet", "hex"].contains(&cell) { 3 } else { 2 };
+    around(f.problem(dim), cell, n, degree)
+}
+
+fn around(mut p: Table, cell: &str, n: usize, degree: usize) -> Table {
     mesh(&mut p, cell, n, false);
     at(&mut p, &["fields", "u", "space"]).insert("degree".into(), (degree as i64).into());
     at(&mut p, &["linalg"]).insert("default".into(), slot(SOLVER, &Map::new()).into());
-    if s.order > 0 {
+    if let Some(end) = p.get("time").and_then(|t| t.get("end")?.as_float()) {
         p.insert(
             "time_integrator".into(),
             slot(INTEGRATOR, &Map::new()).into(),
         );
-        at(&mut p, &["time"]).insert("dt0".into(), (s.end / 8.0).into());
+        at(&mut p, &["time"]).insert("dt0".into(), (end / 8.0).into());
     }
     p
 }

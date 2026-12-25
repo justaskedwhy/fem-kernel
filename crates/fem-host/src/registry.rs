@@ -24,6 +24,10 @@ use fem_schema::generated::manifest::{Driver, Operator};
 use fem_schema::{ErrorObject, Lock, Manifest};
 use semver::{Version, VersionReq};
 
+/// A signed conformance result at a module's root (D-116). It holds the tree
+/// hash, so it cannot be part of it.
+pub const ATTESTATION_FILE: &str = "attestation.json";
+
 /// The manifest file at a module's root.
 pub const MANIFEST_FILE: &str = "fem-module.toml";
 
@@ -225,7 +229,8 @@ fn io_err(path: &Path, e: std::io::Error) -> ErrorObject {
 /// symbolic link hashes its target path), then BLAKE3 over the sorted
 /// `path NUL file-hash` list. `.git` is left out, since what runs is the
 /// installed bytes, not the history, and what running a module writes:
-/// `__pycache__` by Python and `.fem` by the kernel. See [`tree_files`] for
+/// `__pycache__` by Python and `.fem` by the kernel; so is
+/// [`ATTESTATION_FILE`], which names this hash. See [`tree_files`] for
 /// what a build made.
 pub fn tree_hash(root: &Path) -> Result<Hash256, ErrorObject> {
     let files = tree_files(root)?;
@@ -246,6 +251,7 @@ pub fn tree_hash(root: &Path) -> Result<Hash256, ErrorObject> {
 pub fn tree_files(root: &Path) -> Result<Vec<(String, Hash256)>, ErrorObject> {
     let mut out = Vec::new();
     walk(root, root, &mut out)?;
+    out.retain(|(f, _)| f != ATTESTATION_FILE);
     let built = built_files(root);
     out.retain(|(f, h)| built.get(f) != Some(&h.to_string()));
     out.sort();
@@ -417,6 +423,17 @@ fn check_contents(m: &Manifest) -> Result<(), (fem_ids::ErrorCode, String)> {
             return Err((codes::HOST_MANIFEST, m));
         }
         hooks.push(name);
+    }
+    if let Some(s) = m.tests.as_ref().and_then(|t| t.conformance.as_ref()) {
+        let all = m.interface.implements.iter();
+        let all: Vec<&str> = all.map(|i| i.as_str()).collect();
+        if !all.contains(&s.as_str()) {
+            let m = format!(
+                "[tests] conformance = {s:?}: the suite of a module is that of its interface, {}",
+                all.join(" or ")
+            );
+            return Err((codes::HOST_MANIFEST, m));
+        }
     }
     if let Some(t) = &m.module.timeout {
         let no = |e| (codes::HOST_MANIFEST, format!("[module] timeout: {e}"));

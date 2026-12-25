@@ -25,6 +25,7 @@ enum Held {
 pub struct ModuleArbiter {
     ids: IdGen<LeaseId>,
     held: Mutex<BTreeMap<u64, Vec<(LeaseId, Held)>>>,
+    given: std::sync::atomic::AtomicU64,
     /// How long a request may wait for a conflicting lease to end.
     pub wait: Duration,
 }
@@ -50,12 +51,18 @@ impl ModuleArbiter {
         ModuleArbiter {
             ids: IdGen::new(),
             held: Mutex::new(BTreeMap::new()),
+            given: Default::default(),
             wait,
         }
     }
 
     fn held(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, Vec<(LeaseId, Held)>>> {
         self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Leases given so far.
+    pub fn given(&self) -> u64 {
+        self.given.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Ends one lease. False when `holder` does not hold it.
@@ -103,6 +110,8 @@ impl LeaseArbiter for ModuleArbiter {
                 LeaseMode::Write => segment.try_write_as(id).map(Held::Write),
             };
             if let Some(h) = got {
+                let one = std::sync::atomic::Ordering::Relaxed;
+                self.given.fetch_add(1, one);
                 self.held().entry(holder).or_default().push((id, h));
                 return Some(id);
             }

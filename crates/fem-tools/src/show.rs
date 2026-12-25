@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 
 use fem_host::ModuleRecord;
 use fem_ids::{ModuleId, codes};
+use fem_schema::generated::hook::HookKind;
 use fem_schema::generated::problem::ProblemFile;
 use fem_schema::{ErrorObject, Schema, suggest};
 use serde_json::{Map, Value, json};
@@ -336,7 +337,7 @@ fn example(m: &ModuleRecord) -> String {
 }
 
 /// The installed module `id`; a version range after it is fine.
-fn find(scope: &ModulesScope, id: &str) -> Res<ModuleRecord> {
+pub(crate) fn find(scope: &ModulesScope, id: &str) -> Res<ModuleRecord> {
     let reg = scope.registry().map_err(|mut e| e.swap_remove(0))?;
     let bare = id.split('@').next().unwrap_or(id);
     if let Some(m) = reg.get(&ModuleId::new(bare)) {
@@ -516,7 +517,11 @@ fn table(root: &Value, path: &str) -> Res<Table> {
 fn hooks_text() -> String {
     let mut out = String::new();
     for (name, h) in fem_schema::hook::descriptors() {
-        let _ = writeln!(out, "\n[hooks.{name}]");
+        let kind = match h.kind {
+            HookKind::Answer => "answer: one module, whose result the kernel uses",
+            HookKind::Event => "event: any number of modules, called in the order of `use`",
+        };
+        let _ = writeln!(out, "\n[hooks.{name}]\n  {:<8}{kind}", "kind");
         for l in wrap(&without_ids(&h.when), 78) {
             let _ = writeln!(out, "  {l}");
         }

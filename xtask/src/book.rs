@@ -511,6 +511,15 @@ fn hooks_page(s: &Schemas) -> String {
          - A *hook* is one fixed point inside a stage where the kernel calls a module. The kernel \
          defines its name, its inputs and its outputs.\n\
          - A *service* is called by other modules, whenever they like.\n\n\
+         A hook is of one of two kinds:\n\n\
+         | | `answer` | `event` |\n|---|---|---|\n\
+         | modules | exactly one | any number, also none |\n\
+         | `use` in the problem file | one module | one module, or a list |\n\
+         | what they return | the kernel goes on with it | not used, but for errors, which end the run |\n\
+         | called | once; `fallback` takes over when it fails | one after another in the order of \
+         `use`, all with the same inputs, which they can only read |\n\n\
+         A list for an `answer` hook is the error `plan.hook_ambiguous`. With a list, `params` \
+         has one table per module id. This version of the kernel has no `event` hook yet.\n\n\
          A module of any type can answer hooks and provide services. One that does nothing else \
          has the type `provider`, which fills no stage.\n\n\
          ```toml\n# fem-module.toml\n[module]\ntype = \"provider\"\n\n\
@@ -533,9 +542,10 @@ fn hooks_page(s: &Schemas) -> String {
         let version = h.id.rsplit('/').next().unwrap_or_default();
         write!(
             out,
-            "\n## `{}`\n\nVersion {version}. {}.\n\n**When:** {}.\n\n\
+            "\n## `{}`\n\nVersion {version}, of the kind `{}`. {}.\n\n**When:** {}.\n\n\
              **Who answers**, the first of these that is there:\n\n",
             o.name,
+            h.kind,
             o.summary.trim_end_matches('.'),
             h.when.trim_end_matches('.'),
         )

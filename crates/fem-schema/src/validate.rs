@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::{Schema, Strictness};
-use fem_ids::{ErrorCode, codes};
+use fem_ids::{ErrorCode, codes, warnings as codes_w};
 
 /// One problem found in a document.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +65,97 @@ pub fn check_value(schema: &Value, value: &Value, at: &str) -> Result<Vec<Proble
         p.message = p.message.replace("in the document", &format!("in [{at}]"));
     }
     Ok(list)
+}
+
+/// What to say about a document that is right: keys that are on their way out
+/// (`deprecated` in the schema, with what to use instead in `x-use`), and a
+/// document written for a newer minor version than this reader knows (D-070).
+pub fn usage<T: Schema>(value: &Value) -> Vec<Problem> {
+    let mut out = newer_minor::<T>(value).into_iter().collect();
+    let root = T::schema_value();
+    old_keys(root, root, value, "", &mut out);
+    out
+}
+
+/// The same for a value of the part `at` of a schema (`/$defs/Name`).
+pub fn deprecated_in(root: &Value, at: &str, value: &Value) -> Vec<Problem> {
+    let mut out = Vec::new();
+    if let Some(s) = root.pointer(at) {
+        old_keys(root, s, value, "", &mut out);
+    }
+    out
+}
+
+fn newer_minor<T: Schema>(value: &Value) -> Option<Problem> {
+    let key = T::VERSION_KEY?;
+    let claimed = crate::claimed_version::<T>(value)?;
+    if claimed.major != T::ID.major || claimed.minor <= T::ID.minor {
+        return None;
+    }
+    Some(Problem {
+        code: codes_w::SCHEMA_NEWER_MINOR,
+        path: key.to_string(),
+        message: format!(
+            "written for {claimed}, this kernel knows {}; what the newer version adds is not there",
+            T::ID
+        ),
+        suggestion: None,
+        help: Some("nothing to do if there is no other error; else upgrade the kernel".into()),
+        key: None,
+    })
+}
+
+fn old_keys(root: &Value, schema: &Value, value: &Value, at: &str, out: &mut Vec<Problem>) {
+    let to = schema.get("$ref").and_then(Value::as_str);
+    let to = to.and_then(|r| r.strip_prefix('#'));
+    if let Some(s) = to.and_then(|p| root.pointer(p)) {
+        old_keys(root, s, value, at, out);
+    }
+    for k in ["oneOf", "anyOf", "allOf"] {
+        for s in schema
+            .get(k)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            old_keys(root, s, value, at, out);
+        }
+    }
+    match value {
+        Value::Object(m) => {
+            for (k, v) in m {
+                let path = match at {
+                    "" => k.clone(),
+                    at => format!("{at}.{k}"),
+                };
+                let own = schema.get("properties").and_then(|p| p.get(k));
+                let Some(s) = own.or_else(|| schema.get("additionalProperties")) else {
+                    continue;
+                };
+                let old = s.get("deprecated").and_then(Value::as_bool) == Some(true);
+                if old && !out.iter().any(|p| p.path == path) {
+                    let new = s.get("x-use").and_then(Value::as_str);
+                    out.push(Problem {
+                        code: codes_w::SCHEMA_DEPRECATED,
+                        message: format!("`{path}` is deprecated; it still works"),
+                        path: path.clone(),
+                        suggestion: None,
+                        help: new.map(|n| format!("use `{n}`")),
+                        key: Some(k.clone()),
+                    });
+                }
+                old_keys(root, s, v, &path, out);
+            }
+        }
+        Value::Array(l) => {
+            if let Some(s) = schema.get("items") {
+                for (k, v) in l.iter().enumerate() {
+                    old_keys(root, s, v, &format!("{at}[{k}]"), out);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn collect(

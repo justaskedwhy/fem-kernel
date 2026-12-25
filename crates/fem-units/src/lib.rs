@@ -318,6 +318,32 @@ impl UnitTable {
         self.aliases.iter().find(|a| &*a.name == name)
     }
 
+    /// A message with the aliases of the units in it: `kg*m^-1*s^-2` becomes
+    /// `load (kg*m^-1*s^-2)` where `load` is an alias of `Pa`. The first
+    /// alias of a unit is the one named.
+    pub fn name_in(&self, message: &str) -> String {
+        if self.aliases.is_empty() {
+            return message.into();
+        }
+        let part = |c: char| c.is_alphanumeric() || "*^-/_".contains(c);
+        let named = |word: &str| {
+            let mut known = self.aliases.iter().filter(|a| a.unit != Unit::ONE);
+            let a = known.find(|a| a.unit.canonical() == word)?;
+            Some(format!("{} ({word})", a.name))
+        };
+        let mut out = String::with_capacity(message.len());
+        let mut rest = message;
+        while let Some(at) = rest.find(part) {
+            let (before, from) = rest.split_at(at);
+            let end = from.find(|c| !part(c)).unwrap_or(from.len());
+            out += before;
+            let word = &from[..end];
+            out += &named(word).unwrap_or_else(|| word.into());
+            rest = &from[end..];
+        }
+        out + rest
+    }
+
     /// The aliases in definition order.
     pub fn aliases(&self) -> &[Alias] {
         &self.aliases

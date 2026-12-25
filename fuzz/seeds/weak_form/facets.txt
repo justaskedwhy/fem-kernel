@@ -1,0 +1,1 @@
+c*jump(u)*jump(v)*dS - inner(avg(grad(u)), jump(v)*n)*dS + u*v*ds("left")

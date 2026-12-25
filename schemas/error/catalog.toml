@@ -172,6 +172,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "plan.not_supported"          = { category = "unsupported", from = "D-136", meaning = "Something the design has and this kernel does not do yet; docs/deferred.md lists each case" }
 "plan.module_missing"         = { category = "invalid_params", from = "D-087", meaning = "use does not resolve to an installed module" }
 "plan.hook_missing"           = { category = "unsupported", from = "D-145", meaning = "No module answers a hook that the run needs, or the one chosen for it does not" }
+"plan.hook_ambiguous"         = { category = "invalid_params", from = "D-148", meaning = "More than one module for a hook that takes the answer of one" }
 "plan.port_mismatch"          = { category = "invalid_input", from = "D-014", meaning = "Ports cannot be wired" }
 "plan.operator_ambiguous"     = { category = "invalid_params", from = "D-139", meaning = "A weak form names an operator that more than one module provides" }
 "plan.span"                   = { category = "invalid_input", from = "D-014", meaning = "Span overlaps or is not contiguous" }
@@ -218,8 +219,8 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 # ---------- Warnings: never stop a run; --deny-warnings makes them errors ----------
 # `level = "info"`: nothing is wrong, the console shows it as a note.
 [warnings]
-"schema.deprecated"           = { planned = "fix-up 6", from = "D-070", meaning = "A deprecated key or message field is used" }
-"schema.newer_minor"          = { planned = "fix-up 6", from = "D-070", meaning = "A message from a newer minor schema version has fields this kernel ignores" }
+"schema.deprecated"           = { from = "D-070", meaning = "A deprecated key or message field is used" }
+"schema.newer_minor"          = { from = "D-070", meaning = "A message from a newer minor schema version has fields this kernel ignores" }
 "units.mismatch"              = { from = "D-015", meaning = "Same check as the error, when [units] check = \"warn\"" }
 "plan.initial_extra"          = { from = "D-036", meaning = "More initial-data entries than the time order needs" }
 "plan.output_dt_mismatch"     = { from = "D-103", meaning = "Fixed dt of a grid integrator does not divide the output interval" }
@@ -240,7 +241,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "form.finite_difference"      = { from = "D-086", meaning = "An opaque operator's derivative uses finite differences" }
 "mesh.topology_jit"           = { level = "info", from = "D-077", meaning = "Topology not declared, built during the run" }
 "registry.unpinned"           = { from = "D-105", meaning = "Dev-mode module run without a lock entry" }
-"registry.hash_changed"       = { planned = "fix-up 6", from = "D-105", meaning = "A module's content hash changed since the last run of this problem" }
+"registry.hash_changed"       = { from = "D-105", meaning = "A module's content hash changed since the last run of this problem" }
 "registry.suite_outdated"     = { from = "D-116", meaning = "The conformance record is from an older major version of the suites" }
 "host.nesting_deep"           = { from = "D-098", meaning = "Service nesting reached three quarters of the limit" }
 
@@ -1003,6 +1004,20 @@ after = '''
 use = "fem.ref.interp@^1"
 '''
 related = ["plan.module_missing", "plan.service_missing"]
+
+[explain."plan.hook_ambiguous"]
+causes = ["`use` in [hooks.<name>] is a list, and the hook is of the kind answer: the kernel uses what one module returns"]
+fix = "Name one module. To go on with a second one when the first fails, use `fallback`. `fem keys hooks` shows the kind of each hook; only those of the kind event take a list."
+before = '''
+[hooks.output.interpolate]
+use = ["fem.ref.interp@^1", "mylab.interp@^1"]
+'''
+after = '''
+[hooks.output.interpolate]
+use = "mylab.interp@^1"
+fallback = "fem.ref.interp@^1"
+'''
+related = ["plan.hook_missing"]
 
 [explain."plan.operator_ambiguous"]
 causes = ["Two installed modules provide an operator of the same name, and the weak form uses it"]
