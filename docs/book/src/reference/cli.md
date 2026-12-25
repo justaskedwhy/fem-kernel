@@ -178,11 +178,11 @@ the module names in [`[tests]`](../writing/manifest.md#tests).
 ## fem bench
 
 ```sh
-fem bench . --refine 4 8
+fem bench . --refine 3 5
 fem bench --from E06/bdf2
 ```
 
-runs a standard example as it is and with your module in its slot, on a mesh cut that many
+runs a standard example as it is and with your module in its slot, on a mesh whose cells are halved that many
 times, and prints the time and the memory of each stage side by side. Without a module it measures
 the example alone. The fastest of `--repeat` runs counts, 3 otherwise.
 

@@ -93,9 +93,9 @@ jobs:
       - name: examples
         run: |
           fem() { target/release/fem bench --project target/large --repeat 1 "$@"; }
-          fem --from E02 --refine 16 32
-          fem --from E03 --refine 8 16
-          fem --from E06 --refine 16 32
+          fem --from E02 --refine 3 4
+          fem --from E03 --refine 4 5
+          fem --from E06 --refine 3 4
         env:
           FEM_BUILTIN_MODULES: ${{ github.workspace }}/target/modules
       - name: topology of 10M cells
