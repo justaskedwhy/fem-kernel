@@ -47,10 +47,10 @@ holds in place, an initial value that contradicts the boundary, and a memory bud
 small. It also says what the run will hold, when the mesher can tell the number of cells:
 
 ```text
-memory: about 9.8 MiB of the budget of 9.4 GiB for 1024 cells and 12.7 thousand unknowns (mesh 41.5 KiB, matrices 9.0 MiB, vectors 792.2 KiB), and what the linear solver itself takes
+memory: about 9.8 MiB of the budget of 9.4 GiB for 1024 cells and 12.7 thousand unknowns (mesh 41.5 KiB, matrices 9.0 MiB, vectors 792.2 KiB, solver: about 13.9 MiB)
 ```
 
-A direct solver can take many times as much as the matrices, above all in 3D.
+Most of it is often the linear solver; [Memory](memory.md) says more.
 
 A warning about something that you mean to be so can be switched off by its code:
 

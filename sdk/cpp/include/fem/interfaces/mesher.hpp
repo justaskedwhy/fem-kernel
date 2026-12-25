@@ -45,6 +45,22 @@ struct CountOut : Out {
     void count(const std::map<std::string, double>& v) { Out::value("count", v); }
 };
 
+/// The inputs of `check`.
+struct CheckIn : In {
+    using In::In;
+    /// `files`: Params?.
+    fem::Params files() const { return fem::Params(In::value("files")); }
+    /// `geometry`: Params.
+    fem::Params geometry() const { return fem::Params(In::value("geometry")); }
+};
+
+/// The outputs of `check`.
+struct CheckOut : Out {
+    using Out::Out;
+    /// `problems`: Params.
+    void problems(const std::map<std::string, double>& v) { Out::value("problems", v); }
+};
+
 }  // namespace mesher
 
 /// The base of mesher modules: Builds a Mesh from the [geometry] table and optional files.
@@ -60,6 +76,11 @@ public:
     /// Outputs: count (Params).
     virtual void count(Ctx& ctx, const mesher::CountIn& in, mesher::CountOut& out);
 
+    /// Whether the params fit each other and the geometry, without making a mesh: a list of { at = "params.cell", message = "...", hint = "..." }, empty when all is well; at begins with params or geometry. Asked for by fem check, with the capability checks. Optional.
+    /// Inputs: files (Params?), geometry (Params).
+    /// Outputs: problems (Params).
+    virtual void check(Ctx& ctx, const mesher::CheckIn& in, mesher::CheckOut& out);
+
     const InterfaceSpec& interface() const final;
     json dispatch(Ctx& ctx, const std::string& operation, const json& params) final;
 
@@ -72,6 +93,11 @@ public:
             if (!std::is_same_v<decltype(&X::count), decltype(&Mesher::count)>) v.emplace_back("count");
         } else {
             v.emplace_back("count");
+        }
+        if constexpr (requires { &X::check; }) {
+            if (!std::is_same_v<decltype(&X::check), decltype(&Mesher::check)>) v.emplace_back("check");
+        } else {
+            v.emplace_back("check");
         }
         return v;
     }

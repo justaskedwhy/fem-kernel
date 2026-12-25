@@ -104,6 +104,15 @@ atol = 0
 max_iterations = 25
 ```
 
+A weak form that is linear in the unknowns, such as that of linear elasticity, is solved once, with
+no iteration and no test: the run says `linear: 1 solve`, also in each time step, and `[nonlinear]`
+is not read. A form with an operator of a module that gives no derivative counts as nonlinear.
+
+A computer keeps 16 digits, so the residual cannot get as small as one likes: for a fine mesh or a
+slender body it may stay at 1e-8 of the first one. When it is below 1e-6 of the first and no longer
+gets smaller, the kernel takes the solution and says so with the warning `nonlinear.round_off`, which
+has the value it reached. The reference solvers `fem.ref.cg_amg` and `fem.ref.eigen` do the same.
+
 Far from the solution a full Newton step can make things worse. `line_search = true` then
 halves the step until the residual goes down. `jacobian_every = 3` builds a new matrix only
 in every third iteration: more iterations, each much cheaper with a direct solver.

@@ -104,6 +104,7 @@ const Code* find(std::string_view text) noexcept {
         &registry::update_blocked,
         &registry::version_reused,
         &replay::differs,
+        &run::memory_exceeded,
         &runtime::budget,
         &runtime::cancelled,
         &runtime::invalid_config,

@@ -16,6 +16,7 @@ use fem_units::UnitTable;
 use serde_json::{Map, Value, json};
 
 use crate::abi::T2Handle;
+use crate::activity::Activity;
 use crate::arbiter::ModuleArbiter;
 use crate::batch::{BatchExecutor, DEFAULT_MAX_ENTRIES};
 use crate::dev::{Stamp, Trace};
@@ -362,6 +363,7 @@ pub struct Host {
     /// While a failed step is made again: the first thing that was not
     /// finite.
     watch: Mutex<Option<Option<String>>>,
+    activity: Activity,
 }
 
 impl std::fmt::Debug for Host {
@@ -500,6 +502,7 @@ impl Host {
             timeouts: Mutex::default(),
             kept,
             watch: Mutex::default(),
+            activity: Activity::default(),
         }
     }
 
@@ -617,6 +620,11 @@ impl Host {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// The processes and libraries of the modules at work.
+    pub fn activity(&self) -> &Activity {
+        &self.activity
     }
 
     /// Records a warning (it also goes to the log).
@@ -1010,6 +1018,9 @@ impl Host {
                             env,
                             grace,
                         )?;
+                        if let Some(pid) = t1.pid() {
+                            self.activity.started(pid, rec.id.as_str());
+                        }
                         return Ok(Box::new(t1.with_cancel(self.cfg.cancel.clone())));
                     }
                     let t0 = T0Handle::new(
@@ -1422,7 +1433,14 @@ impl Host {
             json!({"kind": "request", "method": req.method, "params": req.params, "inputs": inputs})
         });
         let asked_at = Instant::now();
+        let library = inst.tier() == Tier::T2;
+        if library {
+            self.activity.enters(call, inst.record.id.as_str());
+        }
         let r = inst.handle.request(req, &mut cb);
+        if library {
+            self.activity.leaves(call);
+        }
         let away = asked_at.elapsed().as_secs_f64();
         inst.trace("module", call, || match &r {
             Ok(a) => json!({"kind": "response", "method": spec.method, "result": a.result}),

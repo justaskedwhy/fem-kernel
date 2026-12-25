@@ -772,17 +772,163 @@ fn the_memory_is_estimated_before_the_run() {
     let (a, b) = (e["nnz"].as_f64().unwrap(), &r["stats"]["nnz"]);
     let b = b.as_f64().unwrap();
     assert!((a / b - 1.0).abs() < 0.2, "{a} {b}");
-    // Less memory gives the same numbers in smaller blocks.
-    p.fem(
-        "tight",
-        &with(one, "cells = 4", "cells = 16"),
-        &["--mem", "2M"],
+    // The solver says what it needs itself.
+    let solver = e["solver"]["bytes"].as_u64().or(e["solver"].as_u64());
+    assert!(solver.is_some_and(|n| n > 10_000), "{e}");
+}
+
+/// The user's cantilever: plane strain with a body load, held on the left.
+const CANTILEVER: &str = r#"schema = "fem.problem/1.0"
+[units]
+system = "nondimensional"
+[geometry]
+shape = "rectangle"
+size = [10.0, 1.0]
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cell = "quad", cells = [160, 16] }
+[fields.u]
+space = { degree = 2, components = 2 }
+units = "1"
+[coefficients]
+mu = 1.0
+lam = 1.0
+q = { expr = ["0", "-1"] }
+[equations]
+weak_form = "2*mu*inner(sym(grad(u)), sym(grad(v)))*dx + lam*tr(grad(u))*tr(grad(v))*dx = dot(q, v)*dx"
+[[bc]]
+field = "u"
+on = "left"
+value = { expr = ["0", "0"] }
+[linalg.default]
+use = "fem.ref.direct@^1"
+"#;
+
+/// A linear problem is solved once, with no Newton iteration whose tolerance
+/// round-off could keep it from (D-152).
+#[test]
+fn a_linear_problem_is_solved_once() {
+    let p = Project::new();
+    // More than twice as strict as what this one can reach.
+    let strict = format!("{CANTILEVER}[nonlinear]\nrtol = 1e-10\n");
+    let (said, code) = says(&p, "direct", &strict, &[]);
+    assert_eq!(code, 0, "{said}");
+    has(
+        &said,
+        &["linear: 1 solve", "21186 unknowns", "[nonlinear.unused]"],
     );
-    let (a, b) = (p.field("one", "u"), p.field("tight", "u"));
-    assert_eq!(a.len(), b.len());
-    for (a, b) in a.iter().zip(&b) {
-        assert_eq!(a.to_bits(), b.to_bits(), "{a} {b}");
-    }
+    assert!(!said.contains("Newton"), "{said}");
+    // The deflection of a beam with shear, within 2 %.
+    let u = p.field("direct", "u_nodes");
+    let least = u.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!((least / -5666.6 - 1.0).abs() < 0.02, "{least}");
+    let report = run_json(&p, "direct");
+    let solves = report["calls"].as_array().unwrap().iter();
+    let solves = solves.filter(|c| c["method"] == "solve" || c["operation"] == "solve");
+    assert_eq!(solves.count(), 1);
+}
+
+/// The defaults of the reference solvers reach their tolerance on more than
+/// 20 thousand unknowns of elasticity (D-152).
+#[test]
+fn the_solvers_reach_their_default_tolerances() {
+    let p = Project::new();
+    let amg = with(CANTILEVER, "fem.ref.direct@^1", "fem.ref.cg_amg@^1");
+    let r = p.run("amg", &amg);
+    let text = r["linalg"].to_string();
+    assert!(
+        text.contains("CG, AMG") && !text.contains("GMRES"),
+        "{text}"
+    );
+    let load = "q = { expr = [\"0\", \"-1\"] }\n";
+    let form = CANTILEVER.lines().find(|l| l.starts_with("weak_form"));
+    let modes = with(&with(CANTILEVER, load, ""), "[equations]\n", "");
+    let modes = with(
+        &modes,
+        form.unwrap(),
+        "[eigen]\nnev = 4\nb = \"dot(u, v)*dx\"\na = \"2*mu*inner(sym(grad(u)), sym(grad(v)))*dx + lam*tr(grad(u))*tr(grad(v))*dx\"",
+    );
+    let modes = format!("{modes}[linalg.eigen]\nuse = \"fem.ref.eigen@^1\"\n");
+    let (said, code) = says(&p, "modes", &modes, &[]);
+    assert_eq!(code, 0, "{said}");
+    has(&said, &["0.0002711", "0.0097"]);
+}
+
+/// Newton that can get no further because of round-off is done, and says so
+/// (D-152).
+#[test]
+fn newton_ends_at_round_off() {
+    let p = Project::new();
+    let e9 = example("E09_nonlinear_diffusion/problem.toml");
+    let e9 = &e9[..e9.find("[expect").unwrap()];
+    let strict = format!("{e9}\n[nonlinear]\nrtol = 1e-30\natol = 1e-300\nmax_iterations = 30\n");
+    let (said, code) = says(&p, "strict", &strict, &[]);
+    assert_eq!(code, 0, "{said}");
+    has(&said, &["warning[nonlinear.round_off]", "rtol"]);
+}
+
+/// A run that would not fit is stopped with a report, not killed (D-153).
+#[test]
+fn a_run_stops_at_its_memory_budget() {
+    let p = Project::new();
+    let (said, code) = says(&p, "tight", CANTILEVER, &["--mem", "25M"]);
+    assert_eq!(code, 4, "{said}");
+    has(
+        &said,
+        &[
+            // Before the run ...
+            "warning[memory.high]: the run will hold about ",
+            // ... and in it.
+            "error[run.memory_exceeded]: the run was stopped: it held ",
+            "help: raise --mem",
+            "out_of_memory: ",
+        ],
+    );
+    let dir = p.path().join("runs/tight");
+    let r: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("report.json")).unwrap()).unwrap();
+    assert!(r["memory"]["process_peak"].as_u64() > r["memory"]["budget"].as_u64());
+    assert_eq!(run_json(&p, "tight")["exit_code"], 4);
+    assert!(!dir.join("running.json").exists());
+    let said = p.cli(&["diagnose", "runs/tight"]);
+    has(
+        &said,
+        &["[run.memory_exceeded]", "fem explain run.memory_exceeded"],
+    );
+
+    // One that the system killed could not say anything: what it left does.
+    let killed = p.path().join("runs/killed");
+    std::fs::create_dir(&killed).unwrap();
+    std::fs::copy(dir.join("log.jsonl"), killed.join("log.jsonl")).unwrap();
+    let left = r#"{"pid": 4194305, "node": "solve", "stage": "solve", "held": 3221225472, "budget": 4294967296}"#;
+    std::fs::write(killed.join("running.json"), left).unwrap();
+    let said = p.cli(&["diagnose", "runs/killed"]);
+    let seen = "probably out of memory: the run was last seen in \"solve\", with 3072 MiB";
+    has(&said, &[seen, "smaller --mem"]);
+}
+
+/// The mesher says itself, without a mesh, which of its params do not fit
+/// the geometry (D-154).
+#[test]
+fn a_cell_that_does_not_fit_the_shape_is_found_by_check() {
+    let p = Project::new();
+    let cube = with(CANTILEVER, "\"rectangle\"\nsize = [10.0, 1.0]", "\"cube\"");
+    let cube = with(&cube, "[160, 16]", "4").replace("components = 2", "components = 3");
+    let cube = cube.replace("[\"0\", ", "[\"0\", \"0\", ");
+    let o = p.check(&cube);
+    let said = support::text(&o);
+    assert_eq!(o.status.code(), Some(1), "{said}");
+    has(
+        &said,
+        &[
+            "error[plan.bad_value]",
+            "quad does not fit a 3D shape",
+            "tet or hex",
+            "params = {",
+        ],
+    );
+    let o = p.check(&with(&cube, "\"quad\"", "\"hex\""));
+    assert!(o.status.success(), "{}", support::text(&o));
 }
 
 /// Values that are the same everywhere need no mesh to disagree (Check 10).

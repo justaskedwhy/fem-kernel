@@ -594,6 +594,13 @@ pub struct RunRecordMemory {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub peak: ::std::option::Option<u64>,
+    #[doc = "The most that the kernel and the processes of modules held together, heap outside of the store included (D-153)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub process_peak: ::std::option::Option<u64>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",

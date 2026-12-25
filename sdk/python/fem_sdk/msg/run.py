@@ -104,6 +104,7 @@ class RunRecordKernel(Closed):
 class RunRecordMemory(Closed):
     budget: Annotated[int, _F(ge=0)] | None = None
     peak: Annotated[int, _F(ge=0)] | None = None
+    process_peak: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The most that the kernel and the processes of modules held together, heap outside of the store included (D-153)")
     reserved: Annotated[int, _F(ge=0)] | None = None
     spilled: Annotated[int, _F(ge=0)] | None = None
 

@@ -753,6 +753,31 @@ fn derivative_is_a_checked_form() {
 }
 
 #[test]
+fn linear_forms_are_told_from_the_others() {
+    let mut s = Symbols::new(2, 2);
+    s.trial("u", 1, Unit::ONE)
+        .test("v", "u")
+        .coefficient("c", 1, unit("m^-2"));
+    let linear = |src: &str| is_linear(&parse_form(src, &s).unwrap(), &["u"]);
+    assert!(is_linear(&parse_form(HEAT, &heat()).unwrap(), &["u"]));
+    assert!(linear(
+        "inner(grad(u), grad(v))*dx + c*(u - 2)*v*dx = c*v*dx"
+    ));
+    assert!(linear("c*v*dx = 0"));
+    assert!(!linear("c*u*u*v*dx"));
+    assert!(!linear("(1 + u)*inner(grad(u), grad(v))*dx"));
+    // No derivative to look at.
+    assert!(!linear("c*gamma(u)*v*dx"));
+
+    // Two unknowns, each of them linear alone.
+    s.trial("p", 1, Unit::ONE).test("q", "p");
+    let two = parse_form("c*u*p*v*dx + c*p*q*dx", &s).unwrap();
+    assert!(!is_linear(&two, &["u", "p"]));
+    let two = parse_form("c*(u + p)*v*dx + c*(p - u)*q*dx", &s).unwrap();
+    assert!(is_linear(&two, &["u", "p"]));
+}
+
+#[test]
 fn module_operators_need_a_signature_and_a_derivative() {
     let mut s = Symbols::new(2, 2);
     s.trial("u", 1, Unit::ONE)

@@ -71,6 +71,7 @@ pub struct Budget {
     limit: u64,
     used: AtomicU64,
     reserved: AtomicU64,
+    outside: AtomicU64,
     peak: AtomicU64,
     window: AtomicU64,
     warn_at: f32,
@@ -84,6 +85,7 @@ impl Budget {
             limit,
             used: AtomicU64::new(0),
             reserved: AtomicU64::new(0),
+            outside: AtomicU64::new(0),
             peak: AtomicU64::new(0),
             window: AtomicU64::new(0),
             warn_at,
@@ -122,10 +124,22 @@ impl Budget {
         self.warn_at
     }
 
+    /// Bytes that the run holds outside of the segments, as last measured:
+    /// heap of the kernel, of libraries and of module processes (D-153).
+    pub fn outside(&self) -> u64 {
+        self.outside.load(Ordering::Acquire)
+    }
+
+    /// Notes what the run holds outside of the segments.
+    pub fn set_outside(&self, bytes: u64) {
+        self.outside.store(bytes, Ordering::Release);
+    }
+
     /// Bytes that can still be allocated without passing the limit.
     pub fn free(&self) -> u64 {
+        let taken = self.used().saturating_add(self.reserved());
         self.limit
-            .saturating_sub(self.used().saturating_add(self.reserved()))
+            .saturating_sub(taken.saturating_add(self.outside()))
     }
 
     /// True if `bytes` more fit under the limit.

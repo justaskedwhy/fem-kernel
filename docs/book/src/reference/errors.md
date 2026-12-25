@@ -210,6 +210,12 @@ A code without a category takes the one of the error that caused it.
 |---|---|---|---|
 | `replay.differs` | `invalid_output` | A replayed call does something else than it did in the run | Run the problem again with --keep-intermediates and replay that run. |
 
+## `run`
+
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `run.memory_exceeded` | `internal` | The processes of a run held more than the memory budget; the run was stopped (exit 4) | Compare the budget with what `fem check` says the run needs. Raise --mem if the machine has more memory; take fewer cells or a lower degree if it does not. In 3D an iterative solver such as fem.ref.cg_amg needs much less than a direct one. |
+
 ## `runtime`
 
 | Code | Category | Meaning | What to do |
@@ -322,7 +328,10 @@ A code without a category takes the one of the error that caused it.
 | `host.module_warning` | A warning a module gave with its result | Read the message. `fem modules show <id>` describes the module. |
 | `host.nesting_deep` | Service nesting reached three quarters of the limit | Nothing yet. At the limit the run stops with host.nesting_depth; max_service_depth in [runtime] raises it. |
 | `linalg.fallback` | A linalg module failed and its fallback took over | The result is good. If it happens at every step, put the fallback into `use` and save the failed tries. |
+| `memory.high` | The processes of a run hold more than 80 % of the memory budget | Nothing, if the run ends well. Before you refine the mesh, raise --mem or look at what `fem check` estimates: at 100 % the run is stopped. |
 | `mesh.topology_jit` | Topology not declared, built during the run | Nothing: the results are the same. In the module, declare what it needs in the manifest. |
+| `nonlinear.round_off` | Newton stopped where round-off keeps the residual, above the tolerance asked for | Nothing, if the residual in the message is small enough for you; a larger rtol in [nonlinear] makes the warning go. The residual cannot get much smaller in double precision. |
+| `nonlinear.unused` | [nonlinear] in a linear problem, which is solved once | Take [nonlinear] out. The accuracy is that of the linear solver: its rtol is in [linalg]. |
 | `output.snapped` | An output was written at the nearest step instead of the requested time | Usually nothing. For values at the exact times, set off_grid = "interpolate" in [output]. |
 | `plan.free_motion` | Nothing holds a component of a field: the solution is not unique and the matrix is singular | Hold the component the message names with a [[bc]], on one side at least. If the module you use fixes it in another way, allow the warning. |
 | `plan.idle_params` | Params of a module that this problem never runs | Take the params out, or the whole table. |

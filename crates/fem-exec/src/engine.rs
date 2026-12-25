@@ -815,10 +815,22 @@ impl Engine {
         self.time_operators(host, &sys, t)?;
         let mut n = Newton::new(sys, u0, t, limits)?;
         n.step = step.map(Arc::new);
+        let linear = n.sys.forms.linear;
         loop {
             let r = self.par("residual", n.residual())?;
+            if linear {
+                // One solve is all it takes (D-152).
+                n.take(r);
+                let a = self.par("jacobian", n.jacobian(&self.alloc))?;
+                n.set_jacobian(a);
+                n.update(self, host, cx, slot)?;
+                return Ok((n, true));
+            }
             match n.check(r)? {
-                NewtonStep::Converged => return Ok((n, true)),
+                NewtonStep::Converged => {
+                    n.round_off().into_iter().for_each(|w| host.warn(w));
+                    return Ok((n, true));
+                }
                 NewtonStep::GivesUp => return Ok((n, false)),
                 NewtonStep::GoesOn => {}
             }
@@ -866,6 +878,26 @@ pub struct Newton {
     pub from: f64,
     /// Steps halved by the line search, all together.
     pub halvings: u32,
+    /// It stopped where round-off is all that is left of the residual.
+    at_floor: bool,
+    /// Updates done.
+    updates: u32,
+}
+
+/// Newton is at the round-off floor (D-152) when the residual is this small
+/// against the first one, ...
+const FLOOR: f64 = 1e-6;
+/// ... and did not get half as large in this many iterations.
+const FLOOR_ITERATIONS: usize = 3;
+
+/// Whether the residual norms have come down to round-off.
+fn at_floor(norms: &[f64], first: f64) -> bool {
+    let k = norms.len();
+    if k <= FLOOR_ITERATIONS {
+        return false;
+    }
+    let (now, before) = (norms[k - 1], norms[k - 1 - FLOOR_ITERATIONS]);
+    now <= FLOOR * first && now > 0.5 * before
 }
 
 impl std::fmt::Debug for Newton {
@@ -915,18 +947,25 @@ impl Newton {
             norms: vec![],
             from: 0.0,
             halvings: 0,
+            at_floor: false,
+            updates: 0,
         })
     }
 
     /// Updates done.
     pub fn iterations(&self) -> u32 {
-        self.norms.len().saturating_sub(1) as u32
+        self.updates
+    }
+
+    /// The largest of the residual norms that count as the first.
+    fn first(&self) -> f64 {
+        let first = self.norms.first().copied().unwrap_or(0.0);
+        first.max(self.from)
     }
 
     /// The residual norm that is small enough.
     fn enough(&self) -> f64 {
-        let first = self.norms.first().copied().unwrap_or(0.0);
-        self.limits.atol + self.limits.rtol * first.max(self.from)
+        self.limits.atol + self.limits.rtol * self.first()
     }
 
     /// The residual at the iterate, as a task.
@@ -991,17 +1030,22 @@ impl Newton {
         }
     }
 
-    /// Takes a residual and says what it means. `nonlinear.diverged` when it
-    /// is not finite, or much larger than it was.
-    pub fn check(&mut self, r: Residual) -> Res<NewtonStep> {
-        let n = r.norm;
+    /// Takes a residual, for the next [`Newton::update`].
+    pub fn take(&mut self, r: Residual) {
         if let Some(u) = r.u {
             self.u = Arc::new(u);
         }
         self.halvings += r.halvings;
         self.r = r.r;
+        self.norms.push(r.norm);
+    }
+
+    /// Takes a residual and says what it means. `nonlinear.diverged` when it
+    /// is not finite, or much larger than it was.
+    pub fn check(&mut self, r: Residual) -> Res<NewtonStep> {
+        let n = r.norm;
         let least = self.norms.iter().copied().fold(f64::INFINITY, f64::min);
-        self.norms.push(n);
+        self.take(r);
         let (k, max) = (self.iterations(), self.limits.max_iterations);
         if !n.is_finite() || (n > DIVERGED * least && n > self.limits.atol && least > 0.0) {
             return Err(ErrorObject::new(
@@ -1018,11 +1062,33 @@ impl Newton {
         }
         Ok(if n <= self.enough() || (k > 0 && n == 0.0) {
             NewtonStep::Converged
+        } else if at_floor(&self.norms, self.first()) {
+            self.at_floor = true;
+            NewtonStep::Converged
         } else if k >= max {
             NewtonStep::GivesUp
         } else {
             NewtonStep::GoesOn
         })
+    }
+
+    /// The warning when it converged at the round-off floor, not at the
+    /// tolerance that was asked for.
+    pub fn round_off(&self) -> Option<ErrorObject> {
+        let last = self.norms.last().filter(|_| self.at_floor)?;
+        let m = format!(
+            "Newton stopped at t = {} with the residual {last:.1e}, where round-off keeps it; {:.1e} was asked for ([nonlinear] rtol = {:e})",
+            self.t,
+            self.enough(),
+            self.limits.rtol
+        );
+        let rel = last / self.first();
+        let w = ErrorObject::new(fem_ids::warnings::NONLINEAR_ROUND_OFF, m);
+        Some(
+            w.with_stage("solve")
+                .with_detail("residuals", json!(self.norms))
+                .with_hint(format!("the solution is as exact as the linear solver makes it; [nonlinear] rtol = {:.0e} asks for no more than that", 10.0 * rel)),
+        )
     }
 
     /// Whether the next step needs a new Jacobian (`jacobian_every`).
@@ -1081,6 +1147,7 @@ impl Newton {
         }
         let u: Vec<f64> = self.u.iter().zip(&du).map(|(x, d)| x + d).collect();
         let new = self.sys.apply_constraints(&u, self.t, 0, false)?;
+        self.updates += 1;
         let old = std::mem::replace(&mut self.u, Arc::new(new));
         if self.limits.line_search {
             self.last = Some(Arc::new((Arc::unwrap_or_clone(old), du)));

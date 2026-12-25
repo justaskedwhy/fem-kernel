@@ -55,6 +55,11 @@
         "budget": { "type": "integer", "minimum": 0 },
         "reserved": { "type": "integer", "minimum": 0 },
         "peak": { "type": "integer", "minimum": 0 },
+        "process_peak": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The most that the kernel and the processes of modules held together, heap outside of the store included (D-153)"
+        },
         "spilled": { "type": "integer", "minimum": 0 }
       },
       "additionalProperties": false

@@ -72,6 +72,22 @@ struct EigenOut : Out {
     void result(fem::EigenResult v) { Out::set("result", std::move(v)); }
 };
 
+/// The inputs of `estimate`.
+struct EstimateIn : In {
+    using In::In;
+    std::int64_t dim() const { return param<std::int64_t>("dim", {}); }
+    std::int64_t n() const { return param<std::int64_t>("n", {}); }
+    std::int64_t nnz() const { return param<std::int64_t>("nnz", {}); }
+    bool symmetric() const { return param<bool>("symmetric", {}); }
+};
+
+/// The outputs of `estimate`.
+struct EstimateOut : Out {
+    using Out::Out;
+    /// `estimate`: Params.
+    void estimate(const std::map<std::string, double>& v) { Out::value("estimate", v); }
+};
+
 }  // namespace linalg
 
 /// The base of linalg modules: Solve and eigen operations on kernel matrices.
@@ -92,6 +108,11 @@ public:
     /// Outputs: report (LinalgReport), result (EigenResult).
     virtual void eigen(Ctx& ctx, const linalg::EigenIn& in, linalg::EigenOut& out);
 
+    /// What setup and solve will hold at most, for the memory line of fem check: { bytes = 12000000 }, without the matrix the kernel keeps. Asked for while planning, with the capability estimates; the method is that of the module's params. Optional.
+    /// Inputs: nothing.
+    /// Outputs: estimate (Params).
+    virtual void estimate(Ctx& ctx, const linalg::EstimateIn& in, linalg::EstimateOut& out);
+
     const InterfaceSpec& interface() const final;
     json dispatch(Ctx& ctx, const std::string& operation, const json& params) final;
 
@@ -109,6 +130,11 @@ public:
             if (!std::is_same_v<decltype(&X::eigen), decltype(&Linalg::eigen)>) v.emplace_back("eigen");
         } else {
             v.emplace_back("eigen");
+        }
+        if constexpr (requires { &X::estimate; }) {
+            if (!std::is_same_v<decltype(&X::estimate), decltype(&Linalg::estimate)>) v.emplace_back("estimate");
+        } else {
+            v.emplace_back("estimate");
         }
         return v;
     }

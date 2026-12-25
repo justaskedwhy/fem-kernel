@@ -35,6 +35,7 @@ pub mod services;
 mod since;
 pub mod step;
 pub mod system;
+mod watchdog;
 mod whole;
 
 use std::path::PathBuf;
@@ -46,7 +47,9 @@ use serde_json::Value;
 pub use arbiter::TaskArbiter;
 pub use exec::Prepared;
 pub use fem_plan::estimate::line as memory_line;
+pub use fem_plan::load::merged;
 pub use fem_plan::{Diags, PlanOptions, RunFolder};
+pub use watchdog::LastWords;
 
 /// How a run ended; maps onto exit codes (D-092, L-54).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -104,6 +107,7 @@ impl Status {
         match c {
             "store.over_budget"
             | "shm.oom"
+            | "run.memory_exceeded"
             | "module.out_of_memory"
             | "store.reserve_impossible"
             | "plan.budget" => Status::OutOfMemory,
@@ -237,7 +241,7 @@ impl Session {
 
     /// `fem check`: phases 2 to 6 (D-091).
     pub fn check(self) -> Outcome {
-        exec::drive(self.opts, self.problem, self.folder, true)
+        exec::drive(self.opts, self.problem, self.folder, true, None)
     }
 
     /// Every box before the solve, for programs that look at the system
@@ -248,7 +252,21 @@ impl Session {
 
     /// `fem run`: every phase.
     pub fn run(self) -> Outcome {
-        exec::drive(self.opts, self.problem, self.folder, false)
+        exec::drive(self.opts, self.problem, self.folder, false, None)
+    }
+
+    /// [`Session::run`] in a process of its own: all that the process and
+    /// the modules' processes hold counts against the memory budget, and a
+    /// run that passes it is stopped (D-153). `last_words` is for one that
+    /// cannot be stopped; it should show the outcome and end the program.
+    pub fn run_alone(self, last_words: LastWords) -> Outcome {
+        exec::drive(
+            self.opts,
+            self.problem,
+            self.folder,
+            false,
+            Some(last_words),
+        )
     }
 }
 

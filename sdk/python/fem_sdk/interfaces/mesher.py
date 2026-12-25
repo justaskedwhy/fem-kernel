@@ -18,6 +18,7 @@ class Mesher(Interface):
     STATEFUL = False
     CAPABILITIES = {
         "cell_types": [],
+        "checks": False,
         "counts": False,
         "deterministic": True,
         "dims": [],
@@ -40,6 +41,13 @@ class Mesher(Interface):
             inputs=(Port("files", ("Params",), False, True, False), Port("geometry", ("Params",), False, False, False),),
             outputs=(Port("count", ("Params",), False, False, False),),
         ),
+        "check": Operation(
+            "check",
+            required=False,
+            params=[],
+            inputs=(Port("files", ("Params",), False, True, False), Port("geometry", ("Params",), False, False, False),),
+            outputs=(Port("problems", ("Params",), False, False, False),),
+        ),
     }
 
     def generate(self, fn: F) -> F:
@@ -59,3 +67,12 @@ class Mesher(Interface):
         Outputs: count (Params).
         """
         return self._operation("count", fn)
+
+    def check(self, fn: F) -> F:
+        """Whether the params fit each other and the geometry, without making a mesh: a list of { at = "params.cell", message = "...", hint = "..." }, empty when all is well; at begins with params or geometry. Asked for by fem check, with the capability checks.
+
+        Optional.
+        Inputs: files (Params?), geometry (Params).
+        Outputs: problems (Params).
+        """
+        return self._operation("check", fn)

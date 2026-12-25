@@ -18,7 +18,7 @@ from.
 | `runtime.module_reserve` | 0 | cores kept free for modules |
 | `runtime.chunk` | chosen per loop | how many items a thread takes at once |
 | `runtime.batch_max_entries` | 256 | the most service calls in one batch |
-| `memory.budget` | 60% of the RAM | what the run may use; `--mem` |
+| `memory.budget` | 60% of the RAM | what the run may use, all its processes together; `--mem`, see [Memory](memory.md) |
 | `memory.huge_pages` | `"off"` | `"transparent"` or `"reserved"`, on Linux |
 | `memory.huge_pages_min` | 32 MiB | the smallest array that gets them |
 | `modules.search_path` | none | more folders with modules; `--module-dir` |
@@ -38,7 +38,7 @@ budget = "48G"
 ```
 
 When memory runs short, the kernel first moves what it needs last to `spill/` in the run
-folder, and stops with exit code 4 only when a single step does not fit.
+folder, and stops with exit code 4 when that does not help; see [Memory](memory.md).
 
 Three keys of the problem file trade speed, size and precision; all are off or at their most
 careful by default:

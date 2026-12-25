@@ -131,6 +131,8 @@ struct RunRecordKernel {
 struct RunRecordMemory {
     std::optional<std::int64_t> budget{};
     std::optional<std::int64_t> peak{};
+    /// The most that the kernel and the processes of modules held together, heap outside of the store included (D-153)
+    std::optional<std::int64_t> process_peak{};
     std::optional<std::int64_t> reserved{};
     std::optional<std::int64_t> spilled{};
 

@@ -75,8 +75,40 @@ class MesherCountResult(Open):
     warnings: list[dict[str, Any]] | None = None
 
 
+class MesherCheckInputs(Open):
+    """Input ports of check."""
+
+
+
+class MesherCheckOutputs(Open):
+    """Output ports of check."""
+
+
+
+class MesherCheckParams(Open):
+    """Params of `run` for check."""
+
+    operation: Literal["check"]
+    call: int | None = None
+    stage: str | None = None
+    cores: int | None = None
+    files: dict[str, Any] | None = None
+    geometry: dict[str, Any]
+    inputs: MesherCheckInputs | None = None
+
+
+class MesherCheckResult(Open):
+    """Result of `run` for check."""
+
+    outputs: MesherCheckOutputs | None = None
+    problems: dict[str, Any]
+    metrics: dict[str, Any] | None = None
+    warnings: list[dict[str, Any]] | None = None
+
+
 #: operation = (params model, result model)
 OPERATIONS = {
     "generate": (MesherGenerateParams, MesherGenerateResult),
     "count": (MesherCountParams, MesherCountResult),
+    "check": (MesherCheckParams, MesherCheckResult),
 }

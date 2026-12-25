@@ -13,7 +13,9 @@ mod precond;
 use std::time::Instant;
 
 use csr::Csr;
-use fem_module_rt::{Cx, ErrorObject, Module, Out, Reply, Res, Stop, bad_param, codes, fail};
+use fem_module_rt::{
+    Cx, ErrorCode, ErrorObject, Module, Out, Reply, Res, Stop, bad_param, codes, fail,
+};
 use precond::{Near, Precond};
 use serde_json::{Value, json};
 
@@ -33,7 +35,7 @@ impl Default for Settings {
         Settings {
             method: "auto".into(),
             precond: "auto".into(),
-            rtol: 1e-10,
+            rtol: 1e-8,
             atol: 0.0,
             max_iterations: 1000,
             restart: 50,
@@ -93,8 +95,12 @@ fn residual(a: &Csr, b: &[f64], x: &[f64]) -> Vec<f64> {
     r
 }
 
+/// CG that gains nothing more counts as converged when the residual is this
+/// small against the right-hand side: only round-off is left (D-152).
+const FLOOR: f64 = 1e-6;
+
 /// Preconditioned CG from `x`, until the residual norm is `goal`; gives
-/// the residual norms.
+/// the residual norms, and whether it stopped because they fall no more.
 fn cg(
     a: &Csr,
     m: &Precond,
@@ -103,8 +109,9 @@ fn cg(
     goal: f64,
     max: usize,
     stop: Stop<'_>,
-) -> Res<Vec<f64>> {
+) -> Res<(Vec<f64>, bool)> {
     let n = b.len();
+    let mut flat = false;
     let mut history = vec![norm(&residual(a, b, x))];
     let (mut z, mut ap) = (vec![0.0; n], vec![0.0; n]);
     // The recurrence drifts from the true residual: start over from the
@@ -147,10 +154,11 @@ fn cg(
         *history.last_mut().expect("never empty") = truth;
         // No progress left at this precision.
         if truth > 0.5 * before {
+            flat = history.len() <= max;
             break;
         }
     }
-    Ok(history)
+    Ok((history, flat))
 }
 
 /// GMRES with right preconditioning, restarted every `restart` steps.
@@ -270,6 +278,24 @@ fn near(cx: &Cx<'_>, n: usize) -> Res<Near> {
     Ok(near)
 }
 
+impl CgAmg {
+    /// Bytes at the peak: the copy of the matrix, the preconditioner and the
+    /// vectors. The numbers of AMG, its hierarchy while it is made, were
+    /// measured on elasticity and Poisson problems of 10 to 330 thousand
+    /// unknowns in 2D and 3D.
+    fn estimate(&self, n: f64, nnz: f64, symmetric: bool) -> f64 {
+        let s = &self.set;
+        let cg = s.method == "cg" || (s.method == "auto" && symmetric);
+        let vectors = if cg { 5.0 } else { s.restart as f64 + 5.0 };
+        let with = match (s.precond.as_str(), cg) {
+            ("amg", _) | ("auto", true) => 90.0 * nnz + 500.0 * n,
+            ("ilu0", _) | ("auto", false) => 16.0 * nnz + 24.0 * n,
+            _ => 8.0 * n,
+        };
+        16.0 * nnz + 8.0 * n * vectors + with
+    }
+}
+
 impl Module for CgAmg {
     fn configure(&mut self, p: &Value) -> Res<()> {
         let mut s = Settings::default();
@@ -357,17 +383,24 @@ impl Module for CgAmg {
                 let (max, auto) = (s.max_iterations, s.method == "auto");
                 let mut fell_back = *fell_back;
                 let mut done = None;
+                let mut floor = None;
                 if nb == 0.0 {
                     x.fill(0.0);
                     done = Some(vec![0.0]);
                 } else if let Some(m) = with_cg {
                     let start = x.clone();
                     let why = match cg(a, m, b, &mut x, goal, max, cx.stop()) {
-                        Ok(h) if !auto || h[h.len() - 1] <= goal => {
-                            done = Some(h);
-                            String::new()
+                        Ok((h, flat)) => {
+                            let last = h[h.len() - 1];
+                            if flat && last > goal && last <= FLOOR * nb {
+                                floor = Some(last / nb);
+                            }
+                            let n = h.len() - 1;
+                            if !auto || last <= goal || floor.is_some() {
+                                done = Some(h);
+                            }
+                            format!("no convergence in {n} iterations")
                         }
-                        Ok(h) => format!("no convergence in {} iterations", h.len() - 1),
                         Err(e) if !auto || cancelled(&e) => return Err(e),
                         Err(e) => e.message,
                     };
@@ -400,7 +433,7 @@ impl Module for CgAmg {
                 let report = Out::new(
                     "LinalgReport",
                     json!({
-                        "converged": last <= goal,
+                        "converged": last <= goal || floor.is_some(),
                         "iterations": history.len() - 1,
                         "wall_time_s": clock.elapsed().as_secs_f64(),
                         "method": format!("{method}, {name}"),
@@ -413,9 +446,23 @@ impl Module for CgAmg {
                     Some("1"),
                     history.iter().map(|r| r / scale).collect(),
                 );
-                Ok(Reply::new()
+                let mut reply = Reply::new()
                     .output("solution", Out::vector(x))
-                    .output("report", report))
+                    .output("report", report);
+                if let Some(f) = floor {
+                    let m = format!(
+                        "CG stopped at a relative residual of {f:.1e}, where round-off keeps it; rtol = {:e} was asked for. The solution is as exact as this matrix allows; rtol = {:.0e} asks for no more than that",
+                        s.rtol,
+                        10.0 * f
+                    );
+                    reply = reply.warning(ErrorCode("fem.ref.cg_amg.round_off"), m);
+                }
+                Ok(reply)
+            }
+            "estimate" => {
+                let get = |k: &str| cx.param(k).as_f64().unwrap_or(0.0);
+                let bytes = self.estimate(get("n"), get("nnz"), cx.param("symmetric") == true);
+                Ok(Reply::new().value("estimate", json!({"bytes": bytes as u64})))
             }
             _ => Err(fem_module_rt::no_operation(operation)),
         }
@@ -483,7 +530,7 @@ mod tests {
         let x = r.output("solution").f64("values").unwrap().to_vec();
         let rel = norm(&residual(a, &b, &x)) / norm(&b);
         let rep = r.output("report");
-        assert_eq!(rep.meta()["converged"], rel <= 1e-10, "{rel:.2e}");
+        assert_eq!(rep.meta()["converged"], rel <= 1e-8, "{rel:.2e}");
         Ok(r)
     }
 
@@ -566,6 +613,53 @@ mod tests {
         );
         assert!(told[2] <= told[0] + 6, "{told:?}");
         assert!(3 * told[2] < 2 * plain[2], "{told:?} {plain:?}");
+    }
+
+    #[test]
+    fn cg_at_round_off_has_converged() {
+        // More than 20 thousand unknowns, and a tolerance that 16 digits
+        // cannot reach.
+        for (rtol, floor) in [(None, false), (Some(1e-16), true)] {
+            let (a, modes, split) = elastic(100);
+            assert!(a.n > 20_000);
+            let b: Vec<f64> = (0..a.n).map(|i| f64::from(i % 2 == 1)).collect();
+            let p = rtol.map_or(json!({}), |r| json!({ "rtol": r }));
+            let mut m = Loaded::<CgAmg>::new(p).unwrap();
+            let ports = vec![
+                ("matrix", port(&a)),
+                ("near_nullspace", modes),
+                ("field_split", split),
+            ];
+            m.run("setup", json!({}), ports).unwrap();
+            let rhs = vec![("rhs", Out::vector(b.clone()))];
+            let r = m.run("solve", json!({}), rhs).unwrap();
+            assert!(iterations(&r) < 200);
+            let rep = r.output("report");
+            assert_eq!(rep.meta()["method"], "CG, AMG");
+            let x = r.output("solution").f64("values").unwrap().to_vec();
+            let rel = norm(&residual(&a, &b, &x)) / norm(&b);
+            assert!(rel < 1e-7, "{rel:.2e}");
+            let warned = r.json["warnings"][0]["code"] == "fem.ref.cg_amg.round_off";
+            assert_eq!(warned, floor);
+        }
+    }
+
+    #[test]
+    fn says_what_it_will_need() {
+        let bytes = |set: Value, symmetric: bool| {
+            let p = json!({"n": 1e5, "nnz": 2e6, "dim": 2, "symmetric": symmetric});
+            let mut m = Loaded::<CgAmg>::new(set).unwrap();
+            let r = m.run("estimate", p, vec![]).unwrap();
+            r.json["estimate"]["bytes"].as_f64().unwrap()
+        };
+        let (amg, ilu) = (bytes(json!({}), true), bytes(json!({}), false));
+        // At least the matrix it copies.
+        assert!(
+            amg > 5.0 * 16.0 * 2e6 && ilu > 2.0 * 16.0 * 2e6,
+            "{amg} {ilu}"
+        );
+        let plain = bytes(json!({"preconditioner": "none"}), true);
+        assert!(plain < ilu, "{plain} {ilu}");
     }
 
     fn iterations(r: &Answer) -> u64 {

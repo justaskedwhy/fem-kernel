@@ -48,7 +48,13 @@ pub struct Estimate {
     pub least: u64,
     /// Bytes of one kept time step, for a transient problem.
     pub step: Option<u64>,
+    /// The linear solver and the bytes it says that it will hold itself.
+    pub solver: Option<(String, u64)>,
 }
+
+/// Heap of the kernel per entry while it makes the pattern of a matrix and
+/// adds up its values, before the solver starts; measured on elasticity.
+const ASSEMBLING: u64 = 16;
 
 /// A cell type in a box grid.
 struct Kind {
@@ -275,7 +281,35 @@ pub fn estimate(
     e.vectors = e
         .vectors
         .checked_add(e.dofs.checked_mul(past(pipe, forms))?)?;
+    e.solver = solver(host, pipe, forms, dim, &e);
     Some(e)
+}
+
+/// Asks the linear solver what it will hold (operation `estimate`,
+/// capability `estimates`): most of the memory of a run is there (D-153).
+fn solver(
+    host: &Host,
+    pipe: &Pipeline,
+    forms: &Forms,
+    dim: u8,
+    e: &Estimate,
+) -> Option<(String, u64)> {
+    let slot = if forms.eigen { "eigen" } else { "default" };
+    let u = pipe.linalg.get(slot)?;
+    if u.record.capability("estimates") != Some(&true.into()) {
+        return None;
+    }
+    let id = host.start(&u.module_ref, &u.slot, Value::Object(u.params.clone()));
+    // What shows only in the run is so in most problems.
+    let symmetric = crate::checks::symmetric(forms) != Some(false);
+    let ask = CallSpec::run("estimate")
+        .param("n", e.dofs.into())
+        .param("nnz", e.nnz.into())
+        .param("dim", dim.into())
+        .param("symmetric", symmetric.into());
+    let out = host.call(id.ok()?, ask).ok()?;
+    let b = out.result["estimate"]["bytes"].as_u64()?;
+    Some((u.record.id.as_str().to_string(), b))
 }
 
 /// Bytes per entry of the system matrix, with the matrices that fem-exec
@@ -340,6 +374,7 @@ fn of_grid(g: &Grid, spaces: &[Space], forms: &Forms) -> Option<Estimate> {
         vectors,
         least: surely.checked_mul(16)?.checked_add(vectors)?,
         step: forms.stepped().then_some(dofs * 8),
+        solver: None,
     })
 }
 
@@ -497,6 +532,7 @@ impl Counted {
             // boundary.
             least: surely * VECTORS,
             step: forms.stepped().then_some(dofs * 8),
+            solver: None,
         })
     }
 }
@@ -527,11 +563,19 @@ pub fn bytes(n: u64) -> String {
 }
 
 impl Estimate {
+    /// Heap of the kernel while a matrix is assembled. It is free again when
+    /// the solver starts, so only the larger of the two counts.
+    pub fn assembling(&self) -> u64 {
+        self.nnz.saturating_mul(ASSEMBLING)
+    }
+
     /// All of it, without the kept time steps.
     pub fn total(&self) -> u64 {
+        let solver = self.solver.as_ref().map_or(0, |s| s.1);
         self.mesh
             .saturating_add(self.matrices)
             .saturating_add(self.vectors)
+            .saturating_add(solver.max(self.assembling()))
     }
 
     /// For plan.json.
@@ -539,7 +583,8 @@ impl Estimate {
         json!({
             "cells": self.cells, "dofs": self.dofs, "nnz": self.nnz,
             "total": self.total(), "mesh": self.mesh, "matrices": self.matrices,
-            "vectors": self.vectors, "least": self.least, "per_kept_step": self.step,
+            "vectors": self.vectors, "assembling": self.assembling(), "least": self.least, "per_kept_step": self.step,
+            "solver": self.solver.as_ref().map(|s| json!({"module": s.0, "bytes": s.1})),
         })
     }
 }
@@ -561,8 +606,18 @@ pub fn line(memory: &Value) -> String {
     let step = n("per_kept_step").map_or(String::new(), |b| {
         format!("; each time step an integrator keeps adds {}", bytes(b))
     });
+    let (solver, rest) = match e["solver"]["bytes"].as_u64() {
+        Some(b) => (format!(", solver: about {}", bytes(b)), ""),
+        None => (String::new(), ", and what the linear solver itself takes"),
+    };
+    // Said when it is part of the total.
+    let assembling = n("assembling").filter(|b| e["solver"]["bytes"].as_u64() < Some(*b));
+    let own = match assembling {
+        Some(b) => format!(", assembling {}{solver}", bytes(b)),
+        None => solver,
+    };
     format!(
-        "memory: about {}{of} for {} cells and {} unknowns (mesh {}, matrices {}, vectors {}), and what the linear solver itself takes{step}",
+        "memory: about {}{of} for {} cells and {} unknowns (mesh {}, matrices {}, vectors {}{own}){rest}{step}",
         bytes(total),
         count(cells),
         count(dofs),
@@ -631,6 +686,28 @@ mod tests {
             let cells: u64 = c.cells().map(|c| c.1).sum();
             assert_eq!(cells, (per * boxes) << dim);
         }
+    }
+
+    #[test]
+    fn the_solver_is_part_of_the_line() {
+        let mut e = Estimate {
+            cells: 10,
+            dofs: 100,
+            nnz: 1 << 20,
+            matrices: 16 << 20,
+            ..Estimate::default()
+        };
+        let say = |e: &Estimate| line(&json!({"budget_bytes": 1u64 << 30, "estimate": e.json()}));
+        let none = say(&e);
+        assert!(none.starts_with("memory: about 32.0 MiB"), "{none}");
+        assert!(
+            none.contains("assembling 16.0 MiB), and what the linear"),
+            "{none}"
+        );
+        e.solver = Some(("a.solver".into(), 48 << 20));
+        let some = say(&e);
+        assert!(some.starts_with("memory: about 64.0 MiB"), "{some}");
+        assert!(some.ends_with("solver: about 48.0 MiB)"), "{some}");
     }
 
     #[test]

@@ -32,12 +32,21 @@ params   = { nev = "int", which = "string", target = "number" }
 inputs   = { a = "CsrMatrix | Operator", b = "CsrMatrix?" }
 outputs  = { result = "EigenResult", report = "LinalgReport" }
 
+[[operation]]
+name     = "estimate"
+required = false
+summary  = "What setup and solve will hold at most, for the memory line of fem check: { bytes = 12000000 }, without the matrix the kernel keeps. Asked for while planning, with the capability estimates; the method is that of the module's params"
+params   = { n = "int", nnz = "int", dim = "int", symmetric = "bool" }
+inputs   = {}
+outputs  = { estimate = "Params" }
+
 [capabilities]
 deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
 max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
 ops              = { type = "enum[]", values = ["solve", "eigen"], default = ["solve"], description = "Later minors may add lstsq, svd, expm" }
 matrix_kinds     = { type = "enum[]", values = ["general", "symmetric", "spd"], default = ["general"] }
 accepts_operator = { type = "bool", default = false, description = "Matrix-free (D-089)" }
+estimates        = { type = "bool", default = false, description = "Has the operation estimate" }
 reuses_setup     = { type = "bool", default = false }
 eigen_which      = { type = "enum[]", values = ["smallest", "largest", "target"], default = [] }
 aux_ports        = { type = "string[]", default = [], description = "Auxiliary inputs wanted (D-025)" }

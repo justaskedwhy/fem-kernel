@@ -168,10 +168,11 @@ json RunRecordKernel::to_json() const {
 }
 
 RunRecordMemory RunRecordMemory::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"budget", "peak", "reserved", "spilled"}, true);
+    const Fields f(j, at, {"budget", "peak", "process_peak", "reserved", "spilled"}, true);
     RunRecordMemory o;
     f.maybe("budget", o.budget, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("peak", o.peak, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.maybe("process_peak", o.process_peak, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("reserved", o.reserved, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("spilled", o.spilled, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     return o;
@@ -181,6 +182,7 @@ json RunRecordMemory::to_json() const {
     json o = json::object();
     put(o, "budget", budget);
     put(o, "peak", peak);
+    put(o, "process_peak", process_peak);
     put(o, "reserved", reserved);
     put(o, "spilled", spilled);
     return o;

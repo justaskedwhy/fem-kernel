@@ -17,7 +17,7 @@ plans and runs a problem file, and checks its `[expect]`.
 | `--out <NAME>` | name of the run folder under `runs/`; a time stamp otherwise |
 | `--set <KEY=VALUE>` | changes one value of the file; may be given more than once |
 | `--resume [<RUN>]` | goes on from the last checkpoint of an earlier run, in a new run folder |
-| `--mem <MEM>` | memory budget: `32G`, `512M` or bytes |
+| `--mem <MEM>` | [memory budget](memory.md) of the whole run: `32G`, `512M` or bytes |
 | `--threads <N>` | worker threads |
 | `--deterministic` | the same bits for any number of threads |
 | `--dev` | for modules that you are writing: see [While you write a module](../writing/testing.md#while-you-write-a-module) |
@@ -55,6 +55,15 @@ fem view runs/20261224T061248Z_c4cc216e
 
 opens what the writer made in ParaView. `FEM_PARAVIEW` names the program when it is not on the
 PATH.
+
+```sh
+fem view runs/beam --warp u --scale 100
+```
+
+shows the deformed shape: `--warp` names the vector field that moves the points, such as the
+displacement, and `--scale` how many times as far (1 without it). It writes `warp.py` into the run
+folder, a script that sets up ParaView's filter *Warp By Vector*. Start from it for pictures of your
+own.
 
 `fem view`, `fem report`, `fem diagnose` and `fem replay` take the newest run in `./runs` when
 no run folder is given.
@@ -110,17 +119,21 @@ fem keys time
 fem keys geometry
 fem keys geometry --use fem.ref.box_mesher
 fem keys linalg.default --problem beam/problem.toml
+fem keys mesher --set mesher.params.cells=8
 ```
 
 lists the tables of a problem file, or the keys of one table: type, default and meaning.
 
 Some keys belong to a module, not to the kernel: the `params` of every table that names a module
 with `use`, and `[geometry]`, whose keys are those of the mesher. For those, `fem keys` follows the
-table to its module. With a problem file (`--problem`, or `problem.toml` in the current folder)
+table to its module. With a problem file (`--problem`, `problem.toml` in the current folder, or the
+only one a folder below)
 it takes the module that the file chooses, shows its keys, says which of them the file sets,
-which are missing and which keep their default, and ends with a table to start from. `--use`
+which are missing and which keep their default, and ends with a table to start from. The file is
+read as `fem check` reads it, with the files it includes, and `--set` changes a value. `--use`
 shows another module in its place. When nothing chooses a module, it lists the installed modules
-that fit, with the keys each one needs.
+that fit, those first that take what the file already has, with the keys each one needs, its main
+choices, and a table to paste.
 
 `fem modules show <id>` shows everything a module has; without an id it lists the installed ones.
 
@@ -269,7 +282,7 @@ has one.
 | 1 | the problem file or its plan has errors; nothing ran |
 | 2 | the kernel failed |
 | 3 | a module failed, or did not pass its tests |
-| 4 | the memory budget is too small |
+| 4 | the [memory budget](memory.md) is too small, or the run reached it |
 | 5 | the run finished, and `[expect]` found a wrong answer; or a replayed call gave another result |
 | 130 | stopped with Ctrl-C |
 

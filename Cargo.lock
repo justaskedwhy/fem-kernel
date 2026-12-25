@@ -1414,6 +1414,7 @@ dependencies = [
  "fem-schema",
  "fem-shm",
  "gix",
+ "hdf5-metno",
  "ring",
  "semver",
  "serde",

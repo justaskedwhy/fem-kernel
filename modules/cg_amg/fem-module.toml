@@ -21,6 +21,7 @@ library = "libfem_ref_cg_amg.dylib"
 
 [capabilities]
 ops = ["solve"]
+estimates = true
 matrix_kinds = ["general", "symmetric", "spd"]
 reuses_setup = true
 aux_ports = ["near_nullspace", "field_split"]
@@ -43,7 +44,7 @@ enum = ["auto", "amg", "ilu0", "jacobi", "none"]
 
 [parameters.properties.rtol]
 description = "Residual norm to reach, relative to the right-hand side"
-default = 1e-10
+default = 1e-8
 type = "number"
 exclusiveMinimum = 0
 

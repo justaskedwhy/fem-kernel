@@ -26,9 +26,11 @@
 #![allow(clippy::result_large_err)]
 
 pub mod abi;
+pub mod activity;
 pub mod arbiter;
 pub mod batch;
 pub mod dev;
+pub mod fit;
 pub mod formulation;
 pub mod handle;
 pub mod host;

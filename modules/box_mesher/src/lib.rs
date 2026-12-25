@@ -453,18 +453,10 @@ fn mesh(
     Ok(out)
 }
 
-impl Module for BoxMesher {
-    fn configure(&mut self, params: &Value) -> Res<()> {
-        self.params = params.clone();
-        Ok(())
-    }
-
-    fn run(&mut self, operation: &str, cx: &mut Cx<'_>) -> Res<Reply> {
-        if operation != "generate" {
-            return Err(fem_module_rt::no_operation(operation));
-        }
-        let empty = Map::new();
-        let shape = Shape::read(cx.param("geometry").as_object().unwrap_or(&empty))?;
+impl BoxMesher {
+    /// The shape, the cells along each axis, their type and their order.
+    fn read(&self, g: &Map<String, Value>) -> Res<(Shape, [usize; 3], CellTypeId, usize)> {
+        let shape = Shape::read(g)?;
         let dim = shape.dim;
         let p = &self.params;
         let count = |v: &Value| v.as_u64().filter(|n| *n > 0).map(|n| n as usize);
@@ -479,7 +471,7 @@ impl Module for BoxMesher {
             Value::Array(a) => {
                 return Err(bad_param(
                     "cells",
-                    format!("{} counts for a {dim}D shape", a.len()),
+                    format!("{} counts for a {dim}D shape, which needs {dim}", a.len()),
                 ));
             }
             v => [count(v).ok_or_else(|| bad_param("cells", "a positive count is required"))?; 3],
@@ -490,9 +482,14 @@ impl Module for BoxMesher {
             (Some("tri"), 2) => CellTypeId::TRI,
             (Some("tet"), 3) => CellTypeId::TET,
             (Some(c), _) => {
+                let fits = if dim == 2 {
+                    "tri or quad"
+                } else {
+                    "tet or hex"
+                };
                 return Err(bad_param(
                     "cell",
-                    format!("{c} does not fit a {dim}D shape"),
+                    format!("{c} does not fit a {dim}D shape; take {fits}"),
                 ));
             }
         };
@@ -500,7 +497,39 @@ impl Module for BoxMesher {
         if !(1..=2).contains(&order) {
             return Err(bad_param("order", "1 or 2"));
         }
-        Ok(Reply::new().output("mesh", mesh(&shape, cells, cell, order, cx.stop())?))
+        Ok((shape, cells, cell, order))
+    }
+}
+
+impl Module for BoxMesher {
+    fn configure(&mut self, params: &Value) -> Res<()> {
+        self.params = params.clone();
+        Ok(())
+    }
+
+    fn run(&mut self, operation: &str, cx: &mut Cx<'_>) -> Res<Reply> {
+        let empty = Map::new();
+        let g = cx.param("geometry").as_object().unwrap_or(&empty);
+        match operation {
+            "generate" => {
+                let (shape, cells, cell, order) = self.read(g)?;
+                let mesh = mesh(&shape, cells, cell, order, cx.stop())?;
+                Ok(Reply::new().output("mesh", mesh))
+            }
+            "check" => {
+                let found = self.read(g).err().map(|e| {
+                    // The message names the place first: "params.cell: ...".
+                    let m = e.message.as_str();
+                    let (at, m) = match m.strip_prefix("params.").and_then(|r| r.split_once(": ")) {
+                        Some((key, m)) => (format!("params.{key}"), m),
+                        None => ("geometry".into(), m),
+                    };
+                    json!({"at": at, "message": m, "hint": e.hint})
+                });
+                Ok(Reply::new().value("problems", json!(Vec::from_iter(found))))
+            }
+            _ => Err(fem_module_rt::no_operation(operation)),
+        }
     }
 }
 
@@ -651,6 +680,36 @@ mod tests {
             "{}",
             e.message
         );
+    }
+
+    #[test]
+    fn says_without_a_mesh_what_does_not_fit() {
+        let check = |g: Value, p: Value| {
+            let mut m = Loaded::<BoxMesher>::new(p).unwrap();
+            let r = m.run("check", json!({ "geometry": g }), vec![]).unwrap();
+            let l = r.json["problems"].as_array().unwrap().clone();
+            let of = |x: &Value| {
+                let at = x["at"].as_str().unwrap_or_default();
+                format!("{at}: {}", x["message"].as_str().unwrap())
+            };
+            l.iter().map(of).collect::<Vec<_>>()
+        };
+        let cube = json!({"shape": "cube"});
+        assert!(check(cube.clone(), json!({"cells": 2, "cell": "tet"})).is_empty());
+        let l = check(cube.clone(), json!({"cells": 2, "cell": "quad"}));
+        assert_eq!(l, ["cell: quad does not fit a 3D shape"]);
+        let l = check(
+            json!({"shape": "square"}),
+            json!({"cells": 2, "cell": "hex"}),
+        );
+        assert_eq!(l, ["cell: hex does not fit a 2D shape"]);
+        let l = check(cube, json!({"cells": [2, 2]}));
+        assert!(l.len() == 1 && l[0].starts_with("cells: "), "{l:?}");
+        let l = check(
+            json!({"shape": "square", "size": "-1 m"}),
+            json!({"cells": 2}),
+        );
+        assert!(l.len() == 1 && l[0].contains("positive"), "{l:?}");
     }
 
     #[test]

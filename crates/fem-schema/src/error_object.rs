@@ -85,9 +85,12 @@ impl ErrorObject {
         }
         let mut above = self;
         for c in self.chain().skip(1) {
-            // A message often quotes its cause already.
-            if above.code != c.code || !above.message.contains(&c.message) {
-                line(&format!("caused by [{}]: {}", c.code.as_str(), c.message));
+            // A message often quotes its cause already: then the code is all
+            // there is to add.
+            match (above.message.contains(&c.message), above.code == c.code) {
+                (true, true) => {}
+                (true, false) => line(&format!("caused by [{}]", c.code.as_str())),
+                _ => line(&format!("caused by [{}]: {}", c.code.as_str(), c.message)),
             }
             above = c;
         }

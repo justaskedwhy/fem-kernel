@@ -25,6 +25,13 @@ summary  = "The size of the mesh without making it, for the memory estimate of f
 inputs   = { geometry = "Params", files = "Params?" }
 outputs  = { count = "Params" }
 
+[[operation]]
+name     = "check"
+required = false
+summary  = "Whether the params fit each other and the geometry, without making a mesh: a list of { at = \"params.cell\", message = \"...\", hint = \"...\" }, empty when all is well; at begins with params or geometry. Asked for by fem check, with the capability checks"
+inputs   = { geometry = "Params", files = "Params?" }
+outputs  = { problems = "Params" }
+
 [capabilities]
 deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
 max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
@@ -32,4 +39,5 @@ dims          = { type = "int[]", default = [], description = "Topological dimen
 cell_types    = { type = "string[]", default = [] }
 max_order     = { type = "int", default = 1 }
 counts        = { type = "bool", default = false, description = "Has the operation count" }
+checks        = { type = "bool", default = false, description = "Has the operation check" }
 node_ordering = { type = "string", default = "pxf-1", description = "pxf-1, vtk, gmsh or one that the problem file has in [mesh] node_orderings; converted once to pxf-1 by the kernel (D-017)" }

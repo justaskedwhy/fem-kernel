@@ -23,6 +23,7 @@ library = "libfem_ref_box_mesher.dylib"
 dims = [2, 3]
 cell_types = ["tri", "quad", "tet", "hex"]
 max_order = 2
+checks = true
 node_ordering = "pxf-1"
 
 [parameters]

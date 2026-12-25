@@ -446,6 +446,14 @@ pub fn report_text(run: &Path) -> Res<String> {
             mib("budget"),
             mib("spilled")
         ));
+        // With the heap of the modules and of the kernel (D-153).
+        let report = read_json(&run.join("report.json")).unwrap_or_default();
+        if let Some(n) = report["memory"]["process_peak"].as_f64() {
+            s.push_str(&format!(
+                "         {:.1} MiB with all the processes hold\n",
+                n / 1048576.0
+            ));
+        }
     }
     // The settings that are not the defaults, with where they come from.
     if let Some(Value::Array(l)) = r.get("settings") {
@@ -640,8 +648,9 @@ pub fn key_results(run: &Path) -> String {
             solver(&rec, "eigen", &Value::Null)
         ));
     }
-    // A linear problem takes one.
-    if let Some(n) = stats["newton_iterations"].as_u64().filter(|n| *n > 1) {
+    if let Some(n) = stats["linear_solves"].as_u64() {
+        s.push_str(&format!("linear: {}\n", plural(n, "solve")));
+    } else if let Some(n) = stats["newton_iterations"].as_u64().filter(|n| *n > 0) {
         s.push_str(&format!("newton: at most {}\n", plural(n, "iteration")));
     }
     if let (Some(c), Some(d)) = (stats["cells"].as_u64(), stats["dofs"].as_u64()) {

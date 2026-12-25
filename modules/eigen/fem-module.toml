@@ -45,7 +45,7 @@ type = "number"
 
 [parameters.properties.rtol]
 description = "Residual |A x - lambda B x| to reach, relative to |A x| + |lambda B x|"
-default = 1e-9
+default = 1e-8
 type = "number"
 exclusiveMinimum = 0
 
