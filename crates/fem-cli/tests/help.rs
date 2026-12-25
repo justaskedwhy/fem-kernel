@@ -469,7 +469,27 @@ fn keys_and_modules() {
         &go(&["keys", "[fields.space]"]),
         &["[fields.<name>.space]", "degree"],
     );
-    has(&go(&["keys", "geometry"]), &["fem modules show <mesher>"]);
+    // No problem file: every mesher, with what it needs (D-150).
+    has(
+        &go(&["keys", "geometry"]),
+        &[
+            "Installed modules that fit",
+            "fem.ref.box_mesher",
+            "needs: shape",
+            "fem.ref.gmsh",
+            "--use fem.ref.box_mesher",
+        ],
+    );
+    has(
+        &go(&["keys", "geometry", "--use", "fem.ref.box_mesher"]),
+        &[
+            "chosen by --use",
+            "shape = \"square\"   # TODO",
+            "# size = ",
+        ],
+    );
+    let listed = go(&["modules", "show"]);
+    has(&listed, &["fem.ref.box_mesher", "`fem modules show <ID>`"]);
     has(
         &fails(dir.path(), &["keys", "tme"]),
         &["did you mean `time`?"],
@@ -772,4 +792,51 @@ fn run_folder_defaults_to_the_newest() {
     // Both are broken runs; the message names the one that was taken.
     let said = text(&fem(dir.path(), &["report"]));
     assert!(said.contains("new") && !said.contains("runs/old"), "{said}");
+}
+
+/// `fem keys` in a folder with a problem file follows each table to the
+/// module that the file chooses, and says where the file stands (D-150).
+#[test]
+fn keys_follow_the_problem_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = |args: &[&str]| ok(dir.path(), args);
+    go(&["new", "problem", "p", "--kind", "static"]);
+    let file = dir.path().join("p/problem.toml");
+    let file = file.to_str().unwrap();
+    let geometry = go(&["keys", "geometry", "--problem", file]);
+    has(
+        &geometry,
+        &[
+            "fem.ref.box_mesher",
+            "chosen by",
+            "shape   = \"square\"",
+            "to start from",
+        ],
+    );
+    let mesher = go(&["keys", "mesher", "--problem", file]);
+    has(
+        &mesher,
+        &[
+            "[mesher] params",
+            "cells  = ",
+            "order  not set: 1 by default",
+            "use = \"fem.ref.box_mesher@^1\"",
+        ],
+    );
+    // The one named [linalg.<name>] of the file.
+    has(
+        &go(&["keys", "linalg", "--problem", file]),
+        &[
+            "[linalg.default] params",
+            "fem.ref.direct",
+            "method  not set",
+        ],
+    );
+    // problem.toml in the current folder counts without --problem.
+    let here = ok(&dir.path().join("p"), &["keys", "geometry"]);
+    has(&here, &["chosen by problem.toml"]);
+    has(
+        &fails(dir.path(), &["keys", "geomentry"]),
+        &["plan.unknown_table_key", "did you mean `geometry`?"],
+    );
 }

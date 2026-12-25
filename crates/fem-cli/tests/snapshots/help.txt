@@ -159,7 +159,11 @@ Arguments:
   [TABLE]  The table, e.g. time, bc or fields.space (default: list them)
 
 Options:
-  -h, --help  Print help
+      --problem <FILE>     The problem file whose modules and values to show (default: ./problem.toml, if there is one)
+      --use <ID>           Show the keys of this module, in place of the one the problem file chooses, e.g. --use fem.ref.box_mesher
+      --project <PROJECT>  Project folder [default: .]
+      --module-dir <DIR>   Extra folder to search for modules first
+  -h, --help               Print help
 
 Global options:
       --log <LOG>      Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
@@ -170,9 +174,13 @@ Global options:
 Examples:
   fem keys
   fem keys time
-  fem keys fields.space
+  fem keys geometry                    the keys of the mesher in use
+  fem keys geometry --use fem.ref.box_mesher
+  fem keys linalg.default --problem beam/problem.toml
 
-The params of a module are not problem-file keys: see `fem modules show <ID>`.
+A table filled by a module (its params, or [geometry] of the mesher) shows
+the keys of the module the problem file chooses, or lists the modules that
+fit. Everything a module has: `fem modules show <ID>`.
 ==== fem explain --help
 What an error or warning code means, and how to fix it
 
@@ -450,10 +458,10 @@ Global options:
 ==== fem modules show --help
 What a module does: its params, geometry keys, ports and an example
 
-Usage: fem modules show [OPTIONS] <ID>
+Usage: fem modules show [OPTIONS] [ID]
 
 Arguments:
-  <ID>  The module's id, e.g. fem.ref.box_mesher
+  [ID]  The module's id, e.g. fem.ref.box_mesher (default: list the installed modules)
 
 Options:
       --project <PROJECT>  Project folder [default: .]

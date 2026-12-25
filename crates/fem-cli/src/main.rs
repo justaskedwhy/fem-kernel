@@ -200,12 +200,26 @@ Examples:
 Examples:
   fem keys
   fem keys time
-  fem keys fields.space
+  fem keys geometry                    the keys of the mesher in use
+  fem keys geometry --use fem.ref.box_mesher
+  fem keys linalg.default --problem beam/problem.toml
 
-The params of a module are not problem-file keys: see `fem modules show <ID>`.")]
+A table filled by a module (its params, or [geometry] of the mesher) shows
+the keys of the module the problem file chooses, or lists the modules that
+fit. Everything a module has: `fem modules show <ID>`.")]
     Keys {
         /// The table, e.g. time, bc or fields.space (default: list them).
         table: Option<String>,
+        /// The problem file whose modules and values to show (default:
+        /// ./problem.toml, if there is one).
+        #[arg(long, value_name = "FILE")]
+        problem: Option<PathBuf>,
+        /// Show the keys of this module, in place of the one the problem file
+        /// chooses, e.g. --use fem.ref.box_mesher.
+        #[arg(long = "use", value_name = "ID")]
+        use_: Option<String>,
+        #[command(flatten)]
+        scope: ScopeArgs,
     },
     /// Check the installation and say what to fix.
     Doctor(ScopeArgs),
@@ -299,8 +313,9 @@ Example:
 
 The tables and keys of the problem file itself: see `fem keys`.")]
     Show {
-        /// The module's id, e.g. fem.ref.box_mesher.
-        id: String,
+        /// The module's id, e.g. fem.ref.box_mesher (default: list the
+        /// installed modules).
+        id: Option<String>,
         #[command(flatten)]
         scope: ScopeArgs,
     },
@@ -877,7 +892,21 @@ fn modules(con: &Console, cmd: &ModulesCmd) -> i32 {
             }
             Err(e) => fail(con, &e),
         },
-        ModulesCmd::Show { id, scope: s } => match con.json {
+        ModulesCmd::Show { id: None, scope: s } => match tools::modules_list(&scope(s), None, None)
+        {
+            Ok(rows) => {
+                print_rows(con, &rows, false);
+                if !con.json {
+                    println!("\n`fem modules show <ID>` shows one of them.");
+                }
+                0
+            }
+            Err(e) => fail(con, &e),
+        },
+        ModulesCmd::Show {
+            id: Some(id),
+            scope: s,
+        } => match con.json {
             true => print_json(con, tools::module_json(&scope(s), id)),
             false => print_text(con, tools::module_text(&scope(s), id)),
         },
@@ -1191,9 +1220,22 @@ fn main() {
         }
         Command::Replay(a) => replay(&con, a),
         Command::Explain(a) => explain(&con, a),
-        Command::Keys { table } => match con.json {
+        Command::Keys {
+            table,
+            problem,
+            use_,
+            scope: s,
+        } => match con.json {
             true => print_json(&con, tools::keys_json(table.as_deref())),
-            false => print_text(&con, tools::keys(table.as_deref())),
+            false => {
+                let here = PathBuf::from("problem.toml");
+                let problem = problem.clone().or_else(|| here.exists().then_some(here));
+                let q = tools::KeysQuery {
+                    problem: problem.as_deref(),
+                    use_: use_.as_deref(),
+                };
+                print_text(&con, tools::keys_resolved(&scope(s), table.as_deref(), &q))
+            }
         },
         Command::Doctor(a) => doctor(&con, a),
         Command::Version => {

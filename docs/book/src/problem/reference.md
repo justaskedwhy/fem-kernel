@@ -14,7 +14,7 @@ Every table and key that a problem file can have. A key that is not here is an e
 | `units` | [Units](#units) | Unit system, and how strictly units are checked |
 | `macros` | table of text | name = expression |
 | `operators` | table of text | Other names for operators in the weak form: name = "&lt;module id>:&lt;operator>" or a built-in one. A name is a word or a single sign such as Δ |
-| `geometry` | table | Free-form, passed to the mesher as JSON params |
+| `geometry` | table | Free-form, passed to the mesher as JSON params; its keys are those of the mesher in use |
 | `mesher` | [Slot](#slot) | The module that makes or reads the mesh |
 | `mesh_transform` | list of [Slot](#slot) | Run in order |
 | `adapt` | [Adapt](#adapt) |  |

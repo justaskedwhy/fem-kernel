@@ -241,7 +241,7 @@ class ProblemFile(Closed):
     fields: dict[str, Field] | None = _F(default=None, description="Fields by name")
     form_compiler: Slot | None = _F(default=None, description="The module that compiles the weak form; without one the kernel evaluates it itself")
     form_transform: list[Slot] | None = _F(default=None, description="Weak-form rewrites, run in order (D-028)")
-    geometry: dict[str, Any] | None = _F(default=None, description="Free-form, passed to the mesher as JSON params (D-097)")
+    geometry: dict[str, Any] | None = _F(default=None, description="Free-form, passed to the mesher as JSON params; its keys are those of the mesher in use")
     hooks: Hooks | None = _F(default=None, description="Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)")
     include: list[str] | None = _F(default=None, description="Files merged into this one; the same key in two files is an error (D-104)")
     initial: dict[str, Initial] | None = _F(default=None, description="Initial data per field (D-036)")
