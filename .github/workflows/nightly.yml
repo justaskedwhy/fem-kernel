@@ -37,6 +37,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: fuzz
+      - run: sudo apt-get update && sudo apt-get install -y libhdf5-dev
       - run: cargo install cargo-fuzz --version 0.13.2 --locked
       # What earlier nights found out goes on.
       - uses: actions/cache@v4
