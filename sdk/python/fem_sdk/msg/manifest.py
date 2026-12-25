@@ -23,6 +23,7 @@ class AuthorError(Closed):
 
 class ConformanceCase(Closed):
     a_stable: bool | None = _F(default=None, description="For time integrators: with these params the solution stays bounded for every step size (A-stable)")
+    form: Literal["mass", "laplace", "elasticity", "advection", "neo_hookean", "fractional"] | None = _F(default=None, description="For formulations, in the place of a problem: the form of the common test problems that the module computes, which it is then compared with on several cells and orders")
     measure: float | None = _F(default=None, description="For meshers: the exact length, area or volume of the domain, in the mesh's length unit")
     order: float | None = _F(default=None, description="For time integrators: the convergence order with these params")
     params: dict[str, Any] | None = _F(default=None, description="Params of the module's slot")
@@ -65,7 +66,7 @@ class Manifest(Closed):
     requires: ManifestRequires | None = None
     span: ManifestSpan | None = None
     storage: list[Storage] | None = None
-    tests: ManifestTests | None = None
+    tests: ManifestTests | None = _F(default=None, description="The tests of this module (D-138)")
     units: ManifestUnits | None = None
 
 
@@ -126,8 +127,10 @@ class ManifestSpan(Closed):
 
 
 class ManifestTests(Closed):
-    conformance: str | None = None
-    extra: list[str] | None = None
+    """The tests of this module (D-138)"""
+
+    conformance: str | None = _F(default=None, description="The conformance suite of the module, such as \"mesher/1\": one of the interfaces it implements")
+    extra: list[str] | None = _F(default=None, description="Programs in the module's folder that `fem test --conformance` runs after the suite, in that folder, with FEM set to the path of `fem`; one fails when it ends with an exit code")
 
 
 class ManifestUnits(Closed):

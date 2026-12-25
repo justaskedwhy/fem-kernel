@@ -5,6 +5,13 @@
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CallRecord {
+    #[doc = "Of duration_s, what the kernel took around the module: checks, leases and copies into shared memory"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub around_s: ::std::option::Option<f64>,
     #[doc = "Size of the input objects"]
     #[serde(
         default,
@@ -58,7 +65,7 @@ pub struct CallRecord {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub parent: ::std::option::Option<u64>,
-    #[doc = "Most memory the process of the module held so far, in bytes. T2 modules are in the kernel's process; not known for T0"]
+    #[doc = "Most memory the process of the module held during the call, in bytes. T2 modules are in the kernel's process; not known for T0"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",

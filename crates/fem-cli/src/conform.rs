@@ -53,7 +53,8 @@ pub struct ConformArgs {
 #[derive(Args, Debug)]
 #[command(group = clap::ArgGroup::new("what").required(true).multiple(true))]
 pub struct TestArgs {
-    /// The conformance tests of the module in this folder, as `fem conform`.
+    /// The conformance tests of the module in this folder, as `fem conform`,
+    /// then the programs in `[tests] extra` of its manifest.
     #[arg(long, group = "what", value_name = "FOLDER")]
     conformance: Option<PathBuf>,
     /// Every standard example with a slot that the module in this folder
@@ -63,6 +64,24 @@ pub struct TestArgs {
     /// How far the conformance tests go.
     #[arg(long, value_enum, default_value_t = LevelArg::Basic)]
     level: LevelArg,
+    #[command(flatten)]
+    scope: ScopeArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct BenchArgs {
+    /// Modules to compare with the reference modules: their folders or ids.
+    modules: Vec<String>,
+    /// The example, e.g. E06 or E06_heat/bdf2 (default: the first one that a
+    /// module has a place in).
+    #[arg(long, value_name = "EXAMPLE")]
+    from: Option<String>,
+    /// How often the mesh is refined, one size each.
+    #[arg(long, value_delimiter = ',', default_values_t = [2, 4])]
+    refine: Vec<u32>,
+    /// Runs of each; the fastest counts.
+    #[arg(long, default_value_t = 3)]
+    repeat: u32,
     #[command(flatten)]
     scope: ScopeArgs,
 }
@@ -274,6 +293,77 @@ fn run_examples(con: &Console, folder: &Path) -> i32 {
     if failed == 0 { 0 } else { 3 }
 }
 
+/// `fem bench`.
+pub fn bench(con: &Console, a: &BenchArgs) -> i32 {
+    use fem_conform::bench;
+    let s = scope(&a.scope);
+    let folders = a.modules.iter().map(|m| tools::module_folder(&s, m));
+    let folders: Result<Vec<_>, _> = folders.collect();
+    let fem = std::env::current_exe()
+        .map_err(|e| ErrorObject::new(codes::PXF_IO, format!("where this program is: {e}")));
+    let (modules, fem) = match (folders, fem) {
+        (Ok(m), Ok(f)) => (m, f),
+        (Err(e), _) | (_, Err(e)) => return fail(con, &[e]),
+    };
+    let o = bench::BenchOptions {
+        modules,
+        example: a.from.clone(),
+        refine: a.refine.clone(),
+        repeat: a.repeat,
+    };
+    let mut on = |m: &bench::Measured| match con.json {
+        true => println!("{}", m.json()),
+        false => con.say(&format!("{} refined {}: {}", m.example, m.refine, m.module)),
+    };
+    match bench::bench(&o, &fem, &mut on) {
+        Ok(all) if !con.json => {
+            print!("{}", bench::table(&all));
+            0
+        }
+        Ok(_) => 0,
+        Err(e) => fail(con, &[e]),
+    }
+}
+
+/// The programs that `[tests] extra` of the manifest names, each in the
+/// module's folder; one that ends with an exit code has failed.
+fn own_tests(con: &Console, folder: &Path) -> i32 {
+    let m = match fem_host::load_module(folder, fem_host::Origin::Extra) {
+        Ok(m) => m,
+        Err(e) => return fail(con, &[e]),
+    };
+    let mut worst = 0;
+    for file in m.manifest.tests.iter().flat_map(|t| &t.extra) {
+        let mut c = std::process::Command::new(folder.join(file));
+        c.current_dir(folder);
+        if let Ok(fem) = std::env::current_exe() {
+            c.env("FEM", fem);
+        }
+        // The last line of stdout is for scripts.
+        let done = c.stdout(std::io::stderr()).status();
+        let why = match &done {
+            Ok(s) if s.success() => None,
+            Ok(s) => Some(s.to_string()),
+            Err(e) => Some(format!("{e}; it must be a program in the module's folder")),
+        };
+        let verdict = if why.is_none() { "pass" } else { "fail" };
+        match con.json {
+            true => println!(
+                "{}",
+                json!({"test": file, "verdict": verdict, "message": why})
+            ),
+            false => {
+                let why = why.map(|w| format!(": {w}")).unwrap_or_default();
+                println!("{verdict:<5}{file}{why}");
+            }
+        }
+        if verdict == "fail" {
+            worst = 3;
+        }
+    }
+    worst
+}
+
 /// `fem test`.
 pub fn test_module(con: &Console, a: &TestArgs) -> i32 {
     #[allow(clippy::result_large_err)] // the usual error object
@@ -290,6 +380,7 @@ pub fn test_module(con: &Console, a: &TestArgs) -> i32 {
         let mut o = Options::new(f, a.level.into());
         o.program = worker();
         worst = worst.max(test(con, &a.scope, &o));
+        worst = worst.max(own_tests(con, &o.module));
     }
     if let Some(f) = &a.examples {
         worst = worst.max(match folder(f) {
@@ -306,8 +397,20 @@ fn failures(project: &Path) -> PathBuf {
 }
 
 /// After `fem modules add`: the basic tests, so that the module can run.
+/// Not if a signer the user trusts has done so already.
 pub fn installed(con: &Console, s: &ScopeArgs, label: &str) -> i32 {
     let id = label.split('@').next().unwrap_or(label);
+    match tools::accept_attestation(&scope(s), id) {
+        Ok(tools::Attested::Trusted(name, level)) => {
+            println!("modules.lock: {level}, as {name} attests; the tests did not run here");
+            return 0;
+        }
+        Ok(tools::Attested::Wrong(why)) => {
+            con.say(&format!("{id}: its attestation does not count: {why}"));
+        }
+        Ok(_) => {}
+        Err(e) => return fail(con, &[e]),
+    }
     let folder = s.project.join("modules").join(id);
     let mut o = Options::new(folder, Level::Basic);
     o.program = worker();

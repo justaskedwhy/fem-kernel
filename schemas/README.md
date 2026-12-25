@@ -17,6 +17,7 @@ are generated from these files.
 | `hook/1.0.json` | the format of a hook descriptor (D-145) | `Hook` |
 | `hook/<name>/1.toml` | the hooks: when the kernel calls them, who answers, params and ports | read at run time (`fem_schema::hook`) |
 | `run/1.0.json` | `run.json` in a run folder (D-061, D-091) | `RunRecord` |
+| `attestation/1.0.json` | a signed result of `fem conform`, `attestation.json` in the folder of a module (D-116) | `Attestation` |
 | `conformance/report/1.0.json` | what `fem conform` found, in `.fem/conformance/` (D-116) | `ConformanceReport` |
 | `pxf/<Type>/1.0.json` | the PXF object types (Mesh, CsrMatrix, ...): the JSON Schema checks the header's `meta`, the `x-pxf` block lists the arrays with dtype, shape symbols, unit rule and index rules | read at run time by fem-pxf (`spec_for`) |
 | `error/catalog.toml` | every error and warning code with its category | constants in `fem_ids::codes` |

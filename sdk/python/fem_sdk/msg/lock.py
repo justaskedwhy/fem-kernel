@@ -30,6 +30,7 @@ class LockedModule(Closed):
 
 
 class LockedModuleConformance(Closed):
+    attested_by: str | None = _F(default=None, description="Taken from the attestation.json of this trusted signer; the tests did not run here")
     kernel_api: str | None = None
     level: Literal["basic", "strict", "perf"] | None = None
     passed: bool | None = None

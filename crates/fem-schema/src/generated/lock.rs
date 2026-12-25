@@ -86,6 +86,13 @@ pub struct LockedModule {
 )]
 #[serde(deny_unknown_fields)]
 pub struct LockedModuleConformance {
+    #[doc = "Taken from the attestation.json of this trusted signer; the tests did not run here"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub attested_by: ::std::option::Option<::std::string::String>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",

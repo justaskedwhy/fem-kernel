@@ -110,6 +110,8 @@ pub struct Case {
     pub params: Map<String, Value>,
     /// A problem of its own.
     pub problem: Option<PathBuf>,
+    /// A form of the pack in its place.
+    pub form: Option<String>,
     /// The exact measure of its domain.
     pub measure: Option<f64>,
     /// Convergence order of a time integrator.
@@ -390,6 +392,7 @@ impl Ctx {
         let cases = given.iter().flat_map(|c| &c.cases).map(|c| Case {
             params: c.params.clone(),
             problem: c.problem.as_ref().map(|p| module.root.join(p)),
+            form: c.form.map(|f| f.to_string()),
             measure: c.measure,
             order: c.order,
             a_stable: c.a_stable.unwrap_or(false),
@@ -607,6 +610,9 @@ impl Ctx {
 
     /// The problem of a case, its paths independent of the folder.
     pub fn problem(&self, case: &Case) -> R<Table> {
+        if let Some(f) = case.form.as_deref().and_then(fem_fixtures::form) {
+            return Ok(crate::problems::form(f, "tri", 4, 1));
+        }
         let Some(file) = &case.problem else {
             return skip("the case has no problem");
         };

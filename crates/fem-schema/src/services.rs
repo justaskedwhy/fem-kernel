@@ -36,6 +36,8 @@ pub struct ServiceSpec {
     pub param_types: BTreeMap<String, String>,
     /// Required params.
     pub required: Vec<String>,
+    /// What to use instead, for a service that is on its way out (D-070).
+    pub deprecated: Option<String>,
 }
 
 struct Table {
@@ -86,6 +88,7 @@ fn table() -> &'static Table {
                     returns: e["returns"].as_str().map(str::to_string),
                     param_types,
                     required,
+                    deprecated: e["deprecated"].as_str().map(str::to_string),
                 },
             );
         }

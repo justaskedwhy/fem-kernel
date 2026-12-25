@@ -78,6 +78,10 @@ const SCHEMAS: &[SchemaSpec] = &[
         file: "conformance/report/1.0.json",
         module: "conformance",
     },
+    SchemaSpec {
+        file: "attestation/1.0.json",
+        module: "attestation",
+    },
 ];
 
 fn main() -> ExitCode {

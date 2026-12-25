@@ -6,8 +6,9 @@ namespace fem::msg::run {
 using namespace detail;
 
 CallRecord CallRecord::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"bytes_in", "bytes_out", "call", "duration_s", "inputs", "manifest_hash", "method", "metrics", "module", "ok", "params", "parent", "peak_memory", "provider", "seeds", "stage", "version"}, true);
+    const Fields f(j, at, {"around_s", "bytes_in", "bytes_out", "call", "duration_s", "inputs", "manifest_hash", "method", "metrics", "module", "ok", "params", "parent", "peak_memory", "provider", "seeds", "stage", "version"}, true);
     CallRecord o;
+    f.maybe("around_s", o.around_s, [](const json& j, const std::string& at) { return get_number(j, at, 0.0, {}); });
     f.maybe("bytes_in", o.bytes_in, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("bytes_out", o.bytes_out, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.need("call", o.call, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
@@ -30,6 +31,7 @@ CallRecord CallRecord::parse(const json& j, const std::string& at) {
 
 json CallRecord::to_json() const {
     json o = json::object();
+    put(o, "around_s", around_s);
     put(o, "bytes_in", bytes_in);
     put(o, "bytes_out", bytes_out);
     put(o, "call", call);

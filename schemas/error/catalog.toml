@@ -219,8 +219,8 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 # ---------- Warnings: never stop a run; --deny-warnings makes them errors ----------
 # `level = "info"`: nothing is wrong, the console shows it as a note.
 [warnings]
-"schema.deprecated"           = { planned = "fix-up 6", from = "D-070", meaning = "A deprecated key or message field is used" }
-"schema.newer_minor"          = { planned = "fix-up 6", from = "D-070", meaning = "A message from a newer minor schema version has fields this kernel ignores" }
+"schema.deprecated"           = { from = "D-070", meaning = "A deprecated key or message field is used" }
+"schema.newer_minor"          = { from = "D-070", meaning = "A message from a newer minor schema version has fields this kernel ignores" }
 "units.mismatch"              = { from = "D-015", meaning = "Same check as the error, when [units] check = \"warn\"" }
 "plan.initial_extra"          = { from = "D-036", meaning = "More initial-data entries than the time order needs" }
 "plan.output_dt_mismatch"     = { from = "D-103", meaning = "Fixed dt of a grid integrator does not divide the output interval" }
@@ -241,7 +241,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "form.finite_difference"      = { from = "D-086", meaning = "An opaque operator's derivative uses finite differences" }
 "mesh.topology_jit"           = { level = "info", from = "D-077", meaning = "Topology not declared, built during the run" }
 "registry.unpinned"           = { from = "D-105", meaning = "Dev-mode module run without a lock entry" }
-"registry.hash_changed"       = { planned = "fix-up 6", from = "D-105", meaning = "A module's content hash changed since the last run of this problem" }
+"registry.hash_changed"       = { from = "D-105", meaning = "A module's content hash changed since the last run of this problem" }
 "registry.suite_outdated"     = { from = "D-116", meaning = "The conformance record is from an older major version of the suites" }
 "host.nesting_deep"           = { from = "D-098", meaning = "Service nesting reached three quarters of the limit" }
 

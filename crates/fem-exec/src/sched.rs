@@ -275,7 +275,11 @@ impl Scheduler {
                         },
                     };
                     tracing::debug!(target: "sched", id = %node.id, name = %node.name, grant = node.grant, "start");
-                    let handle = self.rt.submit(spec, move |ctx| Ok(job(ctx)));
+                    let span = stage_span(node);
+                    let handle = self.rt.submit(spec, move |ctx| {
+                        let _in = span.enter();
+                        Ok(job(ctx))
+                    });
                     flying.push_back(Flying {
                         at,
                         now,
@@ -293,6 +297,7 @@ impl Scheduler {
                     s.starts(&f, now);
                     tracing::debug!(target: "sched", id = %node.id, name = %node.name, grant = node.grant, "start");
                     let since = Instant::now();
+                    let _in = stage_span(node).entered();
                     let flow = match job(s) {
                         Ok(f) => f,
                         Err(e) => {
@@ -614,4 +619,9 @@ mod tests {
         assert_eq!(f.next_use("nothing", 7), None);
         assert_eq!(up.next_use("w", 7), Some(9));
     }
+}
+
+/// The span of a node in the log; its end has the time it took.
+fn stage_span(node: &Node) -> tracing::Span {
+    tracing::info_span!(target: "exec", "exec.stage", id = %node.id, node = %node.name, stage = node.stage)
 }

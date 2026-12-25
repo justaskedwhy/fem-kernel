@@ -93,6 +93,17 @@ impl SlotUse {
     }
 }
 
+/// A pure service whose results are kept from run to run (D-137).
+#[derive(Clone, Debug)]
+pub struct CachedService {
+    /// `ext.<module id>.<name>`.
+    pub name: String,
+    /// The module that provides it.
+    pub record: Arc<ModuleRecord>,
+    /// Its params.
+    pub params: Map<String, Json>,
+}
+
 /// The modules of one field's space; `None` = the kernel default.
 #[derive(Clone, Debug, Default)]
 pub struct SpaceSlots {
@@ -156,6 +167,8 @@ pub struct Pipeline {
     pub cell_rules: BTreeMap<String, SlotUse>,
     /// Modules with services for the others (D-029).
     pub providers: Vec<SlotUse>,
+    /// Their services whose results are kept (D-137).
+    pub cached: Vec<CachedService>,
     /// Stage -> what fills it, for plan.json.
     pub stages: Vec<(&'static str, String)>,
 }
@@ -396,7 +409,7 @@ fn fill(host: &Host, table: &str, ty: &str, x: &mut fem_schema::Diagnostic) {
 /// Phase 2 and the module checks of phase 3.
 pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     let mut stages: Vec<(&'static str, String)> = Vec::new();
-    let providers = providers(doc, host, d);
+    let (providers, cached) = providers(doc, host, d);
     let (cells, cell_types, cell_rules) = cell_types(doc, host, d);
     let spans = spans(doc, host, d);
     let by_span = |stage: &str| spans.iter().find(|s| s.replaces(stage));
@@ -658,6 +671,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         cell_types,
         cell_rules,
         providers,
+        cached,
         stages,
     }
 }
@@ -862,7 +876,8 @@ fn one_answer(hook: &str, h: &HookSlot, d: &mut Diags) -> Option<Slot> {
 pub fn subscribers(host: &Host, hook: &str, h: &HookSlot, d: &mut Diags) -> Vec<SlotUse> {
     let place = format!("hooks.{hook}");
     if h.fallback.is_some() {
-        let m = "`fallback` has no use at a hook of the kind event: every module of `use` is called";
+        let m =
+            "`fallback` has no use at a hook of the kind event: every module of `use` is called";
         d.error(codes::PLAN_UNUSED_KEY, &format!("{place}.fallback"), m);
     }
     let (all, many): (&[ModuleRef], bool) = match &h.use_ {
@@ -918,7 +933,8 @@ fn between_steps(doc: &ProblemFile) -> bool {
 
 /// `[[service_provider]]`: their services are there for every module of
 /// the run, each other included (D-029). None starts before it is asked.
-fn providers(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Vec<SlotUse> {
+fn providers(doc: &ProblemFile, host: &Host, d: &mut Diags) -> (Vec<SlotUse>, Vec<CachedService>) {
+    let mut cached = Vec::new();
     let list = doc.service_provider.iter().enumerate();
     let list: Vec<_> = list
         .map(|(k, s)| (format!("service_provider[{k}]"), s))
@@ -937,11 +953,49 @@ fn providers(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Vec<SlotUse> {
             Ok(_) => {}
             Err(e) => d.object(&e, &format!("{name}.use")),
         }
+        for (k, service) in s.cache.iter().enumerate() {
+            if pure(rec, service.as_str(), &format!("{name}.cache[{k}]"), d) {
+                cached.push(CachedService {
+                    name: service.to_string(),
+                    record: Arc::new(rec.clone()),
+                    params: s.params.clone(),
+                });
+            }
+        }
     }
-    let named = list.iter();
-    named
-        .filter_map(|(name, s)| slot(host, s, name, "problem", ANY, d))
-        .collect()
+    let named = list.iter().filter_map(|(name, s)| {
+        let s = Slot {
+            fallback: s.fallback.clone(),
+            params: s.params.clone(),
+            timeout: s.timeout.clone(),
+            use_: s.use_.clone(),
+        };
+        slot(host, &s, name, "problem", ANY, d)
+    });
+    (named.collect(), cached)
+}
+
+/// Whether the results of a service may be kept: its author says that the
+/// same arguments give the same result.
+fn pure(rec: &ModuleRecord, service: &str, at: &str, d: &mut Diags) -> bool {
+    let all = rec.manifest.provides.iter().flat_map(|p| &p.service);
+    let names: Vec<String> = all.clone().map(|s| s.name.to_string()).collect();
+    let Some(s) = all.into_iter().find(|s| s.name.as_str() == service) else {
+        let m = format!("{} has no service {service}", rec.label());
+        let x = d.error(codes::PLAN_BAD_VALUE, at, m);
+        x.suggestion = suggest(service, &names).map(|n| format!("did you mean \"{n}\"?"));
+        return false;
+    };
+    let pure = s.pure == Some(true);
+    if !pure {
+        let m = format!("{service} is not pure, so its results cannot be kept");
+        let x = d.error(codes::PLAN_BAD_VALUE, at, m);
+        x.help = Some(format!(
+            "take it out of `cache`; only the author of {} can say `pure = true` in its manifest",
+            rec.id.as_str()
+        ));
+    }
+    pure
 }
 
 /// `[monolithic]` and `[[span]]`: which stages each module replaces, and

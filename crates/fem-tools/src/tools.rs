@@ -281,7 +281,7 @@ fn install(
 }
 
 /// Builds a module that comes as source.
-fn built(rec: &ModuleRecord, say: &dyn Fn(&str)) -> Res<Option<crate::build::Built>> {
+pub(crate) fn built(rec: &ModuleRecord, say: &dyn Fn(&str)) -> Res<Option<crate::build::Built>> {
     if !crate::build::is_needed(rec) {
         return Ok(None);
     }
@@ -289,12 +289,12 @@ fn built(rec: &ModuleRecord, say: &dyn Fn(&str)) -> Res<Option<crate::build::Bui
     crate::build::build(rec).map(Some)
 }
 
-fn place(b: &crate::build::Built, dest: &Path) -> Res<()> {
+pub(crate) fn place(b: &crate::build::Built, dest: &Path) -> Res<()> {
     let bad = |e| ErrorObject::new(codes::PLAN_PROBLEM, format!("{}: {e}", dest.display()));
     b.copy_to(dest).map_err(bad)
 }
 
-fn copy_dir(from: &Path, to: &Path) -> Res<()> {
+pub(crate) fn copy_dir(from: &Path, to: &Path) -> Res<()> {
     let io = |p: &Path, e: std::io::Error| {
         ErrorObject::new(codes::PLAN_PROBLEM, format!("{}: {e}", p.display()))
     };
@@ -341,8 +341,9 @@ pub fn modules_diff(a: &Path, b: &Path) -> Res<String> {
 /// for `fem schema --out DIR` (editors and SDK generators, D-070).
 pub fn schema_files() -> Vec<(String, &'static str)> {
     use fem_schema::generated::{
-        conformance::ConformanceReport, envelope::Message, error::ErrorObject as E,
-        iface::Interface, lock::Lock, manifest::Manifest, problem::ProblemFile, run::RunRecord,
+        attestation::Attestation, conformance::ConformanceReport, envelope::Message,
+        error::ErrorObject as E, iface::Interface, lock::Lock, manifest::Manifest,
+        problem::ProblemFile, run::RunRecord,
     };
     let mut v: Vec<(String, &'static str)> = vec![
         ("problem/1.0.json".into(), ProblemFile::SOURCE),
@@ -355,6 +356,7 @@ pub fn schema_files() -> Vec<(String, &'static str)> {
             "conformance/report/1.0.json".into(),
             ConformanceReport::SOURCE,
         ),
+        ("attestation/1.0.json".into(), Attestation::SOURCE),
         ("msg/envelope/1.0.json".into(), Message::SOURCE),
         (
             "msg/services/core/1.0.json".into(),

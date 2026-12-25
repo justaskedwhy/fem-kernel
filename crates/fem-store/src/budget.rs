@@ -67,6 +67,7 @@ pub struct Budget {
     used: AtomicU64,
     reserved: AtomicU64,
     peak: AtomicU64,
+    window: AtomicU64,
     warn_at: f32,
 }
 
@@ -79,6 +80,7 @@ impl Budget {
             used: AtomicU64::new(0),
             reserved: AtomicU64::new(0),
             peak: AtomicU64::new(0),
+            window: AtomicU64::new(0),
             warn_at,
         })
     }
@@ -101,6 +103,13 @@ impl Budget {
     /// The highest `used` seen so far.
     pub fn peak(&self) -> u64 {
         self.peak.load(Ordering::Acquire)
+    }
+
+    /// The highest `used` since the last call of this, for the peak of a
+    /// stage.
+    pub fn take_window(&self) -> u64 {
+        let now = self.used();
+        self.window.swap(now, Ordering::AcqRel).max(now)
     }
 
     /// The warning threshold as a fraction of the limit.
@@ -127,6 +136,7 @@ impl Budget {
     fn add_used(&self, n: u64) {
         let now = self.used.fetch_add(n, Ordering::AcqRel) + n;
         self.peak.fetch_max(now, Ordering::AcqRel);
+        self.window.fetch_max(now, Ordering::AcqRel);
     }
 
     fn sub_used(&self, n: u64) {

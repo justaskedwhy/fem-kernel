@@ -49,6 +49,8 @@ struct AuthorError {
 struct ConformanceCase {
     /// For time integrators: with these params the solution stays bounded for every step size (A-stable)
     std::optional<bool> a_stable{};
+    /// For formulations, in the place of a problem: the form of the common test problems that the module computes, which it is then compared with on several cells and orders
+    std::optional<std::string> form{};
     /// For meshers: the exact length, area or volume of the domain, in the mesh's length unit
     std::optional<double> measure{};
     /// For time integrators: the convergence order with these params
@@ -176,8 +178,11 @@ struct ManifestSpan {
     json to_json() const;
 };
 
+/// The tests of this module (D-138)
 struct ManifestTests {
+    /// The conformance suite of the module, such as "mesher/1": one of the interfaces it implements
     std::optional<std::string> conformance{};
+    /// Programs in the module's folder that `fem test --conformance` runs after the suite, in that folder, with FEM set to the path of `fem`; one fails when it ends with an exit code
     std::optional<std::vector<std::string>> extra{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -316,6 +321,7 @@ struct Manifest {
     std::optional<ManifestRequires> requires_{};
     std::optional<ManifestSpan> span{};
     std::optional<std::vector<Storage>> storage{};
+    /// The tests of this module (D-138)
     std::optional<ManifestTests> tests{};
     std::optional<ManifestUnits> units{};
 

@@ -152,12 +152,15 @@
     },
     "tests": {
       "type": "object",
+      "description": "The tests of this module (D-138)",
       "properties": {
         "conformance": {
-          "type": "string"
+          "type": "string",
+          "description": "The conformance suite of the module, such as \"mesher/1\": one of the interfaces it implements"
         },
         "extra": {
           "type": "array",
+          "description": "Programs in the module's folder that `fem test --conformance` runs after the suite, in that folder, with FEM set to the path of `fem`; one fails when it ends with an exit code",
           "items": {
             "type": "string"
           }
@@ -332,6 +335,11 @@
         "problem": {
           "type": "string",
           "description": "A problem file in the module's folder to test it in, for modules that the common test problems do not fit. The suite puts the module into its slot. For a formulation it holds the weak form of the same equation, which the module is compared with (D-134)"
+        },
+        "form": {
+          "type": "string",
+          "enum": ["mass", "laplace", "elasticity", "advection", "neo_hookean", "fractional"],
+          "description": "For formulations, in the place of a problem: the form of the common test problems that the module computes, which it is then compared with on several cells and orders"
         },
         "measure": {
           "type": "number",

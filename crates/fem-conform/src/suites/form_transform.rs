@@ -83,6 +83,14 @@ pub(super) fn all_problems(cx: &Ctx) -> R<Vec<Problem>> {
             let p = problems::solution(name, cell, 2, 1);
             out.push((name.into(), case.params.clone(), bare(&p)));
         }
+        // The forms that stand alone, at two orders.
+        for f in fem_fixtures::forms() {
+            for degree in [1, 2] {
+                let p = problems::form(f, "tri", 2, degree);
+                let name = format!("{} with order {degree}", f.name);
+                out.push((name, case.params.clone(), bare(&p)));
+            }
+        }
     }
     Ok(out)
 }

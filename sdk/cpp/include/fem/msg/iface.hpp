@@ -25,6 +25,8 @@ using Ports = std::map<std::string, std::string>;
 Ports parse_Ports(const json& j, const std::string& at = "Ports");
 
 struct Operation {
+    /// What to use instead; the operation still works, with the warning schema.deprecated (D-070)
+    std::optional<std::string> deprecated{};
     std::optional<Ports> inputs{};
     std::string name{};
     std::optional<Ports> outputs{};

@@ -126,11 +126,11 @@ const TESTS: &[Test] = &[
     },
     Test {
         id: "conform.linalg.012",
-        purpose: "The eigenvalues closest to a target are found",
+        purpose: "The eigenvalues closest to a target are found, also when a factorization is used again",
         level: Level::Strict,
         needs: targets,
         expects: codes::CONFORMANCE_ACCURACY,
-        causes: "The shift is not added back to the values, or the largest ones of the shifted inverse are sorted by sign.",
+        causes: "The shift is not added back to the values, the largest ones of the shifted inverse are sorted by sign, or factors are kept for another shift or in the place of those of setup.",
         run: target,
     },
     super::perf("conform.linalg.013"),
@@ -585,7 +585,37 @@ fn target(cx: &mut Ctx) -> R {
         let nev = (2..near.len()).find(|&k| !same_as(k)).unwrap_or(1);
         let p = eigen(&rig, e, nev, "target", Some(t))?;
         same(e, &p.values, &near[..nev], tol)?;
+        // A second search finds what the first one factorized, or does it
+        // again; the answer is the same.
+        let again = eigen(&rig, e, nev, "target", Some(t))?;
+        same(e, &again.values, &p.values, tol)?;
+        // Another shift must not find the factors of this one.
+        let far = all[0] - 0.1 * (all[all.len() - 1] - all[0]).max(1.0);
+        let first = eigen(&rig, e, 1, "target", Some(far))?;
+        same(e, &first.values, &[[all[0], 0.0]], tol)?;
+    }
+    if solves(cx).is_ok() && reuses(cx).is_ok() {
+        between(cx, &rig)?;
     }
     cx.done(rig);
+    Ok(())
+}
+
+/// A search between `setup` and `solve` leaves the factors of `setup`.
+fn between(cx: &mut Ctx, rig: &Rig) -> R {
+    let tol = cx.tol(1e-8);
+    let mut pairs = problems(cx).filter(|e| e.symmetric);
+    let Some(e) = pairs.next() else {
+        return Ok(());
+    };
+    for s in linear(cx).filter(|s| s.positive_definite && s.solution.is_some()) {
+        setup(rig, s)?;
+        eigen(rig, e, 1, "target", Some(e.values[0][0] - 0.5))?;
+        let (x, _) = solve(rig, &s.rhs)?;
+        let want = s.solution.as_deref().unwrap_or_default();
+        within(difference(&x, want), tol, || {
+            format!("{}: solved after an eigenvalue search", s.name)
+        })?;
+    }
     Ok(())
 }

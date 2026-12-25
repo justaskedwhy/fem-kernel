@@ -252,6 +252,11 @@ pub const ALWAYS_ALLOWED: &[&str] = &[
 ];
 
 impl ServiceTable {
+    /// Puts a provider in the place of the one of the same name.
+    pub fn replace(&mut self, p: Arc<dyn ServiceProvider>) {
+        self.map.insert(p.name().as_str().to_string(), p);
+    }
+
     /// Adds a provider. A second provider for one name is refused.
     pub fn register(&mut self, p: Arc<dyn ServiceProvider>) -> Result<(), ErrorObject> {
         let name = p.name().as_str().to_string();

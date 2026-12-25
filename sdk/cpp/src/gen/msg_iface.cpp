@@ -29,8 +29,9 @@ Ports parse_Ports(const json& j, const std::string& at) {
 }
 
 Operation Operation::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"inputs", "name", "outputs", "params", "required", "services", "since", "summary"}, true);
+    const Fields f(j, at, {"deprecated", "inputs", "name", "outputs", "params", "required", "services", "since", "summary"}, true);
     Operation o;
+    f.maybe("deprecated", o.deprecated, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("inputs", o.inputs, [](const json& j, const std::string& at) { return parse_Ports(j, at); });
     f.need("name", o.name, [](const json& j, const std::string& at) { return get_text(j, at, "^[a-z_]+$"); });
     f.maybe("outputs", o.outputs, [](const json& j, const std::string& at) { return parse_Ports(j, at); });
@@ -44,6 +45,7 @@ Operation Operation::parse(const json& j, const std::string& at) {
 
 json Operation::to_json() const {
     json o = json::object();
+    put(o, "deprecated", deprecated);
     put(o, "inputs", inputs);
     put(o, "name", name);
     put(o, "outputs", outputs);

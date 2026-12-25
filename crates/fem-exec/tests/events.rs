@@ -118,7 +118,11 @@ fn an_event_reaches_every_module_in_the_order_of_the_problem_file() {
     rig.tell(&all, 0..2).unwrap();
     // What one returns, `step = 1000`, does not reach the next.
     let note = |by: &str, step: u64| {
-        let say = if by == "test.a" { json!("mine") } else { json!(null) };
+        let say = if by == "test.a" {
+            json!("mine")
+        } else {
+            json!(null)
+        };
         json!({"by": by, "say": say, "step": step, "x": [1.5, -2.0]})
     };
     let want: Vec<Value> = (0..2)
@@ -173,11 +177,17 @@ fn mistakes_in_the_table_of_an_event() {
         d.render()
     };
     let e = code("use = [\"test.a@^0.1\", \"test.deaf@^0.1\"]");
-    assert!(e.contains("plan.hook_missing") && e.contains("test.deaf"), "{e}");
+    assert!(
+        e.contains("plan.hook_missing") && e.contains("test.deaf"),
+        "{e}"
+    );
     let e = code("use = [\"test.a@^0.1\"]\n[params.\"test.b\"]\nto = \"x\"");
     assert!(e.contains("plan.unused_key") && e.contains("test.b"), "{e}");
     let e = code("use = \"test.a@^0.1\"\nfallback = \"test.b@^0.1\"");
-    assert!(e.contains("plan.unused_key") && e.contains("fallback"), "{e}");
+    assert!(
+        e.contains("plan.unused_key") && e.contains("fallback"),
+        "{e}"
+    );
     let e = code("use = [\"test.none@^0.1\"]");
     assert!(e.contains("plan.module_missing"), "{e}");
 }

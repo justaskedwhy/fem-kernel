@@ -608,9 +608,13 @@ fn run(
                 env.tamper("x")?;
             }
             let x = values(input("x")?, "values");
-            let line = json!({"by": st.module, "say": st.config["say"], "step": params["step"], "x": x});
+            let line =
+                json!({"by": st.module, "say": st.config["say"], "step": params["step"], "x": x});
             let to = st.config["to"].as_str().unwrap_or_default();
-            let file = std::fs::OpenOptions::new().append(true).create(true).open(to);
+            let file = std::fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(to);
             let mut file = file.map_err(|e| fail(format!("{to}: {e}")))?;
             writeln!(file, "{line}").map_err(|e| fail(e.to_string()))?;
             (json!({"step": 1000}), vec![])

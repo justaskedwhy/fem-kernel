@@ -16,7 +16,7 @@
 | `parameters` | table | JSON Schema (as TOML) for the module's params table |
 | `geometry` | table | Meshers: JSON Schema (as TOML) for the problem file's [geometry] table. `x-tags` in it says which boundary tags the mesher makes, so that `fem check` finds a misspelled one: `names` is the key of the table whose keys are tags, `default` the tags of each value of a key. `x-cells` says how many cells it makes, for the memory estimate of `fem check`: `count`, `cell` and `order` name the parameters with the cells per axis of a box grid, the cell type and the order of the geometry, `default` the cell type of each dimension |
 | `memory` | `{ hint }` | What the module expects to use; nothing is reserved for it |
-| `tests` | `{ conformance, extra }` |  |
+| `tests` | `{ conformance, extra }` | The tests of this module |
 | `conformance` | `{ cases, not_for, tolerances }` | What `fem conform` needs to know about this module |
 | `ports` | `{ inputs, outputs }` |  |
 | `span` | `{ replaces }` |  |
@@ -65,10 +65,12 @@ What the module expects to use; nothing is reserved for it.
 
 ## `[tests]`
 
+The tests of this module.
+
 | Key | Value | |
 |---|---|---|
-| `conformance` | text |  |
-| `extra` | list of text |  |
+| `conformance` | text | The conformance suite of the module, such as "mesher/1": one of the interfaces it implements |
+| `extra` | list of text | Programs in the module's folder that `fem test --conformance` runs after the suite, in that folder, with FEM set to the path of `fem`; one fails when it ends with an exit code |
 
 ## `[conformance]`
 
@@ -129,6 +131,7 @@ A fixed point inside a stage where the kernel calls the module; the kernel defin
 |---|---|---|
 | `params` | table | Params of the module's slot |
 | `problem` | text | A problem file in the module's folder to test it in, for modules that the common test problems do not fit. The suite puts the module into its slot. For a formulation it holds the weak form of the same equation, which the module is compared with |
+| `form` | `"mass"`, `"laplace"`, `"elasticity"`, `"advection"`, `"neo_hookean"`, `"fractional"` | For formulations, in the place of a problem: the form of the common test problems that the module computes, which it is then compared with on several cells and orders |
 | `measure` | number | For meshers: the exact length, area or volume of the domain, in the mesh's length unit |
 | `order` | number | For time integrators: the convergence order with these params |
 | `a_stable` | `true` or `false` | For time integrators: with these params the solution stays bounded for every step size (A-stable) |

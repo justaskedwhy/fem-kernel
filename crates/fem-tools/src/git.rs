@@ -78,6 +78,40 @@ pub fn fetch(src: &str) -> Res<Fetched> {
     })
 }
 
+/// The version a tag names: `v1.2.0` or `1.2.0`.
+fn version(tag: &str) -> Option<semver::Version> {
+    semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()
+}
+
+/// The tags of a repository that are versions, the newest first.
+pub fn versions(url: &str) -> Res<Vec<(semver::Version, String)>> {
+    let bad = |m: String| ErrorObject::new(codes::PLAN_PROBLEM, format!("git+{url}: {m}"));
+    let dir = tempfile::tempdir().map_err(|e| bad(e.to_string()))?;
+    let repo = gix::init_bare(dir.path()).map_err(|e| bad(chain(&e)))?;
+    let hint =
+        |e: ErrorObject| e.with_hint("check the network, and that the repository is still there");
+    let remote = repo.remote_at(url).map_err(|e| bad(chain(&e)))?;
+    let link = remote
+        .connect(gix::remote::Direction::Fetch)
+        .map_err(|e| hint(bad(chain(&e))))?;
+    let all = gix::remote::ref_map::Options {
+        prefix_from_spec_as_filter_on_remote: false,
+        ..Default::default()
+    };
+    let (map, _) = link
+        .ref_map(gix::progress::Discard, all)
+        .map_err(|e| hint(bad(chain(&e))))?;
+    let names = map.remote_refs.iter().filter_map(|r| {
+        let name = r.unpack().0.to_string();
+        let tag = name.strip_prefix("refs/tags/")?.to_string();
+        Some((version(&tag)?, tag))
+    });
+    let mut tags: Vec<_> = names.collect();
+    tags.sort();
+    tags.reverse();
+    Ok(tags)
+}
+
 /// An error with its causes on one line.
 fn chain(e: &dyn std::error::Error) -> String {
     let mut s = e.to_string();

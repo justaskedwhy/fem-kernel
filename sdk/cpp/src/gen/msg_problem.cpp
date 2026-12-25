@@ -568,6 +568,27 @@ json Hooks::to_json() const {
     return o;
 }
 
+ServiceSlot ServiceSlot::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"cache", "fallback", "params", "timeout", "use"}, true);
+    ServiceSlot o;
+    f.maybe("cache", o.cache, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at, "^ext\\."); }); });
+    f.maybe("fallback", o.fallback, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
+    f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("timeout", o.timeout, [](const json& j, const std::string& at) { return parse_Timeout(j, at); });
+    f.need("use", o.use, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
+    return o;
+}
+
+json ServiceSlot::to_json() const {
+    json o = json::object();
+    put(o, "cache", cache);
+    put(o, "fallback", fallback);
+    put(o, "params", params);
+    put(o, "timeout", timeout);
+    put(o, "use", use);
+    return o;
+}
+
 Slot Slot::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"fallback", "params", "timeout", "use"}, true);
     Slot o;
@@ -810,7 +831,7 @@ ProblemFile ProblemFile::parse(const json& j, const std::string& at) {
     f.maybe("postprocessor", o.postprocessor, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Slot::parse(j, at); }); });
     f.maybe("runtime", o.runtime, [](const json& j, const std::string& at) { return Runtime::parse(j, at); });
     f.need("schema", o.schema, [](const json& j, const std::string& at) { return get_text(j, at, "^fem\\.problem/1\\.[0-9]+$"); });
-    f.maybe("service_provider", o.service_provider, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Slot::parse(j, at); }); });
+    f.maybe("service_provider", o.service_provider, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return ServiceSlot::parse(j, at); }); });
     f.maybe("space", o.space, [](const json& j, const std::string& at) { return SpaceSettings::parse(j, at); });
     f.maybe("span", o.span, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Span::parse(j, at); }); });
     f.maybe("time", o.time, [](const json& j, const std::string& at) { return Time::parse(j, at); });

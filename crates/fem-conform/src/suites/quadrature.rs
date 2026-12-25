@@ -27,7 +27,7 @@ const TESTS: &[Test] = &[
         level: Level::Basic,
         needs: always,
         expects: codes::CONFORMANCE_ACCURACY,
-        causes: "Weights for another reference cell: lines, quads and hexes are [0, 1] here, not [-1, 1]; the reference triangle has area 1/2.",
+        causes: "Weights for another reference cell: lines, quads and hexes are [0, 1] here, not [-1, 1]; the reference triangle has area 1/2, and the vertices of a polygon are on the unit circle.",
         run: weights,
     },
     Test {
@@ -57,7 +57,12 @@ fn asked(cx: &Ctx) -> R<Vec<(Arc<RefCell>, u8)>> {
     let reg = RefCellRegistry::builtin();
     let most = cx.capability("max_degree").as_u64().unwrap_or(1).min(40) as u8;
     let mut v = Vec::new();
-    for name in cx.list("cell_types") {
+    let mut names = cx.list("cell_types");
+    if cx.can("polytopes") {
+        // The fewest sides, an odd number, and a cell of a hexagonal mesh.
+        names.extend(["polygon3", "polygon5", "polygon6"].map(String::from));
+    }
+    for name in names {
         // A cell of a module's own: its degrees are tested by its name's
         // measure only when the kernel knows it.
         let Ok((id, _, _)) = reg.resolve(&name) else {
@@ -131,8 +136,33 @@ fn each(cx: &mut Ctx, f: &mut dyn FnMut(&mut Ctx, &RefCell, u8, &Rule) -> R) -> 
     Ok(())
 }
 
+/// The integral of `x^i y^j` over the regular polygon with `n` sides: on the
+/// triangle between the centre and a side, with corners a and b, `x` is
+/// `s a + t b`, and the integral of `s^p t^q` is `p! q! / (p + q + 2)!`.
+fn on_polygon(n: usize, i: i32, j: i32) -> f64 {
+    let f = |n: i32| (1..=n).map(f64::from).product::<f64>();
+    let choose = |n: i32, k: i32| f(n) / (f(k) * f(n - k));
+    let v = fem_mesh::polygon::vertices(n);
+    let mut sum = 0.0;
+    for k in 0..n {
+        let (a, b) = (v[k], v[(k + 1) % n]);
+        let twice = a[0] * b[1] - a[1] * b[0];
+        for p in 0..=i {
+            for q in 0..=j {
+                let of = |k: usize, n: i32, p: i32| choose(n, p) * a[k].powi(p) * b[k].powi(n - p);
+                let s = p + q;
+                sum += twice * of(0, i, p) * of(1, j, q) * f(s) * f(i + j - s) / f(i + j + 2);
+            }
+        }
+    }
+    sum
+}
+
 /// The integral of a monomial over a reference cell.
 fn integral(cell: &RefCell, e: [i32; 3]) -> f64 {
+    if let Some(n) = fem_mesh::polygon::sides(&cell.name) {
+        return on_polygon(n, e[0], e[1]);
+    }
     let f = |n: i32| (1..=n).map(f64::from).product::<f64>();
     let one = |n: i32| 1.0 / f64::from(n + 1);
     let [i, j, k] = e;
@@ -175,7 +205,11 @@ fn weights(cx: &mut Ctx) -> R {
 fn points(cx: &mut Ctx) -> R {
     each(cx, &mut |_, cell, d, r| {
         for p in &r.points {
-            ensure(outside(cell.shape(), p) <= 1e-14, || {
+            let off = match fem_mesh::polygon::sides(&cell.name) {
+                Some(n) => fem_mesh::polygon::outside(n, p),
+                None => outside(cell.shape(), p),
+            };
+            ensure(off <= 1e-14, || {
                 format!(
                     "the rule on {} for degree {d} has the point {p:?} outside the cell",
                     cell.name

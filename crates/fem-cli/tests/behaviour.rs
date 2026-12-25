@@ -1264,7 +1264,12 @@ fn a_module_of_choice_gives_the_outputs_between_steps() {
     let show = p.cli(&["modules", "show", "fem.ref.interp"]);
     assert!(show.contains("[hooks.output.interpolate]"), "{show}");
     let keys = p.cli(&["keys", "hooks"]);
-    for w in ["output.interpolate", "answer", "values: Vector[]", "u: Vector"] {
+    for w in [
+        "output.interpolate",
+        "answer",
+        "values: Vector[]",
+        "u: Vector",
+    ] {
         assert!(keys.contains(w), "no {w} in {keys}");
     }
     let marks = p.path().join("modules/test.marks");

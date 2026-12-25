@@ -41,7 +41,7 @@ const TESTS: &[Test] = &[
         level: Level::Basic,
         needs: adaptive,
         expects: codes::CONFORMANCE_CONTRACT,
-        causes: "The module keeps values of its own from a step that it then rejects (D-102).",
+        causes: "The module keeps values of its own from a step that it then rejects (D-102); the kernel takes back what the step put into histories and at the quadrature points.",
         run: rejects,
     },
     Test {
@@ -277,35 +277,65 @@ fn rejects(cx: &mut Ctx) -> R {
         if case.problem.is_some() {
             continue;
         }
-        // A step as long as the whole time.
-        let from = cx.calls().len();
-        let p = small(cx, &case, ode(cx), 1.0);
-        cx.run(&p)?;
-        let all = steps(cx, from);
-        let n = all.iter().take_while(|c| status(c) == "rejected").count();
-        let Some(first) = all.get(n).filter(|_| n > 0) else {
-            continue;
-        };
-        seen = true;
-        // The same start with the step it then accepted.
-        let from = cx.calls().len();
-        let p = small(cx, &case, ode(cx), number(first, "dt"));
-        cx.run(&p)?;
-        let again = steps(cx, from);
-        let Some(clean) = again.first().filter(|c| status(c) != "rejected") else {
-            return contract("a step accepted after a rejected one is rejected as the first one");
-        };
-        ensure(new_state(first)? == new_state(clean)?, || {
-            format!(
-                "the step dt = {} gives another state after a rejected one",
-                number(first, "dt")
-            )
-        })?;
+        // A step as long as the whole time. The equation with a memory is
+        // for modules that keep a history.
+        let mut forms = vec![None];
+        if fractional(cx).is_ok() {
+            forms.push(Some("dt_frac(u, 0.5)*v*dx + 40*u*v*dx = 0"));
+        }
+        for form in forms {
+            seen |= rejects_in(cx, &case, form)?;
+        }
     }
     match seen {
         true => Ok(()),
         false => skip("no step of the test problems was rejected"),
     }
+}
+
+/// Whether a step was rejected. The steps after it are then those of a run
+/// that starts with the step that was accepted: what the rejected one put
+/// into the state, the history or the module itself would show in one.
+fn rejects_in(cx: &mut Ctx, case: &Case, form: Option<&str>) -> R<bool> {
+    let problem = |cx: &Ctx, dt: f64| {
+        let mut p = small(cx, case, if form.is_some() { "decay" } else { ode(cx) }, dt);
+        if let Some(form) = form {
+            problems::at(&mut p, &["equations"]).insert("weak_form".into(), form.into());
+        }
+        p
+    };
+    let from = cx.calls().len();
+    let p = problem(cx, 1.0);
+    cx.run(&p)?;
+    let all = steps(cx, from);
+    let n = all.iter().take_while(|c| status(c) == "rejected").count();
+    let Some(first) = all.get(n).filter(|_| n > 0) else {
+        return Ok(false);
+    };
+    let from = cx.calls().len();
+    let p = problem(cx, number(first, "dt"));
+    cx.run(&p)?;
+    let again = steps(cx, from);
+    if again.first().is_none_or(|c| status(c) == "rejected") {
+        return contract("a step accepted after a rejected one is rejected as the first one");
+    }
+    // The next length may depend on the rejection, so only as long as both
+    // runs take the same steps.
+    let pairs = all[n..].iter().zip(&again);
+    let pairs = pairs.take_while(|(a, b)| {
+        let same = |k| number(a, k) == number(b, k);
+        same("t") && same("dt") && status(a) == status(b)
+    });
+    for (a, b) in pairs.filter(|(a, _)| status(a) != "rejected") {
+        ensure(new_state(a)? == new_state(b)?, || {
+            format!(
+                "the step dt = {} at t = {} gives another state in a run with a rejected step before it",
+                number(a, "dt"),
+                number(a, "t")
+            )
+        })?;
+    }
+    Ok(true)
 }
 
 /// The state at the end of a run.

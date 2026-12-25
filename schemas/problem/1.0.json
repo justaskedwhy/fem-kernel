@@ -173,7 +173,7 @@
     "service_provider": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/Slot"
+        "$ref": "#/$defs/ServiceSlot"
       },
       "description": "Modules providing ext.* services (D-029)"
     },
@@ -490,6 +490,38 @@
         "fallback": {
           "$ref": "#/$defs/ModuleRef",
           "description": "The module that takes over when this one fails"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ServiceSlot": {
+      "type": "object",
+      "description": "A module with services for the others (D-029)",
+      "required": [
+        "use"
+      ],
+      "properties": {
+        "use": {
+          "$ref": "#/$defs/ModuleRef"
+        },
+        "timeout": {
+          "$ref": "#/$defs/Timeout"
+        },
+        "params": {
+          "type": "object",
+          "description": "Module parameters; checked against the module's own schema at plan time"
+        },
+        "fallback": {
+          "$ref": "#/$defs/ModuleRef",
+          "description": "The module that takes over when this one fails"
+        },
+        "cache": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^ext\\."
+          },
+          "description": "Services of the module whose results are kept from run to run, in .fem/cache. Its manifest must say `pure = true` of each (D-137)"
         }
       },
       "additionalProperties": false
@@ -952,7 +984,9 @@
         },
         "deterministic_chunk": {
           "type": "integer",
-          "description": "alias kept from the LLD: chunk used with --deterministic",
+          "description": "old name of `chunk`",
+          "deprecated": true,
+          "x-use": "runtime.chunk",
           "minimum": 1
         },
         "deterministic": {

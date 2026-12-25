@@ -30,6 +30,7 @@ class Interface(Closed):
 
 
 class Operation(Closed):
+    deprecated: str | None = _F(default=None, description="What to use instead; the operation still works, with the warning schema.deprecated (D-070)")
     inputs: Ports | None = None
     name: Annotated[str, _F(pattern="^[a-z_]+$")]
     outputs: Ports | None = None

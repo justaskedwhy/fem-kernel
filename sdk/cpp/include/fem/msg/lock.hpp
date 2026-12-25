@@ -11,6 +11,8 @@ struct LockedModule;
 struct Lock;
 
 struct LockedModuleConformance {
+    /// Taken from the attestation.json of this trusted signer; the tests did not run here
+    std::optional<std::string> attested_by{};
     std::optional<std::string> kernel_api{};
     std::optional<std::string> level{};
     std::optional<bool> passed{};

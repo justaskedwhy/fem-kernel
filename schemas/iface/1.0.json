@@ -57,6 +57,7 @@
           "description": "Minor version that added it; the kernel never calls an operation newer than the negotiated minor",
           "pattern": "^[0-9]+\\.[0-9]+$"
         },
+        "deprecated": { "type": "string", "description": "What to use instead; the operation still works, with the warning schema.deprecated (D-070)" },
         "summary": { "type": "string" },
         "inputs": { "$ref": "#/$defs/Ports" },
         "outputs": { "$ref": "#/$defs/Ports" },

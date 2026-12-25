@@ -15,6 +15,7 @@
 //! | hook descriptor | `schemas/hook/1.0.json` | [`Hook`] | strict |
 //! | interface descriptor | `schemas/iface/1.0.json` | [`Interface`] | strict |
 //! | run.json | `schemas/run/1.0.json` | [`RunRecord`] | strict |
+//! | attestation | `schemas/attestation/1.0.json` | [`Attestation`] | strict |
 //! | conformance report | `schemas/conformance/report/1.0.json` | [`ConformanceReport`] | strict |
 //!
 //! Two more pieces are read at run time rather than generated: the 14
@@ -58,7 +59,7 @@ mod version;
 
 pub use diag::{Diagnostic, Diagnostics, Severity, Span, check_toml};
 pub use load::{claimed_version, from_json, from_toml, from_value, to_json};
-pub use validate::{Problem, check_value, closest, is_cut, suggest};
+pub use validate::{Problem, check_value, closest, deprecated_in, is_cut, suggest, usage};
 pub use version::{Schema, SchemaId, Strictness, negotiate};
 
 /// Shared ids, defined in fem-ids (D-069) and re-exported here.
@@ -66,6 +67,7 @@ pub use fem_ids::{
     CallId, Category, ErrorCode, Hash256, LeaseId, ModuleId, ObjectId, StageId, TaskId,
 };
 
+pub use generated::attestation::Attestation;
 pub use generated::conformance::ConformanceReport;
 pub use generated::envelope::Message;
 pub use generated::envelope::{
@@ -228,6 +230,15 @@ impl_schema!(
     Some("run_version")
 );
 impl_schema!(
+    Attestation,
+    "attestation",
+    1,
+    0,
+    "attestation/1.0.json",
+    Strict,
+    Some("attestation_version")
+);
+impl_schema!(
     ConformanceReport,
     "conformance.report",
     1,
@@ -253,6 +264,7 @@ pub const SUPPORTED: &[SchemaId] = &[
     <Hook as Schema>::ID,
     <RunRecord as Schema>::ID,
     <ConformanceReport as Schema>::ID,
+    <Attestation as Schema>::ID,
     <Manifest as Schema>::ID,
     <Lock as Schema>::ID,
     <ErrorObject as Schema>::ID,

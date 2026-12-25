@@ -2028,7 +2028,7 @@ pub struct ProblemFile {
     pub schema: ProblemFileSchema,
     #[doc = "Modules providing ext.* services (D-029)"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
-    pub service_provider: ::std::vec::Vec<Slot>,
+    pub service_provider: ::std::vec::Vec<ServiceSlot>,
     #[doc = "How the unknowns are numbered"]
     #[serde(
         default,
@@ -2217,7 +2217,7 @@ pub struct Runtime {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub deterministic: ::std::option::Option<bool>,
-    #[doc = "alias kept from the LLD: chunk used with --deterministic"]
+    #[doc = "old name of `chunk`"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -2360,6 +2360,88 @@ impl ::std::str::FromStr for RuntimeThreadsVariant1 {
             "auto" => Ok(Self::Auto),
             _ => Err("invalid value".into()),
         }
+    }
+}
+#[doc = "A module with services for the others (D-029)"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceSlot {
+    #[doc = "Services of the module whose results are kept from run to run, in .fem/cache. Its manifest must say `pure = true` of each (D-137)"]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub cache: ::std::vec::Vec<ServiceSlotCacheItem>,
+    #[doc = "The module that takes over when this one fails"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub fallback: ::std::option::Option<ModuleRef>,
+    #[doc = "Module parameters; checked against the module's own schema at plan time"]
+    #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
+    pub params: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout: ::std::option::Option<Timeout>,
+    #[serde(rename = "use")]
+    pub use_: ModuleRef,
+}
+#[doc = "`ServiceSlotCacheItem`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct ServiceSlotCacheItem(::std::string::String);
+impl ::std::ops::Deref for ServiceSlotCacheItem {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<ServiceSlotCacheItem> for ::std::string::String {
+    fn from(value: ServiceSlotCacheItem) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for ServiceSlotCacheItem {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::with_flags("^ext\\.", "u").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^ext\\.\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ServiceSlotCacheItem {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for ServiceSlotCacheItem {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for ServiceSlotCacheItem {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ServiceSlotCacheItem {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
     }
 }
 #[doc = "A pipeline slot filled by one module"]

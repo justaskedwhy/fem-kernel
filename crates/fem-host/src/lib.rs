@@ -28,6 +28,7 @@
 pub mod abi;
 pub mod arbiter;
 pub mod batch;
+pub mod dev;
 pub mod formulation;
 pub mod handle;
 pub mod host;
@@ -37,6 +38,7 @@ pub mod record;
 pub mod registry;
 pub mod services;
 pub mod space;
+pub mod usage;
 
 pub use abi::{ABI_VERSION, T2Handle};
 pub use arbiter::ModuleArbiter;

@@ -337,7 +337,7 @@ fn example(m: &ModuleRecord) -> String {
 }
 
 /// The installed module `id`; a version range after it is fine.
-fn find(scope: &ModulesScope, id: &str) -> Res<ModuleRecord> {
+pub(crate) fn find(scope: &ModulesScope, id: &str) -> Res<ModuleRecord> {
     let reg = scope.registry().map_err(|mut e| e.swap_remove(0))?;
     let bare = id.split('@').next().unwrap_or(id);
     if let Some(m) = reg.get(&ModuleId::new(bare)) {

@@ -15,6 +15,7 @@
 // Every error of a call is an ErrorObject, as in fem-host.
 #![allow(clippy::result_large_err)]
 
+pub mod bench;
 pub mod ctx;
 pub mod examples;
 pub mod geo;

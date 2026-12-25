@@ -37,6 +37,7 @@ struct Equations;
 struct HookSlot;
 struct HooksOutput;
 struct Hooks;
+struct ServiceSlot;
 struct Slot;
 struct Adapt;
 struct SlotOptional;
@@ -371,7 +372,7 @@ struct Runtime {
     std::optional<std::int64_t> chunk{};
     /// same result for any thread count (D-054)
     std::optional<bool> deterministic{};
-    /// alias kept from the LLD: chunk used with --deterministic
+    /// old name of `chunk`
     std::optional<std::int64_t> deterministic_chunk{};
     /// Threads that read, write and talk to modules (D-071)
     std::optional<std::int64_t> io_threads{};
@@ -501,6 +502,22 @@ struct Hooks {
 
     /// Reads and checks it; throws `schema.invalid`.
     static Hooks parse(const json& j, const std::string& at = "Hooks");
+    json to_json() const;
+};
+
+/// A module with services for the others (D-029)
+struct ServiceSlot {
+    /// Services of the module whose results are kept from run to run, in .fem/cache. Its manifest must say `pure = true` of each (D-137)
+    std::optional<std::vector<std::string>> cache{};
+    /// The module that takes over when this one fails
+    std::optional<ModuleRef> fallback{};
+    /// Module parameters; checked against the module's own schema at plan time
+    std::optional<std::map<std::string, json>> params{};
+    std::optional<Timeout> timeout{};
+    ModuleRef use{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static ServiceSlot parse(const json& j, const std::string& at = "ServiceSlot");
     json to_json() const;
 };
 
@@ -737,7 +754,7 @@ struct ProblemFile {
     /// Which problem schema the file follows: "fem.problem/1.0"
     std::string schema{};
     /// Modules providing ext.* services (D-029)
-    std::optional<std::vector<Slot>> service_provider{};
+    std::optional<std::vector<ServiceSlot>> service_provider{};
     /// How the unknowns are numbered
     std::optional<SpaceSettings> space{};
     /// Modules that each take over several stages in a row
