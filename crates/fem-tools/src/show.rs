@@ -78,8 +78,12 @@ fn type_text(s: &Value, root: &Value) -> String {
         return type_text(to, root);
     }
     if let Some(e) = s["enum"].as_array() {
-        let one = |v: &Value| v.as_str().map_or_else(|| v.to_string(), String::from);
-        return e.iter().map(one).collect::<Vec<_>>().join(" | ");
+        // As written in the file: texts in quotes.
+        return e
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join(" | ");
     }
     if !s["const"].is_null() {
         return s["const"].to_string();
@@ -98,11 +102,20 @@ fn type_text(s: &Value, root: &Value) -> String {
         }
         Value::String(t) => match t.as_str() {
             "integer" | "number" => t.clone() + &range(s),
+            // As written in the file: `[...]` a list, `{ ... }` a table.
             "array" if s["items"].is_object() => {
-                format!("list of {}", type_text(&s["items"], root))
+                format!("[{}, ...]", type_text(&s["items"], root))
             }
-            "array" => "list".into(),
-            "object" => "table".into(),
+            "array" => "[...]".into(),
+            "object" if s["additionalProperties"].is_object() => {
+                format!(
+                    "{{ <name> = {} }}",
+                    type_text(&s["additionalProperties"], root)
+                )
+            }
+            "object" => "{ ... }".into(),
+            "string" => "\"text\"".into(),
+            "boolean" => "true | false".into(),
             t => t.into(),
         },
         _ => "any".into(),
@@ -177,6 +190,8 @@ fn keys_text(table: &Value, root: &Value, indent: &str) -> String {
     };
     let (a, b, c) = (wide(0, 24), wide(1, 26), wide(2, 16));
     let mut out = String::new();
+    // The notation of the value column, once under each table.
+    let legend = rows.iter().skip(1).any(|r| r[1].contains(['[', '{', '"']));
     for [k, t, d, text] in &rows {
         let mut lines = wrap(text, 72).into_iter();
         let mut head = format!("{indent}{k:<a$}  {t:<b$}");
@@ -196,6 +211,12 @@ fn keys_text(table: &Value, root: &Value, indent: &str) -> String {
         for l in lines {
             let _ = writeln!(out, "{gap}{l}");
         }
+    }
+    if legend {
+        let _ = writeln!(
+            out,
+            "{indent}(as written in the file: [a, b] is a list, {{ k = v }} a table, \"...\" a text)"
+        );
     }
     out
 }
@@ -611,7 +632,7 @@ fn keys_with(path: Option<&str>, pointers: bool) -> Res<String> {
         let _ = write!(out, "\n{keys}");
     } else if t.schema["properties"].is_null() {
         let ty = type_text(&t.schema, &root);
-        if ty != "table" {
+        if ty != "{ ... }" {
             let _ = writeln!(out, "  {ty}");
         }
     }
