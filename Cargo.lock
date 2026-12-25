@@ -1055,6 +1055,7 @@ dependencies = [
  "fem-schema",
  "fem-shm",
  "fem-units",
+ "proptest",
  "serde_json",
  "smallvec",
  "thiserror 2.0.21",
