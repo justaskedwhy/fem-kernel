@@ -1085,3 +1085,267 @@ fn polygons_of_one_length_have_a_reference_cell() {
         assert!(matches!(e, MeshError::InvertedCells { .. }), "{e}");
     }
 }
+
+/// Two cells of one type that share a facet, with the vertices of every
+/// edge and face written down by hand.
+struct Pair {
+    cell: &'static str,
+    dim: u8,
+    points: &'static [[f64; 3]],
+    cells: [&'static [i32]; 2],
+    /// The edges, then the faces, of each cell (none of dimension `dim`).
+    entities: Vec<[&'static str; 2]>,
+    /// Vertices, edges, faces, cells: how many the mesh has.
+    counts: &'static [usize],
+    /// The facet both cells have.
+    shared: &'static [i32],
+}
+
+const O: f64 = 0.0;
+const I: f64 = 1.0;
+
+fn pairs_by_hand() -> Vec<Pair> {
+    vec![
+        Pair {
+            cell: "line2",
+            dim: 1,
+            points: &[[O, O, O], [I, O, O], [2.0, O, O]],
+            cells: [&[0, 1], &[1, 2]],
+            entities: vec![],
+            counts: &[3, 2],
+            shared: &[1],
+        },
+        Pair {
+            cell: "tri3",
+            dim: 2,
+            points: &[[O, O, O], [I, O, O], [O, I, O], [I, I, O]],
+            cells: [&[0, 1, 2], &[1, 3, 2]],
+            entities: vec![["0-1 0-2 1-2", "1-2 1-3 2-3"]],
+            counts: &[4, 5, 2],
+            shared: &[1, 2],
+        },
+        Pair {
+            cell: "quad4",
+            dim: 2,
+            points: &[
+                [O, O, O],
+                [I, O, O],
+                [2.0, O, O],
+                [O, I, O],
+                [I, I, O],
+                [2.0, I, O],
+            ],
+            cells: [&[0, 1, 3, 4], &[1, 2, 4, 5]],
+            entities: vec![["0-1 0-3 1-4 3-4", "1-2 1-4 2-5 4-5"]],
+            counts: &[6, 7, 2],
+            shared: &[1, 4],
+        },
+        Pair {
+            cell: "tet4",
+            dim: 3,
+            points: &[[O, O, O], [I, O, O], [O, I, O], [O, O, I], [I, I, I]],
+            cells: [&[0, 1, 2, 3], &[1, 2, 3, 4]],
+            entities: vec![
+                ["0-1 0-2 0-3 1-2 1-3 2-3", "1-2 1-3 1-4 2-3 2-4 3-4"],
+                ["0-1-2 0-1-3 0-2-3 1-2-3", "1-2-3 1-2-4 1-3-4 2-3-4"],
+            ],
+            counts: &[5, 9, 7, 2],
+            shared: &[1, 2, 3],
+        },
+        Pair {
+            cell: "hex8",
+            dim: 3,
+            points: &[
+                [O, O, O],
+                [I, O, O],
+                [2.0, O, O],
+                [O, I, O],
+                [I, I, O],
+                [2.0, I, O],
+                [O, O, I],
+                [I, O, I],
+                [2.0, O, I],
+                [O, I, I],
+                [I, I, I],
+                [2.0, I, I],
+            ],
+            cells: [&[0, 1, 3, 4, 6, 7, 9, 10], &[1, 2, 4, 5, 7, 8, 10, 11]],
+            entities: vec![
+                [
+                    "0-1 0-3 0-6 1-4 1-7 3-4 3-9 4-10 6-7 6-9 7-10 9-10",
+                    "1-2 1-4 1-7 2-5 2-8 4-5 4-10 5-11 7-8 7-10 8-11 10-11",
+                ],
+                [
+                    "0-1-3-4 0-1-6-7 0-3-6-9 1-4-7-10 3-4-9-10 6-7-9-10",
+                    "1-2-4-5 1-2-7-8 1-4-7-10 2-5-8-11 4-5-10-11 7-8-10-11",
+                ],
+            ],
+            counts: &[12, 20, 11, 2],
+            shared: &[1, 4, 7, 10],
+        },
+        Pair {
+            cell: "wedge6",
+            dim: 3,
+            points: &[
+                [O, O, O],
+                [I, O, O],
+                [O, I, O],
+                [O, O, I],
+                [I, O, I],
+                [O, I, I],
+                [O, O, 2.0],
+                [I, O, 2.0],
+                [O, I, 2.0],
+            ],
+            cells: [&[0, 1, 2, 3, 4, 5], &[3, 4, 5, 6, 7, 8]],
+            entities: vec![
+                [
+                    "0-1 0-2 0-3 1-2 1-4 2-5 3-4 3-5 4-5",
+                    "3-4 3-5 3-6 4-5 4-7 5-8 6-7 6-8 7-8",
+                ],
+                [
+                    "0-1-2 0-1-3-4 0-2-3-5 1-2-4-5 3-4-5",
+                    "3-4-5 3-4-6-7 3-5-6-8 4-5-7-8 6-7-8",
+                ],
+            ],
+            counts: &[9, 15, 9, 2],
+            shared: &[3, 4, 5],
+        },
+        Pair {
+            cell: "pyramid5",
+            dim: 3,
+            points: &[
+                [O, O, O],
+                [I, O, O],
+                [O, I, O],
+                [I, I, O],
+                [O, O, I],
+                [O, O, -1.0],
+            ],
+            cells: [&[0, 1, 2, 3, 4], &[0, 2, 1, 3, 5]],
+            entities: vec![
+                [
+                    "0-1 0-2 0-4 1-3 1-4 2-3 2-4 3-4",
+                    "0-1 0-2 0-5 1-3 1-5 2-3 2-5 3-5",
+                ],
+                [
+                    "0-1-2-3 0-1-4 0-2-4 1-3-4 2-3-4",
+                    "0-1-2-3 0-1-5 0-2-5 1-3-5 2-3-5",
+                ],
+            ],
+            counts: &[6, 12, 9, 2],
+            shared: &[0, 1, 2, 3],
+        },
+    ]
+}
+
+#[test]
+fn topology_of_every_cell_by_hand() {
+    let pairs = pairs_by_hand();
+    let reg = RefCellRegistry::builtin();
+    // Ids 1 to 7: every built-in cell but the point.
+    for id in 1..8 {
+        let name = &reg.get(CellTypeId(id)).name;
+        assert!(pairs.iter().any(|p| p.cell.starts_with(&**name)), "{name}");
+    }
+    for p in pairs {
+        let s = Spec {
+            dim: p.dim,
+            gdim: p.dim,
+            points: p.points.to_vec(),
+            blocks: vec![(p.cell, 1, p.cells.concat())],
+            facets: vec![],
+            unit: "m",
+            hanging: false,
+        };
+        let m = mesh(&s).unwrap();
+        with_ctx(2, move |ctx| {
+            let t = Topology::new(m);
+            let have: Vec<usize> = (0..=p.dim).map(|d| t.count(ctx, d).unwrap()).collect();
+            assert_eq!(have, p.counts, "{}", p.cell);
+            // The vertices of entity e of dimension d, ascending.
+            let of = |d: u8, e: i32| {
+                if d == 0 {
+                    return vec![e];
+                }
+                let mut v = t.connectivity(ctx, d, 0).unwrap().row(e as usize).to_vec();
+                v.sort_unstable();
+                v
+            };
+            for (d, hand) in (1..).zip(&p.entities) {
+                let down = t.connectivity(ctx, p.dim, d).unwrap();
+                for (c, hand) in hand.iter().enumerate() {
+                    let mut have: Vec<_> = down.row(c).iter().map(|&e| of(d, e)).collect();
+                    have.sort_unstable();
+                    let hand: Vec<Vec<i32>> = hand
+                        .split(' ')
+                        .map(|e| e.split('-').map(|v| v.parse().unwrap()).collect())
+                        .collect();
+                    assert_eq!(have, hand, "{} cell {c}, dimension {d}", p.cell);
+                }
+            }
+            // One facet has both cells, every other has one.
+            let up = t.connectivity(ctx, p.dim - 1, p.dim).unwrap();
+            for f in 0..up.len() {
+                let both = of(p.dim - 1, f as i32) == p.shared;
+                assert_eq!(up.row(f).len(), if both { 2 } else { 1 }, "{}", p.cell);
+            }
+        });
+    }
+}
+
+/// Every cell of every order that VTK or Gmsh has, as a mesh of one cell:
+/// out to the convention and back gives the same bytes, and the cell the
+/// convention lists sits on the convention's own positions.
+#[test]
+fn meshes_of_every_order_round_trip() {
+    let reg = RefCellRegistry::builtin();
+    let o = Orderings::builtin();
+    let (vtk, gmsh) = (OrderingTable::vtk(), OrderingTable::gmsh());
+    let a = alloc();
+    for (fmt, table) in [("vtk", &vtk), ("gmsh", &gmsh)] {
+        for (t, pos) in &table.cells {
+            let (id, order, n) = reg.resolve(t).unwrap();
+            let cell = reg.get(id);
+            if cell.dim == 0 {
+                continue;
+            }
+            // The nodes shuffled, so that no order comes out right by luck.
+            let step = (n / 2 + 1..).find(|s| (2..=n).all(|f| n % f != 0 || s % f != 0));
+            let conn: Vec<i32> = (0..n).map(|i| (i * step.unwrap() % n) as i32).collect();
+            let mut points = vec![[0.0; 3]; n];
+            for (x, &p) in cell.layout(order).unwrap().points.iter().zip(&conn) {
+                points[p as usize] = *x;
+            }
+            let s = Spec {
+                dim: cell.dim,
+                gdim: cell.dim,
+                points: points.clone(),
+                blocks: vec![(t.as_str(), order, conn)],
+                facets: vec![],
+                unit: "m",
+                hanging: false,
+            };
+            let obj = object(&a, &s).unwrap();
+            let out = o.convert(&obj, "pxf-1", fmt, &reg, &a).unwrap();
+            let nodes = out.array("blocks/0/connectivity").unwrap();
+            for (&p, x) in nodes.to_vec::<i32>().unwrap().iter().zip(pos) {
+                let y = points[p as usize];
+                assert!((0..3).all(|k| (x[k] - y[k]).abs() < 1e-9), "{fmt} {t}");
+            }
+            let mut back = o.convert(&out, fmt, "pxf-1", &reg, &a).unwrap();
+            assert_eq!(back.content_hash(), obj.content_hash(), "{fmt} {t}");
+            // Through the other convention, where it has the cell.
+            let other = if fmt == "vtk" {
+                ("gmsh", &gmsh)
+            } else {
+                ("vtk", &vtk)
+            };
+            if other.1.cells.contains_key(t) {
+                let there = o.convert(&out, fmt, other.0, &reg, &a).unwrap();
+                back = o.convert(&there, other.0, "pxf-1", &reg, &a).unwrap();
+                assert_eq!(back.content_hash(), obj.content_hash(), "{fmt} {t}");
+            }
+        }
+    }
+}

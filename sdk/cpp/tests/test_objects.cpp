@@ -3,6 +3,7 @@
 #include <fstream>
 
 #include <fem/replay.hpp>
+#include <fem/units.hpp>
 
 using fem::json;
 
@@ -53,7 +54,7 @@ FEM_TEST(objects_of_the_kernel) {
         const auto is = [&](bool ok, const std::string& what) {
             if (!ok) throw fem::testing::Failure(name + ": " + what);
         };
-        is(o.type() == s.at("type"), "the type");
+        is(o.type() == s.at("type").get<std::string>(), "the type");
         is(o.meta() == s.at("meta"), "the header");
         is(o.arrays().size() == s.at("arrays").size(), "the number of arrays");
         for (const auto& [path, a] : s.at("arrays").items()) {

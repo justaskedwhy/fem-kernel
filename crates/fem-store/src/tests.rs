@@ -64,8 +64,7 @@ fn budget_counts_segments_in_and_out() {
 
 #[test]
 fn budget_accounting_under_many_threads() {
-    // Stands in for the loom model (see PR notes): many threads allocate
-    // and free at once; the count returns to zero exactly.
+    // The real allocator on real threads; `budget.rs` has the loom models.
     let budget = Budget::new(1 << 30, 0.85);
     let alloc = Arc::new(fem_shm::Allocator::new(StoreHook::new(budget.clone())));
     let hs: Vec<_> = (0..8)

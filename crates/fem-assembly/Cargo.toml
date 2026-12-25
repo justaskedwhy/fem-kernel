@@ -27,5 +27,11 @@ thiserror.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 
+# Time and peak memory of assembly by block size (LLD fem-assembly Tests).
+# `cargo bench -p fem-assembly`; FEM_BENCH_CELLS sets the size (default 10M).
+[[bench]]
+name = "assembly"
+harness = false
+
 [lints]
 workspace = true

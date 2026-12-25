@@ -2,6 +2,7 @@
 //! modules built and laid out as they ship. Each example checks itself
 //! (`[expect]`), so a zero exit code means its known answer was found.
 
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -386,6 +387,58 @@ use = "fem.ref.direct@^1"
         assert_eq!(rec("rest")["validated"], true, "{name}");
         // Names, times and hashes of every output.
         assert_eq!(rec("rest")["outputs"], rec("whole")["outputs"], "{name}");
+    }
+}
+
+/// The bytes of every dataset of a file, by path.
+fn datasets(g: &hdf5::Group, into: &mut BTreeMap<String, Vec<u64>>) {
+    for d in g.datasets().expect("datasets") {
+        let numbers = d.dtype().expect("a type").is::<f64>();
+        let bits = match numbers {
+            true => d
+                .read_raw::<f64>()
+                .map(|v| v.iter().map(|x| x.to_bits()).collect()),
+            false => d
+                .read_raw::<i64>()
+                .map(|v| v.iter().map(|&x| x as u64).collect()),
+        };
+        into.insert(d.name(), bits.unwrap_or_default());
+    }
+    for g in g.groups().expect("groups") {
+        datasets(&g, into);
+    }
+}
+
+/// Whole runs on 1 and on 16 threads write the same numbers to the last bit
+/// (D-137): large deformations, a mixed space, time steps, coupled fields,
+/// eigenvalues, interior facets and a curved mesh.
+#[test]
+fn runs_are_bit_identical_across_threads() {
+    for problem in [
+        "E03_cooks_membrane/problem.toml",
+        "E04_stokes/problem.toml",
+        "E07_elastic_wave/problem.toml",
+        "E10_neo_hookean/problem.toml",
+        "E11_thermoelasticity/problem.toml",
+        "E13_laplace_eigenvalues/p1_tri.toml",
+        "E14_dg_poisson/p2.toml",
+        "E16_sphere/p2.toml",
+    ] {
+        let file = root().join("examples").join(problem);
+        let on = |threads: &str| {
+            let (o, project) = fem(&file, &["--out", "r", "--threads", threads]);
+            assert!(o.status.success(), "{problem}:\n{}", text(&o));
+            let h5 = project.path().join("runs/r/results.h5");
+            let mut all = BTreeMap::new();
+            datasets(&hdf5::File::open(h5).expect("results.h5"), &mut all);
+            all
+        };
+        let (one, many) = (on("1"), on("16"));
+        assert!(one.values().any(|v| v.len() > 16), "{problem}: no results");
+        assert!(one.keys().eq(many.keys()), "{problem}");
+        for (name, bits) in &one {
+            assert!(*bits == many[name], "{problem}: {name} differs");
+        }
     }
 }
 

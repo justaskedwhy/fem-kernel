@@ -1393,6 +1393,7 @@ dependencies = [
  "fem-schema",
  "fem-shm",
  "fem-units",
+ "loom",
  "proptest",
  "serde",
  "serde_json",

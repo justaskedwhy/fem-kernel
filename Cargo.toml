@@ -135,7 +135,7 @@ typify = { version = "0.11", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)", "cfg(fem_loom)"] }
 missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]

@@ -10,7 +10,7 @@
 //!   [`assemble_vector`], [`assemble_system`] (matrix and right-hand side
 //!   with the lifting of inhomogeneous constraints), [`assemble_scalar`],
 //!   [`apply_action`] (y = A x without storing A, D-089);
-//! - [`reduced_system`]: the split form K_ff, K_fc (D-090, D-117);
+//! - [`reduced_system`]: the free dofs, `K_ff` and `b_f` (D-117, D-123);
 //! - [`distribute`]: constrained values from their masters after a solve;
 //! - [`fold_vector`]: `T^T v` of a vector assembled without constraints.
 //!
@@ -555,10 +555,9 @@ pub fn update_points(
     Ok(())
 }
 
-/// The split form of a folded system (D-090, D-117): free dofs, `K_ff`,
-/// `K_fc` and the right-hand side of the free dofs, `b_f - K_fc g_c`
-/// (where `K` is the matrix before folding... here: the free block of the
-/// folded matrix, whose columns already exclude constrained dofs).
+/// The free part of a folded system (D-117): the free dofs, `K_ff` and
+/// `b_f`. There is no `K_fc` (D-123): folding moved the constrained values
+/// to the right-hand side and left those columns empty.
 #[derive(Clone, Debug)]
 pub struct Reduced {
     /// Free dofs, ascending; row/column `i` of `kff` is dof `free[i]`.
