@@ -16,7 +16,12 @@ pub struct Footprint {
 /// or the system does not say.
 #[cfg(target_os = "linux")]
 pub fn footprint(pid: u32) -> Option<Footprint> {
-    let text = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    from_status(&std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?)
+}
+
+/// Reads the text of `/proc/<pid>/status`.
+#[cfg(target_os = "linux")]
+fn from_status(text: &str) -> Option<Footprint> {
     let of = |key: &str| {
         let line = text.lines().find_map(|l| l.strip_prefix(key))?;
         let kib = line.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()?;
@@ -78,7 +83,21 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    fn status_text_is_read() {
+        let text = "Name:\tfem\nVmRSS:\t    900 kB\nRssAnon:\t     512 kB\nRssFile:\t     380 kB\nRssShmem:\t       8 kB\n";
+        let want = Footprint {
+            own: 512 * 1024,
+            shared: 8 * 1024,
+        };
+        assert_eq!(from_status(text), Some(want));
+        // A process that has ended but was not waited for has no such lines.
+        assert_eq!(from_status("Name:\tfem\nState:\tZ (zombie)\n"), None);
+    }
+
+    // OS-backed, not under Miri: it asks the system what this process holds.
+    #[test]
+    #[cfg(all(any(target_os = "linux", target_os = "macos"), not(miri)))]
     fn memory_in_use_is_in_the_footprint() {
         const MIB: usize = 1 << 20;
         let me = std::process::id();

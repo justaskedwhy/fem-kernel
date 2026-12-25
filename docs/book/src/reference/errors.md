@@ -214,7 +214,7 @@ A code without a category takes the one of the error that caused it.
 
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
-| `run.memory_exceeded` | `internal` | The processes of a run held more than the memory budget; the run was stopped (exit 4) | Compare the budget with what `fem check` says the run needs. Raise --mem if the machine has more memory; take fewer cells or a lower degree if it does not. In 3D an iterative solver such as fem.ref.cg_amg needs much less than a direct one. |
+| `run.memory_exceeded` | `invalid_input` | The processes of a run held more than the memory budget; the run was stopped (exit 4) | Compare the budget with what `fem check` says the run needs. Raise --mem if the machine has more memory; take fewer cells or a lower degree if it does not. In 3D an iterative solver such as fem.ref.cg_amg needs much less than a direct one. |
 
 ## `runtime`
 

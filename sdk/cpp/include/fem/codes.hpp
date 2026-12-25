@@ -262,7 +262,7 @@ inline constexpr Code differs{"replay.differs", Category::invalid_output};
 
 namespace run {
 /// The processes of a run held more than the memory budget; the run was stopped (exit 4)
-inline constexpr Code memory_exceeded{"run.memory_exceeded", Category::internal};
+inline constexpr Code memory_exceeded{"run.memory_exceeded", Category::invalid_input};
 }  // namespace run
 
 namespace runtime {

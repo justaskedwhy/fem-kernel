@@ -194,7 +194,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "replay.differs"              = { category = "invalid_output", from = "D-141", meaning = "A replayed call does something else than it did in the run" }
 "nonlinear.not_converged"     = { category = "numerical", from = "D-101", meaning = "core.nonlinear.solve hit max iterations" }
 "nonlinear.diverged"          = { category = "numerical", from = "D-101", meaning = "Residual grew past the divergence limit" }
-"run.memory_exceeded"         = { category = "internal", from = "D-153", meaning = "The processes of a run held more than the memory budget; the run was stopped (exit 4)" }
+"run.memory_exceeded"         = { category = "invalid_input", from = "D-153", meaning = "The processes of a run held more than the memory budget; the run was stopped (exit 4)" }
 "runtime.invalid_config"      = { category = "invalid_params", from = "D-071", meaning = "Bad thread settings" }
 "runtime.pool_build"          = { category = "internal", from = "D-073", meaning = "Thread pool could not start" }
 "runtime.budget"              = { category = "internal", from = "D-052", meaning = "A task asked for more cores than the budget holds" }

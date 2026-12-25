@@ -2014,7 +2014,7 @@ pub const ERRORS: &[CatalogEntry] = &[
     },
     CatalogEntry {
         code: codes::RUN_MEMORY_EXCEEDED,
-        category: Some(Category::Internal),
+        category: Some(Category::InvalidInput),
         meaning: "The processes of a run held more than the memory budget; the run was stopped (exit 4)",
         from: "D-153",
         level: Level::Error,

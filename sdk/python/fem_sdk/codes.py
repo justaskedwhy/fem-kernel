@@ -270,7 +270,7 @@ class replay:
 
 class run:
     #: The processes of a run held more than the memory budget; the run was stopped (exit 4)
-    memory_exceeded = Code("run.memory_exceeded", "internal")
+    memory_exceeded = Code("run.memory_exceeded", "invalid_input")
 
 
 class runtime:
