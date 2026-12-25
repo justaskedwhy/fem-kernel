@@ -9,7 +9,7 @@
         "weak_form": "(1 + u^2)*inner(grad(u), grad(v))*dx + -(f*v)*dx"
       }
     ],
-    "jacobian": ["2*u*u*inner(grad(u), grad(v)) + (1 + u^2)*inner(grad(u), grad(v))*dx"],
+    "jacobian": ["(2*u*u*inner(grad(u), grad(v)) + (1 + u^2)*inner(grad(u), grad(v)))*dx"],
     "nonlinear": true,
     "operators": [],
     "orders": [],
