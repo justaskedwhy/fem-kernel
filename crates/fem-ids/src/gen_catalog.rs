@@ -157,6 +157,8 @@ pub mod codes {
     pub const PLAN_TIME_SYSTEM: ErrorCode = ErrorCode("plan.time_system");
     /// A name that is not a field of the problem
     pub const PLAN_UNKNOWN_FIELD: ErrorCode = ErrorCode("plan.unknown_field");
+    /// `fem keys` was asked for a table or key that the problem file does not have
+    pub const PLAN_UNKNOWN_TABLE_KEY: ErrorCode = ErrorCode("plan.unknown_table_key");
     /// A tag that the mesh does not have
     pub const PLAN_UNKNOWN_TAG: ErrorCode = ErrorCode("plan.unknown_tag");
     /// A key that does nothing in this problem
@@ -1586,6 +1588,24 @@ pub const ERRORS: &[CatalogEntry] = &[
             before: "[fields.u]\nspace = { degree = 1 }\n[[bc]]\nfield = \"v\"",
             after: "[fields.u]\nspace = { degree = 1 }\n[[bc]]\nfield = \"u\"",
             related: &["plan.unknown_tag"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::PLAN_UNKNOWN_TABLE_KEY,
+        category: Some(Category::InvalidParams),
+        meaning: "`fem keys` was asked for a table or key that the problem file does not have",
+        from: "D-070",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "A typo in the name given to `fem keys`",
+                "A key that belongs to a module, such as a param or a geometry key: those are not keys of the problem file itself",
+            ],
+            fix: "Take the name from the help line, or run `fem keys` alone for every table. The keys of a module are shown by `fem modules show <id>`.",
+            before: "",
+            after: "",
+            related: &["plan.problem"],
             details: &[],
         },
     },

@@ -715,7 +715,7 @@ struct ProblemFile {
     std::optional<Slot> form_compiler{};
     /// Weak-form rewrites, run in order (D-028)
     std::optional<std::vector<Slot>> form_transform{};
-    /// Free-form, passed to the mesher as JSON params (D-097)
+    /// Free-form, passed to the mesher as JSON params; its keys are those of the mesher in use
     std::optional<std::map<std::string, json>> geometry{};
     /// Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)
     std::optional<Hooks> hooks{};

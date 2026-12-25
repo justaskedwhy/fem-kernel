@@ -173,6 +173,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "plan.module_missing"         = { category = "invalid_params", from = "D-087", meaning = "use does not resolve to an installed module" }
 "plan.hook_missing"           = { category = "unsupported", from = "D-145", meaning = "No module answers a hook that the run needs, or the one chosen for it does not" }
 "plan.hook_ambiguous"         = { category = "invalid_params", from = "D-148", meaning = "More than one module for a hook that takes the answer of one" }
+"plan.unknown_table_key"      = { category = "invalid_params", from = "D-070", meaning = "`fem keys` was asked for a table or key that the problem file does not have" }
 "plan.port_mismatch"          = { category = "invalid_input", from = "D-014", meaning = "Ports cannot be wired" }
 "plan.operator_ambiguous"     = { category = "invalid_params", from = "D-139", meaning = "A weak form names an operator that more than one module provides" }
 "plan.span"                   = { category = "invalid_input", from = "D-014", meaning = "Span overlaps or is not contiguous" }
@@ -907,6 +908,11 @@ details = ["entry: id of the entry", "ref: what it refers to"]
 causes = ["Two parts of the problem file do not fit each other, or a value makes no sense; the message says which"]
 fix = "Do what the help line says. `fem check` finds all of these without running anything."
 related = ["schema.invalid"]
+
+[explain."plan.unknown_table_key"]
+causes = ["A typo in the name given to `fem keys`", "A key that belongs to a module, such as a param or a geometry key: those are not keys of the problem file itself"]
+fix = "Take the name from the help line, or run `fem keys` alone for every table. The keys of a module are shown by `fem modules show <id>`."
+related = ["plan.problem"]
 
 [explain."plan.missing_key"]
 causes = ["The key or table was forgotten", "It is in another table than the one it belongs to"]

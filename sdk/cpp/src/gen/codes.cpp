@@ -79,6 +79,7 @@ const Code* find(std::string_view text) noexcept {
         &plan::span,
         &plan::time_system,
         &plan::unknown_field,
+        &plan::unknown_table_key,
         &plan::unknown_tag,
         &plan::unused_key,
         &problem::empty,

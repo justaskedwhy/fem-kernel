@@ -44,16 +44,19 @@
     },
     "geometry": {
       "type": "object",
-      "description": "Free-form, passed to the mesher as JSON params (D-097)"
+      "description": "Free-form, passed to the mesher as JSON params; its keys are those of the mesher in use",
+      "x-part-of": "mesher"
     },
     "mesher": {
       "$ref": "#/$defs/Slot",
-      "description": "The module that makes or reads the mesh"
+      "description": "The module that makes or reads the mesh",
+      "x-slot": "mesher"
     },
     "mesh_transform": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/Slot"
+        "$ref": "#/$defs/Slot",
+        "x-slot": "mesh_transform"
       },
       "description": "Run in order (D-097)"
     },
@@ -118,13 +121,15 @@
     "form_transform": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/Slot"
+        "$ref": "#/$defs/Slot",
+        "x-slot": "form_transform"
       },
       "description": "Weak-form rewrites, run in order (D-028)"
     },
     "form_compiler": {
       "$ref": "#/$defs/Slot",
-      "description": "The module that compiles the weak form; without one the kernel evaluates it itself"
+      "description": "The module that compiles the weak form; without one the kernel evaluates it itself",
+      "x-slot": "form_compiler"
     },
     "bc": {
       "type": "array",
@@ -153,7 +158,8 @@
     },
     "time_integrator": {
       "$ref": "#/$defs/Slot",
-      "description": "The module that steps through time"
+      "description": "The module that steps through time",
+      "x-slot": "time_integrator"
     },
     "eigen": {
       "$ref": "#/$defs/Eigen",
@@ -166,7 +172,8 @@
     "linalg": {
       "type": "object",
       "additionalProperties": {
-        "$ref": "#/$defs/Slot"
+        "$ref": "#/$defs/Slot",
+        "x-slot": "linalg"
       },
       "description": "Named linalg slots; default is required when any solve happens (D-103, D-118)"
     },
@@ -183,7 +190,8 @@
     },
     "monolithic": {
       "$ref": "#/$defs/Span",
-      "description": "One module that does the whole solve"
+      "description": "One module that does the whole solve",
+      "x-slot": "monolithic"
     },
     "span": {
       "type": "array",
@@ -195,14 +203,16 @@
     "postprocessor": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/Slot"
+        "$ref": "#/$defs/Slot",
+        "x-slot": "postprocessor"
       },
       "description": "Modules that compute values and fields from the solution"
     },
     "writer": {
       "type": "array",
       "items": {
-        "$ref": "#/$defs/Slot"
+        "$ref": "#/$defs/Slot",
+        "x-slot": "writer"
       },
       "description": "Modules that write the results; without one fem.ref.vtkhdf (D-084)"
     },
@@ -282,7 +292,8 @@
       "properties": {
         "interpolate": {
           "$ref": "#/$defs/HookSlot",
-          "description": "The values at an output time between two steps, with [output] off_grid = \"interpolate\". Without this table the time integrator answers when it provides the hook, else fem.ref.interp"
+          "description": "The values at an output time between two steps, with [output] off_grid = \"interpolate\". Without this table the time integrator answers when it provides the hook, else fem.ref.interp",
+          "x-slot": "output.interpolate"
         }
       },
       "additionalProperties": false
@@ -588,7 +599,8 @@
       "properties": {
         "element": {
           "$ref": "#/$defs/ModuleRef",
-          "description": "The element module; without one Lagrange, built into the kernel"
+          "description": "The element module; without one Lagrange, built into the kernel",
+          "x-slot": "element"
         },
         "degree": {
           "type": "integer",
@@ -598,11 +610,13 @@
         },
         "quadrature": {
           "$ref": "#/$defs/ModuleRef",
-          "description": "The module for the integration points; without one the kernel does it"
+          "description": "The module for the integration points; without one the kernel does it",
+          "x-slot": "quadrature"
         },
         "function_space": {
           "$ref": "#/$defs/ModuleRef",
-          "description": "The module that numbers the unknowns; without one the kernel does it"
+          "description": "The module that numbers the unknowns; without one the kernel does it",
+          "x-slot": "function_space"
         },
         "components": {
           "oneOf": [
@@ -763,7 +777,8 @@
           "description": "Parameters of the bc module"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-slot": "bc"
     },
     "Constraint": {
       "type": "object",
@@ -1284,7 +1299,8 @@
           "description": "\"name = expression\", evaluated in order (D-031)"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-slot": "formulation"
     },
     "Span": {
       "type": "object",

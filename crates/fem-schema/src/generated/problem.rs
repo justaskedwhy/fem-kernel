@@ -1930,7 +1930,7 @@ pub struct ProblemFile {
     #[doc = "Weak-form rewrites, run in order (D-028)"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub form_transform: ::std::vec::Vec<Slot>,
-    #[doc = "Free-form, passed to the mesher as JSON params (D-097)"]
+    #[doc = "Free-form, passed to the mesher as JSON params; its keys are those of the mesher in use"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub geometry: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     #[doc = "Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)"]

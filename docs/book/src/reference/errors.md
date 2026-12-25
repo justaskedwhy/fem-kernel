@@ -164,6 +164,7 @@ A code without a category takes the one of the error that caused it.
 | `plan.span` | `invalid_input` | Span overlaps or is not contiguous | Correct `replaces`: stages follow each other, and each one is replaced once at most. |
 | `plan.time_system` | `unsupported` | Integrator does not accept the TimeSystem | Fill [time] and [time_integrator]. fem.ref.bdf takes equations with dt(u), fem.ref.newmark those with dt2(u). |
 | `plan.unknown_field` | `invalid_params` | A name that is not a field of the problem | Use one of the names in the message, or add the field. |
+| `plan.unknown_table_key` | `invalid_params` | `fem keys` was asked for a table or key that the problem file does not have | Take the name from the help line, or run `fem keys` alone for every table. The keys of a module are shown by `fem modules show <id>`. |
 | `plan.unknown_tag` | `invalid_params` | A tag that the mesh does not have | Use one of the tags in the message. `fem modules show <mesher>` says how a mesher names them; a mesh from a file has the names of its physical groups. |
 | `plan.unused_key` | `invalid_params` | A key that does nothing in this problem | Take the key out, or put it where the message says. |
 

@@ -382,9 +382,12 @@ fn help(path: &[String]) -> Help {
         }
         let words = line.split_whitespace().map(|w| w.trim_matches([',', '.']));
         match part {
-            "Commands:" => h.commands.extend(words.take(1).map(str::to_string)),
+            // `fem --help` lists its commands in groups.
+            "Commands:" | "Start:" | "Run:" | "Modules:" | "Other:" => {
+                h.commands.extend(words.take(1).map(str::to_string))
+            }
             // The line begins with the names: `-v, --verbose...  More …`.
-            "Options:" => h.options.extend(
+            "Options:" | "Global options:" => h.options.extend(
                 words
                     .take(2)
                     .filter(|w| w.starts_with('-'))

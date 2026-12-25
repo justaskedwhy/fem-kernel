@@ -75,9 +75,23 @@ fn the_help_of_every_command() {
         let mut args: Vec<&str> = path.iter().map(String::as_str).collect();
         args.push("--help");
         let help = ok(dir.path(), &args);
-        let own = help.split("Commands:\n").nth(1).unwrap_or_default();
-        let names = own.lines().take_while(|l| l.starts_with("  "));
-        let names = names.filter_map(|l| l.split_whitespace().next());
+        // `fem --help` lists its commands in groups (Start:, Run:, ...)
+        // before Options:; the others in one block under Commands:.
+        let own = match help.split("Commands:\n").nth(1) {
+            Some(rest) => rest
+                .lines()
+                .take_while(|l| l.starts_with("  "))
+                .collect::<Vec<_>>(),
+            None if path.is_empty() => help
+                .split("Options:\n")
+                .next()
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| l.starts_with("  ") && !l.starts_with("  fem "))
+                .collect(),
+            None => vec![],
+        };
+        let names = own.into_iter().filter_map(|l| l.split_whitespace().next());
         let below: Vec<_> = names
             .filter(|n| *n != "help")
             .map(|n| [path.clone(), vec![n.to_string()]].concat())
@@ -455,7 +469,27 @@ fn keys_and_modules() {
         &go(&["keys", "[fields.space]"]),
         &["[fields.<name>.space]", "degree"],
     );
-    has(&go(&["keys", "geometry"]), &["fem modules show <mesher>"]);
+    // No problem file: every mesher, with what it needs (D-150).
+    has(
+        &go(&["keys", "geometry"]),
+        &[
+            "Installed modules that fit",
+            "fem.ref.box_mesher",
+            "needs: shape",
+            "fem.ref.gmsh",
+            "--use fem.ref.box_mesher",
+        ],
+    );
+    has(
+        &go(&["keys", "geometry", "--use", "fem.ref.box_mesher"]),
+        &[
+            "chosen by --use",
+            "shape = \"square\"   # TODO",
+            "# size = ",
+        ],
+    );
+    let listed = go(&["modules", "show"]);
+    has(&listed, &["fem.ref.box_mesher", "`fem modules show <ID>`"]);
     has(
         &fails(dir.path(), &["keys", "tme"]),
         &["did you mean `time`?"],
@@ -718,4 +752,91 @@ fn the_defaults_of_params_are_fields() {
     let known = [".cell", ".size", ".origin", ".module", ".max_subspace"];
     wrong.retain(|w| !known.iter().any(|k| w.ends_with(k)));
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// `fem new` alone shows both of its forms, not only the module one.
+#[test]
+fn bare_new_shows_both_forms() {
+    let dir = tempfile::tempdir().unwrap();
+    let o = fem(dir.path(), &["new"]);
+    assert_eq!(o.status.code(), Some(2));
+    has(
+        &text(&o),
+        &[
+            "fem new problem [OPTIONS] <DIR>",
+            "--lang <LANG> <TYPE> <ID>",
+            "problem",
+        ],
+    );
+    let o = fem(dir.path(), &["new", "--lang", "python"]);
+    has(&text(&o), &["fem new problem [OPTIONS] <DIR>"]);
+}
+
+/// Commands on a run take the newest one when none is named, and say so
+/// when there is none.
+#[test]
+fn run_folder_defaults_to_the_newest() {
+    let dir = tempfile::tempdir().unwrap();
+    for cmd in ["report", "diagnose", "view", "replay"] {
+        has(
+            &fails(dir.path(), &[cmd]),
+            &["no run in ./runs", "name the run folder"],
+        );
+    }
+    for (name, age) in [("old", 2), ("new", 1)] {
+        let run = dir.path().join("runs").join(name);
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("run.json"), "{}").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20 * age));
+    }
+    // Both are broken runs; the message names the one that was taken.
+    let said = text(&fem(dir.path(), &["report"]));
+    assert!(said.contains("new") && !said.contains("runs/old"), "{said}");
+}
+
+/// `fem keys` in a folder with a problem file follows each table to the
+/// module that the file chooses, and says where the file stands (D-150).
+#[test]
+fn keys_follow_the_problem_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = |args: &[&str]| ok(dir.path(), args);
+    go(&["new", "problem", "p", "--kind", "static"]);
+    let file = dir.path().join("p/problem.toml");
+    let file = file.to_str().unwrap();
+    let geometry = go(&["keys", "geometry", "--problem", file]);
+    has(
+        &geometry,
+        &[
+            "fem.ref.box_mesher",
+            "chosen by",
+            "shape   = \"square\"",
+            "to start from",
+        ],
+    );
+    let mesher = go(&["keys", "mesher", "--problem", file]);
+    has(
+        &mesher,
+        &[
+            "[mesher] params",
+            "cells  = ",
+            "order  not set: 1 by default",
+            "use = \"fem.ref.box_mesher@^1\"",
+        ],
+    );
+    // The one named [linalg.<name>] of the file.
+    has(
+        &go(&["keys", "linalg", "--problem", file]),
+        &[
+            "[linalg.default] params",
+            "fem.ref.direct",
+            "method  not set",
+        ],
+    );
+    // problem.toml in the current folder counts without --problem.
+    let here = ok(&dir.path().join("p"), &["keys", "geometry"]);
+    has(&here, &["chosen by problem.toml"]);
+    has(
+        &fails(dir.path(), &["keys", "geomentry"]),
+        &["plan.unknown_table_key", "did you mean `geometry`?"],
+    );
 }

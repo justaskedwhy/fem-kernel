@@ -44,7 +44,8 @@ fem check problem.toml
 ```
 
 plans and stops before the first step: everything that can be wrong with the problem file is
-found here. It takes the options of `fem run` except `--resume`.
+found here. It takes the options of `fem run` except `--resume`, `--validate` and
+`--keep-intermediates`, which only matter while a run goes.
 
 ## fem view
 
@@ -54,6 +55,9 @@ fem view runs/20261224T061248Z_c4cc216e
 
 opens what the writer made in ParaView. `FEM_PARAVIEW` names the program when it is not on the
 PATH.
+
+`fem view`, `fem report`, `fem diagnose` and `fem replay` take the newest run in `./runs` when
+no run folder is given.
 
 ## fem report
 
@@ -103,10 +107,22 @@ the codes of installed modules too. Without a code it lists those of the kernel,
 ```sh
 fem keys
 fem keys time
-fem keys fields.space
+fem keys geometry
+fem keys geometry --use fem.ref.box_mesher
+fem keys linalg.default --problem beam/problem.toml
 ```
 
 lists the tables of a problem file, or the keys of one table: type, default and meaning.
+
+Some keys belong to a module, not to the kernel: the `params` of every table that names a module
+with `use`, and `[geometry]`, whose keys are those of the mesher. For those, `fem keys` follows the
+table to its module. With a problem file (`--problem`, or `problem.toml` in the current folder)
+it takes the module that the file chooses, shows its keys, says which of them the file sets,
+which are missing and which keep their default, and ends with a table to start from. `--use`
+shows another module in its place. When nothing chooses a module, it lists the installed modules
+that fit, with the keys each one needs.
+
+`fem modules show <id>` shows everything a module has; without an id it lists the installed ones.
 
 ## fem doctor
 

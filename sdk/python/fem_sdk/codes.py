@@ -204,6 +204,8 @@ class plan:
     time_system = Code("plan.time_system", "unsupported")
     #: A name that is not a field of the problem
     unknown_field = Code("plan.unknown_field", "invalid_params")
+    #: `fem keys` was asked for a table or key that the problem file does not have
+    unknown_table_key = Code("plan.unknown_table_key", "invalid_params")
     #: A tag that the mesh does not have
     unknown_tag = Code("plan.unknown_tag", "invalid_params")
     #: A key that does nothing in this problem
@@ -572,6 +574,7 @@ ALL = {
     "plan.span": plan.span,
     "plan.time_system": plan.time_system,
     "plan.unknown_field": plan.unknown_field,
+    "plan.unknown_table_key": plan.unknown_table_key,
     "plan.unknown_tag": plan.unknown_tag,
     "plan.unused_key": plan.unused_key,
     "problem.empty": problem.empty,
