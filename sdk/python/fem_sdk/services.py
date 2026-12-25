@@ -60,7 +60,7 @@ SERVICES: dict[str, Service] = {
     "core.log.message": Service(m.LogMessageParams, m.NoResult, "nothing", None, {}),
     "core.log.progress": Service(m.LogProgressParams, m.NoResult, "nothing", None, {}),
     "core.memory.alloc": Service(m.MemoryAllocParams, m.MemoryAllocResult, "struct", None, {}),
-    "core.nonlinear.solve": Service(m.NonlinearSolveParams, m.NonlinearSolveResult, "object", "Vector", {"u": "Vector", "out": "Vector"}),
+    "core.nonlinear.solve": Service(m.NonlinearSolveParams, m.NonlinearSolveResult, "object", "Vector", {"u": "Vector", "b": "Vector", "out": "Vector"}),
     "core.output.emit": Service(m.OutputEmitParams, m.NoResult, "nothing", None, {"u": "Vector"}),
     "core.vector.combine": Service(m.VectorCombineParams, m.Ref, "object", "Vector", {"out": "Vector"}),
     "core.vector.dot": Service(m.VectorDotParams, m.VectorDotResult, "scalar", None, {"x": "Vector", "y": "Vector"}),
@@ -171,13 +171,14 @@ class HistoryServices(_Group):
         """End a history's lifetime."""
         return self._call("core.history.close", {"handle": handle})
 
-    def combine(self, handle: str, weights: Sequence[float], *, first: int | None = None, name: str | None = None) -> Vector:
+    def combine(self, handle: str, weights: Sequence[float], *, first: int | None = None, name: str | None = None, sum: Literal["kahan", "plain"] | None = None) -> Vector:
         """sum c_j u_j over stored entries, streamed from RAM or disk, Kahan summation in fixed order (D-080).
 
         weights: One per entry, the newest first
         name: Which vector of an entry with named vectors
+        sum: How the entries are added up: kahan (without it) keeps the rounding errors out, plain does not (D-080)
         """
-        return self._call("core.history.combine", {"handle": handle, "weights": weights, "first": first, "name": name})
+        return self._call("core.history.combine", {"handle": handle, "weights": weights, "first": first, "name": name, "sum": sum})
 
     def drop_newest(self, handle: str, n: int) -> None:
         """Drop the n newest entries."""
@@ -266,12 +267,14 @@ class MemoryServices(_Group):
 class NonlinearServices(_Group):
     """core.nonlinear.* services."""
 
-    def solve(self, u: VectorLike, t: float | None = None, *, atol: float | None = None, jacobian_every: int | None = None, line_search: bool | None = None, max_iters: int | None = None, out: VectorLike | None = None, rtol: float | None = None, slot: str | None = None) -> Vector:
+    def solve(self, u: VectorLike, t: float | None = None, *, atol: float | None = None, b: VectorLike | None = None, jacobian_every: int | None = None, line_search: bool | None = None, max_iters: int | None = None, out: VectorLike | None = None, rtol: float | None = None, slot: str | None = None, terms: Sequence[tuple[float, Any]] | None = None) -> Vector:
         """Newton loop kept in the kernel: residual, Jacobian, linear solve, update.
 
+        b: What the step knows already, such as -M u_old / dt; without it zero
         slot: linalg slot name, default "default" (D-103, D-118)
+        terms: In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rhs of the TimeSystem
         """
-        return self._call("core.nonlinear.solve", {"u": u, "t": t, "atol": atol, "jacobian_every": jacobian_every, "line_search": line_search, "max_iters": max_iters, "out": out, "rtol": rtol, "slot": slot})
+        return self._call("core.nonlinear.solve", {"u": u, "t": t, "atol": atol, "b": b, "jacobian_every": jacobian_every, "line_search": line_search, "max_iters": max_iters, "out": out, "rtol": rtol, "slot": slot, "terms": terms})
 
 
 class OutputServices(_Group):

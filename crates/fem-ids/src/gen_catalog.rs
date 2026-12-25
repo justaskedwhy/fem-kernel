@@ -129,6 +129,8 @@ pub mod codes {
     pub const PLAN_BUDGET: ErrorCode = ErrorCode("plan.budget");
     /// A file named in the problem cannot be used
     pub const PLAN_FILE: ErrorCode = ErrorCode("plan.file");
+    /// No module answers a hook that the run needs, or the one chosen for it does not
+    pub const PLAN_HOOK_MISSING: ErrorCode = ErrorCode("plan.hook_missing");
     /// Initial data missing for the time order, or not matching constraints
     pub const PLAN_INITIAL_CONDITIONS: ErrorCode = ErrorCode("plan.initial_conditions");
     /// Writing plan.json failed
@@ -1333,6 +1335,24 @@ pub const ERRORS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &["schema.syntax"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::PLAN_HOOK_MISSING,
+        category: Some(Category::Unsupported),
+        meaning: "No module answers a hook that the run needs, or the one chosen for it does not",
+        from: "D-145",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "The module in [hooks.<name>] does not have the hook in its fem-module.toml",
+                "The reference module that answers by default is not installed",
+            ],
+            fix: "Name a module that provides the hook: `fem modules list --hook output.interpolate` shows them. As the author of a module, add [[provides.hook]] to its manifest.",
+            before: "[hooks.output.interpolate]\nuse = \"fem.ref.probe@^1\"",
+            after: "[hooks.output.interpolate]\nuse = \"fem.ref.interp@^1\"",
+            related: &["plan.module_missing", "plan.service_missing"],
             details: &[],
         },
     },
@@ -2947,6 +2967,8 @@ pub const ERRORS: &[CatalogEntry] = &[
 pub mod warnings {
     use crate::ErrorCode;
 
+    /// The meshes of [adapt] ran out before the error estimate was small enough
+    pub const ADAPT_TOLERANCE: ErrorCode = ErrorCode("adapt.tolerance");
     /// Compiled kernel rejected; reference evaluator used
     pub const FORM_COMPILER_FALLBACK: ErrorCode = ErrorCode("form.compiler_fallback");
     /// An opaque operator's derivative uses finite differences
@@ -2999,6 +3021,24 @@ pub mod warnings {
 
 /// Every warnings entry, sorted by code.
 pub const WARNINGS: &[CatalogEntry] = &[
+    CatalogEntry {
+        code: warnings::ADAPT_TOLERANCE,
+        category: None,
+        meaning: "The meshes of [adapt] ran out before the error estimate was small enough",
+        from: "D-136",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "levels or max_cells in [adapt] ended the refinement early",
+                "The tolerance is below what the element can reach on such meshes",
+            ],
+            fix: "Allow more meshes or cells, use elements of a higher degree, or accept a larger error.",
+            before: "",
+            after: "[adapt]\nlevels = 12\ntolerance = 0.02",
+            related: &[],
+            details: &[],
+        },
+    },
     CatalogEntry {
         code: warnings::FORM_COMPILER_FALLBACK,
         category: None,

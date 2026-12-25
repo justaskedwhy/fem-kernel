@@ -180,8 +180,10 @@ void OperationSpec::check(const json& given) const {
 json Module::dispatch(Ctx& ctx, const std::string& operation, const json& params) {
     const auto s = services_.find(operation);
     if (s == services_.end()) not_implemented(operation);
+    const OperationSpec& op = service_specs_.at(operation);
+    op.check(params);
     const In in(ctx, params);
-    Out out(ctx, in, service_specs_.at(operation));
+    Out out(ctx, in, op);
     s->second(ctx, in, out);
     return out.finish();
 }
@@ -208,6 +210,20 @@ void Module::provide(const std::string& name, const std::map<std::string, std::s
     services_[name] = std::move(fn);
 }
 
+void Module::hook(const std::string& name, std::function<void(Ctx&, const In&, Out&)> fn) {
+    const OperationSpec* op = hook_specs().find(name);
+    if (op == nullptr) throw Error(codes::host::manifest, "the kernel has no hook " + name);
+    service_specs_[name] = *op;
+    services_[name] = std::move(fn);
+}
+
+const InterfaceSpec& provider_spec() {
+    static const InterfaceSpec s = {"provider", "provider/1.0", {}};
+    return s;
+}
+
+const InterfaceSpec& Provider::interface() const { return provider_spec(); }
+
 void Module::not_implemented(std::string_view operation) const {
     throw Error(codes::module::not_implemented, "this module has no operation " + std::string(operation));
 }
@@ -225,9 +241,10 @@ json Session::initialize(const json& p) {
         throw Error(codes::schema::unsupported_version, "the kernel speaks API " + api + ", this module's SDK " +
                                                             std::string(sdk_version) + " speaks " +
                                                             std::string(kernel_api))
-            .hint("rebuild the module with version " + api.substr(0, api.find('.')) + " of the C++ SDK");
+            .hint("build the module with version " + api.substr(0, api.find('.')) + ".0 or newer of the C++ SDK");
     ctx_->threads_ = std::max(1, p.value("threads", 1));
     ctx_->dev_ = p.value("dev", false);
+    ctx_->run_ = p.value("host", json::object()).value("run_id", "") + "\n" + p.value("instance", "");
     std::vector<std::string> operations = info_.operations();
     for (const auto& [name, _] : module_->services()) operations.push_back(name);
     const std::string id = info_.id;

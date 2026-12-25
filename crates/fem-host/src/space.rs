@@ -7,11 +7,12 @@
 //! module applies its matrices to unit vectors, a few cells at a time, and
 //! the kernel uses the answer like a stored matrix.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use fem_ids::codes;
-use fem_mesh::Topology;
-use fem_pxf::{DType, PxfBuilder, PxfObject};
+use fem_mesh::{Mesh, Topology, TopologyNeeds};
+use fem_pxf::{ArrayPath, DType, Header, PxfArray, PxfBuilder, PxfObject, PxfType};
 use fem_runtime::TaskCtx;
 use fem_schema::ErrorObject;
 use fem_space::{
@@ -23,6 +24,7 @@ use serde_json::{Value, json};
 
 use crate::host::{CallOutput, CallSpec, Host, InstanceId};
 use crate::plugs::{array, element_spec, space_err, vector};
+use crate::registry::ModuleRecord;
 
 fn pxf(e: fem_pxf::PxfError) -> SpaceError {
     SpaceError::Pxf(e)
@@ -99,6 +101,37 @@ impl ModuleSpace {
         i.is_some_and(|i| i.record.capability(key).and_then(Value::as_bool) == Some(true))
     }
 
+    fn tables(&self, dim: u8) -> Result<Tables> {
+        let i = self.module.host.instance(self.module.id);
+        i.map_or(Ok(vec![]), |i| named_tables(&i.record, dim))
+            .map_err(space_err)
+    }
+
+    /// The tables of the module, without copying them.
+    fn topology(&self, ctx: &TaskCtx, topo: &Topology) -> Result<Option<PxfObject>> {
+        let dim = topo.mesh().dim;
+        let asked = self.tables(dim)?;
+        if asked.is_empty() {
+            return Ok(None);
+        }
+        let (alloc, shared) = topo.allocator();
+        let v = topo.vertex_points()?;
+        let v = PxfArray::from_slice(alloc, shared, &[v.len()], None, v).map_err(pxf)?;
+        let path = |p: &str| ArrayPath::new(p).map_err(pxf);
+        let mut arrays = BTreeMap::from([(path("vertex_points")?, v)]);
+        let mut names = Vec::new();
+        for (name, (from, to)) in asked {
+            let t = topo.connectivity(ctx, from, to)?;
+            let (offsets, targets) = t.arrays();
+            arrays.insert(path(&format!("tables/{name}/offsets"))?, offsets.clone());
+            arrays.insert(path(&format!("tables/{name}/targets"))?, targets.clone());
+            names.push(name);
+        }
+        let meta = json!({"dim": dim, "tables": names});
+        let header = Header::new(fem_pxf::types::MeshTopology::SCHEMA, meta);
+        PxfObject::assemble(header, arrays).map(Some).map_err(pxf)
+    }
+
     fn extraction(&self, o: &PxfObject) -> Result<Option<Extraction>> {
         let need = |path: &str| {
             let m = format!("extraction without the array {path}");
@@ -149,7 +182,13 @@ impl SpaceBuilder for ModuleSpace {
         &self.module.name
     }
 
-    fn build(&self, _: &TaskCtx, topo: &Topology, elems: &BlockElements) -> Result<SpaceParts> {
+    fn needs(&self, mesh: &Mesh, _: &BlockElements) -> TopologyNeeds {
+        // A name nobody knows is an error of `build`.
+        let own = self.tables(mesh.dim).unwrap_or_default();
+        TopologyNeeds::of(own.into_iter().map(|(_, pair)| pair))
+    }
+
+    fn build(&self, ctx: &TaskCtx, topo: &Topology, elems: &BlockElements) -> Result<SpaceParts> {
         let mesh = topo.mesh();
         let src = mesh.source();
         let src = PxfObject::assemble(src.header().clone(), src.arrays().clone()).map_err(pxf)?;
@@ -160,6 +199,9 @@ impl SpaceBuilder for ModuleSpace {
         for (k, e) in elems.iter().enumerate() {
             let s = element_spec(&self.module.alloc(), e.as_ref()).map_err(pxf)?;
             spec = spec.input(&crate::list_item("elements", k), Arc::new(s));
+        }
+        if let Some(t) = self.topology(ctx, topo)? {
+            spec = spec.input("topology", Arc::new(t));
         }
         let out = self.module.call(spec)?;
         let o = out
@@ -322,6 +364,50 @@ impl ModuleSpace {
         }
         Ok(v)
     }
+}
+
+/// What a function_space module needs of a mesh with cells of dimension
+/// `dim`, from its manifest: the kernel builds it before the module starts
+/// (D-077).
+pub fn topology_needs(
+    record: &ModuleRecord,
+    dim: u8,
+) -> std::result::Result<TopologyNeeds, ErrorObject> {
+    let own = named_tables(record, dim)?;
+    Ok(TopologyNeeds::of(own.into_iter().map(|(_, pair)| pair)))
+}
+
+/// Tables of a mesh by name, each with its two dimensions.
+type Tables = Vec<(String, (u8, u8))>;
+
+/// The tables in the capability `topology` (`cells_edges`), each with its two
+/// dimensions. One that does not exist on this mesh is left out.
+fn named_tables(record: &ModuleRecord, dim: u8) -> std::result::Result<Tables, ErrorObject> {
+    let side = |s: &str| match s {
+        "cells" => Some(dim),
+        "facets" => Some(dim.saturating_sub(1)),
+        "edges" => Some(1),
+        "vertices" => Some(0),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    let list = record.capability("topology").and_then(Value::as_array);
+    for n in list.into_iter().flatten() {
+        let n = n.as_str().unwrap_or_default();
+        let pair = n.split_once('_');
+        let pair = pair.filter(|(a, b)| a != b);
+        let pair = pair.and_then(|(a, b)| Some((side(a)?, side(b)?)));
+        let Some((a, b)) = pair else {
+            let m = format!("the capability topology lists {n:?}, which is not a table of a mesh");
+            return Err(ErrorObject::new(codes::HOST_MANIFEST, m)
+                .with_module(record.id.as_str())
+                .with_hint("write what each row is of and what it lists, like cells_edges"));
+        };
+        if a != b && a.max(b) <= dim {
+            out.push((n.to_string(), (a, b)));
+        }
+    }
+    Ok(out)
 }
 
 fn indices(alloc: &fem_shm::Allocator, v: &[i32]) -> Result<PxfObject> {

@@ -18,6 +18,7 @@ use fem_mesh::{Mesh, RefCellRegistry};
 use fem_pxf::{PxfBuilder, PxfObject};
 use fem_runtime::{Runtime, RuntimeConfig, TaskCtx};
 use fem_schema::ErrorObject;
+use fem_schema::generated::iface::Operation;
 use fem_shm::{Allocator, NoopHook};
 use fem_store::{Store, StoreConfig};
 use serde_json::{Map, Value, json};
@@ -312,10 +313,24 @@ impl Rig {
     }
 }
 
+/// An operation of a module type, or a hook.
+pub fn operation(ty: &str, op: &str) -> Option<Operation> {
+    let of_type = fem_schema::iface::descriptor(ty);
+    let of_type = of_type.and_then(|i| fem_schema::iface::operation(i, op));
+    if of_type.is_some() {
+        return of_type.cloned();
+    }
+    let h = fem_schema::hook::descriptor(op)?;
+    let v = json!({
+        "name": op, "required": true, "params": h.params,
+        "inputs": h.inputs, "outputs": h.outputs,
+    });
+    serde_json::from_value(v).ok()
+}
+
 /// The PXF output ports an operation declares.
 fn output_ports(ty: &str, op: &str) -> Vec<(String, String)> {
-    let iface = fem_schema::iface::descriptor(ty);
-    let Some(o) = iface.and_then(|i| fem_schema::iface::operation(i, op)) else {
+    let Some(o) = operation(ty, op) else {
         return vec![];
     };
     let ports = o.outputs.iter().flat_map(|p| p.iter());

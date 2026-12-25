@@ -185,6 +185,21 @@ pub struct Interface {
     pub capabilities: Vec<(String, Value)>,
 }
 
+/// A fixed point where the kernel calls a module (D-145).
+#[derive(Clone, Debug)]
+pub struct Hook {
+    pub id: String,
+    /// When the kernel calls it.
+    pub when: String,
+    /// Who answers, the first that is there.
+    pub order: Vec<String>,
+    /// Its name, signature and summary.
+    pub operation: Operation,
+    /// What each param and port is.
+    pub about: BTreeMap<String, String>,
+    pub checks: Vec<String>,
+}
+
 /// One error or warning code.
 #[derive(Clone, Debug)]
 pub struct Code {
@@ -204,6 +219,7 @@ pub struct Schemas {
     pub pxf: Vec<PxfType>,
     pub services: Vec<Service>,
     pub interfaces: Vec<Interface>,
+    pub hooks: Vec<Hook>,
     /// `(name, JSON-RPC number)`.
     pub categories: Vec<(String, i64)>,
     pub errors: Vec<Code>,
@@ -467,6 +483,10 @@ impl Schemas {
             .iter()
             .map(|t| interface(&read_toml(root, &format!("iface/{t}/1.toml"))?))
             .collect::<Result<Vec<_>, String>>()?;
+        let hooks = folders(root, "hook")?
+            .iter()
+            .map(|t| Ok(hook(t, &read_toml(root, &format!("hook/{t}/1.toml"))?)))
+            .collect::<Result<Vec<_>, String>>()?;
         let core = read_json(root, "msg/services/core/1.0.json")?;
         let catalog = read_toml(root, "error/catalog.toml")?;
         let mut categories: Vec<(String, i64)> = catalog["categories"]
@@ -481,6 +501,7 @@ impl Schemas {
             modules,
             pxf,
             interfaces,
+            hooks,
             categories,
             errors: codes(&catalog["errors"], &catalog["explain"]),
             warnings: codes(&catalog["warnings"], &catalog["explain"]),
@@ -578,14 +599,47 @@ fn port(name: &str, decl: &str) -> Port {
     }
 }
 
-fn interface(v: &Value) -> Result<Interface, String> {
-    let ports = |v: &Value| -> Vec<Port> {
-        v.as_object()
-            .into_iter()
-            .flatten()
-            .map(|(k, d)| port(k, d.as_str().unwrap_or_default()))
-            .collect()
+fn pairs(v: &Value) -> impl Iterator<Item = (&String, &str)> {
+    let all = v.as_object().into_iter().flatten();
+    all.map(|(k, d)| (k, d.as_str().unwrap_or_default()))
+}
+
+fn ports(v: &Value) -> Vec<Port> {
+    pairs(v).map(|(k, d)| port(k, d)).collect()
+}
+
+/// Name, summary and signature.
+fn operation(name: String, o: &Value) -> Operation {
+    Operation {
+        name,
+        required: o["required"] == true,
+        summary: text(o, "summary"),
+        params: pairs(&o["params"])
+            .map(|(k, t)| (k.clone(), t.to_string()))
+            .collect(),
+        inputs: ports(&o["inputs"]),
+        outputs: ports(&o["outputs"]),
+    }
+}
+
+fn hook(name: &str, v: &Value) -> Hook {
+    let list = |k: &str| {
+        let all = v[k].as_array().into_iter().flatten();
+        all.filter_map(Value::as_str).map(str::to_string).collect()
     };
+    Hook {
+        id: text(v, "hook"),
+        when: text(v, "when"),
+        order: list("order"),
+        operation: operation(name.into(), v),
+        about: pairs(&v["about"])
+            .map(|(k, t)| (k.clone(), t.to_string()))
+            .collect(),
+        checks: list("checks"),
+    }
+}
+
+fn interface(v: &Value) -> Result<Interface, String> {
     Ok(Interface {
         ty: text(v, "type"),
         id: text(v, "interface"),
@@ -595,19 +649,7 @@ fn interface(v: &Value) -> Result<Interface, String> {
             .as_array()
             .ok_or("interface without operations")?
             .iter()
-            .map(|o| Operation {
-                name: text(o, "name"),
-                required: o["required"] == true,
-                summary: text(o, "summary"),
-                params: o["params"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .map(|(k, t)| (k.clone(), t.as_str().unwrap_or_default().to_string()))
-                    .collect(),
-                inputs: ports(&o["inputs"]),
-                outputs: ports(&o["outputs"]),
-            })
+            .map(|o| operation(text(o, "name"), o))
             .collect(),
         capabilities: v["capabilities"]
             .as_object()

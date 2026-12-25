@@ -35,6 +35,9 @@ struct SpaceSettings;
 struct Time;
 struct Equations;
 struct Slot;
+struct Adapt;
+struct HooksOutput;
+struct Hooks;
 struct SlotOptional;
 struct Span;
 struct Units;
@@ -118,6 +121,8 @@ struct Memory {
 
 /// Mesh settings
 struct Mesh {
+    /// Files with other orders of the nodes in a cell, for meshers and writers that use one the kernel does not have (D-017)
+    std::optional<std::vector<std::string>> node_orderings{};
     /// When edges, faces and their neighbours are found. declared: before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)
     std::optional<std::string> topology{};
 
@@ -295,11 +300,13 @@ struct OutputTimes2 {
 
 /// Output settings
 struct Output {
+    /// Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small
+    std::optional<std::int64_t> compression{};
     /// Fields to write; without it all
     std::optional<std::vector<std::string>> fields{};
-    /// Order of the nodes in a cell, in the files; without it the one the writer takes (D-017)
+    /// Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes (D-017)
     std::optional<std::string> node_ordering{};
-    /// An output time between two steps: snap takes the nearest step, interpolate asks the time integrator (D-103)
+    /// An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)
     std::optional<std::string> off_grid{};
     /// Output times; without them the start and the end only (D-103)
     std::optional<std::variant<OutputTimes1, OutputTimes2, OutputTimes3>> times{};
@@ -335,13 +342,15 @@ struct RateCheck {
 
 /// Runs the problem at several levels and checks how fast an error falls (D-104, P-10)
 struct Convergence {
-    /// How many levels to run, the problem as written first
+    /// How many levels to run, the problem as written first. Not with vary = "adapt", where [adapt] says it
     std::optional<std::int64_t> levels{};
     /// error.l2 or error.h1; .<field> picks a field
     std::string quantity{};
     /// The order to find
     Rate rate{};
-    /// What is halved from level to level: cells or the time step
+    /// How many of the first levels the rate leaves out, where the mesh is still too coarse to show it
+    std::optional<std::int64_t> skip{};
+    /// What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt]
     std::string vary{};
     /// The other fields, by name.
     std::map<std::string, RateCheck> unknown{};
@@ -474,6 +483,45 @@ struct Slot {
     json to_json() const;
 };
 
+/// Solves again and again, with smaller cells where a postprocessor finds the error large
+struct Adapt {
+    /// The field whose error counts. Needed when there are several
+    std::optional<std::string> field{};
+    /// The postprocessor whose indicator counts, by the last part of its id. Needed when several give one
+    std::optional<std::string> indicator{};
+    /// The most meshes to solve on, the first one included
+    std::optional<std::int64_t> levels{};
+    /// Stop when the mesh has this many cells
+    std::optional<std::int64_t> max_cells{};
+    /// The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out
+    std::optional<Slot> refine{};
+    /// Stop when the estimate of the whole error is this small, in the unit of the postprocessor's indicator
+    std::optional<double> tolerance{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Adapt parse(const json& j, const std::string& at = "Adapt");
+    json to_json() const;
+};
+
+/// The hooks of the output
+struct HooksOutput {
+    /// The values at an output time between two steps, with [output] off_grid = "interpolate". Without this table the time integrator answers when it provides the hook, else fem.ref.interp
+    std::optional<Slot> interpolate{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static HooksOutput parse(const json& j, const std::string& at = "HooksOutput");
+    json to_json() const;
+};
+
+/// One table per hook
+struct Hooks {
+    std::optional<HooksOutput> output{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Hooks parse(const json& j, const std::string& at = "Hooks");
+    json to_json() const;
+};
+
 /// A slot whose module may be left to the kernel default
 struct SlotOptional {
     /// The module that takes over when this one fails
@@ -593,6 +641,8 @@ struct ProblemFileExpect {
     std::optional<Convergence> convergence{};
     /// Exact solution per field, for error.l2 and error.h1
     std::optional<std::map<std::string, Value>> exact{};
+    /// error.l2 and error.h1 count only the points where this is positive, such as { expr = "0.75 - x" } to leave out a boundary layer
+    std::optional<Value> where{};
     /// The other fields, by name.
     std::map<std::string, Expect> unknown{};
 
@@ -603,6 +653,7 @@ struct ProblemFileExpect {
 
 /// problem.toml: what to solve, which module fills each slot, and how the run behaves.
 struct ProblemFile {
+    std::optional<Adapt> adapt{};
     /// Prescribed values on parts of the boundary
     std::optional<std::vector<Bc>> bc{};
     /// Modules registering extra reference cells (D-042)
@@ -633,6 +684,8 @@ struct ProblemFile {
     std::optional<std::vector<Slot>> form_transform{};
     /// Free-form, passed to the mesher as JSON params (D-097)
     std::optional<std::map<std::string, json>> geometry{};
+    /// Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)
+    std::optional<Hooks> hooks{};
     /// Files merged into this one; the same key in two files is an error (D-104)
     std::optional<std::vector<std::string>> include{};
     /// Initial data per field (D-036)

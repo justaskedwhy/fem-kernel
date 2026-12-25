@@ -280,6 +280,10 @@ fn place(m: &ModuleRecord) -> (String, &'static str) {
         "mesh_transform" | "form_transform" | "postprocessor" | "writer" => {
             (format!("[[{ty}]]"), "")
         }
+        "provider" => match m.manifest.provides.iter().flat_map(|p| &p.hook).next() {
+            Some(h) => (format!("[hooks.{}]", h.name.as_str()), ""),
+            None => ("[[service_provider]]".into(), ""),
+        },
         _ => (format!("[{ty}]"), ""),
     }
 }
@@ -346,20 +350,22 @@ fn find(scope: &ModulesScope, id: &str) -> Res<ModuleRecord> {
     Err(ErrorObject::new(codes::PLAN_MODULE_MISSING, m).with_hint(hint))
 }
 
+/// `state: Vector, mesh: Mesh`.
+fn ports_list(v: &Value) -> String {
+    let all = v.as_object().into_iter().flatten();
+    let all = all.map(|(k, t)| format!("{k}: {}", t.as_str().unwrap_or_default()));
+    match all.collect::<Vec<_>>().join(", ") {
+        s if s.is_empty() => "nothing".into(),
+        s => s,
+    }
+}
+
 /// Inputs and outputs of the operations, from the interface of the type.
 fn ports_text(ty: &str) -> String {
     let Some(i) = fem_schema::iface::descriptor(ty) else {
         return String::new();
     };
-    let i = json!(i);
-    let list = |v: &Value| {
-        let all = v.as_object().into_iter().flatten();
-        let all = all.map(|(k, t)| format!("{k}: {}", t.as_str().unwrap_or_default()));
-        match all.collect::<Vec<_>>().join(", ") {
-            s if s.is_empty() => "nothing".into(),
-            s => s,
-        }
-    };
+    let (i, list) = (json!(i), ports_list);
     let mut out = format!("ports ({ty}/1; `?` marks what may be left out)\n");
     for o in i["operation"].as_array().into_iter().flatten() {
         let name = o["name"].as_str().unwrap_or_default();
@@ -403,12 +409,22 @@ pub fn module_text(scope: &ModulesScope, id: &str) -> Res<String> {
             let _ = writeln!(out, "  {}  (class {})", o.usage, o.class);
         }
     }
+    let hooks: Vec<_> = m.manifest.provides.iter().flat_map(|p| &p.hook).collect();
+    if !hooks.is_empty() {
+        out += "\nhooks it answers (fem keys hooks)\n";
+        for h in hooks {
+            let _ = writeln!(out, "  {}  (up to {} states)", h.name.as_str(), h.states);
+        }
+    }
     let _ = write!(out, "\nexample\n");
     for l in example(&m).lines() {
         out += format!("  {l}").trim_end();
         out.push('\n');
     }
-    let _ = write!(out, "\n{}", ports_text(&ty));
+    let ports = ports_text(&ty);
+    if !ports.is_empty() {
+        let _ = write!(out, "\n{ports}");
+    }
     if !m.manifest.error.is_empty() {
         out += "\nerrors of its own (fem explain <code>)\n";
         for e in &m.manifest.error {
@@ -496,6 +512,39 @@ fn table(root: &Value, path: &str) -> Res<Table> {
     })
 }
 
+/// What the kernel asks at each hook, for `fem keys hooks`.
+fn hooks_text() -> String {
+    let mut out = String::new();
+    for (name, h) in fem_schema::hook::descriptors() {
+        let _ = writeln!(out, "\n[hooks.{name}]");
+        for l in wrap(&without_ids(&h.when), 78) {
+            let _ = writeln!(out, "  {l}");
+        }
+        let h = json!(h);
+        for (what, of) in [
+            ("params", "params"),
+            ("takes", "inputs"),
+            ("gives", "outputs"),
+        ] {
+            let list = ports_list(&h[of]);
+            let gap = " ".repeat(10);
+            for (k, l) in wrap(&list, 68).iter().enumerate() {
+                let head = if k == 0 {
+                    format!("  {what:<8}")
+                } else {
+                    gap.clone()
+                };
+                let _ = writeln!(out, "{head}{l}");
+            }
+        }
+        let _ = writeln!(
+            out,
+            "  modules that answer it: fem modules list --hook {name}"
+        );
+    }
+    out
+}
+
 /// `fem keys [table]`.
 pub fn keys(path: Option<&str>) -> Res<String> {
     let root = problem_schema();
@@ -533,7 +582,9 @@ pub fn keys(path: Option<&str>) -> Res<String> {
             let _ = writeln!(out, "  {ty}");
         }
     }
-    if t.header == "[geometry]" {
+    if t.header == "[hooks]" {
+        out += &hooks_text();
+    } else if t.header == "[geometry]" {
         out += "\nThe keys are those of the mesher: fem modules show <mesher>\n";
     } else if t.schema["properties"]["params"].is_object() {
         out += "\nThe params are those of the module: fem modules show <module>\n";
@@ -597,8 +648,8 @@ fn by_module(
 }
 
 /// Where a problem file names a module: a pointer into the schema, and the
-/// type that fits there.
-const SLOTS: [(&str, &str); 14] = [
+/// type (or the hook) that fits there.
+const SLOTS: [(&str, &str); 15] = [
     ("/properties/mesher", "mesher"),
     ("/properties/mesh_transform/items", "mesh_transform"),
     ("/properties/form_transform/items", "form_transform"),
@@ -608,6 +659,10 @@ const SLOTS: [(&str, &str); 14] = [
     ("/properties/monolithic", "monolithic"),
     ("/properties/postprocessor/items", "postprocessor"),
     ("/properties/writer/items", "writer"),
+    (
+        "/$defs/HooksOutput/properties/interpolate",
+        fem_schema::hook::OUTPUT_INTERPOLATE,
+    ),
     ("/$defs/Bc", "bc"),
     ("/$defs/Equations", "formulation"),
     ("/$defs/Space/properties/element", "element"),
@@ -637,7 +692,8 @@ pub fn project_schema(scope: &ModulesScope) -> Result<Value, Vec<ErrorObject>> {
         }
     }
     let of = |ty: &str| -> Vec<&ModuleRecord> {
-        reg.modules().filter(|m| m.module_type() == ty).collect()
+        let fits = |m: &&ModuleRecord| m.module_type() == ty || m.hook(ty).is_some();
+        reg.modules().filter(fits).collect()
     };
     let choice = |all: &[&ModuleRecord]| {
         let names: Vec<String> = all.iter().map(|m| module_ref(m)).collect();

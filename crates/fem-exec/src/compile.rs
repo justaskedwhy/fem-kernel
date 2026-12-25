@@ -174,10 +174,8 @@ impl Compiler {
                 Err(e) => {
                     counts.reference += 1;
                     let m = format!(
-                        "{}: {} ({}); the reference evaluator runs {}",
+                        "no compiled kernel of {} is used; the reference evaluator runs {}",
                         self.record.label(),
-                        e.message,
-                        e.code.as_str(),
                         p.form.text()
                     );
                     let w = ErrorObject::new(warnings::FORM_COMPILER_FALLBACK, m);

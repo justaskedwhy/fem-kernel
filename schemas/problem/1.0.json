@@ -57,6 +57,9 @@
       },
       "description": "Run in order (D-097)"
     },
+    "adapt": {
+      "$ref": "#/$defs/Adapt"
+    },
     "cell_type": {
       "type": "array",
       "items": {
@@ -174,6 +177,10 @@
       },
       "description": "Modules providing ext.* services (D-029)"
     },
+    "hooks": {
+      "$ref": "#/$defs/Hooks",
+      "description": "Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)"
+    },
     "monolithic": {
       "$ref": "#/$defs/Span",
       "description": "One module that does the whole solve"
@@ -243,6 +250,10 @@
           },
           "description": "Exact solution per field, for error.l2 and error.h1"
         },
+        "where": {
+          "$ref": "#/$defs/Value",
+          "description": "error.l2 and error.h1 count only the points where this is positive, such as { expr = \"0.75 - x\" } to leave out a boundary layer"
+        },
         "convergence": {
           "$ref": "#/$defs/Convergence",
           "description": "Runs the problem at several levels and checks how fast an error falls"
@@ -255,6 +266,27 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "Hooks": {
+      "type": "object",
+      "description": "One table per hook",
+      "properties": {
+        "output": {
+          "$ref": "#/$defs/HooksOutput"
+        }
+      },
+      "additionalProperties": false
+    },
+    "HooksOutput": {
+      "type": "object",
+      "description": "The hooks of the output",
+      "properties": {
+        "interpolate": {
+          "$ref": "#/$defs/Slot",
+          "description": "The values at an output time between two steps, with [output] off_grid = \"interpolate\". Without this table the time integrator answers when it provides the hook, else fem.ref.interp"
+        }
+      },
+      "additionalProperties": false
+    },
     "ModuleRef": {
       "type": "string",
       "description": "Module id at a version range, e.g. \"fem.ref.bdf@^1\" (D-104, D-105)",
@@ -422,6 +454,41 @@
         "fallback": {
           "$ref": "#/$defs/ModuleRef",
           "description": "The module that takes over when this one fails"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Adapt": {
+      "type": "object",
+      "description": "Solves again and again, with smaller cells where a postprocessor finds the error large",
+      "properties": {
+        "levels": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The most meshes to solve on, the first one included",
+          "default": 6
+        },
+        "tolerance": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Stop when the estimate of the whole error is this small, in the unit of the postprocessor's indicator"
+        },
+        "max_cells": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Stop when the mesh has this many cells"
+        },
+        "indicator": {
+          "type": "string",
+          "description": "The postprocessor whose indicator counts, by the last part of its id. Needed when several give one"
+        },
+        "field": {
+          "type": "string",
+          "description": "The field whose error counts. Needed when there are several"
+        },
+        "refine": {
+          "$ref": "#/$defs/Slot",
+          "description": "The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out"
         }
       },
       "additionalProperties": false
@@ -760,16 +827,19 @@
             "snap",
             "interpolate"
           ],
-          "description": "An output time between two steps: snap takes the nearest step, interpolate asks the time integrator (D-103)",
+          "description": "An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)",
           "default": "snap"
         },
         "node_ordering": {
           "type": "string",
-          "enum": [
-            "vtk",
-            "gmsh"
-          ],
-          "description": "Order of the nodes in a cell, in the files; without it the one the writer takes (D-017)"
+          "description": "Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes (D-017)"
+        },
+        "compression": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "description": "Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small",
+          "default": 0
         },
         "fields": {
           "type": "array",
@@ -1207,6 +1277,13 @@
       "type": "object",
       "description": "Mesh settings",
       "properties": {
+        "node_orderings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Files with other orders of the nodes in a cell, for meshers and writers that use one the kernel does not have (D-017)"
+        },
         "topology": {
           "type": "string",
           "enum": [
@@ -1333,15 +1410,22 @@
           "type": "string",
           "enum": [
             "mesh.refine",
-            "time.dt0"
+            "time.dt0",
+            "adapt"
           ],
-          "description": "What is halved from level to level: cells or the time step"
+          "description": "What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt]"
         },
         "levels": {
           "type": "integer",
           "minimum": 2,
-          "description": "How many levels to run, the problem as written first",
+          "description": "How many levels to run, the problem as written first. Not with vary = \"adapt\", where [adapt] says it",
           "default": 4
+        },
+        "skip": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many of the first levels the rate leaves out, where the mesh is still too coarse to show it",
+          "default": 0
         },
         "rate": {
           "$ref": "#/$defs/Rate",

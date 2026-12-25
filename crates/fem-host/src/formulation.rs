@@ -15,7 +15,7 @@ use fem_schema::ErrorObject;
 use fem_units::Unit;
 use serde_json::{Value, json};
 
-use crate::host::{CallSpec, Host, InstanceId};
+use crate::host::{CallOutput, CallSpec, Host, InstanceId};
 use crate::plugs::vector;
 
 /// What the module needs to know besides the batch.
@@ -36,9 +36,44 @@ pub struct FormulationInfo {
     pub action: bool,
     /// Its matrices are symmetric.
     pub symmetric: bool,
-    /// Held during a call: assembly runs blocks side by side, and an
-    /// instance takes one call at a time.
-    pub turn: Mutex<()>,
+    /// Who computes the next block.
+    pub turns: Turns,
+}
+
+/// Assembly computes blocks side by side, but an instance takes one call at
+/// a time (D-087). A library gets a copy for every thread that calls it at
+/// once (D-111); with any other module the threads take turns.
+#[derive(Debug, Default)]
+pub struct Turns {
+    /// Held during a call of a module without copies.
+    one: Mutex<()>,
+    /// Copies no thread is using.
+    idle: Mutex<Vec<InstanceId>>,
+}
+
+impl Turns {
+    /// Calls instance `id` or a copy of it.
+    pub fn call(&self, host: &Host, id: InstanceId, spec: CallSpec) -> Res<CallOutput> {
+        if !host.takes_copies(id) {
+            let turn = self.one.lock();
+            let r = host.call(id, spec);
+            drop(turn);
+            return r;
+        }
+        let idle = || self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        // The first thread takes the module that is already there.
+        let free = match self.one.try_lock() {
+            Ok(_turn) => return host.call(id, spec),
+            Err(_) => idle().pop(),
+        };
+        let copy = match free {
+            Some(c) => c,
+            None => host.copy_of(id)?,
+        };
+        let r = host.call(copy, spec);
+        idle().push(copy);
+        r
+    }
 }
 
 /// One integral of a formulation module on one cell block.
@@ -257,10 +292,7 @@ impl ModuleKernel {
 
     /// Writes what the module answers to `out`; `None` when it gives nothing.
     fn call(&self, spec: CallSpec, port: &str, out: &mut [f64]) -> Res<Option<()>> {
-        let turn = self.info.turn.lock();
-        let r = self.host.call(self.id, spec);
-        drop(turn);
-        let r = r?;
+        let r = self.info.turns.call(&self.host, self.id, spec)?;
         let Some(o) = r.output(port) else {
             return Ok(None);
         };
@@ -313,10 +345,7 @@ impl ModuleKernel {
         let spec = CallSpec::run("local")
             .input("block", batch)
             .output("qp_state", "Field[]?");
-        let turn = self.info.turn.lock();
-        let r = self.host.call(self.id, spec);
-        drop(turn);
-        let r = r?;
+        let r = self.info.turns.call(&self.host, self.id, spec)?;
         let mut done = Vec::new();
         let fields = r
             .outputs

@@ -1,7 +1,12 @@
 #include <fem/codes.hpp>
 #include <fem/ctx.hpp>
 
+#include <cstdio>
 #include <deque>
+#include <mutex>
+#include <set>
+
+#include <dlfcn.h>
 
 namespace fem {
 
@@ -89,8 +94,65 @@ void Batch::run() {
 
 // ------------------------------------------------------------------ ctx
 
+bool Ctx::first(const std::string& what) const {
+    static std::mutex lock;
+    static std::set<std::string> said;
+    const std::lock_guard<std::mutex> own(lock);
+    return said.insert(run_ + "\n" + what).second;
+}
+
+void Ctx::slow(const std::string& what, const std::string& instead) {
+    const detail::Uncounted sdk;
+    // The warning is a call too.
+    const char* const hot = std::exchange(hot_, nullptr);
+    const std::string function = hot;
+    if (first(function + " " + what))
+        warn(function + " calls " + what + ", and the kernel calls " + function + " for every batch of cells; " + instead);
+    hot_ = hot;
+}
+
+HotPath::HotPath(Ctx& ctx, const char* function) noexcept : ctx_(ctx) {
+    if (!ctx.dev_) return;
+    ctx.hot_ = function;
+    if (detail::alloc_counter == nullptr) return;
+    detail::AllocSite before[detail::alloc_sites];
+    detail::alloc_counter->take(before);
+    counts_ = !detail::alloc_counter->set(true);
+}
+
+HotPath::~HotPath() {
+    if (counts_) detail::alloc_counter->set(false);
+    ctx_.hot_ = nullptr;
+}
+
+void HotPath::done() {
+    if (!counts_) return;
+    counts_ = false;
+    detail::alloc_counter->set(false);
+    detail::AllocSite sites[detail::alloc_sites];
+    const std::size_t n = detail::alloc_counter->take(sites);
+    const std::string function = ctx_.hot_;
+    for (std::size_t i = 0; i < n; ++i) {
+        std::string at;
+        if (Dl_info file{}; ::dladdr(sites[i].caller, &file) != 0 && file.dli_fname != nullptr) {
+            // The byte before belongs to the call itself.
+            char offset[32];
+            std::snprintf(offset, sizeof offset, "0x%zx",
+                          static_cast<std::size_t>(static_cast<const char*>(sites[i].caller) -
+                                                   static_cast<const char*>(file.dli_fbase)) - 1);
+            at = "; `addr2line -Cfipe " + std::string(file.dli_fname) + " " + offset + "` shows where";
+        }
+        if (!ctx_.first(function + " new" + at)) continue;
+        const std::string times = sites[i].times == 1 ? "once" : std::to_string(sites[i].times) + " times";
+        ctx_.warn(function + " allocates memory " + times + " in one place, and the kernel calls " + function +
+                  " for every batch of cells; use ctx.scratch for working memory" + at);
+    }
+}
+
 json Ctx::send(const Request& r) {
+    const detail::Uncounted sdk;
     check_cancel();
+    if (hot_ != nullptr) slow(r.method, "ask for it once, in configure, and keep the answer");
     try {
         return link_.request(r.method, r.encode(wire_, nullptr));
     } catch (const Cancelled&) {
@@ -100,6 +162,8 @@ json Ctx::send(const Request& r) {
 }
 
 void Ctx::run(Batch& b) {
+    const detail::Uncounted sdk;
+    if (hot_ != nullptr) slow("ctx.batch", "ask for it once, in configure, and keep the answers");
     try {
         b.run();
     } catch (const Cancelled&) {
@@ -112,13 +176,15 @@ void Ctx::check_cancel() {
     if (link_.cancelled()) throw Cancelled();
 }
 
-void Ctx::progress(double fraction, const std::string& message) {
+void Ctx::progress(double fraction, std::string_view message) {
+    const detail::Uncounted sdk;
     json p = {{"fraction", std::clamp(fraction, 0.0, 1.0)}};
     if (!message.empty()) p["message"] = message;
     link_.notify("progress", p);
 }
 
-void Ctx::log(Level level, const std::string& message) {
+void Ctx::log(Level level, std::string_view message) {
+    const detail::Uncounted sdk;
     static constexpr std::string_view names[] = {"error", "warn", "info", "debug", "trace"};
     link_.notify("log", {{"level", names[static_cast<int>(level)]}, {"message", message}});
 }
@@ -159,7 +225,10 @@ thread_local Arena arena;
 
 }  // namespace
 
-void* Ctx::scratch_bytes(std::size_t n) { return arena.get(n); }
+void* Ctx::scratch_bytes(std::size_t n) {
+    const detail::Uncounted sdk;
+    return arena.get(n);
+}
 void Ctx::reset_scratch() noexcept { arena.block = arena.used = 0; }
 
 }  // namespace fem

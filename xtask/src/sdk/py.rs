@@ -696,6 +696,37 @@ fn port_table(list: &[Port]) -> String {
     }
 }
 
+/// `"name": Operation(...),` of a table.
+fn entry(o: &mut String, indent: &str, op: &Operation) {
+    let params: Vec<String> = op.params.iter().map(|(n, _)| quoted(n)).collect();
+    let i = format!("{indent}    ");
+    writeln!(
+        o,
+        "{i}{}: Operation(\n{i}    {},\n{i}    required={},\n{i}    params=[{}],\n{i}    inputs={},\n{i}    outputs={},\n{i}),",
+        quoted(&op.name),
+        quoted(&op.name),
+        literal(&Value::from(op.required)),
+        params.join(", "),
+        port_table(&op.inputs),
+        port_table(&op.outputs),
+    )
+    .unwrap();
+}
+
+/// The hooks of the kernel, with their signatures.
+fn hooks(s: &Schemas) -> String {
+    let mut o = header(
+        "hook/*/1.toml",
+        "The hooks of the kernel, for `@mod.hook(name)` (D-145).",
+    );
+    o.push_str("from __future__ import annotations\n\nfrom .interfaces import Operation, Port\n\n#: hook = its signature\nHOOKS: dict[str, Operation] = {\n");
+    for h in &s.hooks {
+        entry(&mut o, "", &h.operation);
+    }
+    o.push_str("}\n");
+    o
+}
+
 fn decorators(i: &Interface) -> String {
     let mut o = header(
         &format!("iface/{}/1.toml", i.ty),
@@ -721,18 +752,7 @@ fn decorators(i: &Interface) -> String {
     }
     o.push_str("    }\n    OPERATIONS = {\n");
     for op in &i.operations {
-        let params: Vec<String> = op.params.iter().map(|(n, _)| quoted(n)).collect();
-        writeln!(
-            o,
-            "        {}: Operation(\n            {},\n            required={},\n            params=[{}],\n            inputs={},\n            outputs={},\n        ),",
-            quoted(&op.name),
-            quoted(&op.name),
-            literal(&Value::from(op.required)),
-            params.join(", "),
-            port_table(&op.inputs),
-            port_table(&op.outputs),
-        )
-        .unwrap();
+        entry(&mut o, "    ", op);
     }
     o.push_str("    }\n");
     for op in &i.operations {
@@ -798,6 +818,7 @@ pub fn files(s: &Schemas) -> Result<Vec<(String, String)>, String> {
     let mut v = vec![
         ("codes.py".to_string(), codes(s)),
         ("services.py".into(), services(s)),
+        ("hooks.py".into(), hooks(s)),
         ("_pxf_types.py".into(), pxf_specs(&s.pxf)),
     ];
     for m in &s.modules {

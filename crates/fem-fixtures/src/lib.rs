@@ -18,6 +18,10 @@
 
 #![forbid(unsafe_code)]
 
+// tools/fixtures/tables.rs is also a part of the tests.
+#[cfg(test)]
+extern crate self as fem_fixtures;
+
 pub mod build;
 mod problems;
 pub mod systems;

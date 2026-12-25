@@ -18,6 +18,7 @@ const InterfaceSpec* interface_spec(std::string_view type) {
     if (type == "quadrature") return &quadrature::spec();
     if (type == "time_integrator") return &time_integrator::spec();
     if (type == "writer") return &writer::spec();
+    if (type == "provider") return &provider_spec();
     return nullptr;
 }
 

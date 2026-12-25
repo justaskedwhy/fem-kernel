@@ -13,12 +13,16 @@ from . import codes, pxf
 from ._pxf_types import TYPES
 from .batch import Batch, Pending
 from .errors import Cancelled, FemError
+from .helpers.values import Quantity
 from .interfaces._base import Operation, Port
 from .services import SERVICES, Core
 from .shm import ALIGN, DTYPES, NAMES, SegmentTable, address, parse_ref
 
 #: Copies into kernel memory above this size get a hint in dev mode (D-109).
 BIG_COPY = 64 * 1024 * 1024
+
+#: params of calls that are times
+TIMES = ("t", "t0", "dt", "t_end", "t_next_output")
 
 
 class Link(Protocol):
@@ -489,6 +493,19 @@ class Call:
     def state(self) -> State:
         """The state vectors of a time step."""
         return State(self.inputs.state)
+
+    @property
+    def time_unit(self) -> str:
+        """The unit of ``t``, ``dt`` and the other times of the call, such as "s";
+        "1" in a problem without units."""
+        return str(self._args.get("time_unit", "1"))
+
+    def quantity(self, name: str) -> Quantity:
+        """A time of the call with its unit: ``call.quantity("dt")``."""
+        if name not in TIMES or name not in self._args:
+            have = ", ".join(n for n in TIMES if n in self._args) or "none"
+            raise AttributeError(f"{self.operation} has no time {name!r}; it has: {have}")
+        return Quantity(float(self._args[name]), self.time_unit)
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):

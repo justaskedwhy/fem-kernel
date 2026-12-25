@@ -1,8 +1,9 @@
 //! Plan-time diagnostics: every check reports here, with the place in the
 //! problem file, and the run stops only after all checks ran (D-091, L-48).
 
+use fem_form::FormError;
 use fem_ids::{ErrorCode, codes};
-use fem_schema::diag::{Span, locate_in};
+use fem_schema::diag::{Span, locate_in, span};
 use fem_schema::{Diagnostic, Diagnostics, ErrorObject, Severity, closest, is_cut, suggest};
 
 /// What the user wrote: the files that make up a problem, and the values
@@ -120,9 +121,59 @@ impl Diags {
     /// An error object from another crate, at `path`.
     pub fn object(&mut self, e: &ErrorObject, path: &str) {
         let d = self.error(static_code(&e.code), path, e.message.clone());
-        if let Some(h) = &e.hint {
-            d.help = Some(h.clone());
+        d.help = e.hint.clone();
+    }
+
+    /// A warning a module or the host gave while planning.
+    pub fn warned(&mut self, w: &ErrorObject) {
+        let d = self.warn(static_code(&w.code), "", w.message.clone());
+        d.help = w.chain().find_map(|c| c.hint.clone());
+    }
+
+    /// An error of the form at `path`: fem-form names a place in the text of
+    /// the form, which becomes the place in the file.
+    pub fn form(&mut self, e: &FormError, path: &str) {
+        self.error(e.code(), path, e.message());
+        self.point_into_form();
+    }
+
+    /// Moves the last finding from a whole form to the part its message marks.
+    pub fn point_into_form(&mut self) {
+        let Some(d) = self.list.0.last_mut() else {
+            return;
+        };
+        let text = |s: &Span| {
+            let mut files = self.sources.files.iter();
+            files.find(|(name, _)| *name == s.file).map(|(_, t)| t)
+        };
+        let found = d.span.as_ref().and_then(|s| Some((s, text(s)?)));
+        let Some((at, m)) = found
+            .and_then(|(s, t)| Some((s, Marked::read(&d.message)?, t)))
+            .and_then(|(s, m, t)| {
+                let value = t.get(s.bytes.clone())?;
+                let mut lines = value.match_indices(m.line);
+                let (start, _) = lines.next().filter(|_| lines.next().is_none())?;
+                let start = s.bytes.start + start + m.start;
+                Some((span(&s.file, t, start..start + m.len), m))
+            })
+        else {
+            return;
+        };
+        let (what, better) = match m.what.split_once("; did you mean ") {
+            Some((w, b)) => (w, Some(format!("did you mean {b}"))),
+            None => (m.what, None),
+        };
+        let mut rest = m.rest.split("\n  = ");
+        let what = format!("{what}{}", rest.next().unwrap_or_default());
+        for note in rest {
+            match note.strip_prefix("help: ") {
+                Some(h) => d.help = Some(h.replace("\n        ", "\n")),
+                None => d.notes.push(note.to_string()),
+            }
         }
+        d.suggestion = better;
+        d.span = Some(at);
+        d.message = what;
     }
 
     /// Adds schema diagnostics of the document that the sources make.
@@ -183,11 +234,7 @@ impl Diags {
             .iter()
             .map(|d| {
                 serde_json::json!({
-                    "severity": match d.severity {
-                        Severity::Error => "error",
-                        Severity::Warning => "warning",
-                        Severity::Note => "note",
-                    },
+                    "severity": d.severity.name(),
                     "code": d.code.as_str(),
                     "path": d.path,
                     "file": d.span.as_ref().map(|s| &s.file).or(main),
@@ -205,6 +252,47 @@ impl Diags {
     /// The findings of one severity.
     pub fn of(&self, severity: Severity) -> impl Iterator<Item = &Diagnostic> {
         self.list.0.iter().filter(move |d| d.severity == severity)
+    }
+}
+
+/// A message of fem-form that marks a place:
+///
+/// ```text
+/// 1:16: unknown operator 'gard'
+///   inner(grad(u), gard(v))*dx = v*dx
+///                  ^^^^
+/// ```
+struct Marked<'a> {
+    what: &'a str,
+    /// The line of the form, and the bytes of it that are marked.
+    line: &'a str,
+    start: usize,
+    len: usize,
+    /// What follows the mark.
+    rest: &'a str,
+}
+
+impl Marked<'_> {
+    fn read(message: &str) -> Option<Marked<'_>> {
+        let (first, more) = message.split_once("\n  ")?;
+        let (line, marks) = more.split_once("\n  ")?;
+        let mut parts = first.splitn(3, ':');
+        let mut number = || parts.next()?.parse::<usize>().ok();
+        number()?;
+        number()?;
+        let what = parts.next()?.trim_start();
+        let (marks, rest) = marks.split_at(marks.find('\n').unwrap_or(marks.len()));
+        let before = marks.find('^')?;
+        let bytes = |n: usize| line.chars().take(n).map(char::len_utf8).sum::<usize>();
+        let start = bytes(before);
+        let len = bytes(marks.len()) - start;
+        Some(Marked {
+            what,
+            line,
+            start,
+            len,
+            rest,
+        })
     }
 }
 

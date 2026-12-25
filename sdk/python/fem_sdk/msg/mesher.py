@@ -44,7 +44,39 @@ class MesherGenerateResult(Open):
     warnings: list[dict[str, Any]] | None = None
 
 
+class MesherCountInputs(Open):
+    """Input ports of count."""
+
+
+
+class MesherCountOutputs(Open):
+    """Output ports of count."""
+
+
+
+class MesherCountParams(Open):
+    """Params of `run` for count."""
+
+    operation: Literal["count"]
+    call: int | None = None
+    stage: str | None = None
+    cores: int | None = None
+    files: dict[str, Any] | None = None
+    geometry: dict[str, Any]
+    inputs: MesherCountInputs | None = None
+
+
+class MesherCountResult(Open):
+    """Result of `run` for count."""
+
+    outputs: MesherCountOutputs | None = None
+    count: dict[str, Any]
+    metrics: dict[str, Any] | None = None
+    warnings: list[dict[str, Any]] | None = None
+
+
 #: operation = (params model, result model)
 OPERATIONS = {
     "generate": (MesherGenerateParams, MesherGenerateResult),
+    "count": (MesherCountParams, MesherCountResult),
 }

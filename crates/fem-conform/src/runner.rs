@@ -58,7 +58,8 @@ impl Options {
             return Err(ErrorObject::new(codes::HOST_MANIFEST, m));
         };
         let of = suites::common::TESTS.iter();
-        let of = of.chain(suite.tests).chain(suites::service::TESTS);
+        let of = of.chain(suite.tests).chain(suites::hook::TESTS);
+        let of = of.chain(suites::service::TESTS);
         let of: Vec<&Test> = of.collect();
         for id in &self.only {
             if !of.iter().any(|t| t.id == id) {

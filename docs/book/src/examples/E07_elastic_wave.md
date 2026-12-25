@@ -11,15 +11,22 @@ traction is free. The divergence-free field u = cos(√2 π t) (sin(πx) cos(πy
 |---|---|
 | `problem.toml` | Newmark with average acceleration, β = 1/4 and γ = 1/2 |
 | `central_difference.toml` | Central differences with a lumped mass matrix, explicit |
+| `central_difference_rate.toml` | The same for a wave driven by a load, with three time steps |
 
 **Check.** Newmark: the L2 error at t = 0.5 falls with order 2 in the time
 step, and the energy changes by less than 1e-6 of its value. Central
 differences: the L2 error at t = 0.5 is below 1e-3, with a step below the
-stability limit.
+stability limit, and falls with order 2 in the time step.
+
+The stability limit makes the time steps of central differences so small that
+the error of the mesh hides theirs. The order is therefore measured for u =
+(x(1 − x) cos(3πt), 0), which a load keeps going: Q2 has this shape exactly,
+and the error that is left comes from the time steps.
 
 **Source.** T. J. R. Hughes, *The Finite Element Method*, Dover, 2000, chapter
 9, for the order, the energy and the stability of the Newmark family. The
-exact solution is a shear mode of the square, checked by substitution.
+exact solutions are a shear mode of the square and a manufactured one, checked
+by substitution.
 
 ## `problem.toml`
 
@@ -166,4 +173,43 @@ u = { expr = [
 
 [expect]
 "error.l2" = { value = 0, atol = 1e-3 }
+```
+
+## `central_difference_rate.toml`
+
+```toml
+# E7 with central differences: the order in time. A load keeps the plate
+# swinging in a shape that Q2 has exactly, so what is left is the error of the
+# time steps.
+schema = "fem.problem/1.0"
+include = ["central_difference.toml"]
+
+[meta]
+name = "E7 elastic wave, order of central differences"
+description = "rho dt2(u) - div(sigma(u)) = f, a forced pressure wave with free-slip walls"
+
+[mesher]
+params = { cells = 16 }
+
+[coefficients]
+f = { expr = ["(6 - 9*pi^2*x*(1 - x))*cos(3*pi*t)", "0"] }
+
+[equations]
+weak_form = "rho*dot(dt2(u), v)*dx + inner(sigma, sym(grad(v)))*dx = dot(f, v)*dx"
+
+[initial.u]
+value = { expr = ["x*(1 - x)", "0"] }
+
+[time]
+end = 1
+dt0 = 0.01
+
+[expect.exact]
+u = { expr = ["x*(1 - x)*cos(3*pi*t)", "0"] }
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "time.dt0"
+levels = 3
+rate = { value = 2.0, tol = 0.1 }
 ```

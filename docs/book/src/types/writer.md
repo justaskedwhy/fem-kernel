@@ -33,7 +33,7 @@ What `[capabilities]` in the manifest can say:
 | `formats` | `string[]` | `[]` |  |
 | `links_run_file` | `bool` | `false` |  |
 | `max_cells` | `int` | `0` | Largest block the module accepts; 0 = no limit |
-| `node_ordering` | `"vtk", "gmsh", "pxf-1"` | `"vtk"` |  |
+| `node_ordering` | `string` | `"vtk"` | vtk, gmsh, pxf-1 or one that the problem file has in [mesh] node_orderings |
 | `time_series` | `bool` | `false` |  |
 
 ## What the kernel checks

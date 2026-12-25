@@ -1,5 +1,5 @@
 //! The tests: nine for every module, one file per module type, and the
-//! services a module provides.
+//! hooks and services a module provides.
 
 pub mod bc;
 pub mod common;
@@ -8,6 +8,7 @@ pub mod form_compiler;
 pub mod form_transform;
 pub mod formulation;
 pub mod function_space;
+pub mod hook;
 pub mod linalg;
 pub mod mesh_transform;
 pub mod mesher;
@@ -33,7 +34,7 @@ pub struct Suite {
 }
 
 /// Every module type with its suite.
-pub const SUITES: [(&str, Suite); 14] = [
+pub const SUITES: [(&str, Suite); 15] = [
     ("bc", bc::SUITE),
     ("element", element::SUITE),
     ("form_compiler", form_compiler::SUITE),
@@ -45,6 +46,7 @@ pub const SUITES: [(&str, Suite); 14] = [
     ("mesher", mesher::SUITE),
     ("monolithic", monolithic::SUITE),
     ("postprocessor", postprocessor::SUITE),
+    ("provider", hook::SUITE),
     ("quadrature", quadrature::SUITE),
     ("time_integrator", time_integrator::SUITE),
     ("writer", writer::SUITE),
@@ -58,7 +60,8 @@ pub fn of(ty: &str) -> Option<Suite> {
 /// Every test there is.
 pub fn all() -> impl Iterator<Item = &'static Test> {
     let own = SUITES.iter().flat_map(|(_, s)| s.tests);
-    common::TESTS.iter().chain(own).chain(service::TESTS)
+    let provided = hook::TESTS.iter().chain(service::TESTS);
+    common::TESTS.iter().chain(own).chain(provided)
 }
 
 /// Times the usual calls: seconds per operation, the best of three rounds.

@@ -55,6 +55,10 @@ struct InterfaceSpec {
     const OperationSpec* find(std::string_view operation) const;
 };
 
+/// The hooks of the kernel: fixed points inside a stage where it calls a module
+/// (D-145). `find("output.interpolate")` has the signature of one.
+const InterfaceSpec& hook_specs();
+
 /// The answer of a time step (D-101, D-103).
 struct StepResult {
     enum class Status { accepted, rejected, stop } status = Status::accepted;
@@ -101,6 +105,9 @@ public:
         const json& v = value(name);
         return v.is_null() ? std::move(fallback) : v.get<T>();
     }
+    /// The unit of `t`, `dt` and the other times of the call, such as "s"; "1" in a
+    /// problem without units.
+    std::string time_unit() const { return param<std::string>("time_unit", "1"); }
     template <class T>
     std::optional<T> maybe(const std::string& port) const {
         auto o = find(port);
@@ -188,6 +195,11 @@ protected:
     void provide(const std::string& name, const std::map<std::string, std::string>& outputs,
                  std::function<void(Ctx&, const In&, Out&)> fn);
 
+    /// Answers a hook of the kernel, as in `[[provides.hook]]` of the manifest; call it
+    /// in the constructor. A module of any type can:
+    /// `hook("output.interpolate", [](Ctx&, const In& in, Out& out) { ... })`.
+    void hook(const std::string& name, std::function<void(Ctx&, const In&, Out&)> fn);
+
     [[noreturn]] void not_implemented(std::string_view operation) const;
 
 private:
@@ -196,6 +208,18 @@ private:
     /// Texts that the specs point to.
     std::vector<std::unique_ptr<std::string>> names_;
 };
+
+/// The base of modules that fill no stage (`type = "provider"`): they have only the
+/// hooks and services that their constructor declares (D-145).
+class Provider : public Module {
+public:
+    const InterfaceSpec& interface() const final;
+    template <class X>
+    static std::vector<std::string> implemented() {
+        return {};
+    }
+};
+const InterfaceSpec& provider_spec();
 
 /// How a module is built and what it calls itself; `FEM_MODULE` fills it in.
 struct ModuleInfo {

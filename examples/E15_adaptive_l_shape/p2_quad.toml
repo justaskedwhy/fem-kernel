@@ -1,0 +1,16 @@
+# E15 with Q2, which needs more meshes until the corner is fine enough.
+schema = "fem.problem/1.0"
+include = ["problem.toml"]
+
+[meta]
+name = "E15 adaptive L-shape, Q2"
+
+[fields.u]
+space = { degree = 2 }
+
+[adapt]
+levels = 20
+
+[expect.convergence]
+skip = 13
+rate = { value = 2.0, tol = 0.1 }

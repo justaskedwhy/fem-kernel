@@ -1,0 +1,19 @@
+manifest_version = 1
+
+[module]
+id = "test.between"
+version = "0.1.0"
+type = "provider"
+license = "Apache-2.0"
+language = "cpp"
+
+[interface]
+implements = ["provider/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libbetween_T2.so"
+
+[[provides.hook]]
+name = "output.interpolate"
+states = 3

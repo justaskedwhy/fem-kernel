@@ -25,6 +25,7 @@ mod mesh;
 pub mod ordering;
 mod orient;
 mod poly;
+pub mod polygon;
 mod refcell;
 mod topology;
 

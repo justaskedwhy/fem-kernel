@@ -29,6 +29,22 @@ struct GenerateOut : Out {
     void refcells(const std::vector<fem::RefCell>& v) { Out::set("refcells", std::vector<fem::Object>(v.begin(), v.end())); }
 };
 
+/// The inputs of `count`.
+struct CountIn : In {
+    using In::In;
+    /// `files`: Params?.
+    fem::Params files() const { return fem::Params(In::value("files")); }
+    /// `geometry`: Params.
+    fem::Params geometry() const { return fem::Params(In::value("geometry")); }
+};
+
+/// The outputs of `count`.
+struct CountOut : Out {
+    using Out::Out;
+    /// `count`: Params.
+    void count(const std::map<std::string, double>& v) { Out::value("count", v); }
+};
+
 }  // namespace mesher
 
 /// The base of mesher modules: Builds a Mesh from the [geometry] table and optional files.
@@ -39,6 +55,11 @@ public:
     /// Outputs: mesh (Mesh), refcells (RefCell[]?).
     virtual void generate(Ctx& ctx, const mesher::GenerateIn& in, mesher::GenerateOut& out) = 0;
 
+    /// The size of the mesh without making it, for the memory estimate of fem check: { cells = { tri6 = 1200 }, nodes = 2500 }. Asked for while planning, with the capability counts. Optional.
+    /// Inputs: files (Params?), geometry (Params).
+    /// Outputs: count (Params).
+    virtual void count(Ctx& ctx, const mesher::CountIn& in, mesher::CountOut& out);
+
     const InterfaceSpec& interface() const final;
     json dispatch(Ctx& ctx, const std::string& operation, const json& params) final;
 
@@ -47,6 +68,11 @@ public:
     static std::vector<std::string> implemented() {
         std::vector<std::string> v;
         v.emplace_back("generate");
+        if constexpr (requires { &X::count; }) {
+            if (!std::is_same_v<decltype(&X::count), decltype(&Mesher::count)>) v.emplace_back("count");
+        } else {
+            v.emplace_back("count");
+        }
         return v;
     }
 };

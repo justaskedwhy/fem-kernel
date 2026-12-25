@@ -704,6 +704,13 @@ pub struct RunParams {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub t_next_output: ::std::option::Option<f64>,
+    #[doc = "The unit of t, dt, t0, t_end and t_next_output"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub time_unit: ::std::option::Option<::std::string::String>,
 }
 #[doc = "`RunResult`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, Eq, PartialEq)]

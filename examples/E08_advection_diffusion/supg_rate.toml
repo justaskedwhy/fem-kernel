@@ -1,9 +1,10 @@
-# E8 with a smooth solution: the rate of SUPG with Q1.
+# E8 with a layer at x = 1 next to a smooth part: the rate of SUPG with Q1 away
+# from the layer.
 schema = "fem.problem/1.0"
 
 [meta]
 name = "E8 advection-diffusion"
-description = "-eps laplace(u) + b . grad(u) = f with a smooth solution, SUPG"
+description = "-eps laplace(u) + b . grad(u) = f with a layer and a smooth part, SUPG"
 
 [units]
 system = "nondimensional"
@@ -29,7 +30,9 @@ weak_form = """
 [coefficients]
 eps = 1e-4
 b = { expr = ["1", "0"] }
-f = { expr = "2*pi^2*1e-4*sin(pi*x)*sin(pi*y) + pi*cos(pi*x)*sin(pi*y)" }
+f = { expr = """
+  (1e-4*1.25*pi^2*sin(pi*x/2) + 0.5*pi*cos(pi*x/2)
+   - 1e-4*pi^2*exp((x - 1)/1e-4))*sin(pi*y)""" }
 
 [[bc]]
 field = "u"
@@ -40,7 +43,11 @@ value = 0
 use = "fem.ref.direct@^1"
 
 [expect.exact]
-u = { expr = "sin(pi*x)*sin(pi*y)" }
+u = { expr = "(sin(pi*x/2) - exp((x - 1)/1e-4))*sin(pi*y)" }
+
+# The mesh never resolves the layer, so the errors count only left of x = 0.75.
+[expect]
+where = { expr = "0.75 - x" }
 
 [expect.convergence]
 quantity = "error.l2"

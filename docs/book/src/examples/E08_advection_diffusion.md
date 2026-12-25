@@ -11,18 +11,22 @@ over the whole domain there.
 |---|---|
 | `problem.toml` | The layer with SUPG, Q1 |
 | `dg.toml` | The layer with upwind discontinuous Galerkin, P1 |
-| `supg_rate.toml` | SUPG for the smooth solution sin(πx) sin(πy) |
-| `dg_rate.toml` | Upwind DG for the same smooth solution |
+| `supg_rate.toml` | SUPG for u = (sin(πx/2) − e^((x − 1)/ε)) sin(πy): a smooth part and the same kind of layer |
+| `dg_rate.toml` | Upwind DG for the same solution |
 
 **Check.** With the layer, the solution stays between −0.01 and 1.01, so the
-overshoot is below 1 %. For the smooth solution the error falls with order 2
-in the L2 norm and order 1 in the gradient, within 0.1.
+overshoot is below 1 %. For the second solution the error left of x = 0.75,
+away from the layer, falls with order 2 in the L2 norm and order 1 in the
+gradient, within 0.1, although no mesh resolves the layer. `where` in
+`[expect]` picks that part.
 
 **Source.** A. N. Brooks and T. J. R. Hughes, *Streamline
 upwind/Petrov–Galerkin formulations for convection dominated flows*, Comput.
 Methods Appl. Mech. Eng. 32 (1982) 199–259; D. A. Di Pietro and A. Ern,
-*Mathematical Aspects of Discontinuous Galerkin Methods*, Springer, 2012. The
-proven L2 order of both is p + 1/2; on uniform meshes such as these p + 1 is
+*Mathematical Aspects of Discontinuous Galerkin Methods*, Springer, 2012;
+C. Johnson, A. H. Schatz and L. B. Wahlbin, *Crosswind smear and pointwise
+errors in streamline diffusion finite element methods*, Math. Comp. 49 (1987)
+25–38, for why the layer does not spoil the rest. The proven L2 order of both is p + 1/2; on uniform meshes such as these p + 1 is
 seen.
 
 ## `problem.toml`
@@ -137,12 +141,13 @@ min = { value = 0, atol = 0.01 }
 ## `dg_rate.toml`
 
 ```toml
-# E8 with a smooth solution: the rate of upwind DG with P1.
+# E8 with a layer at x = 1 next to a smooth part: the rate of upwind DG with P1 away
+# from the layer.
 schema = "fem.problem/1.0"
 
 [meta]
 name = "E8 advection-diffusion"
-description = "-eps laplace(u) + b . grad(u) = f with a smooth solution, upwind DG"
+description = "-eps laplace(u) + b . grad(u) = f with a layer and a smooth part, upwind DG"
 
 [units]
 system = "nondimensional"
@@ -176,13 +181,19 @@ weak_form = """
 eps = 1e-4
 gamma0 = 10
 b = { expr = ["1", "0"] }
-f = { expr = "2*pi^2*1e-4*sin(pi*x)*sin(pi*y) + pi*cos(pi*x)*sin(pi*y)" }
+f = { expr = """
+  (1e-4*1.25*pi^2*sin(pi*x/2) + 0.5*pi*cos(pi*x/2)
+   - 1e-4*pi^2*exp((x - 1)/1e-4))*sin(pi*y)""" }
 
 [linalg.default]
 use = "fem.ref.direct@^1"
 
 [expect.exact]
-u = { expr = "sin(pi*x)*sin(pi*y)" }
+u = { expr = "(sin(pi*x/2) - exp((x - 1)/1e-4))*sin(pi*y)" }
+
+# The mesh never resolves the layer, so the errors count only left of x = 0.75.
+[expect]
+where = { expr = "0.75 - x" }
 
 [expect.convergence]
 quantity = "error.l2"
@@ -198,12 +209,13 @@ rate = { value = 1.0, tol = 0.1 }
 ## `supg_rate.toml`
 
 ```toml
-# E8 with a smooth solution: the rate of SUPG with Q1.
+# E8 with a layer at x = 1 next to a smooth part: the rate of SUPG with Q1 away
+# from the layer.
 schema = "fem.problem/1.0"
 
 [meta]
 name = "E8 advection-diffusion"
-description = "-eps laplace(u) + b . grad(u) = f with a smooth solution, SUPG"
+description = "-eps laplace(u) + b . grad(u) = f with a layer and a smooth part, SUPG"
 
 [units]
 system = "nondimensional"
@@ -229,7 +241,9 @@ weak_form = """
 [coefficients]
 eps = 1e-4
 b = { expr = ["1", "0"] }
-f = { expr = "2*pi^2*1e-4*sin(pi*x)*sin(pi*y) + pi*cos(pi*x)*sin(pi*y)" }
+f = { expr = """
+  (1e-4*1.25*pi^2*sin(pi*x/2) + 0.5*pi*cos(pi*x/2)
+   - 1e-4*pi^2*exp((x - 1)/1e-4))*sin(pi*y)""" }
 
 [[bc]]
 field = "u"
@@ -240,7 +254,11 @@ value = 0
 use = "fem.ref.direct@^1"
 
 [expect.exact]
-u = { expr = "sin(pi*x)*sin(pi*y)" }
+u = { expr = "(sin(pi*x/2) - exp((x - 1)/1e-4))*sin(pi*y)" }
+
+# The mesh never resolves the layer, so the errors count only left of x = 0.75.
+[expect]
+where = { expr = "0.75 - x" }
 
 [expect.convergence]
 quantity = "error.l2"

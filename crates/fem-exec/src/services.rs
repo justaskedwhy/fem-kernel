@@ -15,6 +15,7 @@ use fem_units::Unit;
 use serde_json::{Value, json};
 
 use crate::engine::{Engine, Handle, Res, store_err};
+use crate::step::{StepEquation, Sum};
 use crate::system::{At, Op, System};
 use fem_plan::expr::Expr;
 use fem_plan::units::Val;
@@ -286,6 +287,17 @@ impl Engine {
         Ok(cx.reply_obj(Arc::new(o)))
     }
 
+    fn sum(&self, sys: &System, terms: &[(f64, OpRef)]) -> Res<Sum> {
+        let (mut named, mut given) = (vec![], vec![]);
+        for (c, o) in terms {
+            match o {
+                OpRef::Named(n) => named.push((*c, n.clone())),
+                OpRef::Matrix(m) => given.push((*c, m.clone())),
+            }
+        }
+        Sum::new(sys, named, given)
+    }
+
     /// `sum c_k op_k` as a matrix or its action on `x`.
     fn combination(
         &self,
@@ -296,63 +308,16 @@ impl Engine {
     ) -> Res<Value> {
         let sys = self.system()?;
         let unit = sys.forms.unit();
-        let named: Vec<(f64, String)> = terms
-            .iter()
-            .filter_map(|(c, o)| match o {
-                OpRef::Named(n) => Some((*c, n.clone())),
-                _ => None,
-            })
-            .collect();
-        for (_, n) in &named {
-            sys.named(n)?;
-        }
-        let mats: Vec<(f64, Arc<CsrMatrix>)> = terms
-            .iter()
-            .filter_map(|(c, o)| match o {
-                OpRef::Matrix(m) => Some((*c, m.clone())),
-                _ => None,
-            })
-            .collect();
+        let sum = self.sum(&sys, terms)?;
+        let s = sys.clone();
         match x {
             Some(x) => {
                 check_len(&sys, &x, "x")?;
-                let s = sys.clone();
-                let xx = x.clone();
-                let mut y = self.par("assemble.action", move |ctx| {
-                    let ops: Vec<(f64, &str)> =
-                        named.iter().map(|(c, n)| (*c, n.as_str())).collect();
-                    s.named_action(ctx, &ops, &xx, t)
-                })?;
-                for (c, m) in &mats {
-                    let mx = fem_assembly::fold_vector(&sys.constraints(t, 0)?, &m.matvec(&x))
-                        .map_err(pxf_err)?;
-                    for (a, b) in y.iter_mut().zip(mx) {
-                        *a += c * b;
-                    }
-                }
+                let y = self.par("assemble.action", move |ctx| sum.action(&s, ctx, &x, t))?;
                 self.reply_vec(cx, &y, unit)
             }
             None => {
-                let s = sys.clone();
-                let only_objects = named.is_empty();
-                let mut a = self.par("assemble.matrix", move |ctx| s.named_matrix(ctx, named))?;
-                if !mats.is_empty() && only_objects {
-                    // Only objects: start from zero.
-                    a.data.iter_mut().for_each(|v| *v = 0.0);
-                }
-                for (c, m) in &mats {
-                    if m.pattern.indptr != a.pattern.indptr
-                        || m.pattern.indices != a.pattern.indices
-                    {
-                        return Err(bad(
-                            codes::ASSEMBLY_PATTERN_MISS,
-                            "a matrix object in a combination must have the system's pattern",
-                        ));
-                    }
-                    for (p, q) in a.data.iter_mut().zip(&m.data) {
-                        *p += c * q;
-                    }
-                }
+                let a = self.par("assemble.matrix", move |ctx| sum.matrix(&s, ctx))?;
                 self.reply_mat(cx, &a, unit)
             }
         }
@@ -660,13 +625,30 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         "core.nonlinear.solve",
         Box::new(|e, cx, a| {
             let sys = e.system()?;
-            if sys.forms.transient() {
-                return Err(bad(
-                    codes::FORM_UNSUPPORTED,
-                    "core.nonlinear.solve serves the stationary residual; time integrators build their Newton loop from core.assemble.*",
-                ));
-            }
             let u = values(cx, &a["u"])?;
+            check_len(&sys, &u, "u")?;
+            let given = !a["terms"].is_null() || !a["b"].is_null();
+            let step = match (sys.forms.transient(), given) {
+                (false, false) => None,
+                (true, true) => {
+                    let sum = e.sum(&sys, &terms(cx, &a)?)?;
+                    let b = opt_values(cx, &a["b"])?.unwrap_or_else(|| vec![0.0; sys.n()]);
+                    check_len(&sys, &b, "b")?;
+                    Some(StepEquation { sum, b })
+                }
+                (true, false) => {
+                    return Err(bad(
+                        codes::BATCH_TYPE_MISMATCH,
+                        "with time derivatives core.nonlinear.solve needs terms, the matrices of the step with their factors, and b, what the step knows already: it solves sum c_k op_k u + f(t, u) + b = 0",
+                    ));
+                }
+                (false, true) => {
+                    return Err(bad(
+                        codes::BATCH_TYPE_MISMATCH,
+                        "terms and b are for problems with time derivatives: this one has a residual of its own",
+                    ));
+                }
+            };
             // What the call leaves out comes from [nonlinear] (D-128).
             let mut limits = e.newton_settings();
             limits.atol = a["atol"].as_f64().unwrap_or(limits.atol);
@@ -678,7 +660,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             if let Some(n) = a["jacobian_every"].as_u64() {
                 limits.jacobian_every = u32::try_from(n).unwrap_or(u32::MAX);
             }
-            let (n, ok) = e.newton(cx.host, Some(cx), &slot(&a), &u, t_of(&a), limits)?;
+            let (n, ok) = e.newton(cx.host, Some(cx), &slot(&a), &u, t_of(&a), step, limits)?;
             let r = cx.put_as(&a["out"], e.vector(&n.u, sys.forms.state_unit())?)?;
             Ok(
                 json!({"ref": r, "converged": ok, "iterations": n.iterations(), "residuals": n.norms}),
@@ -923,9 +905,12 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
                     .iter()
                     .map(|v| v.as_f64().unwrap_or(0.0)),
             );
+            let mode = match a["sum"].as_str() {
+                Some("plain") => SumMode::Plain,
+                _ => SumMode::Kahan,
+            };
             let arr = e.with_store_ctx("history.combine", move |st, ctx| {
-                st.history_combine(ctx, h, &w, SumMode::Kahan)
-                    .map_err(store_err)
+                st.history_combine(ctx, h, &w, mode).map_err(store_err)
             })?;
             let unit = arr.meta().unit.unwrap_or(Unit::ONE);
             let v: Vec<f64> = arr.to_vec().map_err(pxf_err)?;

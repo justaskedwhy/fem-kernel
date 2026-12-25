@@ -42,7 +42,6 @@ struct LinalgFactorizeParams;
 struct LinalgMatvecParams;
 struct LinalgSolveParams;
 struct LinalgSolveResult;
-struct NonlinearSolveParams;
 struct NonlinearSolveResult;
 struct AssembleActionParams;
 struct AssembleLumpedParams;
@@ -52,6 +51,7 @@ struct Ref;
 struct HistoryEntry;
 struct HistoryReadResult;
 struct AssembleCombinationParams;
+struct NonlinearSolveParams;
 struct VectorCombineParams;
 struct VectorDotParams;
 struct VectorDotResult;
@@ -128,6 +128,8 @@ struct HistoryCombineParams {
     Handle handle{};
     /// Which vector of an entry with named vectors
     std::optional<std::string> name{};
+    /// How the entries are added up: kahan (without it) keeps the rounding errors out, plain does not (D-080)
+    std::optional<std::string> sum{};
     /// One per entry, the newest first
     std::vector<double> weights{};
 
@@ -445,23 +447,6 @@ struct LinalgSolveResult {
     json to_json() const;
 };
 
-struct NonlinearSolveParams {
-    std::optional<double> atol{};
-    std::optional<std::int64_t> jacobian_every{};
-    std::optional<bool> line_search{};
-    std::optional<std::int64_t> max_iters{};
-    std::optional<ObjId> out{};
-    std::optional<double> rtol{};
-    /// linalg slot name, default "default" (D-103, D-118)
-    std::optional<std::string> slot{};
-    std::optional<double> t{};
-    ObjId u{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static NonlinearSolveParams parse(const json& j, const std::string& at = "NonlinearSolveParams");
-    json to_json() const;
-};
-
 struct NonlinearSolveResult {
     bool converged{};
     std::int64_t iterations{};
@@ -561,6 +546,27 @@ struct AssembleCombinationParams {
 
     /// Reads and checks it; throws `schema.invalid`.
     static AssembleCombinationParams parse(const json& j, const std::string& at = "AssembleCombinationParams");
+    json to_json() const;
+};
+
+struct NonlinearSolveParams {
+    std::optional<double> atol{};
+    /// What the step knows already, such as -M u_old / dt; without it zero
+    std::optional<ObjId> b{};
+    std::optional<std::int64_t> jacobian_every{};
+    std::optional<bool> line_search{};
+    std::optional<std::int64_t> max_iters{};
+    std::optional<ObjId> out{};
+    std::optional<double> rtol{};
+    /// linalg slot name, default "default" (D-103, D-118)
+    std::optional<std::string> slot{};
+    std::optional<double> t{};
+    /// In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rhs of the TimeSystem
+    std::optional<std::vector<Term>> terms{};
+    ObjId u{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static NonlinearSolveParams parse(const json& j, const std::string& at = "NonlinearSolveParams");
     json to_json() const;
 };
 

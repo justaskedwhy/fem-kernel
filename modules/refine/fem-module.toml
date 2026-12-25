@@ -6,7 +6,7 @@ version = "1.0.0"
 type = "mesh_transform"
 license = "Apache-2.0"
 language = "rust"
-description = "Splits every cell uniformly, keeps cell and facet tags and returns the parent of every new cell."
+description = "Splits every cell, or with an indicator the cells with the largest errors; keeps tags and returns the parent of every new cell."
 
 [interface]
 implements = ["mesh_transform/1"]
@@ -22,14 +22,44 @@ library = "libfem_ref_refine.dylib"
 [capabilities]
 kinds = ["refine"]
 keeps_tags = true
+makes_hanging = true
 
 [parameters]
 type = "object"
 additionalProperties = false
 
 [parameters.properties.levels]
-description = "How many times every cell is split"
+description = "How many times every cell is split. With an indicator the chosen cells are split once"
 default = 1
 type = "integer"
 minimum = 0
 maximum = 12
+
+[parameters.properties.theta]
+description = "With an indicator: the share of the squared error that the cells to split have together. The smaller, the fewer cells per step"
+default = 0.5
+type = "number"
+exclusiveMinimum = 0
+maximum = 1
+
+[parameters.properties.sphere]
+description = "For a mesh of cells on the surface of a sphere: moves every point, old and new, to the sphere, so that finer meshes come closer to it. Numbers in the units of the mesh"
+type = "object"
+additionalProperties = false
+required = ["radius"]
+
+[parameters.properties.sphere.properties.radius]
+description = "Its radius"
+type = "number"
+exclusiveMinimum = 0
+
+[parameters.properties.sphere.properties.center]
+description = "Its centre"
+default = [0, 0, 0]
+type = "array"
+items = { type = "number" }
+minItems = 3
+maxItems = 3
+
+[conformance.not_for]
+"E07_elastic_wave/central_difference_rate" = "its steps are just below the stability limit of its own mesh, and cells of half the size halve that limit"

@@ -222,6 +222,13 @@ class MeshMetaFacetBlocksItem(Closed):
     order: Annotated[int, _F(ge=1, le=32)] | None = None
 
 
+class MeshTopologyMeta(Open):
+    """Which vertices, edges, facets and cells of a mesh belong together: the tables a function_space module lists in its capability `topology` (D-077). Table cells_edges has in row c the edges of cell c: tables/cells_edges/targets from offsets[c] to offsets[c+1]. Rows of cells follow the order of the reference cell, all others go up. The schema checks the header's meta; x-pxf lists the arrays."""
+
+    dim: Annotated[int, _F(ge=1, le=3)] = _F(description="Dimension of the cells. In 2D facets and edges are the same, in 1D facets and vertices")
+    tables: list[str] = _F(description="The tables that are here; one that does not exist in this dimension is left out")
+
+
 class OperatorMeta(Open):
     """A linear operator without a matrix (D-089): modules apply it with core.linalg.matvec. The schema checks the header's meta; x-pxf lists the arrays."""
 

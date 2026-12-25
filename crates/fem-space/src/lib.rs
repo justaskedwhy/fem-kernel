@@ -22,6 +22,7 @@ mod extraction;
 mod geometry;
 mod lagrange;
 mod poly;
+mod polygon;
 mod space;
 mod transfer;
 
@@ -31,8 +32,11 @@ pub use element::{BasisTable, Element, ElementSpec, LocalFunctionals, MapKind};
 pub use error::{Result, SpaceError};
 pub use extraction::Extraction;
 pub use geometry::{GeomTable, GeometryMap, NodeGeometry};
-pub use lagrange::Lagrange;
-pub use space::{BlockElements, Extractor, FunctionSpace, SpaceBuilder, SpaceParts, check};
+pub use lagrange::{Lagrange, Perms, nodal_perms};
+pub use polygon::{Polygonal, nodal};
+pub use space::{
+    BlockElements, EVALUATE_CELLS, Extractor, FunctionSpace, SpaceBuilder, SpaceParts, check,
+};
 pub use transfer::{CellMap, CellMapKind};
 
 #[cfg(test)]

@@ -49,11 +49,11 @@ fn against(
     if schema.is_empty() {
         if !given.is_empty() {
             let (table, what) = match at {
-                "geometry" => ("geometry", "this table is"),
-                _ => ("parameters", "these params are"),
+                "geometry" => ("geometry", "this table"),
+                _ => ("parameters", "the params"),
             };
             let m = format!(
-                "{who} declares no [{table}] in its manifest, so {what} not checked; the module may ignore keys of it"
+                "{what} of {who} cannot be checked; its manifest declares no [{table}], so it may ignore a misspelled key"
             );
             d.warn(warnings::PLAN_UNCHECKED_PARAMS, at, m);
         }
@@ -257,7 +257,7 @@ pub fn free_motion(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Di
             )
         };
         let m = format!(
-            "nothing holds {name}: {what} changes no equation, so the solution is not unique and the matrix is singular"
+            "nothing holds {name}; {what} changes no equation, so the solution is not unique and the matrix is singular"
         );
         let at = if any { "bc" } else { "equations.weak_form" };
         d.warn(warnings::PLAN_FREE_MOTION, at, m).help =
@@ -382,10 +382,20 @@ impl Tags {
 /// Settings that ask for something the chosen modules or the problem do not
 /// have: they would be accepted and do nothing.
 pub fn settings(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
-    let asked = doc.output.as_ref().and_then(|o| o.node_ordering);
+    let asked = doc.output.as_ref().and_then(|o| o.node_ordering.as_deref());
+    let known = pipe.orderings.names();
+    if let Some(o) = asked.filter(|o| !known.iter().any(|k| k == o)) {
+        let m = format!("there is no node ordering {o:?}");
+        let x = d.error(codes::PLAN_BAD_VALUE, "output.node_ordering", m);
+        x.help = Some(format!(
+            "it can be {}, or one from a file in [mesh] node_orderings",
+            known.join(", ")
+        ));
+        return;
+    }
     for w in pipe.writers.iter().filter(|_| asked.is_some()) {
         let own = w.record.capability("node_ordering").and_then(Json::as_str);
-        let asked = asked.map(|o| o.to_string()).unwrap_or_default();
+        let asked = asked.unwrap_or_default();
         if let Some(own) = own.filter(|o| *o != asked) {
             let m = format!(
                 "{} takes meshes in the {own} node ordering (capability node_ordering), not {asked}",
@@ -427,7 +437,7 @@ pub fn settings(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags
         let never = idle.iter().any(|(s, idle)| *idle && u.slot == *s);
         if never && !u.params.is_empty() {
             let m = format!(
-                "this problem never runs {}, so its params do nothing",
+                "these params do nothing; this problem never runs {}",
                 u.record.label()
             );
             d.warn(warnings::PLAN_IDLE_PARAMS, &format!("{}.params", u.slot), m);
@@ -599,7 +609,7 @@ pub fn finite_differences(forms: &Forms, d: &mut Diags) {
     }
     for name in found.into_keys() {
         let m = format!(
-            "the operator {name} has no derivative, so the Jacobian uses finite differences for it (allow_fd in its manifest); Newton may converge more slowly"
+            "the operator {name} has no derivative; the Jacobian uses finite differences for it (allow_fd in its manifest), and Newton may converge more slowly"
         );
         d.warn(warnings::FORM_FINITE_DIFFERENCE, "equations.weak_form", m);
     }

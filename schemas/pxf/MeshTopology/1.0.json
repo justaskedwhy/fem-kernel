@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://pxf/MeshTopology/1.0",
+  "title": "MeshTopologyMeta",
+  "description": "Which vertices, edges, facets and cells of a mesh belong together: the tables a function_space module lists in its capability `topology` (D-077). Table cells_edges has in row c the edges of cell c: tables/cells_edges/targets from offsets[c] to offsets[c+1]. Rows of cells follow the order of the reference cell, all others go up. The schema checks the header's meta; x-pxf lists the arrays.",
+  "type": "object",
+  "required": [
+    "dim",
+    "tables"
+  ],
+  "properties": {
+    "dim": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3,
+      "description": "Dimension of the cells. In 2D facets and edges are the same, in 1D facets and vertices"
+    },
+    "tables": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The tables that are here; one that does not exist in this dimension is left out"
+    }
+  },
+  "x-pxf": {
+    "type": "MeshTopology",
+    "version": "1.0",
+    "symbols": {},
+    "arrays": [
+      {
+        "path": "vertex_points",
+        "dtype": "i32",
+        "shape": [
+          "V"
+        ],
+        "required": true,
+        "unit": "index"
+      },
+      {
+        "path": "tables/*/offsets",
+        "dtype": "i64",
+        "shape": [
+          "R*+1"
+        ],
+        "required": false,
+        "unit": "index",
+        "offsets_into": "tables/*/targets"
+      },
+      {
+        "path": "tables/*/targets",
+        "dtype": "i32",
+        "shape": [
+          "K*"
+        ],
+        "required": false,
+        "unit": "index"
+      }
+    ]
+  }
+}

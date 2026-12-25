@@ -20,6 +20,6 @@ outputs  = { files = "FileList" }
 deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
 max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
 formats         = { type = "string[]", default = [] }
-node_ordering   = { type = "enum", values = ["vtk", "gmsh", "pxf-1"], default = "vtk" }
+node_ordering   = { type = "string", default = "vtk", description = "vtk, gmsh, pxf-1 or one that the problem file has in [mesh] node_orderings (D-017)" }
 time_series     = { type = "bool", default = false }
 links_run_file  = { type = "bool", default = false }

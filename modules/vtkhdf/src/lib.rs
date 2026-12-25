@@ -37,6 +37,9 @@ struct Cells {
     types: Vec<u8>,
 }
 
+/// The number VTK gives a polygon.
+const VTK_POLYGON: u8 = 7;
+
 impl Cells {
     fn read(mesh: &Obj<'_>, stop: Stop<'_>) -> Res<Cells> {
         let vtk = OrderingTable::vtk();
@@ -49,6 +52,16 @@ impl Cells {
         let list = mesh.meta()["cell_blocks"].as_array();
         for (b, m) in list.into_iter().flatten().enumerate() {
             let name = m["cell_type"].as_str().unwrap_or_default();
+            // Polygons are rings of any length, as in VTK.
+            if name == "polygon" {
+                let ends = mesh.i64(&format!("blocks/{b}/offsets"))?;
+                let ring = mesh.i32(&format!("blocks/{b}/vertices"))?;
+                let first = out.connectivity.len() as i64;
+                out.connectivity.extend(ring.iter().map(|&n| i64::from(n)));
+                out.offsets.extend(ends[1..].iter().map(|e| first + e));
+                out.types.extend(ends[1..].iter().map(|_| VTK_POLYGON));
+                continue;
+            }
             let path = format!("blocks/{b}/connectivity");
             if !mesh.has(&path) {
                 return Err(fail(
@@ -325,7 +338,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let m = Out::new(
             "Mesh",
-            json!({"dim": 2, "gdim": 2, "node_ordering": "vtk", "cell_blocks": [{"cell_type": "polygon"}]}),
+            json!({"dim": 2, "gdim": 2, "node_ordering": "vtk", "cell_blocks": [{"cell_type": "polyhedron"}]}),
         )
         .f64("points", &[1, 3], Some("m"), vec![0.0; 3]);
         let mut w = Loaded::<VtkHdf>::new(json!({})).unwrap();

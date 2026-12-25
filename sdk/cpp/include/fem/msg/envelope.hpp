@@ -280,6 +280,8 @@ struct RunParams {
     std::optional<double> t{};
     std::optional<double> t_end{};
     std::optional<double> t_next_output{};
+    /// The unit of t, dt, t0, t_end and t_next_output
+    std::optional<std::string> time_unit{};
     /// Fields this version does not know.
     json unknown = json::object();
 

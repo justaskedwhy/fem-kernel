@@ -7,6 +7,7 @@ use std::process::Command;
 
 use fem_host::{ModuleRecord, Origin, registry};
 use fem_ids::{Category, category_of, codes};
+use fem_schema::hook::OUTPUT_INTERPOLATE;
 use fem_schema::{ErrorObject, check_value};
 use serde_json::{Map, Value as Json};
 use toml::{Table, Value};
@@ -28,13 +29,15 @@ examples! {
     "E03_cooks_membrane": "cook.geo" "cook.msh" "nearly_incompressible.toml" "problem.toml";
     "E04_stokes": "problem.toml";
     "E06_heat": "bdf2.toml" "problem.toml";
-    "E07_elastic_wave": "central_difference.toml" "problem.toml";
+    "E07_elastic_wave": "central_difference.toml" "central_difference_rate.toml" "problem.toml";
     "E08_advection_diffusion": "dg.toml" "dg_rate.toml" "problem.toml" "supg_rate.toml";
     "E09_nonlinear_diffusion": "p1.toml" "problem.toml";
     "E10_neo_hookean": "problem.toml";
     "E11_thermoelasticity": "problem.toml";
     "E13_laplace_eigenvalues": "p1_tri.toml" "problem.toml";
     "E14_dg_poisson": "p2.toml" "problem.toml";
+    "E15_adaptive_l_shape": "p1_tri.toml" "p2_quad.toml" "problem.toml" "quad.msh" "tri.msh" "uniform.toml";
+    "E16_sphere": "p2.toml" "problem.toml" "sphere.msh" "sphere_p2.msh";
 }
 
 /// The names of the standard examples: `E01_poisson`, ...
@@ -254,7 +257,9 @@ impl Module<'_> {
                 if ty == "postprocessor" && !p.contains_key(&ty) {
                     return none("postprocessor");
                 }
-                if ty == "mesh_transform" && self.refines() {
+                let there = p.get(&ty).and_then(Value::as_array);
+                let there = there.is_some_and(|l| l.iter().any(|e| self.is(e)));
+                if ty == "mesh_transform" && !there && self.refines() {
                     fewer_levels(p);
                 }
                 let list = p.entry(ty).or_insert_with(|| Value::Array(vec![]));
@@ -270,6 +275,27 @@ impl Module<'_> {
                     }
                     None => list.push(self.slot(None).into()),
                 }
+            }
+            // Outputs that fall between the steps, for it to make.
+            "provider" if self.m.hook(OUTPUT_INTERPOLATE).is_some() => {
+                let dt = p.get("time").and_then(|t| t.get("dt0"));
+                let Some(dt) = dt.and_then(Value::as_float) else {
+                    return none("time steps");
+                };
+                let mut times = Table::new();
+                times.insert("every".into(), (2.7 * dt).into());
+                let output = at(p, &["output"]);
+                output.insert("times".into(), times.into());
+                output.insert("off_grid".into(), "interpolate".into());
+                // Without this it steps onto the times of the outputs.
+                let by = p.get("time_integrator").and_then(|t| t.get("use"));
+                let by = by.and_then(Value::as_str);
+                if by.is_some_and(|u| u.starts_with("fem.ref.bdf")) {
+                    let params = at(p, &["time_integrator", "params"]);
+                    params.insert("output".into(), "grid".into());
+                }
+                let s = self.slot(None);
+                at(p, &["hooks", "output"]).insert("interpolate".into(), s.into());
             }
             "form_compiler" => {
                 p.insert(ty, self.slot(None).into());

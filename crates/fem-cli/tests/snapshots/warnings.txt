@@ -1,33 +1,40 @@
-warning[plan.free_motion]: nothing holds u: a constant added to u changes no equation, so the solution is not unique and the matrix is singular
+warning[plan.free_motion]: nothing holds u
    ┌─ p.toml:17:13
    │
 17 │ weak_form = "inner(grad(u), grad(v))*dx = v*dx"
    │             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    │
+   = note: a constant added to u changes no equation, so the solution is not unique and the matrix is singular
    = help: fix u on some boundary with a [[bc]]
    = see: fem explain plan.free_motion
 
 0 errors, 1 warning.
 
-warning[plan.unchecked_params]: test.solver@0.1.0 declares no [parameters] in its manifest, so these params are not checked; the module may ignore keys of it
+warning[plan.unchecked_params]: the params of test.solver@0.1.0 cannot be checked
    ┌─ p.toml:26:10
    │
 26 │ params = { seed = 1 }
    │          ^^^^^^^^^^^^
    │
+   = note: its manifest declares no [parameters], so it may ignore a misspelled key
+   = help: Compare the params with the module's own text. As its author: list them in [parameters], then a misspelled one is found here.
    = see: fem explain plan.unchecked_params
 
-warning[registry.unpinned]: dev mode: running test.solver@0.1.0 anyway: test.solver@0.1.0 is not in modules.lock
+warning[registry.unpinned]: dev mode: running test.solver@0.1.0 anyway
+ = note: test.solver@0.1.0 is not in modules.lock
+ = help: run `fem conform` on it before you rely on the results
  = see: fem explain registry.unpinned
 
 0 errors, 2 warnings.
 
-warning[plan.idle_params]: this problem never runs fem.ref.eigen@1.0.0, so its params do nothing
+warning[plan.idle_params]: these params do nothing
    ┌─ p.toml:29:10
    │
 29 │ params = { rtol = 1e-6 }
    │          ^^^^^^^^^^^^^^^
    │
+   = note: this problem never runs fem.ref.eigen@1.0.0
+   = help: Take the params out, or the whole table.
    = see: fem explain plan.idle_params
 
 0 errors, 1 warning.
@@ -43,55 +50,78 @@ warning[units.mismatch]: the boundary value is in s, but 1 is needed here
 
 0 errors, 1 warning.
 
-warning[plan.initial_extra]: rate is not needed for time derivatives of order 1 and is ignored
+warning[plan.initial_extra]: rate is ignored
    ┌─ p.toml:34:8
    │
 34 │ rate = 0
    │        ^
    │
+   = note: an equation of order 1 in time does not need it
+   = help: Take the entry out: it has no effect.
    = see: fem explain plan.initial_extra
 
 0 errors, 1 warning.
 
-warning[plan.state_kept]: test.poisson@0.1.0 is not asked for new values of s, because it has no term rest; they stay as they start
+warning[plan.state_kept]: s stays as it starts
    ┌─ p.toml:24:7
    │
 24 │ use = "test.poisson@^0.1"
    │       ^^^^^^^^^^^^^^^^^^^
    │
+   = note: test.poisson@0.1.0 is not asked for new values, because it has no term rest
+   = help: As the author of the module: give it the term `rest`. Otherwise nothing, if the values are meant to stay.
    = see: fem explain plan.state_kept
 
-warning[registry.unpinned]: dev mode: running test.poisson@0.1.0 anyway: test.poisson@0.1.0 is not in modules.lock
+warning[registry.unpinned]: dev mode: running test.poisson@0.1.0 anyway
+ = note: test.poisson@0.1.0 is not in modules.lock
+ = help: run `fem conform` on it before you rely on the results
  = see: fem explain registry.unpinned
 
 0 errors, 2 warnings.
 
-warning[plan.output_dt_mismatch]: fem.ref.bdf@1.0.0 writes on its own step grid; output time(s) [0.0126] are not multiples of dt0 = 0.005, so they will be snapped to the nearest step (D-103)
+warning[plan.output_dt_mismatch]: output time(s) [0.0126] are not multiples of dt0 = 0.005
    ┌─ p.toml:43:9
    │
 43 │ times = { at = [0.0126] }
    │         ^^^^^^^^^^^^^^^^^
    │
+   = note: fem.ref.bdf@1.0.0 writes on its own step grid, so they will be snapped to the nearest step (D-103)
+   = help: Choose dt0 so that it divides the output times, or set off_grid = "interpolate" in [output].
    = see: fem explain plan.output_dt_mismatch
 
 0 errors, 1 warning.
-warning[output.snapped]: output at t = 0.0126 written from the step at t = 0.015 (off_grid = snap, D-103)
-  see: fem explain output.snapped
+warning[output.snapped]: output at t = 0.0126 written from the step at t = 0.015
+ = note: off_grid = "snap" takes the nearest step (D-103)
+ = help: Usually nothing. For values at the exact times, set off_grid = "interpolate" in [output].
+ = see: fem explain output.snapped
 
-warning[plan.unchecked_params]: test.solver@0.1.0 declares no [parameters] in its manifest, so these params are not checked; the module may ignore keys of it
+warning[plan.unchecked_params]: the params of test.solver@0.1.0 cannot be checked
    ┌─ p.toml:26:10
    │
 26 │ params = { nan = true }
    │          ^^^^^^^^^^^^^^
    │
+   = note: its manifest declares no [parameters], so it may ignore a misspelled key
+   = help: Compare the params with the module's own text. As its author: list them in [parameters], then a misspelled one is found here.
    = see: fem explain plan.unchecked_params
 
-warning[registry.unpinned]: dev mode: running test.solver@0.1.0 anyway: test.solver@0.1.0 is not in modules.lock
+warning[registry.unpinned]: dev mode: running test.solver@0.1.0 anyway
+ = note: test.solver@0.1.0 is not in modules.lock
+ = help: run `fem conform` on it before you rely on the results
  = see: fem explain registry.unpinned
 
 0 errors, 2 warnings.
-warning[linalg.fallback]: linalg.default: test.solver@^0.1 failed (linalg.singular: linalg.default gave NaN for unknown 12, so the matrix has no usable inverse); going on with its fallback fem.ref.direct@^1
-  see: fem explain linalg.fallback
+warning[linalg.fallback]: linalg.default: test.solver@^0.1 failed
+ = note: going on with its fallback fem.ref.direct@^1
+ = caused by [linalg.singular]: linalg.default gave NaN for unknown 12; the matrix has no usable inverse
+ = help: The result is good. If it happens at every step, put the fallback into `use` and save the failed tries.
+ = see: fem explain linalg.fallback
 
-warning[store.resume_outputs]: the run resumed from ended without results.h5; its earlier outputs are missing here
-  see: fem explain store.resume_outputs
+warning[adapt.tolerance]: the error estimate is 6.262e-2 after 2 meshes, above the tolerance 1.000e-9
+ = help: Allow more meshes or cells, use elements of a higher degree, or accept a larger error.
+ = see: fem explain adapt.tolerance
+
+warning[store.resume_outputs]: the run resumed from ended without results.h5
+ = note: its earlier outputs are missing here
+ = help: Its earlier outputs cannot be had back; the new run has those from the checkpoint on.
+ = see: fem explain store.resume_outputs

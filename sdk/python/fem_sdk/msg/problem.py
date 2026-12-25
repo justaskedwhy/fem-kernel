@@ -10,6 +10,17 @@ from pydantic import Field as _F
 from ._base import Closed, Open
 
 
+class Adapt(Closed):
+    """Solves again and again, with smaller cells where a postprocessor finds the error large"""
+
+    field: str | None = _F(default=None, description="The field whose error counts. Needed when there are several")
+    indicator: str | None = _F(default=None, description="The postprocessor whose indicator counts, by the last part of its id. Needed when several give one")
+    levels: Annotated[int, _F(ge=1)] | None = _F(default=None, description="The most meshes to solve on, the first one included")
+    max_cells: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Stop when the mesh has this many cells")
+    refine: Slot | None = _F(default=None, description="The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out")
+    tolerance: float | None = _F(default=None, description="Stop when the estimate of the whole error is this small, in the unit of the postprocessor's indicator")
+
+
 class Bc(Closed):
     """Boundary data; no use = the kernel's default bc module (D-097, D-104)"""
 
@@ -43,10 +54,11 @@ class Convergence(Open):
     """Runs the problem at several levels and checks how fast an error falls (D-104, P-10)"""
 
     __pydantic_extra__: dict[str, RateCheck]
-    levels: Annotated[int, _F(ge=2)] | None = _F(default=None, description="How many levels to run, the problem as written first")
+    levels: Annotated[int, _F(ge=2)] | None = _F(default=None, description="How many levels to run, the problem as written first. Not with vary = \"adapt\", where [adapt] says it")
     quantity: str = _F(description="error.l2 or error.h1; .<field> picks a field")
     rate: Rate = _F(description="The order to find")
-    vary: Literal["mesh.refine", "time.dt0"] = _F(description="What is halved from level to level: cells or the time step")
+    skip: Annotated[int, _F(ge=0)] | None = _F(default=None, description="How many of the first levels the rate leaves out, where the mesh is still too coarse to show it")
+    vary: Literal["mesh.refine", "time.dt0", "adapt"] = _F(description="What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt]")
 
 
 class Dev(Closed):
@@ -109,6 +121,18 @@ class Field(Closed):
     units: str | None = _F(default=None, description="Unit of the field (D-015)")
 
 
+class Hooks(Closed):
+    """One table per hook"""
+
+    output: HooksOutput | None = None
+
+
+class HooksOutput(Closed):
+    """The hooks of the output"""
+
+    interpolate: Slot | None = _F(default=None, description="The values at an output time between two steps, with [output] off_grid = \"interpolate\". Without this table the time integrator answers when it provides the hook, else fem.ref.interp")
+
+
 class Initial(Open):
     """Initial data for one field: value, rate, d2, ... and method (D-036)"""
 
@@ -127,6 +151,7 @@ class Memory(Closed):
 class Mesh(Closed):
     """Mesh settings"""
 
+    node_orderings: list[str] | None = _F(default=None, description="Files with other orders of the nodes in a cell, for meshers and writers that use one the kernel does not have (D-017)")
     topology: Literal["declared", "on_demand"] | None = _F(default=None, description="When edges, faces and their neighbours are found. declared: before the solve, from what the space and the forms say they need. on_demand: at their first use (D-077)")
 
 
@@ -170,9 +195,10 @@ class Nonlinear(Closed):
 class Output(Closed):
     """Output settings"""
 
+    compression: Annotated[int, _F(ge=0, le=9)] | None = _F(default=None, description="Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small")
     fields: list[str] | None = _F(default=None, description="Fields to write; without it all")
-    node_ordering: Literal["vtk", "gmsh"] | None = _F(default=None, description="Order of the nodes in a cell, in the files; without it the one the writer takes (D-017)")
-    off_grid: Literal["snap", "interpolate"] | None = _F(default=None, description="An output time between two steps: snap takes the nearest step, interpolate asks the time integrator (D-103)")
+    node_ordering: str | None = _F(default=None, description="Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes (D-017)")
+    off_grid: Literal["snap", "interpolate"] | None = _F(default=None, description="An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)")
     times: Union[OutputTimes1, OutputTimes2, OutputTimes3] | None = _F(default=None, description="Output times; without them the start and the end only (D-103)")
 
 
@@ -191,6 +217,7 @@ class OutputTimes3(Closed):
 class ProblemFile(Closed):
     """problem.toml: what to solve, which module fills each slot, and how the run behaves."""
 
+    adapt: Adapt | None = None
     bc: list[Bc] | None = _F(default=None, description="Prescribed values on parts of the boundary")
     cell_type: list[Slot] | None = _F(default=None, description="Modules registering extra reference cells (D-042)")
     checkpoint: Checkpoint | None = _F(default=None, description="When the state is saved, to go on with `fem run --resume`")
@@ -206,6 +233,7 @@ class ProblemFile(Closed):
     form_compiler: Slot | None = _F(default=None, description="The module that compiles the weak form; without one the kernel evaluates it itself")
     form_transform: list[Slot] | None = _F(default=None, description="Weak-form rewrites, run in order (D-028)")
     geometry: dict[str, Any] | None = _F(default=None, description="Free-form, passed to the mesher as JSON params (D-097)")
+    hooks: Hooks | None = _F(default=None, description="Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)")
     include: list[str] | None = _F(default=None, description="Files merged into this one; the same key in two files is an error (D-104)")
     initial: dict[str, Initial] | None = _F(default=None, description="Initial data per field (D-036)")
     linalg: dict[str, Slot] | None = _F(default=None, description="Named linalg slots; default is required when any solve happens (D-103, D-118)")
@@ -245,6 +273,7 @@ class ProblemFileExpect(Open):
     __pydantic_extra__: dict[str, Expect]
     convergence: Convergence | None = _F(default=None, description="Runs the problem at several levels and checks how fast an error falls")
     exact: dict[str, Value] | None = _F(default=None, description="Exact solution per field, for error.l2 and error.h1")
+    where: Value | None = _F(default=None, description="error.l2 and error.h1 count only the points where this is positive, such as { expr = \"0.75 - x\" } to leave out a boundary layer")
 
 
 class Quantity3(Closed):

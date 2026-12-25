@@ -1,0 +1,19 @@
+[package]
+name = "fem-ref-interp"
+description = "Reference provider of output.interpolate: the solution between two steps."
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+fem-module-rt.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

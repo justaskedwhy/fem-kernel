@@ -93,6 +93,19 @@
         ],
         "required": false,
         "unit": "dimensionless"
+      },
+      {
+        "path": "face_perms",
+        "dtype": "i32",
+        "shape": [
+          "F",
+          8,
+          "K"
+        ],
+        "required": false,
+        "unit": "index",
+        "index_of": "K",
+        "description": "For elements in 3D with K > 1 dofs per face (D-024); without it their order follows from ref_dof_points. Of face f seen with orientation code c, the face's own dof (0 to K - 1) that is the j-th one in the canonical orientation. A code is 2 r + s: r is the place of the lowest global vertex walking around the face, s is 1 when the next vertex is higher than the previous one. Triangles have codes 0 to 5."
       }
     ]
   }

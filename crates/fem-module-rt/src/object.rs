@@ -334,3 +334,37 @@ impl Out {
         }))
     }
 }
+
+/// The dofs of each cell, whatever way the map stores them.
+#[derive(Debug)]
+pub struct CellDofs<'a> {
+    all: &'a [i32],
+    offsets: Option<&'a [i64]>,
+    width: usize,
+}
+
+impl<'a> CellDofs<'a> {
+    /// Reads a `DofMap`.
+    pub fn read(o: &Obj<'a>) -> Res<CellDofs<'a>> {
+        if o.has("cell_dofs") {
+            return Ok(CellDofs {
+                all: o.i32("cell_dofs")?,
+                offsets: None,
+                width: o.shape("cell_dofs")?[1],
+            });
+        }
+        Ok(CellDofs {
+            all: o.i32("dofs")?,
+            offsets: Some(o.i64("offsets")?),
+            width: 0,
+        })
+    }
+
+    /// Those of cell `c`, over all blocks.
+    pub fn cell(&self, c: usize) -> &'a [i32] {
+        match self.offsets {
+            Some(o) => &self.all[o[c] as usize..o[c + 1] as usize],
+            None => &self.all[c * self.width..(c + 1) * self.width],
+        }
+    }
+}

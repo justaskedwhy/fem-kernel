@@ -62,6 +62,29 @@ develop.
 | `ctx.check_cancel()` | for long loops: throws when the user stops the run. Nothing else can stop a T2 module |
 | `throw fem::Error(fem::codes::linalg::singular, "...")` | what went wrong, with a [code](../reference/errors.md) |
 
+`in.dt()` and other times are plain numbers; `in.time_unit()` is their unit.
+
+A function that the kernel calls for every block of cells, such as `eval_cells`, runs thousands
+of times. With `--dev` the kernel warns once when it asks for a service, starts a batch or takes
+memory with `ctx.alloc` there. Do that in `configure` instead. The warning is in the run's
+`log.jsonl`, and with `-v` on the console.
+
+A dev build also finds memory from the heap: `new`, or a `std::vector` that grows. Configure with
+`-DCMAKE_BUILD_TYPE=RelWithDebInfo`, or `Debug`, and `--dev` warns once for each place, with the
+number of allocations in one batch and a command that shows the line. A compiler that copies
+a line, as when it unrolls a loop, makes several places of it. Take such memory with
+`ctx.scratch<double>(n)`, which is reused from batch to batch. In an optimised build the line is
+that of your code; a `Debug` build often names the inside of the standard library.
+
+The count comes from an `operator new` and `delete` that `fem_add_module` puts into dev builds of
+the module, for it alone. Three things to know:
+
+- `malloc` in C code, such as a library that you link, does **not** go through them and is not
+  seen. Neither are allocations in threads that `eval_cells` starts.
+- A module that replaces `operator new` itself keeps its own and builds as before, but its memory
+  is not counted. `-DFEM_SDK_COUNT_ALLOCS=OFF` leaves the counter out altogether.
+- A `Release` build, as `fem modules add` makes it, never has the counter.
+
 `fem/eigen.hpp` and `fem/petsc.hpp` show the kernel's vectors and matrices to Eigen and PETSc
 without copies.
 
@@ -80,7 +103,12 @@ FEM_TEST(agrees_with_the_weak_form) {
 FEM_TEST_MAIN
 ```
 
-`reference` asks the kernel's own evaluator. `fem_add_conformance_tests()` adds `fem conform`
+`reference` asks the kernel's own evaluator. `fixtures::cell_batch("cube_hex")` gives the cells
+of a mesh of the kernel's own tests instead of random ones, and `fixtures::names()` lists the
+meshes. `FakeKernel` also takes the folder of a module, and then reads its manifest and finds the
+library. `#include <fem/replay.hpp>` makes the calls of a
+[failed test](testing.md#a-test-that-fails) again, under a debugger if you like; that header needs
+HDF5. `fem_add_conformance_tests()` adds `fem conform`
 and the standard examples to `ctest` when `fem` is on the PATH, and
 `fem::testing::conformance(folder, "strict")` does the first inside a test.
 

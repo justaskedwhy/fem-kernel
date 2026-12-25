@@ -102,11 +102,12 @@ json HistoryCloseParams::to_json() const {
 }
 
 HistoryCombineParams HistoryCombineParams::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"first", "handle", "name", "weights"}, true);
+    const Fields f(j, at, {"first", "handle", "name", "sum", "weights"}, true);
     HistoryCombineParams o;
     f.maybe("first", o.first, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.need("handle", o.handle, [](const json& j, const std::string& at) { return parse_Handle(j, at); });
     f.maybe("name", o.name, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("sum", o.sum, [](const json& j, const std::string& at) { return get_choice(j, at, {"kahan", "plain"}); });
     f.need("weights", o.weights, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); }); });
     return o;
 }
@@ -116,6 +117,7 @@ json HistoryCombineParams::to_json() const {
     put(o, "first", first);
     put(o, "handle", handle);
     put(o, "name", name);
+    put(o, "sum", sum);
     put(o, "weights", weights);
     return o;
 }
@@ -612,35 +614,6 @@ json LinalgSolveResult::to_json() const {
     return o;
 }
 
-NonlinearSolveParams NonlinearSolveParams::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"atol", "jacobian_every", "line_search", "max_iters", "out", "rtol", "slot", "t", "u"}, true);
-    NonlinearSolveParams o;
-    f.maybe("atol", o.atol, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
-    f.maybe("jacobian_every", o.jacobian_every, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
-    f.maybe("line_search", o.line_search, [](const json& j, const std::string& at) { return get_bool(j, at); });
-    f.maybe("max_iters", o.max_iters, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
-    f.maybe("out", o.out, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
-    f.maybe("rtol", o.rtol, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
-    f.maybe("slot", o.slot, [](const json& j, const std::string& at) { return get_text(j, at); });
-    f.maybe("t", o.t, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
-    f.need("u", o.u, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
-    return o;
-}
-
-json NonlinearSolveParams::to_json() const {
-    json o = json::object();
-    put(o, "atol", atol);
-    put(o, "jacobian_every", jacobian_every);
-    put(o, "line_search", line_search);
-    put(o, "max_iters", max_iters);
-    put(o, "out", out);
-    put(o, "rtol", rtol);
-    put(o, "slot", slot);
-    put(o, "t", t);
-    put(o, "u", u);
-    return o;
-}
-
 NonlinearSolveResult NonlinearSolveResult::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"converged", "iterations", "ref", "residuals"}, true);
     NonlinearSolveResult o;
@@ -795,6 +768,39 @@ json AssembleCombinationParams::to_json() const {
     put(o, "mode", mode);
     put(o, "terms", terms);
     put(o, "x", x);
+    return o;
+}
+
+NonlinearSolveParams NonlinearSolveParams::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"atol", "b", "jacobian_every", "line_search", "max_iters", "out", "rtol", "slot", "t", "terms", "u"}, true);
+    NonlinearSolveParams o;
+    f.maybe("atol", o.atol, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("b", o.b, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
+    f.maybe("jacobian_every", o.jacobian_every, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
+    f.maybe("line_search", o.line_search, [](const json& j, const std::string& at) { return get_bool(j, at); });
+    f.maybe("max_iters", o.max_iters, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
+    f.maybe("out", o.out, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
+    f.maybe("rtol", o.rtol, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("slot", o.slot, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("t", o.t, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("terms", o.terms, [](const json& j, const std::string& at) { return get_list(j, at, 1, {}, [](const json& j, const std::string& at) { return parse_Term(j, at); }); });
+    f.need("u", o.u, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
+    return o;
+}
+
+json NonlinearSolveParams::to_json() const {
+    json o = json::object();
+    put(o, "atol", atol);
+    put(o, "b", b);
+    put(o, "jacobian_every", jacobian_every);
+    put(o, "line_search", line_search);
+    put(o, "max_iters", max_iters);
+    put(o, "out", out);
+    put(o, "rtol", rtol);
+    put(o, "slot", slot);
+    put(o, "t", t);
+    put(o, "terms", terms);
+    put(o, "u", u);
     return o;
 }
 

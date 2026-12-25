@@ -53,6 +53,33 @@ fn function_space_modules_rebuild_e1() {
     }
 }
 
+/// The tables a function_space module lists in its manifest are there before
+/// the spaces are, and reach the module (D-077).
+#[test]
+fn function_space_modules_get_the_mesh_tables_they_name() {
+    let caps = |list: &str| format!("[capabilities]\ntopology = [{list}]\n");
+    let p = Project::new()
+        .module(
+            "test.space_edges",
+            "function_space",
+            // In 2D the last is a table of edges to themselves.
+            &caps("\"cells_edges\", \"edges_vertices\", \"edges_cells\", \"facets_edges\""),
+        )
+        .module("test.space", "function_space", &caps("\"cells_corners\""));
+    let e1 = example("E01_poisson/problem.toml");
+    let use_module = |m: &str| {
+        let space = format!("space = {{ degree = 1, function_space = \"{m}@^0.1\" }}");
+        with(&e1, "space = { degree = 1 }", &space)
+    };
+    let kernel = p.run("kernel", &e1);
+    let r = p.run("edges", &use_module("test.space_edges"));
+    same_errors(&kernel, &r, 1e-9);
+    assert_eq!(r["stats"]["undeclared_topology"], serde_json::json!([]));
+    let said = p.refused("corners", &use_module("test.space"));
+    assert!(said.contains("cells_corners"), "{said}");
+    assert!(said.contains("host.manifest"), "{said}");
+}
+
 /// u = x t^2, which Newmark's average acceleration gives exactly.
 const WAVE: &str = r#"
 schema = "fem.problem/1.0"
@@ -366,6 +393,28 @@ fn one_module_replaces_several_stages() {
     assert!(e.contains("one per mesh node and component are 25"), "{e}");
     let e = wrong("ordering = \"nobody\"");
     assert!(e.contains("nobody"), "{e}");
+    // An ordering the kernel does not have comes from a file (D-017).
+    let corners = "[[1, 0, 0], [0, 1, 0], [0, 0, 0]]";
+    let table = format!("{{\"ordering\": \"lastfirst\", \"cells\": {{\"tri3\": {corners}}}}}");
+    std::fs::write(p.path().join("lastfirst.json"), table).unwrap();
+    let own = "[monolithic]\nuse = \"test.whole@^0.1\"\nparams = { ordering = \"lastfirst\" }\n\
+               [mesh]\nnode_orderings = [\"lastfirst.json\"]\n";
+    let more = "[output]\ncompression = 9\n";
+    let r = p.run("lastfirst", &(e1.clone() + own + more));
+    same_errors(&kernel, &r, 0.02);
+    let e = p.refused(
+        "no_ordering",
+        &(e1.clone() + "[output]\nnode_ordering = \"x\"\n"),
+    );
+    assert!(
+        e.contains("gmsh, pxf-1") || e.contains("pxf-1, gmsh, vtk"),
+        "{e}"
+    );
+    let e = p.refused(
+        "no_file",
+        &(e1.clone() + &own.replace("lastfirst.json", "x.json")),
+    );
+    assert!(e.contains("plan.file") && e.contains("x.json"), "{e}");
     // And so is the range.
     let range = |list: &str| {
         let t = format!("[[span]]\nuse = \"test.whole@^0.1\"\nreplaces = [{list}]\n");
@@ -1166,7 +1215,7 @@ fn a_formulation_module_keeps_state_at_the_quadrature_points() {
     let o = p.fem("none", &slot("test.heat_none", ""), &[]);
     let said = text(&o);
     assert!(
-        said.contains("not asked for new values of n, last"),
+        said.contains("plan.state_kept") && said.contains("n, last stays as it starts"),
         "{said}"
     );
 }

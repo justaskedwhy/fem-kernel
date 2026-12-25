@@ -7,9 +7,13 @@
 # manifest looks for them. The module's id and version come from the manifest,
 # next to CMakeLists.txt unless MANIFEST says otherwise.
 #
+# In the build types Debug and RelWithDebInfo the module also counts the memory that
+# eval_cells takes from the heap, and says so with --dev. FEM_SDK_COUNT_ALLOCS=OFF turns
+# that off, for a module with an operator new of its own.
+#
 # fem_add_module_test(<name> SOURCES <files...> [MODULE <module>] [LIBRARIES <targets...>])
 #
-# Builds a test program for ctest. FEM_MODULE_FILE is the path of the module, for
+# Builds a test program for ctest, unless BUILD_TESTING is OFF, as in `fem modules add`. FEM_MODULE_FILE is the path of the module, for
 # fem::testing::FakeKernel.
 #
 # fem_add_conformance_tests([FOLDER <module folder>])
@@ -19,6 +23,9 @@
 # examples, which take minutes and have the label `examples`:
 #     ctest --test-dir build -LE examples       all but the examples
 #     ctest --test-dir build -L examples        only them
+
+option(FEM_SDK_COUNT_ALLOCS
+  "In Debug and RelWithDebInfo builds, count the memory that eval_cells takes, for a warning with --dev" ON)
 
 set(_fem_cmake_dir "${CMAKE_CURRENT_LIST_DIR}")
 
@@ -74,6 +81,11 @@ function(fem_add_module name)
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
   target_link_libraries(${name} PRIVATE FemSDK::sdk ${arg_LIBRARIES})
+  if(FEM_SDK_COUNT_ALLOCS)
+    # Replaces operator new and delete in this module; never in a release build.
+    target_sources(${name} PRIVATE
+      "$<$<CONFIG:Debug,RelWithDebInfo>:${_fem_cmake_dir}/count_allocs.cpp>")
+  endif()
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # The module brings its own C++ runtime, so that it runs next to modules and a
     # kernel built with other compilers, and shows only its C entry point.
@@ -89,6 +101,9 @@ endfunction()
 
 function(fem_add_module_test name)
   cmake_parse_arguments(PARSE_ARGV 1 arg "" "MODULE" "SOURCES;LIBRARIES")
+  if(DEFINED BUILD_TESTING AND NOT BUILD_TESTING)
+    return()
+  endif()
   add_executable(${name} ${arg_SOURCES})
   target_link_libraries(${name} PRIVATE FemSDK::sdk ${arg_LIBRARIES})
   target_compile_definitions(${name} PRIVATE "FEM_REFERENCE_LIBRARY=\"${FEM_REFERENCE_LIBRARY}\"")
@@ -103,6 +118,9 @@ endfunction()
 
 function(fem_add_conformance_tests)
   cmake_parse_arguments(PARSE_ARGV 0 arg "" "FOLDER" "")
+  if(DEFINED BUILD_TESTING AND NOT BUILD_TESTING)
+    return()
+  endif()
   if(NOT arg_FOLDER)
     set(arg_FOLDER "${CMAKE_CURRENT_SOURCE_DIR}")
   endif()

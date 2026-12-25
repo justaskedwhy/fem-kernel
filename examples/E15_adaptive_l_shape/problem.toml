@@ -1,0 +1,54 @@
+# E15: the Laplace equation on an L-shaped domain. The gradient grows without
+# bound at the inner corner, so with equal cells the error falls with h^(2/3) only. Cells split
+# where the error is large get it back. Q1 on quadrilaterals with hanging nodes.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E15 adaptive L-shape"
+description = "laplace(u) = 0 on (-1, 1)^2 without its lower right quarter, u = r^(2/3) sin(2 theta / 3)"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+files = ["quad.msh"]
+unit = "1"
+
+[mesher]
+use = "fem.ref.gmsh@^1"
+
+[fields.u]
+space = { degree = 1 }
+units = "1"
+
+[equations]
+weak_form = "inner(grad(u), grad(v))*dx = 0"
+
+# The angle here is measured from the diagonal that cuts the domain in two.
+[[bc]]
+field = "u"
+on = "boundary"
+value = { expr = "(x^2 + y^2)^(1/3) * cos(2/3*atan2(-x - y, y - x))" }
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+# Solve, estimate the error of every cell, split the worst, and again.
+[[postprocessor]]
+use = "fem.ref.zz@^1"
+
+[adapt]
+levels = 17
+
+[adapt.refine]
+use = "fem.ref.refine@^1"
+params = { theta = 0.5 }   # the worst cells, with half of the squared error
+
+[expect.exact]
+u = { expr = "(x^2 + y^2)^(1/3) * cos(2/3*atan2(-x - y, y - x))" }
+
+[expect.convergence]
+quantity = "error.h1"
+vary = "adapt"
+skip = 11   # the first meshes are too coarse to show the rate
+rate = { value = 1.0, tol = 0.1 }

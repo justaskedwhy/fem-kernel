@@ -499,6 +499,22 @@ json MeshMeta::to_json() const {
     return o;
 }
 
+MeshTopologyMeta MeshTopologyMeta::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"dim", "tables"}, false);
+    MeshTopologyMeta o;
+    f.need("dim", o.dim, [](const json& j, const std::string& at) { return get_int(j, at, 1, 3); });
+    f.need("tables", o.tables, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
+    o.unknown = f.rest();
+    return o;
+}
+
+json MeshTopologyMeta::to_json() const {
+    json o = write(unknown);
+    put(o, "dim", dim);
+    put(o, "tables", tables);
+    return o;
+}
+
 OperatorMeta OperatorMeta::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"operator", "shape", "spd_hint", "symmetric", "units"}, false);
     OperatorMeta o;

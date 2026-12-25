@@ -96,14 +96,16 @@ json Memory::to_json() const {
 }
 
 Mesh Mesh::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"topology"}, true);
+    const Fields f(j, at, {"node_orderings", "topology"}, true);
     Mesh o;
+    f.maybe("node_orderings", o.node_orderings, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.maybe("topology", o.topology, [](const json& j, const std::string& at) { return get_choice(j, at, {"declared", "on_demand"}); });
     return o;
 }
 
 json Mesh::to_json() const {
     json o = json::object();
+    put(o, "node_orderings", node_orderings);
     put(o, "topology", topology);
     return o;
 }
@@ -321,10 +323,11 @@ json OutputTimes2::to_json() const {
 }
 
 Output Output::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"fields", "node_ordering", "off_grid", "times"}, true);
+    const Fields f(j, at, {"compression", "fields", "node_ordering", "off_grid", "times"}, true);
     Output o;
+    f.maybe("compression", o.compression, [](const json& j, const std::string& at) { return get_int(j, at, 0, 9); });
     f.maybe("fields", o.fields, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
-    f.maybe("node_ordering", o.node_ordering, [](const json& j, const std::string& at) { return get_choice(j, at, {"vtk", "gmsh"}); });
+    f.maybe("node_ordering", o.node_ordering, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("off_grid", o.off_grid, [](const json& j, const std::string& at) { return get_choice(j, at, {"snap", "interpolate"}); });
     f.maybe("times", o.times, [](const json& j, const std::string& at) { return get_union<std::variant<OutputTimes1, OutputTimes2, OutputTimes3>>(j, at, [](const json& j, const std::string& at) { return OutputTimes1::parse(j, at); }, [](const json& j, const std::string& at) { return OutputTimes2::parse(j, at); }, [](const json& j, const std::string& at) { return OutputTimes3::parse(j, at); }); });
     return o;
@@ -332,6 +335,7 @@ Output Output::parse(const json& j, const std::string& at) {
 
 json Output::to_json() const {
     json o = json::object();
+    put(o, "compression", compression);
     put(o, "fields", fields);
     put(o, "node_ordering", node_ordering);
     put(o, "off_grid", off_grid);
@@ -370,12 +374,13 @@ json RateCheck::to_json() const {
 }
 
 Convergence Convergence::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"levels", "quantity", "rate", "vary"}, false);
+    const Fields f(j, at, {"levels", "quantity", "rate", "skip", "vary"}, false);
     Convergence o;
     f.maybe("levels", o.levels, [](const json& j, const std::string& at) { return get_int(j, at, 2, {}); });
     f.need("quantity", o.quantity, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("rate", o.rate, [](const json& j, const std::string& at) { return Rate::parse(j, at); });
-    f.need("vary", o.vary, [](const json& j, const std::string& at) { return get_choice(j, at, {"mesh.refine", "time.dt0"}); });
+    f.maybe("skip", o.skip, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.need("vary", o.vary, [](const json& j, const std::string& at) { return get_choice(j, at, {"mesh.refine", "time.dt0", "adapt"}); });
     f.rest(o.unknown, [](const json& j, const std::string& at) { return RateCheck::parse(j, at); });
     return o;
 }
@@ -385,6 +390,7 @@ json Convergence::to_json() const {
     put(o, "levels", levels);
     put(o, "quantity", quantity);
     put(o, "rate", rate);
+    put(o, "skip", skip);
     put(o, "vary", vary);
     return o;
 }
@@ -536,6 +542,55 @@ json Slot::to_json() const {
     return o;
 }
 
+Adapt Adapt::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"field", "indicator", "levels", "max_cells", "refine", "tolerance"}, true);
+    Adapt o;
+    f.maybe("field", o.field, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("indicator", o.indicator, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("levels", o.levels, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
+    f.maybe("max_cells", o.max_cells, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
+    f.maybe("refine", o.refine, [](const json& j, const std::string& at) { return Slot::parse(j, at); });
+    f.maybe("tolerance", o.tolerance, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    return o;
+}
+
+json Adapt::to_json() const {
+    json o = json::object();
+    put(o, "field", field);
+    put(o, "indicator", indicator);
+    put(o, "levels", levels);
+    put(o, "max_cells", max_cells);
+    put(o, "refine", refine);
+    put(o, "tolerance", tolerance);
+    return o;
+}
+
+HooksOutput HooksOutput::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"interpolate"}, true);
+    HooksOutput o;
+    f.maybe("interpolate", o.interpolate, [](const json& j, const std::string& at) { return Slot::parse(j, at); });
+    return o;
+}
+
+json HooksOutput::to_json() const {
+    json o = json::object();
+    put(o, "interpolate", interpolate);
+    return o;
+}
+
+Hooks Hooks::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"output"}, true);
+    Hooks o;
+    f.maybe("output", o.output, [](const json& j, const std::string& at) { return HooksOutput::parse(j, at); });
+    return o;
+}
+
+json Hooks::to_json() const {
+    json o = json::object();
+    put(o, "output", output);
+    return o;
+}
+
 SlotOptional SlotOptional::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"fallback", "params", "timeout", "use"}, true);
     SlotOptional o;
@@ -682,10 +737,11 @@ json Initial::to_json() const {
 }
 
 ProblemFileExpect ProblemFileExpect::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"convergence", "exact"}, false);
+    const Fields f(j, at, {"convergence", "exact", "where"}, false);
     ProblemFileExpect o;
     f.maybe("convergence", o.convergence, [](const json& j, const std::string& at) { return Convergence::parse(j, at); });
     f.maybe("exact", o.exact, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return parse_Value(j, at); }); });
+    f.maybe("where", o.where, [](const json& j, const std::string& at) { return parse_Value(j, at); });
     f.rest(o.unknown, [](const json& j, const std::string& at) { return Expect::parse(j, at); });
     return o;
 }
@@ -694,12 +750,14 @@ json ProblemFileExpect::to_json() const {
     json o = write(unknown);
     put(o, "convergence", convergence);
     put(o, "exact", exact);
+    put(o, "where", where);
     return o;
 }
 
 ProblemFile ProblemFile::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"bc", "cell_type", "checkpoint", "coefficients", "constraint", "dev", "diagnostics", "eigen", "equations", "expect", "failure", "fields", "form_compiler", "form_transform", "geometry", "include", "initial", "linalg", "macros", "memory", "mesh", "mesh_transform", "mesher", "meta", "modules", "monolithic", "nonlinear", "operators", "output", "postprocessor", "runtime", "schema", "service_provider", "space", "span", "time", "time_integrator", "units", "writer"}, true);
+    const Fields f(j, at, {"adapt", "bc", "cell_type", "checkpoint", "coefficients", "constraint", "dev", "diagnostics", "eigen", "equations", "expect", "failure", "fields", "form_compiler", "form_transform", "geometry", "hooks", "include", "initial", "linalg", "macros", "memory", "mesh", "mesh_transform", "mesher", "meta", "modules", "monolithic", "nonlinear", "operators", "output", "postprocessor", "runtime", "schema", "service_provider", "space", "span", "time", "time_integrator", "units", "writer"}, true);
     ProblemFile o;
+    f.maybe("adapt", o.adapt, [](const json& j, const std::string& at) { return Adapt::parse(j, at); });
     f.maybe("bc", o.bc, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Bc::parse(j, at); }); });
     f.maybe("cell_type", o.cell_type, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Slot::parse(j, at); }); });
     f.maybe("checkpoint", o.checkpoint, [](const json& j, const std::string& at) { return Checkpoint::parse(j, at); });
@@ -715,6 +773,7 @@ ProblemFile ProblemFile::parse(const json& j, const std::string& at) {
     f.maybe("form_compiler", o.form_compiler, [](const json& j, const std::string& at) { return Slot::parse(j, at); });
     f.maybe("form_transform", o.form_transform, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Slot::parse(j, at); }); });
     f.maybe("geometry", o.geometry, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("hooks", o.hooks, [](const json& j, const std::string& at) { return Hooks::parse(j, at); });
     f.maybe("include", o.include, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.maybe("initial", o.initial, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return Initial::parse(j, at); }); });
     f.maybe("linalg", o.linalg, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return Slot::parse(j, at); }); });
@@ -744,6 +803,7 @@ ProblemFile ProblemFile::parse(const json& j, const std::string& at) {
 
 json ProblemFile::to_json() const {
     json o = json::object();
+    put(o, "adapt", adapt);
     put(o, "bc", bc);
     put(o, "cell_type", cell_type);
     put(o, "checkpoint", checkpoint);
@@ -759,6 +819,7 @@ json ProblemFile::to_json() const {
     put(o, "form_compiler", form_compiler);
     put(o, "form_transform", form_transform);
     put(o, "geometry", geometry);
+    put(o, "hooks", hooks);
     put(o, "include", include);
     put(o, "initial", initial);
     put(o, "linalg", linalg);

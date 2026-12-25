@@ -138,6 +138,41 @@ FEM_TEST(reference_batches) {
     }
 }
 
+FEM_TEST(meshes_of_the_fixture_pack) {
+    using namespace fem::testing;
+    const auto names = fixtures::names();
+    FEM_CHECK(names.size() == 12);
+    for (const std::string& name : names) {
+        const fem::Mesh m = fixtures::mesh(name);
+        m.check();
+        if (name == "square_polygon") continue;  // no reference shape
+        double size = 0;
+        for (std::size_t block = 0; block < m.num_blocks(); ++block) {
+            fixtures::BatchOptions o;
+            o.block = block;
+            o.coefficients["c"] = [](std::array<double, 3> x) { return std::vector<double>{1 + 2 * x[0]}; };
+            for (int order : {1, 2}) {
+                const auto b = fixtures::cell_batch(name, order, o);
+                b.check();
+                const auto w = b.weights_detj();
+                if (order == 2) continue;
+                for (std::size_t c = 0; c < b.ncells(); ++c)
+                    for (std::size_t q = 0; q < b.nqp(); ++q) {
+                        size += w(c, q);
+                        if (name == "annulus_p2") continue;
+                        near(b.coefficient("c")(c, q, 0), 1 + 2 * b.qp_coords()(c, q, 0), 1e-13);
+                        if (m.dim() == m.gdim()) near(b.grad_coefficient("c")(c, q, 0, 0), 2.0, 1e-12);
+                    }
+            }
+        }
+        const double expected = name == "annulus_p2"   ? 2.356194
+                                : name == "shell_quad" ? 1.570796
+                                : name == "wire_line"  ? 6.362265
+                                                       : 1.0;
+        near(size, expected, 2e-2);
+    }
+}
+
 FEM_TEST(near_finds_the_worst_entry) {
     using fem::testing::near;
     near({1.0, 2.0}, {1.0, 2.0 + 1e-9}, 1e-8);

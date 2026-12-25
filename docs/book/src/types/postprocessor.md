@@ -29,6 +29,7 @@ What `[capabilities]` in the manifest can say:
 | Key | Value | Default | |
 |---|---|---|---|
 | `deterministic` | `bool` | `true` | Same inputs give bit-identical outputs |
+| `indicator` | `bool` | `false` | It returns an indicator, so [adapt] can use it |
 | `locations` | `list of "node", "cell", "dof", "qp"` | `["node"]` |  |
 | `max_cells` | `int` | `0` | Largest block the module accepts; 0 = no limit |
 | `needs_space` | `bool` | `false` |  |

@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fem://hook/1.0",
+  "title": "Hook",
+  "description": "One hook descriptor, schemas/hook/<name>/<major>.toml (D-145): a fixed point inside a stage where the kernel calls a module. The kernel defines the name and the signature; a module says in [[provides.hook]] that it answers.",
+  "type": "object",
+  "required": ["hook", "summary", "when", "reference", "outputs"],
+  "properties": {
+    "hook": {
+      "type": "string",
+      "description": "<name>/<major>.<minor>, e.g. output.interpolate/1.0",
+      "pattern": "^[a-z_]+\\.[a-z_]+/[0-9]+\\.[0-9]+$"
+    },
+    "summary": { "type": "string" },
+    "when": {
+      "type": "string",
+      "description": "When the kernel calls it"
+    },
+    "reference": {
+      "type": "string",
+      "description": "The module that answers when nothing else is chosen, as id@range"
+    },
+    "order": {
+      "type": "array",
+      "description": "Who answers: the first of these that is there",
+      "items": { "type": "string" }
+    },
+    "params": {
+      "type": "object",
+      "description": "Plain JSON values next to the ports",
+      "additionalProperties": { "type": "string" }
+    },
+    "inputs": { "$ref": "#/$defs/Ports" },
+    "outputs": { "$ref": "#/$defs/Ports" },
+    "about": {
+      "type": "object",
+      "description": "What each param and port is",
+      "additionalProperties": { "type": "string" }
+    },
+    "checks": {
+      "type": "array",
+      "description": "What the kernel checks for this hook",
+      "items": { "type": "string" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Ports": {
+      "type": "object",
+      "description": "port name = type, as in an interface descriptor",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9]*(\\[\\])?( \\| [A-Za-z][A-Za-z0-9]*(\\[\\])?)*\\??$"
+      }
+    }
+  }
+}

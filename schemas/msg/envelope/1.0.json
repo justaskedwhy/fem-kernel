@@ -277,6 +277,10 @@
         },
         "t_end": {
           "type": "number"
+        },
+        "time_unit": {
+          "type": "string",
+          "description": "The unit of t, dt, t0, t_end and t_next_output"
         }
       }
     },

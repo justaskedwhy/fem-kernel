@@ -53,9 +53,10 @@
             "time_integrator",
             "postprocessor",
             "writer",
-            "monolithic"
+            "monolithic",
+            "provider"
           ],
-          "description": "One of the fourteen module types (D-095, D-118)"
+          "description": "One of the fourteen module types (D-095, D-118), each a stage of a run; or provider, for a module that fills no stage and only has what [provides] lists: hooks, services, operators or cells (D-145)"
         },
         "authors": {
           "type": "array",
@@ -241,6 +242,13 @@
             "additionalProperties": true
           },
           "description": "Reference cells the module registers, each a RefCell/1.0 descriptor (D-042)"
+        },
+        "hook": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Hook"
+          },
+          "description": "Hooks of the kernel that the module answers (D-145)"
         }
       },
       "additionalProperties": false
@@ -291,6 +299,28 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "Hook": {
+      "type": "object",
+      "description": "A fixed point inside a stage where the kernel calls the module; the kernel defines the signature (D-145)",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Its name, such as output.interpolate; `fem keys hooks` lists them",
+          "pattern": "^[a-z_]+\\.[a-z_]+$"
+        },
+        "states": {
+          "type": "integer",
+          "description": "output.interpolate: how many accepted states the kernel keeps for it",
+          "default": 2,
+          "minimum": 2,
+          "maximum": 16
+        }
+      },
+      "additionalProperties": false
+    },
     "ConformanceCase": {
       "type": "object",
       "properties": {

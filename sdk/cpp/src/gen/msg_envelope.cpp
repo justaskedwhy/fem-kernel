@@ -326,7 +326,7 @@ json Response::to_json() const {
 }
 
 RunParams RunParams::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"call", "cores", "deadline_s", "dt", "inputs", "operation", "outputs", "stage", "t", "t_end", "t_next_output"}, false);
+    const Fields f(j, at, {"call", "cores", "deadline_s", "dt", "inputs", "operation", "outputs", "stage", "t", "t_end", "t_next_output", "time_unit"}, false);
     RunParams o;
     f.maybe("call", o.call, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("cores", o.cores, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
@@ -339,6 +339,7 @@ RunParams RunParams::parse(const json& j, const std::string& at) {
     f.maybe("t", o.t, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     f.maybe("t_end", o.t_end, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     f.maybe("t_next_output", o.t_next_output, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("time_unit", o.time_unit, [](const json& j, const std::string& at) { return get_text(j, at); });
     o.unknown = f.rest();
     return o;
 }
@@ -356,6 +357,7 @@ json RunParams::to_json() const {
     put(o, "t", t);
     put(o, "t_end", t_end);
     put(o, "t_next_output", t_next_output);
+    put(o, "time_unit", time_unit);
     return o;
 }
 

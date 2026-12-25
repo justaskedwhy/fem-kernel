@@ -63,6 +63,10 @@ const SCHEMAS: &[SchemaSpec] = &[
         module: "envelope",
     },
     SchemaSpec {
+        file: "hook/1.0.json",
+        module: "hook",
+    },
+    SchemaSpec {
         file: "iface/1.0.json",
         module: "iface",
     },

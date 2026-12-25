@@ -1,0 +1,19 @@
+# E16 with P2 on curved triangles: six points of each lie on the sphere.
+schema = "fem.problem/1.0"
+include = ["problem.toml"]
+
+[meta]
+name = "E16 sphere, P2"
+
+[geometry]
+files = ["sphere_p2.msh"]
+
+[fields.u]
+space = { degree = 2 }
+
+[expect.convergence]
+rate = { value = 3.0, tol = 0.1 }
+
+[expect.convergence.h1]
+quantity = "error.h1"
+rate = { value = 2.0, tol = 0.1 }

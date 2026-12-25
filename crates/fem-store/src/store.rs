@@ -89,6 +89,8 @@ pub(crate) struct Entry {
     pub(crate) bytes: u64,
     pub(crate) hash: Hash256,
     pub(crate) next_use: Option<StageTick>,
+    /// Count of the puts and gets of the store when it was last one of them.
+    pub(crate) used: u64,
     pub(crate) owner: Owner,
     pub(crate) refs: u32,
     pub(crate) pinned: bool,
@@ -133,6 +135,7 @@ pub struct Store {
     hints: HashMap<Owner, u64>,
     hint_warned: Vec<Owner>,
     growth: HashMap<Owner, (u64, u32, bool)>,
+    uses: u64,
 }
 
 /// Iterations in a row that must grow before [`Store::end_iteration`] warns:
@@ -155,6 +158,7 @@ impl Store {
             table: BTreeMap::new(),
             by_hash: HashMap::new(),
             next_object: 1,
+            uses: 0,
             tick: StageTick(0),
             histories: BTreeMap::new(),
             next_history: 1,
@@ -234,8 +238,10 @@ impl Store {
     /// more reference.
     pub fn put(&mut self, obj: PxfObject, owner: Owner) -> Result<ObjectId> {
         let hash = obj.content_hash();
+        self.uses += 1;
         if let Some(&id) = self.by_hash.get(&hash) {
             let e = self.table.get_mut(&id).expect("by_hash and table agree");
+            e.used = self.uses;
             e.refs += 1;
             return Ok(id);
         }
@@ -250,6 +256,7 @@ impl Store {
                 bytes,
                 hash,
                 next_use: None,
+                used: self.uses,
                 owner: owner.clone(),
                 refs: 1,
                 pinned: false,
@@ -265,6 +272,8 @@ impl Store {
     pub fn get(&mut self, _ctx: &TaskCtx, id: ObjectId) -> Result<Arc<PxfObject>> {
         let alloc = &self.alloc;
         let e = self.table.get_mut(&id).ok_or(StoreError::NotFound(id))?;
+        self.uses += 1;
+        e.used = self.uses;
         if let Some(obj) = &e.obj {
             return Ok(obj.clone());
         }
@@ -439,22 +448,23 @@ impl Store {
     /// never on timing (D-054). No next use first, then furthest next use,
     /// then lower id.
     fn pick_spill(&self, need: u64) -> Vec<ObjectId> {
-        let mut cands: Vec<(u8, std::cmp::Reverse<StageTick>, ObjectId, u64)> = self
+        let mut cands: Vec<(u8, std::cmp::Reverse<StageTick>, u64, ObjectId, u64)> = self
             .table
             .iter()
             .filter_map(|(id, e)| {
                 let f = self.freeable(e)?;
-                let (rank, tick) = match e.next_use {
-                    None => (0, StageTick(u64::MAX)),
-                    Some(t) => (1, t),
+                // Without a known next use, the least recently used first.
+                let (rank, tick, used) = match e.next_use {
+                    None => (0, StageTick(u64::MAX), e.used),
+                    Some(t) => (1, t, 0),
                 };
-                Some((rank, std::cmp::Reverse(tick), *id, f))
+                Some((rank, std::cmp::Reverse(tick), used, *id, f))
             })
             .collect();
         cands.sort();
         let mut got = 0u64;
         let mut out = Vec::new();
-        for (_, _, id, f) in cands {
+        for (_, _, _, id, f) in cands {
             if got >= need {
                 break;
             }

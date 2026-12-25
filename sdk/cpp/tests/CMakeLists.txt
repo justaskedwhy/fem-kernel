@@ -34,6 +34,13 @@ endfunction()
 add_both(probe modules/probe)
 add_both(services modules/services)
 add_both(history modules/history)
+add_both(slow modules/slow)
+add_both(between modules/between)
+
+add_test(NAME count_allocs
+  COMMAND "${CMAKE_COMMAND}" "-DSDK=${CMAKE_BINARY_DIR}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+          "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/count_allocs" "-DCXX=${CMAKE_CXX_COMPILER}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/count_allocs.cmake")
 add_both(diffusion ../examples/diffusion)
 add_both(backward_euler ../examples/backward_euler)
 if(Eigen3_FOUND)
@@ -41,6 +48,13 @@ if(Eigen3_FOUND)
   fem_add_module_test(test_eigen SOURCES test_eigen.cpp LIBRARIES Eigen3::Eigen)
 else()
   message(STATUS "Eigen not found: its adapter is not tested")
+endif()
+
+find_package(HDF5 COMPONENTS C)
+if(HDF5_FOUND)
+  fem_add_module_test(test_replay SOURCES test_replay.cpp MODULE services_T1 LIBRARIES hdf5::hdf5)
+else()
+  message(STATUS "HDF5 not found: the replay of kept calls is not tested")
 endif()
 
 find_package(PkgConfig)

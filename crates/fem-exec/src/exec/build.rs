@@ -131,7 +131,8 @@ impl Run {
         let out = self.host.call(id, spec)?;
         self.register_cells(&out, m)?;
         let mesh = mesh_output(&out, m, "mesh")?;
-        self.mesh = Some(self.own_ordering(mesh, m)?);
+        let mesh = self.own_ordering(mesh, m)?;
+        self.mesh = Some(self.like_polygons(mesh)?.0);
         Ok(Flow::Next)
     }
 
@@ -172,13 +173,26 @@ impl Run {
         Ok(new.map_or(mesh, Arc::new))
     }
 
+    /// The mesh with polygons of one length per block (D-021), and the
+    /// number each cell had before when that changes the order.
+    fn like_polygons(&self, mesh: Arc<PxfObject>) -> Res<(Arc<PxfObject>, Option<Vec<usize>>)> {
+        let new = fem_mesh::polygon::sorted(&mesh, &self.eng.alloc_of("mesh"));
+        let new = new.map_err(|e| ErrorObject::new(e.code(), e.to_string()).with_stage("mesh"))?;
+        Ok(match new {
+            Some(s) => (Arc::new(s.mesh), Some(s.from)),
+            None => (mesh, None),
+        })
+    }
+
     /// The mesh in the kernel's node ordering: converted once, where it
     /// comes in (D-017).
     pub(super) fn own_ordering(&self, mesh: Arc<PxfObject>, m: &SlotUse) -> Res<Arc<PxfObject>> {
         let from = mesh.meta()["node_ordering"].as_str().unwrap_or("pxf-1");
         match from {
             "pxf-1" => Ok(mesh),
-            _ => fem_mesh::Orderings::builtin()
+            _ => self
+                .pipe
+                .orderings
                 .convert(
                     &mesh,
                     from,
@@ -204,6 +218,10 @@ impl Run {
             .start(&m.module_ref, &m.slot, Value::Object(m.params.clone()))?;
         let given = self.built_in_cells(mesh.clone(), m)?;
         let mut spec = CallSpec::run("apply").input("mesh", given);
+        // Only the module of `[adapt]` runs while there is an estimate.
+        if let Some(i) = self.error_field()? {
+            spec = spec.input("indicator", i);
+        }
         spec.stage = Some(fem_ids::StageId::new("mesh_transform"));
         let out = self.host.call(id, spec)?;
         let new = mesh_output(&out, m, "mesh_transform")?;
@@ -216,7 +234,10 @@ impl Run {
             &self.eng.alloc_of("mesh"),
         );
         let own = own.map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
-        self.mesh = Some(own.map_or(new, Arc::new));
+        let (own, order) = self.like_polygons(own.map_or(new.clone(), Arc::new))?;
+        let parent = out.output("parent").zip(Some(order.as_deref()));
+        self.refined(&mesh, &new, parent, out.output("constraints"))?;
+        self.mesh = Some(own);
         Ok(Flow::Next)
     }
 
@@ -403,11 +424,21 @@ impl Run {
         }
         let modules = self.build.modules.iter();
         let elements: Vec<_> = modules.filter_map(|m| m.elements.clone()).collect();
-        let needs = match self.problem.settings.topology_declared {
+        let mut needs = match self.problem.settings.topology_declared {
             true => system::topology_needs(&mesh, &elements, &self.forms, &self.problem.doc),
             // Built where it is first used (`[mesh] topology`).
             false => fem_mesh::TopologyNeeds::default(),
         };
+        // The modules get these from the kernel, so they are shared.
+        let mut shared = false;
+        for m in self.pipe.spaces.values() {
+            let Some(u) = &m.function_space else { continue };
+            let own = fem_host::space::topology_needs(&u.record, mesh.dim)?;
+            shared |= !own.pairs.is_empty();
+            if self.problem.settings.topology_declared {
+                needs.merge(own);
+            }
+        }
         let failed = |e: fem_mesh::MeshError| ErrorObject::new(e.code(), e.to_string());
         let bytes = needs.bytes(&mesh).map_err(failed)?;
         let over = move |e: fem_store::StoreError| {
@@ -421,7 +452,7 @@ impl Run {
         let alloc = self.eng.alloc.clone();
         Ok(Work::pool(
             move |ctx| {
-                let t = Topology::with_allocator(mesh, alloc, false);
+                let t = Topology::with_allocator(mesh, alloc, shared);
                 t.build_declared(ctx, &needs).map_err(failed)?;
                 // From here on the tables themselves count.
                 promise.claim(bytes);
@@ -530,6 +561,7 @@ impl Run {
         let start = self.clock().start;
         let (mesh, fields) = (self.build.mesh.clone(), self.field_spaces());
         let (problem, ucx) = (self.problem.clone(), self.ucx.clone());
+        let tied = self.adapting.constraints.clone();
         Work::pool(
             move |ctx| {
                 let mesh = mesh.ok_or_else(|| not_yet("the mesh"))?;
@@ -549,6 +581,9 @@ impl Run {
                     &problem.doc,
                     &mut d,
                 ));
+                if let Some(c) = tied {
+                    list.extend(conditions::of_mesh(&mesh, &fields, &c, &mut d)?);
+                }
                 let c = match d.has_errors() {
                     true => Conditions::default(),
                     false => Conditions::new(list, &fields, start)?,

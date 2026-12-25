@@ -170,6 +170,16 @@ fn e13_with_a_target() {
 }
 
 #[test]
+fn e15_adaptive_l_shape() {
+    example("E15_adaptive_l_shape");
+}
+
+#[test]
+fn e16_sphere() {
+    example("E16_sphere");
+}
+
+#[test]
 fn e14_dg_poisson() {
     example("E14_dg_poisson");
 }

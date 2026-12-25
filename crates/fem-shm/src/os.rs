@@ -110,7 +110,7 @@ fn huge_heap(_: usize, _: HugePages) -> Option<Memory> {
 
 // ---------------------------------------------------------------- shared
 
-pub(crate) fn shared(bytes: usize, id: SegmentId) -> Result<Memory, ShmError> {
+pub(crate) fn shared(bytes: usize, id: SegmentId, huge: HugePages) -> Result<Memory, ShmError> {
     let fd = create_shared(id)?;
     if bytes > 0 {
         let len = libc::off_t::try_from(bytes).map_err(|_| ShmError::OutOfMemory { bytes })?;
@@ -123,12 +123,25 @@ pub(crate) fn shared(bytes: usize, id: SegmentId) -> Result<Memory, ShmError> {
     }
     match map(&fd, bytes, true) {
         // New shared memory is zero-filled by the OS.
-        Ok(ptr) => Ok(Memory::Mapped {
-            ptr,
-            len: bytes,
-            mapped: bytes,
-            fd: Some(fd),
-        }),
+        Ok(ptr) => {
+            #[cfg(target_os = "linux")]
+            if huge != HugePages::Off {
+                // Reserved pages would have to be mapped and unmapped in
+                // whole ones by every module too, so shared memory asks for
+                // transparent ones in both modes.
+                // SAFETY: `ptr .. ptr + bytes` is the mapping just created.
+                // madvise only changes paging behaviour; failure is harmless.
+                unsafe { libc::madvise(ptr.as_ptr().cast(), bytes, libc::MADV_HUGEPAGE) };
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = huge;
+            Ok(Memory::Mapped {
+                ptr,
+                len: bytes,
+                mapped: bytes,
+                fd: Some(fd),
+            })
+        }
         Err(e) => Err(match e {
             ShmError::Os {
                 errno: libc::ENOMEM,

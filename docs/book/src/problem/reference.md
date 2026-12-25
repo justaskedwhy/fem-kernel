@@ -17,6 +17,7 @@ Every table and key that a problem file can have. A key that is not here is an e
 | `geometry` | table | Free-form, passed to the mesher as JSON params |
 | `mesher` | [Slot](#slot) | The module that makes or reads the mesh |
 | `mesh_transform` | list of [Slot](#slot) | Run in order |
+| `adapt` | [Adapt](#adapt) |  |
 | `cell_type` | list of [Slot](#slot) | Modules registering extra reference cells |
 | `mesh` | [Mesh](#mesh) | How the kernel prepares the mesh |
 | `space` | [SpaceSettings](#spacesettings) | How the unknowns are numbered |
@@ -34,6 +35,7 @@ Every table and key that a problem file can have. A key that is not here is an e
 | `nonlinear` | [Nonlinear](#nonlinear) | When Newton's method stops |
 | `linalg` | table of [Slot](#slot) | Named linalg slots; default is required when any solve happens |
 | `service_provider` | list of [Slot](#slot) | Modules providing ext.* services |
+| `hooks` | [Hooks](#hooks) | Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] |
 | `monolithic` | [Span](#span) | One module that does the whole solve |
 | `span` | list of [Span](#span) | Modules that each take over several stages in a row |
 | `postprocessor` | list of [Slot](#slot) | Modules that compute values and fields from the solution |
@@ -46,7 +48,7 @@ Every table and key that a problem file can have. A key that is not here is an e
 | `memory` | [Memory](#memory) | Memory budget |
 | `modules` | [Modules](#modules) | Where modules are searched, and how they are updated |
 | `dev` | [Dev](#dev) | Dev mode: run modules that are not pinned or tested |
-| `expect` | `{ convergence, exact }` | Checked after the run; for examples and tests |
+| `expect` | `{ convergence, exact, where }` | Checked after the run; for examples and tests |
 
 ## `[expect]`
 
@@ -55,9 +57,26 @@ Checked after the run; for examples and tests.
 | Key | Value | |
 |---|---|---|
 | `exact` | table of [Value](#value) | Exact solution per field, for error.l2 and error.h1 |
+| `where` | [Value](#value) | error.l2 and error.h1 count only the points where this is positive, such as { expr = "0.75 - x" } to leave out a boundary layer |
 | `convergence` | [Convergence](#convergence) | Runs the problem at several levels and checks how fast an error falls |
 
 Any other key: [Expect](#expect).
+
+## Hooks
+
+One table per hook.
+
+| Key | Value | |
+|---|---|---|
+| `output` | [HooksOutput](#hooksoutput) |  |
+
+## HooksOutput
+
+The hooks of the output.
+
+| Key | Value | |
+|---|---|---|
+| `interpolate` | [Slot](#slot) | The values at an output time between two steps, with [output] off_grid = "interpolate". Without this table the time integrator answers when it provides the hook, else fem.ref.interp |
 
 ## ModuleRef
 
@@ -101,6 +120,19 @@ A pipeline slot filled by one module.
 | `timeout` | [Timeout](#timeout) |  |
 | `params` | table | Module parameters; checked against the module's own schema at plan time |
 | `fallback` | [ModuleRef](#moduleref) | The module that takes over when this one fails |
+
+## Adapt
+
+Solves again and again, with smaller cells where a postprocessor finds the error large.
+
+| Key | Value | Default | |
+|---|---|---|---|
+| `levels` | whole number | `6` | The most meshes to solve on, the first one included |
+| `tolerance` | number | | Stop when the estimate of the whole error is this small, in the unit of the postprocessor's indicator |
+| `max_cells` | whole number | | Stop when the mesh has this many cells |
+| `indicator` | text | | The postprocessor whose indicator counts, by the last part of its id. Needed when several give one |
+| `field` | text | | The field whose error counts. Needed when there are several |
+| `refine` | [Slot](#slot) | | The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out |
 
 ## SlotOptional
 
@@ -200,8 +232,9 @@ Output settings.
 | Key | Value | Default | |
 |---|---|---|---|
 | `times` | `{ every }` or `{ at }` or `{ every_steps }` | | Output times; without them the start and the end only |
-| `off_grid` | `"snap"`, `"interpolate"` | `"snap"` | An output time between two steps: snap takes the nearest step, interpolate asks the time integrator |
-| `node_ordering` | `"vtk"`, `"gmsh"` | | Order of the nodes in a cell, in the files; without it the one the writer takes |
+| `off_grid` | `"snap"`, `"interpolate"` | `"snap"` | An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] |
+| `node_ordering` | text | | Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes |
+| `compression` | whole number | `0` | Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small |
 | `fields` | list of text | | Fields to write; without it all |
 
 ## Checkpoint
@@ -344,6 +377,7 @@ Mesh settings.
 
 | Key | Value | Default | |
 |---|---|---|---|
+| `node_orderings` | list of text | | Files with other orders of the nodes in a cell, for meshers and writers that use one the kernel does not have |
 | `topology` | `"declared"`, `"on_demand"` | `"declared"` | When edges, faces and their neighbours are found. declared: before the solve, from what the space and the forms say they need. on_demand: at their first use |
 
 ## SpaceSettings
@@ -397,8 +431,9 @@ Runs the problem at several levels and checks how fast an error falls.
 | Key | Value | Default | |
 |---|---|---|---|
 | `quantity` (required) | text | | error.l2 or error.h1; .&lt;field> picks a field |
-| `vary` (required) | `"mesh.refine"`, `"time.dt0"` | | What is halved from level to level: cells or the time step |
-| `levels` | whole number | `4` | How many levels to run, the problem as written first |
+| `vary` (required) | `"mesh.refine"`, `"time.dt0"`, `"adapt"` | | What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt] |
+| `levels` | whole number | `4` | How many levels to run, the problem as written first. Not with vary = "adapt", where [adapt] says it |
+| `skip` | whole number | `0` | How many of the first levels the rate leaves out, where the mesh is still too coarse to show it |
 | `rate` (required) | [Rate](#rate) | | The order to find |
 
 Any other key: [RateCheck](#ratecheck).

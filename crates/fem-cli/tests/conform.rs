@@ -30,7 +30,7 @@ fn every_reference_module_passes_strict() {
         .map(|e| e.unwrap().path())
         .filter(|p| p.join(fem_host::MANIFEST_FILE).is_file())
         .collect();
-    assert_eq!(all.len(), 12);
+    assert_eq!(all.len(), 14);
     all.sort();
     let (left, failed) = (Mutex::new(all), Mutex::new(String::new()));
     std::thread::scope(|s| {
@@ -203,7 +203,7 @@ fn fem_test_runs_what_the_ci_of_a_module_does() {
     let o = test("--examples");
     code(&o, 0);
     let s = text(&o);
-    assert!(s.contains("2 passed, 0 failed"), "{s}");
+    assert!(s.contains("3 passed, 0 failed"), "{s}");
     assert!(s.contains("skip E01_poisson/problem"), "{s}");
 
     // E7 measures the order that the manifest claims.

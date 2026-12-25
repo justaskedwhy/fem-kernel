@@ -10,7 +10,7 @@ const InterfaceSpec& spec() {
         "function_space",
         "function_space/1.0",
         {
-            {"build", true, {{"elements", "ElementSpec", true, false, true}, {"mesh", "Mesh", false, false, true}}, {{"parts", "SpaceParts", false, false, true}}, {{"components", "int"}}},
+            {"build", true, {{"elements", "ElementSpec", true, false, true}, {"mesh", "Mesh", false, false, true}, {"topology", "MeshTopology", false, true, true}}, {{"parts", "SpaceParts", false, false, true}}, {{"components", "int"}}},
             {"interpolate", false, {{"f", "Field", false, false, true}}, {{"values", "Vector", false, false, true}}, {}},
             {"transfer", false, {{"from", "DofMap", false, false, true}, {"parent", "CellMap", false, true, true}, {"to", "DofMap", false, false, true}, {"u", "Vector", false, false, true}}, {{"values", "Vector", false, false, true}}, {}},
             {"geometry", false, {{"cells", "Array", false, false, true}, {"points", "Array", false, false, true}}, {{"geometry", "Array", false, false, true}}, {{"block", "int"}}},

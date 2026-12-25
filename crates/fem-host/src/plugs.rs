@@ -19,7 +19,7 @@ use fem_ids::{ModuleId, codes};
 use fem_mesh::{RefCell, RefCellRegistry};
 use fem_pxf::{DType, PxfBuilder, PxfObject};
 use fem_schema::ErrorObject;
-use fem_space::{BasisTable, Element, ElementSpec, LocalFunctionals, MapKind};
+use fem_space::{BasisTable, Element, ElementSpec, LocalFunctionals, MapKind, Perms};
 use serde_json::{Value, json};
 
 use crate::abi::{RawBuf, RawData, T2Handle};
@@ -65,6 +65,8 @@ pub struct ModuleElement {
     ndofs: usize,
     entity: [Vec<Vec<u16>>; 4],
     flipped: Vec<Vec<u16>>,
+    /// The dofs of every face for every orientation, when there are several.
+    faces: Perms,
     functionals: Option<LocalFunctionals>,
     block: usize,
     /// Tables by (derivatives, points): assembly asks for the same few
@@ -89,6 +91,50 @@ fn map_kind(s: &str) -> MapKind {
         "double_contravariant_piola" => MapKind::DoubleContravariantPiola,
         _ => MapKind::Identity,
     }
+}
+
+/// The dofs of every face of a 3D cell for every orientation code (D-024):
+/// what the module gives, or the order of their points.
+fn face_perms(
+    cell: &RefCell,
+    spec: &PxfObject,
+    entity: &[Vec<Vec<u16>>; 4],
+    nodal: Option<&LocalFunctionals>,
+) -> Result<Perms, String> {
+    let Some(a) = spec.get("face_perms") else {
+        let n = entity[2][0].len();
+        let at = nodal.ok_or_else(|| {
+            format!("{n} dofs per face need their points (ref_dof_points) or their order for every orientation of the face (face_perms)")
+        })?;
+        let mut all = fem_space::nodal_perms(cell, &at.points, entity);
+        all.retain(|k, _| k.0 == 2);
+        return Ok(all);
+    };
+    let v: Vec<i32> = a.to_vec().map_err(|e| e.to_string())?;
+    let k = entity[2][0].len();
+    if a.shape() != [entity[2].len(), 8, k] {
+        let want = [entity[2].len(), 8, k];
+        return Err(format!(
+            "face_perms has the shape {:?}, not {want:?}",
+            a.shape()
+        ));
+    }
+    let mut out = Perms::new();
+    for (f, own) in entity[2].iter().enumerate() {
+        for code in 0..2 * cell.sub_entities(2)[f].len() {
+            let row = &v[(f * 8 + code) * k..][..k];
+            let mut seen = row.to_vec();
+            seen.sort_unstable();
+            if !seen.iter().copied().eq(0..k as i32) {
+                return Err(format!(
+                    "face_perms of face {f} and code {code}, {row:?}, is no order of its {k} dofs"
+                ));
+            }
+            let dofs = row.iter().map(|&j| own[j as usize]).collect();
+            out.insert((2, f, code as u8), dofs);
+        }
+    }
+    Ok(out)
 }
 
 impl ModuleElement {
@@ -146,13 +192,6 @@ impl ModuleElement {
             return Err(ErrorObject::new(codes::HOST_PORT_TYPE, m));
         }
         let dim = refcell.dim as usize;
-        if dim >= 3 && per[2] > 1 {
-            return Err(ErrorObject::new(
-                codes::HOST_PORT_TYPE,
-                format!("element modules with {} dofs per face need face permutations, which element/1.0 cannot give", per[2]),
-            )
-            .with_module(host.instance(instance).map(|i| i.record.id.to_string()).unwrap_or_default()));
-        }
         let spec = ElementSpec {
             family: m["family"].as_str().unwrap_or_default().to_string(),
             order: m["order"].as_u64().unwrap_or(1) as u8,
@@ -211,8 +250,17 @@ impl ModuleElement {
                 Some(LocalFunctionals { points })
             }
         };
+        let faces = match dim >= 3 && per[2] > 1 {
+            true => face_perms(&refcell, &obj, &entity, functionals.as_ref()).map_err(|m| {
+                let id = host.instance(instance).map(|i| i.record.id.to_string());
+                ErrorObject::new(codes::HOST_PORT_TYPE, format!("describe: {m}"))
+                    .with_module(id.unwrap_or_default())
+            })?,
+            false => Perms::new(),
+        };
         Ok(ModuleElement {
             functionals,
+            faces,
             block: 1,
             tables: Mutex::default(),
             host,
@@ -249,7 +297,8 @@ impl ModuleElement {
             .param("nderiv", json!(nderiv))
             .input("points", Arc::new(points))
             .output("table", "BasisTable");
-        let res = self.host.call(self.instance, spec).map_err(space_err)?;
+        let res = self.host.call_in_turn(self.instance, spec);
+        let res = res.map_err(space_err)?;
         let t = res.output("table").ok_or_else(|| {
             space_err(ErrorObject::new(
                 codes::HOST_PORT_TYPE,
@@ -295,6 +344,14 @@ impl ModuleElement {
     }
 }
 
+impl ModuleElement {
+    /// Whether the module has an `evaluate` of its own.
+    fn has_evaluate(&self) -> bool {
+        let i = self.host.instance(self.instance);
+        i.is_some_and(|i| i.capability("evaluate") == Some(&true.into()))
+    }
+}
+
 impl Element for ModuleElement {
     fn spec(&self) -> &ElementSpec {
         &self.spec
@@ -326,7 +383,10 @@ impl Element for ModuleElement {
         if dim == 1 && code & 1 == 1 {
             return self.flipped.get(entity).map_or(&[], Vec::as_slice);
         }
-        self.entity_dofs(dim, entity)
+        match self.faces.get(&(dim, entity, code)) {
+            Some(p) => p,
+            None => self.entity_dofs(dim, entity),
+        }
     }
 
     fn tabulate(
@@ -350,6 +410,45 @@ impl Element for ModuleElement {
         *out = self.call_tabulate(pts, nderiv)?;
         tables.insert(key, out.clone());
         Ok(())
+    }
+
+    fn evaluates(&self) -> bool {
+        self.has_evaluate()
+    }
+
+    fn evaluate(&self, dofs: &[f64], pts: &[[f64; 3]]) -> fem_space::Result<Option<Vec<f64>>> {
+        if !self.has_evaluate() {
+            return Ok(None);
+        }
+        let dim = self.refcell.dim as usize;
+        let n = dofs.len() / self.ndofs.max(1);
+        let flat: Vec<f64> = pts.iter().flat_map(|p| p[..dim].iter().copied()).collect();
+        let a = self.host.allocator_for(self.instance);
+        let given = |shape: &[usize], v: &[f64]| array(&a, shape, v).map_err(space_err);
+        let spec = CallSpec::run("evaluate")
+            .param("cell_type", json!(self.spec.cell_type))
+            .param("order", json!(self.spec.order))
+            .input("dofs", Arc::new(given(&[n, self.ndofs], dofs)?))
+            .input("points", Arc::new(given(&[pts.len(), dim], &flat)?))
+            .output("values", "Array");
+        let res = self.host.call_in_turn(self.instance, spec);
+        let res = res.map_err(space_err)?;
+        let wrong = |m: String| space_err(ErrorObject::new(codes::HOST_PORT_TYPE, m));
+        let values = res.output("values");
+        let values = values.ok_or_else(|| wrong("evaluate returned no values".into()))?;
+        let read = |e: fem_pxf::PxfError| space_err(ErrorObject::new(e.code(), e.to_string()));
+        let v: Vec<f64> = values
+            .array("values")
+            .and_then(|a| a.to_vec())
+            .map_err(read)?;
+        if v.len() != n * pts.len() {
+            return Err(wrong(format!(
+                "evaluate: {} values for {n} functions at {} points",
+                v.len(),
+                pts.len()
+            )));
+        }
+        Ok(Some(v))
     }
 
     fn functionals(&self) -> Option<&LocalFunctionals> {
@@ -554,6 +653,7 @@ impl fem_form::LocalKernel for CompiledKernel {
 /// argument after the other; the reply's `ref` is a Vector of
 /// `n * result size` values.
 pub struct ModuleOperator {
+    alloc: fem_shm::Allocator,
     host: Arc<Host>,
     service: String,
 }
@@ -571,13 +671,19 @@ impl ModuleOperator {
     /// `[[provides.operator]]`. `form.unsupported` when it has no
     /// `eval_service`.
     pub fn new(host: Arc<Host>, name: &str) -> Result<ModuleOperator, ErrorObject> {
-        let service = eval_service(&host, name)?;
-        Ok(ModuleOperator { host, service })
+        let (service, shared) = eval_service(&host, name)?;
+        let alloc = host.allocator().placed(shared);
+        Ok(ModuleOperator {
+            host,
+            service,
+            alloc,
+        })
     }
 }
 
-/// The service that evaluates the operator `name` (its full name).
-fn eval_service(host: &Host, name: &str) -> Result<String, ErrorObject> {
+/// The service that evaluates the operator `name` (its full name), and
+/// whether a process serves it, which needs its input in shared memory.
+fn eval_service(host: &Host, name: &str) -> Result<(String, bool), ErrorObject> {
     for m in host.registry().modules() {
         let Some(op) = m.operators().find(|o| o.name == name) else {
             continue;
@@ -589,7 +695,8 @@ fn eval_service(host: &Host, name: &str) -> Result<String, ErrorObject> {
             )
             .with_module(m.id.as_str()));
         };
-        return Ok(svc.to_string());
+        let process = host.planned_tier(m) == Some(crate::Tier::T1);
+        return Ok((svc.to_string(), process));
     }
     Err(ErrorObject::new(
         codes::FORM_UNSUPPORTED,
@@ -621,7 +728,7 @@ pub fn time_value(
     args: &[f64],
 ) -> Result<TimeValue, ErrorObject> {
     let params = json!({"t": t, "history": history, "n": n, "args": args});
-    let service = eval_service(host, name)?;
+    let (service, _) = eval_service(host, name)?;
     let bad = |m: String| ErrorObject::new(codes::HOST_PORT_TYPE, format!("{service} {m}"));
     let (v, outs) = host.call_service(&service, params)?;
     let weight = v.get("weight").and_then(Value::as_f64);
@@ -687,8 +794,20 @@ impl fem_form::OpEval for ModuleOperator {
             .iter()
             .map(|a| a.len().checked_div(n).unwrap_or(0))
             .collect();
-        let flat: Vec<f64> = args.iter().flat_map(|a| a.iter().copied()).collect();
-        let obj = Arc::new(vector(self.host.allocator(), &flat).map_err(form_err)?);
+        // Written once, where the module reads it.
+        let err = |e: fem_pxf::PxfError| fem_form::FormError::Unsupported(e.to_string());
+        let mut b = PxfBuilder::of::<fem_pxf::types::Vector>(&self.alloc, json!({}));
+        let all = args.iter().map(|a| a.len()).sum();
+        let slot = b.array("values", DType::F64, &[all], Some(fem_units::Unit::ONE));
+        let fill = |mut to: &mut [f64]| {
+            for a in args {
+                let (own, rest) = to.split_at_mut(a.len());
+                own.copy_from_slice(a);
+                to = rest;
+            }
+        };
+        b.fill(slot.map_err(err)?, fill).map_err(err)?;
+        let obj = Arc::new(b.finish().map_err(err)?);
         let (v, outs) = self
             .host
             .call_service_with(
@@ -705,10 +824,8 @@ impl fem_form::OpEval for ModuleOperator {
             .ok_or_else(|| {
                 fem_form::FormError::Unsupported(format!("{} returned no Vector", self.service))
             })?;
-        let vals: Vec<f64> = obj
-            .array("values")
-            .and_then(|a| a.to_vec())
-            .map_err(|e| fem_form::FormError::Unsupported(e.to_string()))?;
+        let vals = obj.array("values").and_then(|a| a.read()).map_err(err)?;
+        let vals: &[f64] = vals.as_slice().map_err(err)?;
         if vals.len() != out.len() {
             return Err(fem_form::FormError::Unsupported(format!(
                 "{} returned {} values, expected {}",
@@ -717,7 +834,7 @@ impl fem_form::OpEval for ModuleOperator {
                 out.len()
             )));
         }
-        out.copy_from_slice(&vals);
+        out.copy_from_slice(vals);
         Ok(())
     }
 }

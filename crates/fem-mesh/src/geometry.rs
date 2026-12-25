@@ -16,6 +16,19 @@ pub(crate) fn worst_corner(cell: &str, p: &[[f64; 3]]) -> Option<(usize, f64)> {
         u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0])
             + u[2] * (v[0] * w[1] - v[1] * w[0])
     };
+    // Straight corners are fine, reentrant ones are not: the map from the
+    // regular polygon would fold there.
+    if crate::polygon::sides(cell).is_some() {
+        let n = p.len();
+        let area: f64 = (0..n).map(|i| det2(p[i], p[(i + 1) % n])).sum();
+        let turn = |i: usize| det2(s((i + n - 1) % n, i), s(i, (i + 1) % n));
+        let worst = (0..n).map(|i| (i, turn(i)));
+        let worst = worst.min_by(|a, b| a.1.total_cmp(&b.1));
+        return worst.map(|(i, t)| match area > 0.0 && t >= -1e-12 * area {
+            true => (i, area),
+            false => (i, t.min(area)),
+        });
+    }
     let dets: Vec<f64> = match cell {
         "tri" => vec![det2(s(0, 1), s(0, 2))],
         "quad" => (0..4)

@@ -18,6 +18,7 @@ class Postprocessor(Interface):
     STATEFUL = False
     CAPABILITIES = {
         "deterministic": True,
+        "indicator": False,
         "locations": ["node"],
         "max_cells": 0,
         "needs_space": False,

@@ -1,6 +1,7 @@
 //! Phases 2 to 6 in order: resolve, check, lower, graph, reserve. Runs no
 //! module (D-091) but the form_transform ones, whose result the rest
-//! follows from: `fem check` is this and nothing more.
+//! follows from, and a mesher that counts its cells for the memory
+//! estimate: `fem check` is this and nothing more.
 
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 use crate::checks;
 use crate::diag::Diags;
 use crate::estimate::{Estimate, estimate};
-use crate::expect::Expectations;
+use crate::expect::{Adapt, Expectations};
 use crate::formulation::ModuleForm;
 use crate::graph::{self, TaskGraph};
 use crate::load::{MemLimit, Problem};
@@ -36,6 +37,8 @@ pub struct Plan {
     pub nonlinear: NewtonSettings,
     /// The `[expect]` table.
     pub expect: Expectations,
+    /// The `[adapt]` table.
+    pub adapt: Option<Adapt>,
     /// What runs, in what order: fem-exec runs from this (D-131).
     pub graph: TaskGraph,
     /// What the run will hold, when the problem file tells.
@@ -97,9 +100,9 @@ pub fn plan(
                 fem_ids::warnings::PLAN_STATE_KEPT,
                 "equations.use",
                 format!(
-                    "{} is not asked for new values of {}, because it has no term rest; they stay as they start",
-                    m.label,
-                    m.writes.join(", ")
+                    "{} stays as it starts; {} is not asked for new values, because it has no term rest",
+                    m.writes.join(", "),
+                    m.label
                 ),
             );
         }
@@ -165,7 +168,7 @@ pub fn plan(
     checks::operators(host, &pipe, &forms, times.is_some(), d);
     if let Some(s) = pipe.solver().filter(|_| problem.resume) {
         let m = format!(
-            "{} solves on its own, so there is no checkpoint to go on from",
+            "{} solves on its own; there is no checkpoint to go on from",
             s.slot.record.label()
         );
         d.error(codes::PLAN_SPAN, &s.slot.slot, m);
@@ -184,12 +187,15 @@ pub fn plan(
         .collect();
     let expect = Expectations::read(&problem.doc, ucx, &unknowns, &modules, times.as_ref(), d);
 
+    let adapt = Adapt::read(&problem.doc, &pipe, &forms, d);
+
     // Phase 5: the graph, with the core grants (D-091).
     let graph = graph::build(&graph::Inputs {
         pipe: &pipe,
         forms: &forms,
         times: times.as_ref(),
         study: expect.study.as_ref(),
+        adapt: adapt.as_ref(),
         resume: problem.resume,
         cores,
     });
@@ -200,7 +206,9 @@ pub fn plan(
         host.planned_tier(&u.record)
     });
     json["memory"]["shared"] = json!(shared);
-    let estimate = estimate(&pipe, &forms, expect.study.as_ref(), dims[0]);
+    // How far [adapt] gets shows only in the run: the first mesh counts.
+    let study = expect.study.as_ref().filter(|_| adapt.is_none());
+    let estimate = estimate(host, &problem.doc.geometry, &pipe, &forms, study, dims[0]);
     if let Some(e) = &estimate {
         json["memory"]["estimate"] = e.json();
     }
@@ -218,6 +226,7 @@ pub fn plan(
         times,
         nonlinear,
         expect,
+        adapt,
         graph,
         estimate,
         shared,

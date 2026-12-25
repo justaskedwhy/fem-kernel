@@ -40,7 +40,7 @@ outputs  = { matrix = "CsrMatrix?", vector = "Vector?" }
 
 [capabilities]
 deterministic = { type = "bool", default = true, description = "Same inputs give bit-identical outputs (D-054)" }
-max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
+max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = the kernel chooses: up to 256 cells for a library, which several threads call side by side, and 65536 for a process" }
 terms            = { type = "string[]", default = [], description = "Terms of the equation: dt2, dt (matrices of the time derivatives), linear, rest; empty = rest" }
 symmetric        = { type = "bool", default = false }
 needs            = { type = "string[]", default = [], description = "interior_facets: also local_facets between cells" }

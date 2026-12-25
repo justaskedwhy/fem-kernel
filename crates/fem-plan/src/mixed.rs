@@ -31,7 +31,7 @@ pub(crate) fn expand(t: &mut Table, sources: &[&str], d: &mut Diags) -> bool {
     };
     if let Some((other, ..)) = mixed.next() {
         return bad(format!(
-            "{name} and {other} are both mixed, so it is open which equation belongs to which; use one mixed field for all unknowns, or a table for each"
+            "{name} and {other} are both mixed; it is open which equation belongs to which: use one mixed field for all unknowns, or a table for each"
         ));
     }
     let space = field.get("space").and_then(Value::as_table);

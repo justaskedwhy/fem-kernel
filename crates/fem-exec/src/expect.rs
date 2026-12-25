@@ -104,8 +104,10 @@ pub fn check(
     }
     for (name, q, rate, tol) in expect.study.iter().flat_map(|s| &s.checks) {
         let vary = expect.study.as_ref().map(|s| s.vary);
+        let skip = expect.study.as_ref().map_or(0, |s| s.skip);
         let points: Vec<(f64, f64)> = levels
             .iter()
+            .skip(skip)
             .filter_map(|l| {
                 let h = match vary {
                     Some(Vary::Dt) => l.dt?,
@@ -152,6 +154,7 @@ mod tests {
             study: Some(Study {
                 vary: Vary::Mesh,
                 levels: 4,
+                skip: 0,
                 checks: vec![("a".into(), q.clone(), 3.0, 0.1), ("b".into(), q, 2.0, 0.1)],
             }),
             ..Expectations::default()

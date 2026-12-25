@@ -54,8 +54,7 @@ pub(super) struct Written {
 /// The node ordering a writer takes: `[output] node_ordering`, else what its
 /// manifest says (the plan checked that they agree).
 fn ordering(doc: &fem_schema::generated::problem::ProblemFile, w: &SlotUse) -> String {
-    let asked = doc.output.as_ref().and_then(|o| o.node_ordering);
-    let asked = asked.map(|o| o.to_string());
+    let asked = doc.output.as_ref().and_then(|o| o.node_ordering.clone());
     let own = || {
         w.record
             .capability("node_ordering")?
@@ -233,11 +232,16 @@ impl Run {
                         found.insert(format!("{}.{k}", p.short()), v);
                     }
                 }
-                for k in 0.. {
-                    let Some(o) = out.output(&list_item("fields", k)) else {
-                        break;
-                    };
-                    check_derived(p, f, o).map_err(|e| self.host.save_bad("fields", o, e))?;
+                // The indicator is one more field: an error per cell.
+                let error = match out.output("indicator") {
+                    Some(o) => Some(self.indicator(p, f, o)?),
+                    None => None,
+                };
+                let fields = (0..).map_while(|k| out.output(&list_item("fields", k)));
+                for o in fields.chain(&error) {
+                    if error.as_ref().is_none_or(|e| !Arc::ptr_eq(e, o)) {
+                        check_derived(p, f, o).map_err(|e| self.host.save_bad("fields", o, e))?;
+                    }
                     let name = o.meta()["name"].as_str().unwrap_or("field");
                     let name = format!("{}_{}_{name}", p.short(), f.def.name);
                     // Two fields, or two modules, may use one name.
@@ -296,7 +300,9 @@ impl Run {
             "pxf-1" => {
                 PxfObject::assemble(src.header().clone(), src.arrays().clone()).map_err(pxf_err)?
             }
-            _ => fem_mesh::Orderings::builtin()
+            _ => self
+                .pipe
+                .orderings
                 .convert(src, "pxf-1", order, &self.pipe.cells, &alloc)
                 .map_err(failed)?,
         };
@@ -376,11 +382,14 @@ impl Run {
                     self.files.push(p);
                 } else if !series {
                     let m = format!(
-                        "{} wrote {} again at t = {t}, so what it held for an earlier output is lost; a writer that adds to its files declares time_series = true",
+                        "{} wrote {} again at t = {t}; what it held for an earlier output is lost",
                         m.record.label(),
                         p.display()
                     );
                     let w = ErrorObject::new(warnings::HOST_MODULE_WARNING, m);
+                    let w = w.with_hint(
+                        "a writer that adds to its files declares time_series = true in its manifest",
+                    );
                     self.host.warn(w.with_stage("write"));
                 }
             }

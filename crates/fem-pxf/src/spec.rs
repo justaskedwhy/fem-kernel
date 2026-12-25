@@ -249,6 +249,10 @@ pub const SCHEMA_FILES: &[(&str, &str)] = &[
         "ErrorIndicator/1.0",
         include_str!("../../../schemas/pxf/ErrorIndicator/1.0.json"),
     ),
+    (
+        "MeshTopology/1.0",
+        include_str!("../../../schemas/pxf/MeshTopology/1.0.json"),
+    ),
 ];
 
 #[derive(Deserialize)]

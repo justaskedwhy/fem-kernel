@@ -3,6 +3,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <fem/interfaces/formulation.hpp>
@@ -24,9 +25,9 @@ public:
     std::size_t nqp() const noexcept { return nqp_; }
     /// Basis functions of the test field.
     std::size_t ndofs() const { return test().ndofs; }
-    std::size_t ndofs(const std::string& field) const { return argument(field).ndofs; }
+    std::size_t ndofs(std::string_view field) const { return argument(field).ndofs; }
     std::size_t block_size() const { return test().block; }
-    std::size_t block_size(const std::string& field) const { return argument(field).block; }
+    std::size_t block_size(std::string_view field) const { return argument(field).block; }
     /// Rows and columns of an element matrix.
     std::size_t nrows() const { return test().ndofs * test().block; }
     std::size_t ncols() const { return trial().ndofs * trial().block; }
@@ -53,19 +54,19 @@ public:
 
     /// Basis functions: [qp][dof], the same in every cell.
     view<const double, 2> basis() const { return basis(test().field); }
-    view<const double, 2> basis(const std::string& field) const;
+    view<const double, 2> basis(std::string_view field) const;
     /// Their derivatives in x, y, z: [cell][qp][dof][gdim].
     view<const double, 4> grad_basis() const { return grad_basis(test().field); }
-    view<const double, 4> grad_basis(const std::string& field) const;
+    view<const double, 4> grad_basis(std::string_view field) const;
 
     /// Values of a coefficient, as [cell][qp][component], and their derivatives, as
     /// [cell][qp][component][gdim].
-    view<const double, 3> coefficient(const std::string& name) const;
-    view<const double, 4> grad_coefficient(const std::string& name) const;
+    view<const double, 3> coefficient(std::string_view name) const;
+    view<const double, 4> grad_coefficient(std::string_view name) const;
 
     /// What the module keeps at the quadrature points (`[[storage]]`, kind `qp_state`), as
     /// of the last accepted solution: [cell][qp][component].
-    view<const double, 3> qp_state(const std::string& name) const;
+    view<const double, 3> qp_state(std::string_view name) const;
 
 protected:
     struct Argument {
@@ -75,7 +76,7 @@ protected:
     };
     const Argument& test() const;
     const Argument& trial() const;
-    const Argument& argument(const std::string& field) const;
+    const Argument& argument(std::string_view field) const;
     /// Gradients in x from reference gradients at `prefix`, kept under `key`.
     view<const double, 4> gradients(const std::string& key, const Array& derivs, const Array& jinv) const;
     CellBatch(Object o, std::string_view type);
@@ -105,9 +106,9 @@ public:
     std::span<const double> minus_h() const { return at("minus/h").span<double>(); }
 
     view<const double, 2> minus_basis() const { return minus_basis(test_field()); }
-    view<const double, 2> minus_basis(const std::string& field) const;
+    view<const double, 2> minus_basis(std::string_view field) const;
     view<const double, 4> minus_grad_basis() const { return minus_grad_basis(test_field()); }
-    view<const double, 4> minus_grad_basis(const std::string& field) const;
+    view<const double, 4> minus_grad_basis(std::string_view field) const;
 };
 
 /// Where element matrices and vectors go. Asked for the first time, they are zero.
@@ -119,14 +120,14 @@ public:
     LocalOut(std::size_t cells, std::size_t rows, std::size_t cols, Kind kind = Kind::any, std::span<double> into = {});
 
     /// Element matrices: [cell][test dof][trial dof].
-    view<double, 3> matrices(const std::string& unit = "1");
+    view<double, 3> matrices(std::string_view unit = "1");
     /// Element vectors: [cell][test dof].
-    view<double, 2> vectors(const std::string& unit = "1");
+    view<double, 2> vectors(std::string_view unit = "1");
     /// One number per cell, for functionals.
     std::span<double> scalars();
     /// The new values of a `qp_state` field of the module: [cell][qp][component]. They
     /// start as the old ones; a field not asked for here keeps them.
-    view<double, 3> state(const std::string& name);
+    view<double, 3> state(std::string_view name);
 
     /// Whether the kernel wants them now; computing what it does not want is
     /// allowed, but wasted.
@@ -153,7 +154,7 @@ private:
         std::vector<double> own;
         Array array;
     };
-    std::span<double> part(Part& p, Kind kind, std::vector<std::size_t> shape, const std::string& unit);
+    std::span<double> part(Part& p, Kind kind, std::vector<std::size_t> shape, std::string_view unit);
 
     std::size_t cells_, rows_, cols_;
     Kind kind_;

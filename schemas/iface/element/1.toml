@@ -27,7 +27,8 @@ outputs  = { table = "BasisTable" }
 [[operation]]
 name     = "evaluate"
 required = false
-summary  = "The function with the given dofs at points of the reference cell"
+summary  = "Functions with the given dofs (functions, dofs) at points of the reference cell, as (functions, points): what the table gives, computed another way. Asked for instead of the table with the capability evaluate, for the values of a field at the nodes of a mesh"
+params   = { cell_type = "string", order = "int" }
 inputs   = { dofs = "Array", points = "Array" }
 outputs  = { values = "Array" }
 
@@ -40,4 +41,5 @@ max_order    = { type = "int", default = 1 }
 value_shapes = { type = "string[]", default = ["scalar"] }
 continuity   = { type = "enum", values = ["H1", "Hdiv", "Hcurl", "L2"], default = "H1" }
 mapping      = { type = "enum", values = ["identity", "covariant_piola", "contravariant_piola", "double_covariant_piola", "double_contravariant_piola"], default = "identity" }
-polytopes    = { type = "bool", default = false }
+evaluate     = { type = "bool", default = false, description = "Has the operation evaluate" }
+polytopes    = { type = "bool", default = false, description = "Takes polygons (D-021). cell_type is then polygon<n>, such as polygon5: the regular one with n sides, 3 to 32, its vertices on the unit circle counter-clockwise from (1, 0)" }

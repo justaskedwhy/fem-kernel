@@ -957,9 +957,11 @@ dependencies = [
  "fem-fixtures",
  "fem-host",
  "fem-ids",
+ "fem-mesh",
  "fem-pxf",
  "fem-schema",
  "fem-shm",
+ "fem-space",
  "fem-tools",
  "fem-transport",
  "fem-units",
@@ -1136,6 +1138,7 @@ dependencies = [
  "fem-schema",
  "fem-units",
  "serde_json",
+ "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
 ]
@@ -1231,6 +1234,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fem-ref-interp"
+version = "1.0.0"
+dependencies = [
+ "fem-module-rt",
+ "serde_json",
+]
+
+[[package]]
 name = "fem-ref-lagrange-dg"
 version = "1.0.0"
 dependencies = [
@@ -1277,6 +1288,17 @@ dependencies = [
  "hdf5-metno",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "fem-ref-zz"
+version = "1.0.0"
+dependencies = [
+ "fem-mesh",
+ "fem-module-rt",
+ "fem-quadrature",
+ "fem-space",
+ "serde_json",
 ]
 
 [[package]]

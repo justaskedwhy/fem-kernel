@@ -18,6 +18,7 @@ class Mesher(Interface):
     STATEFUL = False
     CAPABILITIES = {
         "cell_types": [],
+        "counts": False,
         "deterministic": True,
         "dims": [],
         "max_cells": 0,
@@ -32,6 +33,13 @@ class Mesher(Interface):
             inputs=(Port("files", ("Params",), False, True, False), Port("geometry", ("Params",), False, False, False),),
             outputs=(Port("mesh", ("Mesh",), False, False, True), Port("refcells", ("RefCell",), True, True, True),),
         ),
+        "count": Operation(
+            "count",
+            required=False,
+            params=[],
+            inputs=(Port("files", ("Params",), False, True, False), Port("geometry", ("Params",), False, False, False),),
+            outputs=(Port("count", ("Params",), False, False, False),),
+        ),
     }
 
     def generate(self, fn: F) -> F:
@@ -42,3 +50,12 @@ class Mesher(Interface):
         Outputs: mesh (Mesh), refcells (RefCell[]?).
         """
         return self._operation("generate", fn)
+
+    def count(self, fn: F) -> F:
+        """The size of the mesh without making it, for the memory estimate of fem check: { cells = { tri6 = 1200 }, nodes = 2500 }. Asked for while planning, with the capability counts.
+
+        Optional.
+        Inputs: files (Params?), geometry (Params).
+        Outputs: count (Params).
+        """
+        return self._operation("count", fn)

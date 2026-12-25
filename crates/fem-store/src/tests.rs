@@ -174,6 +174,32 @@ fn spill_and_reload_keep_the_hash_and_follow_next_use() {
 }
 
 #[test]
+fn without_a_known_next_use_the_least_recently_used_goes_first() {
+    with_ctx(1, |ctx| {
+        let (_d, mut s) = store(64 * 1024);
+        let mut put = |x: f64| {
+            let v = vector(&s, &vec![x; 1000]);
+            s.put(v, Owner::Kernel("mesh")).unwrap()
+        };
+        let ids = [put(0.0), put(1.0), put(2.0)];
+        s.get(ctx, ids[0]).unwrap();
+        let v = vector(&s, &vec![1.0; 1000]);
+        s.put(v, Owner::Kernel("mesh")).unwrap(); // ids[1] again
+        let gone = |s: &mut Store| {
+            let free = s.budget().free();
+            s.make_room(ctx, free + 1).unwrap();
+            let on_disk = |i: &fem_ids::ObjectId| s.info(*i).unwrap().residence != Residence::Ram;
+            ids.iter().filter(|i| on_disk(i)).count()
+        };
+        assert_eq!(gone(&mut s), 1);
+        assert_ne!(s.info(ids[2]).unwrap().residence, Residence::Ram);
+        assert_eq!(gone(&mut s), 2);
+        assert_ne!(s.info(ids[0]).unwrap().residence, Residence::Ram);
+        assert_eq!(s.info(ids[1]).unwrap().residence, Residence::Ram);
+    });
+}
+
+#[test]
 fn held_and_pinned_objects_are_not_spilled() {
     with_ctx(1, |ctx| {
         let (_d, mut s) = store(1 << 20);

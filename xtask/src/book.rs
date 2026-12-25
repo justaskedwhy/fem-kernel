@@ -502,6 +502,69 @@ fn services_page(s: &Schemas) -> String {
     out
 }
 
+/// `[hooks]`: what the kernel asks at each, and how a module answers.
+fn hooks_page(s: &Schemas) -> String {
+    let mut out = format!(
+        "{NOTE}# Hooks\n\nA module can take part in a run in three ways:\n\n\
+         - A *type* fills a stage: a mesher, a solver, a writer. A run has the stage anyway, and \
+         the problem file says who does it.\n\
+         - A *hook* is one fixed point inside a stage where the kernel calls a module. The kernel \
+         defines its name, its inputs and its outputs.\n\
+         - A *service* is called by other modules, whenever they like.\n\n\
+         A module of any type can answer hooks and provide services. One that does nothing else \
+         has the type `provider`, which fills no stage.\n\n\
+         ```toml\n# fem-module.toml\n[module]\ntype = \"provider\"\n\n\
+         [[provides.hook]]\nname = \"output.interpolate\"\nstates = 4   # what the kernel keeps for it\n```\n\n\
+         ```toml\n# problem.toml\n[output]\ntimes = {{ every = 0.1 }}\noff_grid = \"interpolate\"\n\n\
+         [hooks.output.interpolate]\nuse = \"mylab.interp@^1\"\n```\n\n\
+         In Python, `@mod.hook(\"output.interpolate\")` stands above the function, which gets \
+         `ctx` and `call` like any other; a list that is not given is empty. \
+         In C++ the constructor calls `hook`; a module without a type of its own derives from \
+         `fem::Provider`:\n\n\
+         ```cpp\nstruct Interp : fem::Provider {{\n    Interp() {{\n        \
+         hook(\"output.interpolate\", [](fem::Ctx&, const fem::In& in, fem::Out& out) {{\n            \
+         const auto states = in.list<fem::Vector>(\"values\");  // the newest first\n            \
+         // ... out.set(\"u\", fem::Vector(...));\n        }});\n    }}\n}};\n```\n\n\
+         `fem keys hooks` prints this page's signatures, `fem modules list --hook <name>` the \
+         installed modules that answer, and `fem conform` tests the answers.\n"
+    );
+    for h in &s.hooks {
+        let o = &h.operation;
+        let version = h.id.rsplit('/').next().unwrap_or_default();
+        write!(
+            out,
+            "\n## `{}`\n\nVersion {version}. {}.\n\n**When:** {}.\n\n\
+             **Who answers**, the first of these that is there:\n\n",
+            o.name,
+            o.summary.trim_end_matches('.'),
+            h.when.trim_end_matches('.'),
+        )
+        .unwrap();
+        for (i, who) in h.order.iter().enumerate() {
+            writeln!(out, "{}. {who}", i + 1).unwrap();
+        }
+        out.push_str("\n| | Type | |\n|---|---|---|\n");
+        let params = o.params.iter().map(|(n, t)| ("param", n, t));
+        let ports = |what, l: &'_ [Port]| -> Vec<(&'static str, String, String)> {
+            let one = |p: &Port| (what, p.name.clone(), p.decl.clone());
+            l.iter().map(one).collect()
+        };
+        let mut rows: Vec<(&str, String, String)> =
+            params.map(|(k, n, t)| (k, n.clone(), t.clone())).collect();
+        rows.extend(ports("input", &o.inputs));
+        rows.extend(ports("output", &o.outputs));
+        for (what, name, ty) in rows {
+            let about = h.about.get(&name).map_or("", String::as_str);
+            writeln!(out, "| {what} `{name}` | `{ty}` | {} |", cell(about)).unwrap();
+        }
+        out.push_str("\nThe kernel checks:\n\n");
+        for c in &h.checks {
+            writeln!(out, "- {c}").unwrap();
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------- the book
 
 /// Every generated page: path and content.
@@ -534,6 +597,7 @@ pub fn generate(root: &Path, s: &Schemas) -> Result<BTreeMap<PathBuf, String>, S
     );
     add("reference/errors.md", codes_page(s));
     add("reference/services.md", services_page(s));
+    add("reference/hooks.md", hooks_page(s));
 
     let mut index = format!(
         "{NOTE}# Module types\n\nA run is a chain of stages, and each stage is a slot that a \
@@ -549,8 +613,10 @@ pub fn generate(root: &Path, s: &Schemas) -> Result<BTreeMap<PathBuf, String>, S
         add(&format!("types/{ty}.md"), page);
     }
     index.push_str(
-        "\nA module can also provide services to other modules, whatever its type: see \
-         `[[provides.service]]` in [the manifest](../writing/manifest.md).\n",
+        "\nA module of any type can also answer [hooks](../reference/hooks.md), fixed points \
+         inside a stage, and provide services to other modules: see `[[provides.hook]]` and \
+         `[[provides.service]]` in [the manifest](../writing/manifest.md). One that does only \
+         that has the type `provider`, which fills no stage.\n",
     );
     add("types/index.md", index);
 
@@ -573,8 +639,6 @@ pub fn generate(root: &Path, s: &Schemas) -> Result<BTreeMap<PathBuf, String>, S
          | E5 | Darcy flow with Raviart–Thomas elements and discontinuous pressure |\n\
          | E12 | Maxwell source problem with Nédélec elements |\n\
          | E13, second part | Eigenvalues of a Maxwell cavity, with Nédélec elements |\n\
-         | E15 | Adaptive refinement on an L-shaped domain, with hanging nodes |\n\
-         | E16 | Laplace–Beltrami on the unit sphere |\n\
          | E17 | Poisson on a quarter annulus with NURBS, exact geometry |\n",
     );
     add("examples/index.md", index);

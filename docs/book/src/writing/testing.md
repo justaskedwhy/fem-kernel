@@ -26,6 +26,25 @@ skipped, and says why with `-v`.
 
 The report is in `.fem/conformance/<id>@<version>.json`.
 
+## A test that fails
+
+```sh
+fem conform . --only conform.linalg.005 --keep
+```
+
+keeps every call of the test, with its inputs and what came back. A test of your own can make
+them again, without the kernel and with a debugger:
+
+```python
+from fem_sdk.testing import FakeKernel
+
+for made in FakeKernel(".").replay(".fem/conformance/failures/conform.linalg.005"):
+    print(made.name, made.error, made.kept_error)
+```
+
+`result` and `error` are what the module gives now, `kept` and `kept_error` what it gave then.
+With C++ it is `fem::testing::replay(k, folder)`.
+
 ## What the manifest tells the tests
 
 The tests need to know what to expect:

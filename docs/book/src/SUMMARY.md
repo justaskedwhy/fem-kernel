@@ -56,6 +56,8 @@
   - [E11: thermo-elasticity](examples/E11_thermoelasticity.md)
   - [E13: eigenvalues of the Laplacian](examples/E13_laplace_eigenvalues.md)
   - [E14: Poisson with discontinuous elements](examples/E14_dg_poisson.md)
+  - [E15: adaptive refinement on an L-shaped domain](examples/E15_adaptive_l_shape.md)
+  - [E16: the Laplace–Beltrami operator on the unit sphere](examples/E16_sphere.md)
 
 # Reference
 
@@ -63,5 +65,6 @@
 - [Settings](reference/settings.md)
 - [The run folder](reference/run-folder.md)
 - [When a run fails](reference/diagnosis.md)
+- [Hooks](reference/hooks.md)
 - [Services](reference/services.md)
 - [Error codes](reference/errors.md)

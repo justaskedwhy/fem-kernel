@@ -1,0 +1,30 @@
+# A linear solution: the smoother gradient is the gradient, so the estimate is zero.
+schema = "fem.problem/1.0"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 3, cell = "quad" }
+
+[fields.u]
+space = { degree = 2 }
+units = "1"
+
+[equations]
+weak_form = "inner(grad(u), grad(v))*dx = 0"
+
+[[bc]]
+field = "u"
+on = ["left", "right", "bottom", "top"]
+value = { expr = "1 + 2*x - 3*y" }
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect]
+"zz.error_u" = { value = 0, atol = 1e-10 }

@@ -190,6 +190,10 @@ enum ModulesCmd {
         /// space.nonlocal, in place of the modules.
         #[arg(long, value_name = "CLASS", conflicts_with = "module_type")]
         class: Option<String>,
+        /// Only modules that answer this hook, e.g. output.interpolate, with
+        /// what they do.
+        #[arg(long, value_name = "HOOK", conflicts_with = "class")]
+        hook: Option<String>,
         #[command(flatten)]
         scope: ScopeArgs,
     },
@@ -210,7 +214,8 @@ enum ModulesCmd {
         scope: ScopeArgs,
     },
     /// Copy a module folder into the project's modules/, pin it and run the
-    /// basic conformance tests.
+    /// basic conformance tests. A C++ module that comes as source is built
+    /// with CMake first.
     Add {
         /// The module folder, or a repository: git+https://host/repo@tag.
         path: String,
@@ -645,10 +650,11 @@ fn modules(con: &Console, cmd: &ModulesCmd) -> i32 {
         ModulesCmd::List {
             module_type,
             class: None,
+            hook,
             scope: s,
-        } => match tools::modules_list(&scope(s), module_type.as_deref()) {
+        } => match tools::modules_list(&scope(s), module_type.as_deref(), hook.as_deref()) {
             Ok(rows) => {
-                print_rows(con, &rows, module_type.is_some());
+                print_rows(con, &rows, module_type.is_some() || hook.is_some());
                 0
             }
             Err(e) => fail(con, &e),
@@ -673,13 +679,15 @@ fn modules(con: &Console, cmd: &ModulesCmd) -> i32 {
             }
             Err(e) => fail(con, &e),
         },
-        ModulesCmd::Add { path, scope: s } => match tools::modules_add(&scope(s), path) {
-            Ok(l) => {
-                println!("added and pinned {l}");
-                conform::installed(con, s, &l)
+        ModulesCmd::Add { path, scope: s } => {
+            match tools::modules_add(&scope(s), path, &|m| con.say(m)) {
+                Ok(l) => {
+                    println!("added and pinned {l}");
+                    conform::installed(con, s, &l)
+                }
+                Err(e) => fail(con, &[e]),
             }
-            Err(e) => fail(con, &[e]),
-        },
+        }
         ModulesCmd::Diff { a, b } => match tools::modules_diff(a, b) {
             Ok(t) => {
                 print!("{t}");

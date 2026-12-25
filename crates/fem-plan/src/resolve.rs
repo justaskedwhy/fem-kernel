@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use fem_host::{Host, ModuleRecord};
 use fem_ids::{codes, warnings};
-use fem_mesh::{RefCell, RefCellRegistry};
+use fem_mesh::{OrderingTable, Orderings, RefCell, RefCellRegistry};
 use fem_schema::generated::problem::{
     ConstraintKind, ConvergenceVary, Eigen, OutputTimes, ProblemFile, Slot,
 };
@@ -39,6 +39,23 @@ const REFINE: &str = "fem.ref.refine@*";
 
 /// Writes the run's output when the problem names no writer (D-084).
 const WRITER: &str = "fem.ref.vtkhdf@*";
+
+/// A module that answers a hook of the kernel (D-145).
+#[derive(Clone, Debug)]
+pub struct HookUse {
+    /// The module: that of the slot `hooks.<name>`, or the one of another
+    /// slot that provides the hook next to its own work.
+    pub slot: SlotUse,
+    /// How many accepted states it takes.
+    pub states: usize,
+}
+
+impl HookUse {
+    /// It has a slot of its own.
+    pub fn own_slot(&self) -> bool {
+        self.slot.slot.starts_with("hooks.")
+    }
+}
 
 /// A slot with no params.
 fn module_slot(module: &str) -> Slot {
@@ -101,7 +118,8 @@ pub struct Pipeline {
     pub mesher: Option<SlotUse>,
     /// Mesh transforms, in order (D-097).
     pub transforms: Vec<SlotUse>,
-    /// Refines the mesh from level to level of a convergence study.
+    /// Refines the mesh from level to level of a convergence study or of
+    /// `[adapt]`.
     pub refine: Option<SlotUse>,
     /// Weak-form rewrites, in order (D-028).
     pub form_transforms: Vec<SlotUse>,
@@ -111,6 +129,8 @@ pub struct Pipeline {
     pub form_compiler: Option<SlotUse>,
     /// The time integrator (transient problems).
     pub integrator: Option<SlotUse>,
+    /// Answers `output.interpolate`, when outputs may lie between steps.
+    pub interpolate: Option<HookUse>,
     /// Named linalg slots (D-118).
     pub linalg: BTreeMap<String, SlotUse>,
     /// Element and quadrature modules by field.
@@ -125,6 +145,9 @@ pub struct Pipeline {
     pub spans: Vec<SpanUse>,
     /// The built-in reference cells and the registered ones (D-042).
     pub cells: Arc<RefCellRegistry>,
+    /// The built-in node orderings and those of `[mesh] node_orderings`
+    /// (D-017).
+    pub orderings: Arc<Orderings>,
     /// Modules that registered cells, and those with rules for them, by
     /// cell type.
     pub cell_types: Vec<SlotUse>,
@@ -171,6 +194,8 @@ impl Pipeline {
         v.extend(self.formulation.iter());
         v.extend(self.form_compiler.iter());
         v.extend(self.integrator.iter());
+        let hooks = self.interpolate.iter().filter(|h| h.own_slot());
+        v.extend(hooks.map(|h| &h.slot));
         v.extend(self.linalg.values());
         for s in self.spaces.values() {
             v.extend(s.uses());
@@ -201,6 +226,7 @@ impl Pipeline {
         });
         one.into_iter()
             .flatten()
+            .chain(self.interpolate.iter_mut().map(|h| &mut h.slot))
             .chain(&mut self.transforms)
             .chain(spaces)
             .chain(&mut self.bcs)
@@ -417,6 +443,22 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
                 ),
             }
         });
+    // An adaptive run has its own, which sees the indicator.
+    let adapts = doc.adapt.as_ref().and_then(|a| {
+        let given = a.refine.clone().unwrap_or_else(|| module_slot(REFINE));
+        let name = "adapt.refine";
+        let u = slot(host, &given, name, "mesh_transform", "mesh_transform", d)?;
+        let kinds = u.record.capability("kinds").and_then(Json::as_array);
+        if !kinds.is_some_and(|k| k.contains(&json!("refine"))) {
+            let m = format!(
+                "{} does not refine meshes (capability kinds)",
+                u.record.label()
+            );
+            d.error(codes::PLAN_PORT_MISMATCH, "adapt.refine.use", m);
+        }
+        Some(u)
+    });
+    let refine = adapts.or(refine);
     let own = doc.equations.as_ref().filter(|_| kept("local_forms"));
     let formulation = own.and_then(|e| {
         let s = Slot {
@@ -440,6 +482,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         .as_ref()
         .filter(|_| kept("solve"))
         .and_then(|s| slot(host, s, "time_integrator", "solve", "time_integrator", d));
+    let interpolate = interpolate(doc, host, integrator.as_ref(), d);
     let mut linalg = BTreeMap::new();
     let mut names: Vec<&String> = doc.linalg.keys().filter(|_| kept("solve")).collect();
     names.sort();
@@ -579,8 +622,11 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
                     .values()
                     .map(|u: &SlotUse| format!("{}={}", u.slot, u.record.label()))
                     .collect();
+                let hook = interpolate.as_ref().map_or(String::new(), |h| {
+                    format!("; output.interpolate={}", h.slot.record.label())
+                });
                 match who(&integrator) {
-                    Some(i) => format!("{i}; {}", la.join(", ")),
+                    Some(i) => format!("{i}; {}{hook}", la.join(", ")),
                     None => format!("kernel Newton loop (D-101); {}", la.join(", ")),
                 }
             }
@@ -599,6 +645,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         formulation,
         form_compiler,
         integrator,
+        interpolate,
         linalg,
         spaces,
         bcs,
@@ -606,11 +653,35 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         writers,
         spans,
         cells: Arc::new(cells),
+        orderings: Arc::new(orderings(doc, d)),
         cell_types,
         cell_rules,
         providers,
         stages,
     }
+}
+
+/// `[mesh] node_orderings`: conventions given as data files (D-017).
+fn orderings(doc: &ProblemFile, d: &mut Diags) -> Orderings {
+    let mut all = Orderings::builtin();
+    let files = doc.mesh.iter().flat_map(|m| &m.node_orderings);
+    for (k, f) in files.enumerate() {
+        let table = std::fs::read_to_string(f)
+            .map_err(|e| e.to_string())
+            .and_then(|t| OrderingTable::from_json(&t).map_err(|e| e.to_string()));
+        let at = format!("mesh.node_orderings[{k}]");
+        match table {
+            Ok(t) if all.names().contains(&t.ordering) => {
+                let m = format!("{f}: there is a node ordering {:?} already", t.ordering);
+                d.error(codes::PLAN_FILE, &at, m);
+            }
+            Ok(t) => all = all.with(t),
+            Err(e) => {
+                d.error(codes::PLAN_FILE, &at, format!("{f}: {e}"));
+            }
+        }
+    }
+    all
 }
 
 /// `[[cell_type]]`: the reference cells their modules declare (D-042).
@@ -673,6 +744,91 @@ fn cell_types(
         list.push(u);
     }
     (reg, list, rules)
+}
+
+/// Who gives the values at output times between two steps: the module of
+/// `[hooks.output.interpolate]`, else the integrator if it can, else the
+/// reference module (D-145).
+fn interpolate(
+    doc: &ProblemFile,
+    host: &Host,
+    integrator: Option<&SlotUse>,
+    d: &mut Diags,
+) -> Option<HookUse> {
+    const HOOK: &str = fem_schema::hook::OUTPUT_INTERPOLATE;
+    const SLOT: &str = "hooks.output.interpolate";
+    let given = doc.hooks.as_ref().and_then(|h| h.output.as_ref());
+    let given = given.and_then(|o| o.interpolate.as_ref());
+    let asked = between_steps(doc);
+    if given.is_some() && !(asked && doc.time_integrator.is_some()) {
+        let m = "this hook is for output times between two steps: it needs a [time_integrator], and off_grid = \"interpolate\" in [output]";
+        d.error(codes::PLAN_UNUSED_KEY, SLOT, m);
+        return None;
+    }
+    let integrator = integrator.filter(|_| asked)?;
+    let states = |r: &ModuleRecord| r.hook(HOOK).map(|h| h.states as usize);
+    let of = |slot: SlotUse| {
+        let states = states(&slot.record)?;
+        Some(HookUse { slot, states })
+    };
+    if given.is_none() {
+        if let Some(own) = of(integrator.clone()) {
+            return Some(own);
+        }
+        if integrator
+            .record
+            .capability("output")
+            .and_then(Json::as_str)
+            == Some("exact")
+        {
+            // It steps onto every output time.
+            return None;
+        }
+    }
+    let reference = fem_schema::hook::descriptor(HOOK).map(|h| h.reference.as_str());
+    let default = module_slot(reference?);
+    let with = || {
+        let all = host.registry().modules().filter(|m| m.hook(HOOK).is_some());
+        let all: Vec<String> = all.map(ModuleRecord::label).collect();
+        match all.is_empty() {
+            true => "no installed module provides it".to_string(),
+            false => format!("installed modules that provide it: {}", all.join(", ")),
+        }
+    };
+    if given.is_none() && host.registry().resolve(default.use_.as_str()).is_err() {
+        let m = format!(
+            "off_grid = \"interpolate\" needs a module for the hook {HOOK}, and {} is not installed",
+            default.use_.as_str()
+        );
+        let x = d.error(codes::PLAN_HOOK_MISSING, "output.off_grid", m);
+        x.notes.push(with());
+        return None;
+    }
+    let s = given.unwrap_or(&default);
+    let u = slot(host, s, SLOT, "solve", ANY, d)?;
+    // Those that may take over have to answer the hook as well.
+    for r in std::iter::once(&u.module_ref).chain(&u.fallback) {
+        let Ok(rec) = host.registry().resolve(r) else {
+            continue;
+        };
+        if states(rec).is_none() {
+            let key = match *r == u.module_ref {
+                true => "use",
+                false => "fallback",
+            };
+            let m = format!("{} does not provide the hook {HOOK}", rec.label());
+            let x = d.error(codes::PLAN_HOOK_MISSING, &format!("{SLOT}.{key}"), m);
+            x.notes.push(with());
+            return None;
+        }
+    }
+    of(u)
+}
+
+/// `off_grid = "interpolate"`.
+fn between_steps(doc: &ProblemFile) -> bool {
+    let grid = doc.output.as_ref().and_then(|o| o.off_grid.as_ref());
+    grid.is_some_and(|g| g.to_string() == "interpolate")
 }
 
 /// `[[service_provider]]`: their services are there for every module of
@@ -889,10 +1045,6 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
         }
     }
     let unit = t_unit.unwrap_or(second);
-    let interpolate = out
-        .and_then(|o| o.off_grid.as_ref())
-        .map(|g| serde_json::to_value(g).ok() == Some(json!("interpolate")))
-        .unwrap_or(false);
     Some(Times {
         unit,
         start,
@@ -907,7 +1059,7 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
             .and_then(|c| c.keep)
             .map(|k| k.get() as usize)
             .unwrap_or(2),
-        interpolate,
+        interpolate: between_steps(doc),
     })
 }
 
@@ -991,7 +1143,7 @@ pub fn check_forms(
         d.error(
             codes::PLAN_TIME_SYSTEM,
             "units.time_scale",
-            "a fractional or distributed-order problem needs [units] time_scale, so time is dimensionless (D-037)",
+            "a fractional or distributed-order problem needs [units] time_scale; its time has to be dimensionless (D-037)",
         );
     }
     // Coefficients that change with t may only appear in the rhs part.
@@ -1010,7 +1162,7 @@ pub fn check_forms(
                     d.error(
                         codes::PLAN_TIME_SYSTEM,
                         &format!("coefficients.{c}"),
-                        format!("{c} depends on t but multiplies the unknown ({what}); v1 time terms have coefficients constant in time (D-031)"),
+                        format!("{c} depends on t but multiplies the unknown ({what}); such coefficients must be constant in time in v1 (D-031)"),
                     );
                 }
             }
@@ -1028,7 +1180,7 @@ pub fn check_forms(
         }
         if !pipe.form_transforms.is_empty() {
             let m = format!(
-                "{who} gets the problem as it is written, so a [[form_transform]] has no effect on it"
+                "{who} gets the problem as it is written; a [[form_transform]] has no effect on it"
             );
             d.error(codes::PLAN_SPAN, at, m);
         }
@@ -1051,8 +1203,9 @@ pub fn check_forms(
             d.error(
                 codes::PLAN_TIME_SYSTEM,
                 "time_integrator",
-                "the weak form has no time derivative, so there is nothing to integrate in time; remove [time_integrator] for a stationary solve",
-            );
+                "the weak form has no time derivative; there is nothing to integrate in time",
+            )
+            .help = Some("remove [time_integrator] for a stationary solve".into());
         }
         (Some(u), true) => {
             let a = accepts(&u.record);
@@ -1124,7 +1277,7 @@ pub fn check_forms(
                             warnings::PLAN_OUTPUT_DT_MISMATCH,
                             "output.times",
                             format!(
-                                "{lbl} writes on its own step grid; output time(s) {off:?} are not multiples of dt0 = {}, so they will be {} (D-103)",
+                                "output time(s) {off:?} are not multiples of dt0 = {}; {lbl} writes on its own step grid, so they will be {} (D-103)",
                                 t.dt0,
                                 if t.interpolate { "interpolated" } else { "snapped to the nearest step" }
                             ),
@@ -1215,7 +1368,7 @@ pub fn check_forms(
                         warnings::PLAN_INITIAL_EXTRA,
                         &at,
                         format!(
-                            "{k} is not needed for time derivatives of order {} and is ignored",
+                            "{k} is ignored; an equation of order {} in time does not need it",
                             forms.max_order
                         ),
                     );

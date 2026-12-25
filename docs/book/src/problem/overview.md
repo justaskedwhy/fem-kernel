@@ -68,6 +68,7 @@ use = "fem.ref.direct@^1"
 | `[[bc]]`, `[[constraint]]` | boundary values, and periodic sides |
 | `[initial.<field>]` | the state at the start |
 | `[time]`, `[time_integrator]` | [time steps](time.md) |
+| `[adapt]` | [a finer mesh where the error is large](#a-finer-mesh-where-it-matters) |
 | `[eigen]` | an [eigenvalue problem](time.md#eigenvalues) instead of `[equations]` |
 | `[nonlinear]` | when [Newton's method](time.md#nonlinear-equations) stops |
 | `[linalg.default]`, `[linalg.eigen]` | the solvers |
@@ -119,6 +120,48 @@ params = { method = "lu" }       # or "cholesky"; "cg" or "gmres" for fem.ref.cg
 
 `report.json` lists the methods that solved the systems under `linalg`, and in `fell_back` how
 often the first choice failed.
+
+## A finer mesh where it matters
+
+With `[adapt]` the kernel solves, lets a postprocessor estimate the error of every cell, has a
+mesh transform split the worst cells, and solves again:
+
+```toml
+[[postprocessor]]
+use = "fem.ref.zz@^1"          # estimates the error from the jumps of the gradient
+
+[adapt]
+levels = 8                     # at most this many meshes
+tolerance = 0.02               # enough when the estimate is this small
+max_cells = 200_000            # enough when the mesh has this many cells
+
+[adapt.refine]                 # this is what an empty table does
+use = "fem.ref.refine@^1"
+params = { theta = 0.5 }       # the worst cells, with half of the squared error
+```
+
+The estimate of `fem.ref.zz` is relative: 0.02 is two percent of the norm of the gradient. When
+the meshes run out before the `tolerance` is met, the run ends with the warning
+`adapt.tolerance`. With several postprocessors that estimate, or several fields, say which one
+counts with `indicator` and `field`.
+
+Each solve starts from the solution on the mesh before, which saves Newton iterations. The
+output is that of the last mesh, and it has the estimate of every cell. `report.json` lists the
+cells, unknowns and estimate of every mesh under `adapt`. A problem in time is solved from its
+start on every mesh; the mesh does not change between time steps.
+
+Here `fem.ref.refine` splits only cells with straight sides, and leaves hanging nodes, to which
+the kernel fits the solution. [E15](../examples/E15_adaptive_l_shape.md) is an example.
+
+## Surfaces and polygons
+
+The cells of a mesh file may have fewer dimensions than their coordinates: triangles in space
+make a surface. `grad` is then the gradient along the cells. `fem.ref.refine` can move the points
+of a surface out to a sphere, as in [E16](../examples/E16_sphere.md).
+
+A mesh of a module may also have polygons, convex and with 3 to 32 sides. The kernel has linear
+functions for them, and [element](../types/element.md) and [quadrature](../types/quadrature.md)
+modules with the capability `polytopes` can bring their own.
 
 ## Several files
 

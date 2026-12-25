@@ -61,8 +61,7 @@ pub fn check_versions(rec: &ModuleRecord) -> Result<(), ErrorObject> {
         accepts("[interface] pxf", r, PXF)?;
     }
     let ty = rec.module_type();
-    if let Some(d) = iface::descriptor(&ty) {
-        let ours = version(d.interface.split('/').nth(1).unwrap_or("1.0"));
+    if let Some(ours) = interface_version(&ty).map(version) {
         let own = i.implements.iter().filter_map(|i| i.split_once('/'));
         let own: Vec<&str> = own.filter(|(t, _)| *t == ty).map(|(_, v)| v).collect();
         if !own.iter().any(|v| version(v).major == ours.major) {
@@ -92,13 +91,22 @@ pub fn check_versions(rec: &ModuleRecord) -> Result<(), ErrorObject> {
     Ok(())
 }
 
+/// The version of an interface this kernel has. Modules of the type
+/// `provider` have no operations of their own, so no descriptor (D-145).
+fn interface_version(ty: &str) -> Option<&'static str> {
+    match ty {
+        "provider" => Some("1.0"),
+        _ => iface::descriptor(ty)?.interface.split('/').nth(1),
+    }
+}
+
 /// What the kernel offers in `initialize`.
 pub(crate) fn offer(rec: &ModuleRecord, run: &str, threads: u32) -> Value {
     let list = rec.manifest.interface.implements.iter();
     let types: Map<String, Value> = list
         .filter_map(|i| {
             let ty = i.split('/').next()?;
-            let own = iface::descriptor(ty)?.interface.split('/').nth(1)?;
+            let own = interface_version(ty)?;
             Some((ty.to_string(), json!([own])))
         })
         .collect();
@@ -134,8 +142,7 @@ pub(crate) fn accept(rec: &ModuleRecord, r: &Value) -> Result<Map<String, Value>
         same("pxf", PXF, v)?;
     }
     if let Some((ty, v)) = text("interface").and_then(|i| i.split_once(['/', '@'])) {
-        let own = iface::descriptor(ty).and_then(|d| d.interface.split('/').nth(1));
-        match own {
+        match interface_version(ty) {
             Some(own) if ty == rec.module_type() => same(&format!("interface {ty}"), own, v)?,
             _ => {
                 let m = format!(

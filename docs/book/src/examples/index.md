@@ -18,6 +18,8 @@ Problems with a known answer, which ship in `examples/`. Each checks itself with
 | [E11: thermo-elasticity](E11_thermoelasticity.md) |
 | [E13: eigenvalues of the Laplacian](E13_laplace_eigenvalues.md) |
 | [E14: Poisson with discontinuous elements](E14_dg_poisson.md) |
+| [E15: adaptive refinement on an L-shaped domain](E15_adaptive_l_shape.md) |
+| [E16: the Laplace–Beltrami operator on the unit sphere](E16_sphere.md) |
 
 ## Planned
 
@@ -28,6 +30,4 @@ These need modules that are not there yet:
 | E5 | Darcy flow with Raviart–Thomas elements and discontinuous pressure |
 | E12 | Maxwell source problem with Nédélec elements |
 | E13, second part | Eigenvalues of a Maxwell cavity, with Nédélec elements |
-| E15 | Adaptive refinement on an L-shaped domain, with hanging nodes |
-| E16 | Laplace–Beltrami on the unit sphere |
 | E17 | Poisson on a quarter annulus with NURBS, exact geometry |

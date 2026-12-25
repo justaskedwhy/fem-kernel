@@ -6,6 +6,7 @@ use std::io::IsTerminal;
 
 use fem_exec::{Outcome, Status};
 use fem_ids::Level;
+use fem_schema::paint::{paint, paint_counts};
 use fem_schema::{ErrorObject, Severity};
 use serde_json::{Value, json};
 
@@ -19,49 +20,27 @@ const MOST_ERRORS: usize = 20;
 pub struct Console {
     pub json: bool,
     pub level: i8,
+    /// Colours on stderr, where errors and warnings go.
     pub color: bool,
-}
-
-/// An error and everything that led to it, the outermost first.
-fn chain(e: &ErrorObject) -> impl Iterator<Item = &ErrorObject> {
-    std::iter::successors(Some(e), |e| e.cause.as_deref())
-}
-
-/// The error as text, with its causes, the fix and where to read more.
-fn error_text(e: &ErrorObject) -> String {
-    let mut text = format!("error[{}]: {}\n", e.code.as_str(), e.message);
-    let module = chain(e).find_map(|c| c.module.as_deref());
-    if let Some(m) = module.filter(|m| !e.message.contains(*m)) {
-        text += &format!("  module: {m}\n");
-    }
-    let mut above = e;
-    for c in chain(e).skip(1) {
-        // A message often quotes its cause already.
-        if above.code != c.code || !above.message.contains(&c.message) {
-            text += &format!("  caused by [{}]: {}\n", c.code.as_str(), c.message);
-        }
-        above = c;
-    }
-    if let Some(h) = chain(e).find_map(|c| c.hint.as_deref()) {
-        text += &format!("  help: {}\n", h.replace('\n', "\n        "));
-    }
-    // The first cause says most.
-    text + &format!("  see: fem explain {}\n", above.code.as_str())
+    /// Colours on stdout.
+    pub color_out: bool,
 }
 
 impl Console {
     pub fn new(c: &CommonArgs) -> Console {
-        let color = match c.color {
+        // Set and not empty, as no-color.org has it.
+        let off = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("TERM").is_some_and(|v| v == "dumb");
+        let color = |terminal: bool| match c.color {
             ColorWhen::Always => true,
             ColorWhen::Never => false,
-            ColorWhen::Auto => {
-                std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none()
-            }
+            ColorWhen::Auto => terminal && !off,
         };
         Console {
             json: c.log == LogFormat::Json,
             level: c.verbose as i8 - c.quiet as i8,
-            color,
+            color: color(std::io::stderr().is_terminal()),
+            color_out: color(std::io::stdout().is_terminal()),
         }
     }
 
@@ -73,15 +52,24 @@ impl Console {
         if self.json {
             eprintln!("{line}");
         } else if !text.is_empty() {
-            eprint!("{text}");
+            match self.color {
+                true => eprint!("{}", paint(text)),
+                false => eprint!("{text}"),
+            }
             if !text.ends_with('\n') {
                 eprintln!();
             }
         }
     }
 
+    /// A word on what takes a while.
+    pub fn say(&self, m: &str) {
+        self.diag(m, json!({"severity": "note", "message": m}));
+    }
+
     pub fn error(&self, e: &ErrorObject) {
-        let causes: Vec<Value> = chain(e)
+        let causes: Vec<Value> = e
+            .chain()
             .skip(1)
             .map(|c| json!({"code": c.code.as_str(), "message": c.message}))
             .collect();
@@ -89,11 +77,11 @@ impl Console {
         let first = causes.last().map(|c| c["code"].clone());
         let line = json!({
             "severity": "error", "code": e.code.as_str(), "message": e.message,
-            "help": chain(e).find_map(|c| c.hint.as_deref()),
-            "module": chain(e).find_map(|c| c.module.as_deref()),
+            "help": e.chain().find_map(|c| c.hint.as_deref()),
+            "module": e.chain().find_map(|c| c.module.as_deref()),
             "cause": first, "causes": causes,
         });
-        self.diag(&error_text(e), line);
+        self.diag(&e.text(Severity::Error, 1, None), line);
     }
 
     /// The warnings of a run, once per code and module with their number.
@@ -102,14 +90,14 @@ impl Console {
             return;
         }
         let severity = |w: &ErrorObject| match fem_ids::catalog_entry(w.code.as_str()) {
-            Some(c) if c.level == Level::Info => "note",
-            _ => "warning",
+            Some(c) if c.level == Level::Info => Severity::Note,
+            _ => Severity::Warning,
         };
         if self.json {
             for w in all {
                 let line = json!({
-                    "severity": severity(w), "code": w.code.as_str(), "message": w.message,
-                    "help": w.hint, "module": w.module,
+                    "severity": severity(w).name(), "code": w.code.as_str(), "message": w.message,
+                    "help": w.chain().find_map(|c| c.hint.as_deref()), "module": w.module,
                 });
                 self.diag("", line);
             }
@@ -121,19 +109,9 @@ impl Console {
                 continue;
             }
             let alike: Vec<_> = all[k..].iter().filter(|e| same(e, w)).collect();
-            let code = w.code.as_str();
-            let times = match alike.len() {
-                1 => String::new(),
-                n => format!(" x{n}"),
-            };
-            let mut text = format!("{}[{code}]{times}: {}\n", severity(w), w.message);
-            if alike.iter().any(|e| e.message != w.message) {
-                text += "  the first of them; run.json has them all\n";
-            }
-            if let Some(h) = &w.hint {
-                text += &format!("  help: {h}\n");
-            }
-            text += &format!("  see: fem explain {code}\n");
+            let differ = alike.iter().any(|e| e.message != w.message);
+            let more = differ.then_some("the first of them; run.json has them all");
+            let text = w.text(severity(w), alike.len(), more);
             self.diag(&text, Value::Null);
         }
     }
@@ -229,7 +207,11 @@ pub fn outcome(con: &Console, out: &Outcome, all: bool) {
             );
         }
         if ran {
-            println!("{}", counts_line(errors, &warnings));
+            let line = counts_line(errors, &warnings);
+            match con.color_out {
+                true => println!("{}", paint_counts(&line, errors, warnings.values().sum())),
+                false => println!("{line}"),
+            }
         }
         // Last, for scripts: the run folder ends it.
         println!("{summary}");

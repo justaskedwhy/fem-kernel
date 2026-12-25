@@ -3,6 +3,7 @@
 //! do. One scheduler thread (the caller's) makes every module call and
 //! submits every kernel task (D-052, D-053).
 
+mod adapt;
 mod build;
 mod checkpoint;
 mod outputs;
@@ -90,6 +91,9 @@ struct Run {
     /// Module operators and macros, for lowering on the real mesh.
     names: lower::Names,
     expect: Expectations,
+    adapt: Option<fem_plan::expect::Adapt>,
+    /// What `[adapt]` knows of the current mesh and the one before.
+    adapting: adapt::Adapting,
     expect_results: Vec<ExpectResult>,
     /// Eigenvalues of an eigenvalue problem.
     eigenvalues: Vec<f64>,
@@ -363,6 +367,7 @@ fn begin(
         fem_plan::units::Check::Warn => UnitsCheck::Warn,
         fem_plan::units::Check::Off => UnitsCheck::Off,
     };
+    hc.time_unit = ucx.time_unit().to_string();
     // Rates and times in the run's time unit.
     eng.time_unit = ucx.time_unit();
     eng.validate = s.validate;
@@ -385,6 +390,7 @@ fn begin(
         times,
         nonlinear,
         expect,
+        adapt,
         graph,
         estimate,
         shared,
@@ -447,7 +453,7 @@ fn begin(
             .as_bytes(),
     );
     for w in host.warnings() {
-        d.warn(fem_plan::diag::static_code(&w.code), "", w.message.clone());
+        d.warned(&w);
     }
     let mut run = Run {
         first_dt: times.as_ref().map_or(0.0, |t| t.dt0),
@@ -490,6 +496,8 @@ fn begin(
         settled: vec![],
         nodes: BTreeMap::new(),
         expect,
+        adapt,
+        adapting: Default::default(),
         expect_results: vec![],
         last: None,
         levels: vec![],
@@ -626,17 +634,22 @@ impl Run {
         }
     }
 
-    /// Levels of the convergence study; 1 without one.
+    /// Levels of the convergence study, or the most `[adapt]` may need; 1
+    /// without either.
     fn level_count(&self) -> usize {
+        if let Some(a) = &self.adapt {
+            return a.levels;
+        }
         self.expect.study.as_ref().map_or(1, |s| s.levels)
     }
 
     fn more_levels(&mut self) -> Flow {
-        if self.next_level == self.level_count() {
+        if self.next_level > 0 && self.last_level() {
             return Flow::EndLoop;
         }
         self.level = self.next_level;
         self.next_level += 1;
+        self.adapting.begin();
         if self.level > 0 {
             // The outputs of the finest level are the run's outputs.
             for o in self.kept.drain(..) {
@@ -656,6 +669,7 @@ impl Run {
     /// Measures what `[expect]` asks for at the end of a level.
     fn measure(&mut self) -> Res<Flow> {
         let sys = &self.eng.system()?;
+        self.note_mesh(sys.mesh.num_cells(), sys.n());
         let Some((u, t)) = self.last.take() else {
             return Ok(Flow::Next);
         };
@@ -680,11 +694,19 @@ impl Run {
         Ok(match q {
             Quantity::ErrorL2(f) | Quantity::ErrorH1(f) => {
                 let exact = self.expect.exact[f].clone();
+                let within = self.expect.within.clone();
                 let field = sys.field(f).expect("checked");
                 let (s, u) = (field.space.clone(), u[field.range()].to_vec());
                 let rules = field.foreign_rules();
                 let (l2, h1) = self.eng.par("error norm", move |ctx| {
-                    crate::norms::errors(ctx, &s, &u, &exact, t, rules.as_deref())
+                    crate::norms::errors(
+                        ctx,
+                        &s,
+                        &u,
+                        (&exact, within.as_ref()),
+                        t,
+                        rules.as_deref(),
+                    )
                 })?;
                 if matches!(q, Quantity::ErrorL2(_)) {
                     l2
@@ -859,6 +881,13 @@ impl Run {
             return Ok(());
         }
         let path = self.folder.path("results.h5");
+        let level = self
+            .problem
+            .doc
+            .output
+            .as_ref()
+            .and_then(|o| o.compression)
+            .unwrap_or(0);
         let mut objs = Vec::with_capacity(self.kept.len());
         for k in &self.kept {
             let id = k.id;
@@ -867,6 +896,7 @@ impl Run {
                 .with_store_ctx("report", move |st, ctx| st.get(ctx, id).map_err(store_err))?;
             let opts = fem_pxf::hdf5::H5Options {
                 name: Some(k.name.clone()),
+                compression: u8::try_from(level).ok().filter(|l| *l > 0),
                 ..Default::default()
             };
             objs.push((obj, opts));
@@ -882,7 +912,8 @@ impl Run {
 
     fn finish(mut self, status: Status, dry: bool) -> Outcome {
         for w in self.eng.store().take_warnings() {
-            self.host.warn(ErrorObject::new(w.code, w.message));
+            let e = ErrorObject::new(w.code, w.message);
+            self.host.warn(e.with_hint(w.hint));
         }
         // What the plan said already is said once.
         let planned = |w: &ErrorObject| {

@@ -72,7 +72,7 @@ impl ReleaseHook for NoopHook {
     fn released(&self, _: SegmentId, _: usize, _: BackingKind) {}
 }
 
-/// Huge pages for large heap segments (D-074). Off by default; Linux only,
+/// Huge pages for large segments (D-074). Off by default; Linux only,
 /// with a quiet fallback to normal pages.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum HugePages {
@@ -81,7 +81,8 @@ pub enum HugePages {
     Off,
     /// Ask the kernel for transparent huge pages (madvise).
     Transparent,
-    /// Use reserved huge pages (MAP_HUGETLB), falling back to normal pages.
+    /// Use reserved huge pages (MAP_HUGETLB) on the heap, falling back to
+    /// normal pages; for shared segments the same as `Transparent`.
     Reserved,
 }
 
@@ -137,14 +138,14 @@ impl Allocator {
         }
     }
 
-    /// Turns huge pages on for heap segments of at least `min_bytes`.
+    /// Turns huge pages on for heap and shared segments of at least `min_bytes`.
     pub fn with_huge_pages(mut self, mode: HugePages, min_bytes: usize) -> Allocator {
         self.huge_pages = mode;
         self.huge_pages_min = min_bytes;
         self
     }
 
-    /// The huge-page mode and the smallest heap segment it is used for.
+    /// The huge-page mode and the smallest segment it is used for.
     pub fn huge_pages(&self) -> (HugePages, usize) {
         (self.huge_pages, self.huge_pages_min)
     }
@@ -153,16 +154,13 @@ impl Allocator {
     /// instead, like [`Allocator::map_file`].
     pub fn alloc(&self, spec: SegmentSpec) -> Result<Segment, ShmError> {
         let id = SEGMENT_IDS.next();
+        let huge = match spec.bytes >= self.huge_pages_min {
+            true => self.huge_pages,
+            false => HugePages::Off,
+        };
         let (mem, kind) = match &spec.backing {
-            Backing::Heap => {
-                let huge = if spec.bytes >= self.huge_pages_min {
-                    self.huge_pages
-                } else {
-                    HugePages::Off
-                };
-                (os::heap(spec.bytes, huge)?, BackingKind::Heap)
-            }
-            Backing::Shared => (os::shared(spec.bytes, id)?, BackingKind::Shared),
+            Backing::Heap => (os::heap(spec.bytes, huge)?, BackingKind::Heap),
+            Backing::Shared => (os::shared(spec.bytes, id, huge)?, BackingKind::Shared),
             Backing::File { path, writable } => return self.map_file(path, *writable),
         };
         tracing::trace!(target: "shm.alloc", id = id.0, bytes = spec.bytes, ?kind);

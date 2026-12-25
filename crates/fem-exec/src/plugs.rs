@@ -111,6 +111,17 @@ fn fall_back(host: &Host, u: &mut SlotUse, why: ErrorObject) -> Res<InstanceId> 
 /// `cell_types` of a module that is asked for something on `cell`. Two
 /// names of one cell, such as tri and triangle, are the same.
 fn takes_cell(i: &Instance, cell: &str) -> Res<()> {
+    if fem_mesh::polygon::sides(cell).is_some() {
+        if i.capability("polytopes") == Some(&true.into()) {
+            return Ok(());
+        }
+        let m = format!(
+            "{} does not take polygons (capability polytopes), the mesh has {cell}",
+            i.record.label()
+        );
+        let e = ErrorObject::new(codes::PLAN_PORT_MISMATCH, m);
+        return Err(e.with_module(i.record.id.as_str()));
+    }
     let own = i.capability("cell_types").and_then(Value::as_array);
     let Some(own) = own.filter(|l| !l.is_empty()) else {
         return Ok(());
@@ -159,10 +170,8 @@ fn start(host: &Host, u: &SlotUse) -> Res<InstanceId> {
 pub fn elements(host: &Arc<Host>, u: &SlotUse, def: &FieldDef, mesh: &Mesh) -> Res<Elements> {
     let id = start(host, u)?;
     let one = |b: &fem_mesh::CellBlock| {
-        let cell = b.refcell().cloned().ok_or_else(|| {
-            let m = format!("{} is for fixed cells, not for {}s", u.slot, b.cell_name());
-            ErrorObject::new(codes::PLAN_PROBLEM, m)
-        })?;
+        let cell = b.refcell().cloned();
+        let cell = cell.ok_or_else(|| crate::system::no_element().with_stage(&u.slot))?;
         if let Some(i) = host.instance(id) {
             takes_cell(&i, cell.shape())?;
         }

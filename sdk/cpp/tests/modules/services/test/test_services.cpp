@@ -1,6 +1,9 @@
 // Service calls, one by one and in batches, and the time loop.
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+
+#include <unistd.h>
 
 #include <fem/codes.hpp>
 #include <fem/testing.hpp>
@@ -69,6 +72,71 @@ FEM_TEST(services_of_other_modules) {
         return fem::Vector(std::vector<double>{a.vector("x")[0] + 7849.0}, "1");
     });
     near(k.integrate(1.0, 1.0, {1.0}).u.back(), {7850.0}, 0.0);
+}
+
+FEM_TEST(expressions_as_in_the_kernel) {
+    System s = systems::scalar_decay();
+    s.coefficients = {{"c", 4.0}, {"d", "2*t"}};
+    const auto eval = [&](const std::string& text) {
+        FakeKernel k(FEM_MODULE_FILE, {{"mode", "expr"}, {"text", text}});
+        k.system = s;
+        return k.integrate(1.0, 1.0, {0.0}).u.back()[0];
+    };
+    for (const auto& [text, value] : std::map<std::string, double>{{"-2^2", -4},
+                                                                   {"2^3^2", 512},
+                                                                   {"2^-1", 0.5},
+                                                                   {"1 - 2 - 3*4/2", -7},
+                                                                   {"max(1, 2) + ifelse(-1, 5, 7)", 9},
+                                                                   {"atan2(1, 1)*4 - pi", 0},
+                                                                   {".5e1 + sqrt(4)", 7},
+                                                                   {"c*a", 12},
+                                                                   {"d", 2}})
+        near(eval(text), value, 1e-14);
+    for (const char* text : {"x", "sin(1", "q", "min(1)", "1 1", "", "1..2"}) FEM_CHECK_ERROR(eval(text), text[0] == 'x' ? codes::batch::type_mismatch : codes::form::parse_);
+}
+
+FEM_TEST(terms_with_coefficients_of_the_module) {
+    FakeKernel k(FEM_MODULE_FILE, {{"mode", "term"}, {"text", "k * v*dx"}});
+    k.system = systems::scalar_decay();
+    FEM_CHECK_ERROR(k.integrate(1.0, 1.0, {3.0}), codes::form::parse_);
+    k.system->terms["k*v*dx"] = [](const System::Given& c) { return std::vector<double>{2 * c.at("k")[0]}; };
+    near(k.integrate(1.0, 1.0, {3.0}).u.back(), {6.0}, 0.0);
+    k.system->terms["k*v*dx"] = Matrix{{1.0}};
+    FEM_CHECK_ERROR(k.integrate(1.0, 1.0, {3.0}), codes::batch::type_mismatch);
+}
+
+FEM_TEST(the_newton_loop_of_the_kernel) {
+    // u' + u^3 = 0 has the solution 1 / sqrt(1 + 2 t).
+    System s = systems::scalar_decay(0.0);
+    s.time_unit = "s";
+    s.rhs = [](double, const std::vector<double>& u) { return std::vector<double>{u[0] * u[0] * u[0]}; };
+    s.jacobian = [](double, const std::vector<double>& u) { return Matrix{{3 * u[0] * u[0]}}; };
+    Kernel k("newton", s);
+    const Run run = k.integrate(1.0, 1e-3, {1.0});
+    FEM_CHECK(!run.stopped && run.rejects == 0);
+    near(run.u.back(), {1 / std::sqrt(3.0)}, 1e-3);
+}
+
+FEM_TEST(a_module_by_its_folder) {
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path() / ("fem-folder-" + std::to_string(::getpid()));
+    fs::create_directories(dir);
+    const auto file = fs::path(FEM_MODULE_FILE);
+    fs::copy_file(FEM_MODULE_MANIFEST, dir / "fem-module.toml", fs::copy_options::overwrite_existing);
+    std::string refused;
+    try {
+        FakeKernel(dir.string(), {{"mode", "newton"}});
+    } catch (const std::invalid_argument& e) {
+        refused = e.what();
+    }
+    FEM_CHECK(refused.find("build the module first") != std::string::npos);
+    if (file.extension() == ".so") {
+        fs::copy_file(file, dir / "libservices_T2.so", fs::copy_options::overwrite_existing);
+        FakeKernel k(dir.string(), {{"mode", "explicit_euler"}});
+        k.system = systems::scalar_decay();
+        FEM_CHECK(k.integrate(1.0, 0.5, {1.0}).steps() == 2);
+    }
+    fs::remove_all(dir);
 }
 
 FEM_TEST_MAIN

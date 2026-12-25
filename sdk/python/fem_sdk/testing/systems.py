@@ -36,6 +36,15 @@ class System:
     exact: Callable[[float], np.ndarray] | None = None
     #: the unit of the unknown
     units: str = "1"
+    #: the unit of time, as modules see it in ``call.time_unit``
+    time_units: str = "1"
+    #: a term of the weak form = its matrix or vector, or a function that makes it from
+    #: the coefficients the module gives, for ``core.assemble.term``. Spaces do not
+    #: matter: ``{"k*u*v*dx": lambda k: np.diag(k)}``
+    terms: Mapping[str, Any] = field(default_factory=dict)
+    #: coefficients of the problem that ``core.form.eval`` knows: name = number, or an
+    #: expression of x, y, z and t
+    coefficients: Mapping[str, float | str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.matrices = {

@@ -11,6 +11,9 @@
 //! order = "order"                    # nodes per cell
 //! ```
 //!
+//! Any other mesher may have the operation `count` (capability `counts`),
+//! such as one that reads a file. It is called while planning.
+//!
 //! The counts are those of a box grid whose boxes are cells, or two
 //! triangles, or six tetrahedra. The entries of a matrix are the pairs of
 //! dofs that share a cell: over all entities of the inside, with changing
@@ -19,7 +22,8 @@
 //! values are prescribed the rows are nearly empty; the smallest size that
 //! is certain counts only the boxes that touch no side.
 
-use serde_json::{Value, json};
+use fem_host::{CallSpec, Host};
+use serde_json::{Map, Value, json};
 
 use crate::expect::{Study, Vary};
 use crate::lower::Forms;
@@ -54,7 +58,7 @@ struct Kind {
     dim: u32,
 }
 
-#[derive(Copy, Clone, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 enum Shape {
     Point,
     Line,
@@ -62,15 +66,30 @@ enum Shape {
     Quad,
     Tet,
     Hex,
+    Wedge,
+    Pyramid,
 }
 
 impl Shape {
+    fn of(cell: &str) -> Option<Shape> {
+        Some(match cell {
+            "line" => Shape::Line,
+            "tri" => Shape::Tri,
+            "quad" => Shape::Quad,
+            "tet" => Shape::Tet,
+            "hex" => Shape::Hex,
+            "wedge" => Shape::Wedge,
+            "pyramid" => Shape::Pyramid,
+            _ => return None,
+        })
+    }
+
     fn dim(self) -> u32 {
         match self {
             Shape::Point => 0,
             Shape::Line => 1,
             Shape::Tri | Shape::Quad => 2,
-            Shape::Tet | Shape::Hex => 3,
+            Shape::Tet | Shape::Hex | Shape::Wedge | Shape::Pyramid => 3,
         }
     }
 
@@ -83,6 +102,29 @@ impl Shape {
             Shape::Quad => (p + 1).pow(2),
             Shape::Tet => (p + 1) * (p + 2) * (p + 3) / 6,
             Shape::Hex => (p + 1).pow(3),
+            Shape::Wedge => (p + 1).pow(2) * (p + 2) / 2,
+            Shape::Pyramid => (p + 1) * (p + 2) * (2 * p + 3) / 6,
+        }
+    }
+
+    /// Those not on its boundary.
+    fn inside(self, p: u64) -> u64 {
+        let (a, b, c) = (
+            p.saturating_sub(1),
+            p.saturating_sub(2),
+            p.saturating_sub(3),
+        );
+        match (self, p) {
+            // Constants sit in the cell.
+            (Shape::Point, 0) => 0,
+            (Shape::Point, _) => 1,
+            (Shape::Line, _) => a,
+            (Shape::Tri, _) => a * b / 2,
+            (Shape::Quad, _) => a * a,
+            (Shape::Tet, _) => a * b * c / 6,
+            (Shape::Hex, _) => a.pow(3),
+            (Shape::Wedge, _) => a * a * b / 2,
+            (Shape::Pyramid, _) => a * b * (2 * p).saturating_sub(3) / 6,
         }
     }
 }
@@ -120,12 +162,16 @@ impl Kind {
     }
 }
 
+/// Only the mesh itself can say what a transform makes of it.
+fn transformed(pipe: &Pipeline) -> bool {
+    let changed = pipe.spans.iter().any(|s| s.replaces("mesh_transform"));
+    changed || !pipe.transforms.is_empty()
+}
+
 /// The number of cells along each axis, and the cell type and its order.
 fn grid(pipe: &Pipeline, study: Option<&Study>, dim: u8) -> Option<Grid> {
     let m = pipe.mesher.as_ref()?;
-    // Only the mesh itself can say what a transform makes of it.
-    let changed = pipe.spans.iter().any(|s| s.replaces("mesh_transform"));
-    if changed || !pipe.transforms.is_empty() {
+    if transformed(pipe) {
         return None;
     }
     let x = m.record.manifest.geometry.get("x-cells")?;
@@ -207,6 +253,8 @@ fn space(pipe: &Pipeline, f: &crate::lower::FieldDef) -> Option<Space> {
 /// The estimate, when the mesher says how many cells it makes and the spaces
 /// are ones whose dofs can be counted.
 pub fn estimate(
+    host: &Host,
+    geometry: &Map<String, Value>,
     pipe: &Pipeline,
     forms: &Forms,
     study: Option<&Study>,
@@ -215,12 +263,41 @@ pub fn estimate(
     if pipe.solver().is_some() {
         return None;
     }
-    let g = grid(pipe, study, dim)?;
     let spaces: Vec<Space> = forms
         .fields
         .iter()
         .map(|f| space(pipe, f))
         .collect::<Option<_>>()?;
+    let mut e = match grid(pipe, study, dim) {
+        Some(g) => of_grid(&g, &spaces, forms),
+        None => Counted::ask(host, geometry, pipe, study)?.estimate(&spaces, forms),
+    }?;
+    e.vectors = e
+        .vectors
+        .checked_add(e.dofs.checked_mul(past(pipe, forms))?)?;
+    Some(e)
+}
+
+/// Bytes per entry of the system matrix, with the matrices that fem-exec
+/// stores for a time loop.
+fn per_entry(forms: &Forms) -> u64 {
+    match forms.stepped() {
+        true => 16 + 12 * forms.orders.len() as u64,
+        false => 16,
+    }
+}
+
+/// Bytes of the vectors of a solve per dof, as fem-exec reserves them.
+const VECTORS: u64 = 8 * 8;
+
+/// Bytes per dof of the past states, with their derivatives, kept for
+/// `output.interpolate`. They may be spilled.
+fn past(pipe: &Pipeline, forms: &Forms) -> u64 {
+    let states = pipe.interpolate.as_ref().map_or(0, |h| h.states as u64);
+    8 * states * forms.states().min(3) as u64
+}
+
+fn of_grid(g: &Grid, spaces: &[Space], forms: &Forms) -> Option<Estimate> {
     let boxes = g.boxes()?;
     let inner =
         g.n.iter()
@@ -228,7 +305,7 @@ pub fn estimate(
     let (cell, per_box) = g.kind.cells();
     let cells = boxes.checked_mul(per_box)?;
     let mut dofs = 0u64;
-    for s in &spaces {
+    for s in spaces {
         let one = match s.broken {
             true => cells.checked_mul(cell.nodes(s.degree))?,
             false => g.nodes(s.degree)?,
@@ -252,23 +329,176 @@ pub fn estimate(
             }
         }
     }
-    // As fem-exec reserves them before a solve.
-    let stored = match forms.stepped() {
-        true => forms.orders.len() as u64,
-        false => 0,
-    };
-    let vectors = dofs.checked_mul(8 * 8)?;
+    let vectors = dofs.checked_mul(VECTORS)?;
     let nodes = g.nodes(g.order)?;
     Some(Estimate {
         cells,
         dofs,
         nnz,
         mesh: nodes * 24 + cells.checked_mul(cell.nodes(g.order) * 4)?,
-        matrices: nnz.checked_mul(16 + 12 * stored)?,
+        matrices: nnz.checked_mul(per_entry(forms))?,
         vectors,
         least: surely.checked_mul(16)?.checked_add(vectors)?,
         step: forms.stepped().then_some(dofs * 8),
     })
+}
+
+/// A mesh whose mesher counted its cells and nodes (operation `count`).
+/// How many edges and faces it has follows from Euler's formula, as if it
+/// had no boundary.
+#[derive(Debug, PartialEq)]
+struct Counted {
+    /// Entities by shape, points first.
+    parts: Vec<(Shape, u64)>,
+    nodes: u64,
+    order: u64,
+    dim: u32,
+}
+
+impl Counted {
+    /// Asks the mesher. What goes wrong there does so again when the mesh
+    /// is made, with all there is to say about it.
+    fn ask(
+        host: &Host,
+        geometry: &Map<String, Value>,
+        pipe: &Pipeline,
+        study: Option<&Study>,
+    ) -> Option<Counted> {
+        let m = pipe.mesher.as_ref()?;
+        if transformed(pipe) || m.record.capability("counts") != Some(&true.into()) {
+            return None;
+        }
+        let id = host.start(&m.module_ref, &m.slot, Value::Object(m.params.clone()));
+        let spec = CallSpec::run("count").param("geometry", Value::Object(geometry.clone()));
+        let out = host.call(id.ok()?, spec).ok()?;
+        let count = &out.result["count"];
+        let cells = count["cells"].as_object()?.iter();
+        let cells = cells.map(|(k, n)| Some((k.as_str(), n.as_u64()?)));
+        let cells: Vec<(&str, u64)> = cells.collect::<Option<_>>()?;
+        let levels = study.filter(|s| s.vary == Vary::Mesh);
+        let halvings = levels.map_or(0, |s| s.levels.saturating_sub(1) as u32);
+        Counted::new(&cells, count["nodes"].as_u64()?, halvings)
+    }
+
+    /// From cells by type and nodes, every cell then cut in half along
+    /// every axis `halvings` times.
+    fn new(cells: &[(&str, u64)], nodes: u64, halvings: u32) -> Option<Counted> {
+        let known = fem_mesh::RefCellRegistry::builtin();
+        let first = known.resolve(cells.first()?.0).ok()?.0;
+        let dim = u32::from(known.get(first).dim);
+        let finer = 1u64.checked_shl(dim * halvings)?;
+        let (mut own, mut order) = (Vec::new(), 1);
+        let (mut tris, mut quads) = (0u64, 0u64);
+        for (name, n) in cells {
+            let (id, p, _) = known.resolve(name).ok()?;
+            let (c, n) = (known.get(id), n.checked_mul(finer)?);
+            if u32::from(c.dim) != dim {
+                return None;
+            }
+            order = order.max(u64::from(p));
+            own.push((Shape::of(c.shape())?, n));
+            // Every facet lies between two cells.
+            for f in 0..c.count(dim as u8 - 1) {
+                match c.sub_entities(dim as u8 - 1)[f].len() {
+                    3 => tris += n,
+                    4 => quads += n,
+                    _ => {}
+                }
+            }
+        }
+        let all: u64 = own.iter().map(|c| c.1).sum();
+        let (tris, quads) = (tris / 2, quads / 2);
+        let nodes = nodes.checked_mul(finer)?;
+        // The nodes that are not points: `V + E (p - 1) + ...` with as many
+        // edges as `more` and the points together.
+        let more = match dim {
+            1 => None,
+            2 => Some(all),
+            _ => Some((tris + quads).saturating_sub(all)),
+        };
+        let faces = [(Shape::Tri, tris), (Shape::Quad, quads)];
+        let mut points = nodes;
+        for (s, n) in faces.iter().chain(&own) {
+            points = points.saturating_sub(n * s.inside(order));
+        }
+        let edges = match more {
+            None => 0,
+            Some(more) => {
+                points = points.saturating_sub(more * (order - 1)) / order;
+                points + more
+            }
+        };
+        let mut parts = vec![(Shape::Point, points), (Shape::Line, edges)];
+        parts.extend(faces);
+        parts.extend(own);
+        parts.retain(|p| p.1 > 0);
+        Some(Counted {
+            parts,
+            nodes,
+            order,
+            dim,
+        })
+    }
+
+    fn cells(&self) -> impl Iterator<Item = &(Shape, u64)> {
+        self.parts.iter().filter(|p| p.0.dim() == self.dim)
+    }
+
+    /// Pairs of dofs that share a cell.
+    fn pairs(&self, a: &Space, b: &Space) -> Option<u64> {
+        let of = |(s, n): &(Shape, u64)| {
+            let one = s.nodes(a.degree) * s.nodes(b.degree) * a.ncomp * b.ncomp;
+            n.checked_mul(one)
+        };
+        if a.broken || b.broken {
+            return self.cells().try_fold(0u64, |t, c| t.checked_add(of(c)?));
+        }
+        let (mut plus, mut minus) = (0u64, 0u64);
+        for x in &self.parts {
+            match (self.dim - x.0.dim()) % 2 {
+                0 => plus = plus.checked_add(of(x)?)?,
+                _ => minus = minus.checked_add(of(x)?)?,
+            }
+        }
+        Some(plus.saturating_sub(minus))
+    }
+
+    fn dofs(&self, s: &Space) -> u64 {
+        let one = |n: u64| n * s.ncomp;
+        match s.broken {
+            true => self.cells().map(|(c, n)| one(n * c.nodes(s.degree))).sum(),
+            false => {
+                let all = self.parts.iter();
+                all.map(|(c, n)| one(n * c.inside(s.degree))).sum()
+            }
+        }
+    }
+
+    fn estimate(&self, spaces: &[Space], forms: &Forms) -> Option<Estimate> {
+        let dofs: u64 = spaces.iter().map(|s| self.dofs(s)).sum();
+        let mut nnz = 0u64;
+        for a in spaces {
+            for b in spaces {
+                nnz = nnz.checked_add(self.pairs(a, b)?)?;
+            }
+        }
+        let points = self.parts.first().map_or(0, |p| p.1);
+        let surely = spaces.iter().filter(|s| !s.broken && s.degree > 0);
+        let surely: u64 = surely.map(|s| points * s.ncomp).sum();
+        let conn: u64 = self.cells().map(|(c, n)| n * c.nodes(self.order) * 4).sum();
+        Some(Estimate {
+            cells: self.cells().map(|c| c.1).sum(),
+            dofs,
+            nnz,
+            mesh: self.nodes * 24 + conn,
+            matrices: nnz.checked_mul(per_entry(forms))?,
+            vectors: dofs * VECTORS,
+            // Without the matrix: how large it is at least depends on the
+            // boundary.
+            least: surely * VECTORS,
+            step: forms.stepped().then_some(dofs * 8),
+        })
+    }
 }
 
 /// `n` in words: 950, 12.3 thousand, 1.2 million.
@@ -356,6 +586,51 @@ mod tests {
         assert_eq!(row("hex", 1), 27);
         // Per box 4 dofs; rows of 25, 15, 15 and 9.
         assert_eq!(row("quad", 2), 25 + 15 + 15 + 9);
+    }
+
+    #[test]
+    fn a_counted_mesh_is_near_the_grid() {
+        let space = |degree| Space {
+            degree,
+            ncomp: 1,
+            broken: false,
+        };
+        let n = 40u64;
+        for (name, per, dim) in [
+            ("tri", 2, 2u32),
+            ("quad", 1, 2),
+            ("tet", 6, 3),
+            ("hex", 1, 3),
+        ] {
+            let kind = Kind::of(name).unwrap();
+            let boxes = n.pow(dim);
+            for order in [1, 2] {
+                // Names above order 1 have the number of nodes.
+                let nodes = (n * order + 1).pow(dim);
+                let full = match order {
+                    1 => name.to_string(),
+                    _ => format!("{name}{}", kind.cells().0.nodes(2)),
+                };
+                let c = Counted::new(&[(&full, per * boxes)], nodes, 0).unwrap();
+                assert_eq!(c.order, order);
+                for p in 1..4 {
+                    let near = |x: u64, y: u64| {
+                        let (x, y) = (x as f64, y as f64);
+                        assert!(
+                            (x / y - 1.0).abs() < 0.12,
+                            "{full}, degree {p}: {x} and {y}"
+                        );
+                    };
+                    near(c.dofs(&space(p)), (n * p + 1).pow(dim));
+                    let pairs = c.pairs(&space(p), &space(p)).unwrap();
+                    near(pairs, boxes * kind.pairs(p, p));
+                }
+            }
+            // Once refined there are 2^dim times as many.
+            let c = Counted::new(&[(name, per * boxes)], (n + 1).pow(dim), 1).unwrap();
+            let cells: u64 = c.cells().map(|c| c.1).sum();
+            assert_eq!(cells, (per * boxes) << dim);
+        }
     }
 
     #[test]

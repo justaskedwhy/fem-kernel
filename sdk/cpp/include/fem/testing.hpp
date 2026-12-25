@@ -11,6 +11,7 @@
 ///     FEM_TEST_MAIN
 ///
 /// The checks throw `Failure`, so they also work inside GoogleTest or Catch2.
+#include <array>
 #include <complex>
 #include <functional>
 #include <map>
@@ -112,6 +113,18 @@ struct System {
     /// The solution, when it is known.
     std::function<Values(double t)> exact{};
     std::string unit = "1";
+    /// The unit of time, as modules see it in `in.time_unit()`.
+    std::string time_unit = "1";
+    /// Coefficients given by a module, by name.
+    using Given = std::map<std::string, Values>;
+    /// A term of the weak form = its matrix or vector, or a function that makes it from
+    /// the coefficients the module gives, for `core.assemble.term`. Spaces do not matter:
+    /// `{"k*u*v*dx", [](const System::Given& c) { ... return matrix; }}`.
+    using Term = std::variant<Matrix, Values, std::function<Matrix(const Given&)>, std::function<Values(const Given&)>>;
+    std::map<std::string, Term> terms{};
+    /// Coefficients of the problem that `core.form.eval` knows: name = number, or an
+    /// expression of x, y, z and t.
+    std::map<std::string, std::variant<double, std::string>> coefficients{};
 
     std::size_t size() const;
     /// Orders of the time derivatives, highest first.
@@ -184,6 +197,29 @@ enum class Kind { matrix, vector };
 /// is dimensionless (D-030).
 std::vector<double> reference(const std::string& form, const CellBatch& batch, Kind kind = Kind::matrix);
 
+/// The meshes of the kernel's fixture pack, which the conformance suites use too.
+namespace fixtures {
+std::vector<std::string> names();
+/// A mesh by name, such as `square_tri`, `cube_hex` or `annulus_p2`; see `names`.
+Mesh mesh(const std::string& name);
+
+struct BatchOptions {
+    std::size_t block = 0;
+    std::size_t block_size = 1;
+    std::string field = "u";
+    /// Name = a function of the points. It is evaluated at the nodes of the mesh and
+    /// interpolated in the cells, with gradients.
+    std::map<std::string, std::function<std::vector<double>(std::array<double, 3>)>> coefficients{};
+    /// Name = the components at every quadrature point, for `[[storage]]` fields.
+    std::map<std::string, std::vector<double>> state{};
+    Kind out = Kind::matrix;
+    double time = 0.0;
+};
+/// The cells of one block of a mesh, as the kernel gives them to a formulation, with a
+/// Lagrange basis of order 1 or 2 and a rule for polynomials of degree 4.
+CellBatch cell_batch(const std::string& name, int order = 1, const BatchOptions& options = {});
+}  // namespace fixtures
+
 // ----------------------------------------------------------- FakeKernel
 
 /// An input of `FakeKernel::call`: an object, several, an array, or a plain param.
@@ -250,6 +286,7 @@ using Reply = std::variant<json, Object>;
 /// Loads a built module, as the kernel does, and answers its service calls. A shared
 /// library is opened in this process through its T2 entry point, a program is started
 /// and spoken to over a socket (T1). Every message is checked against its schema.
+/// Given a module's folder, it takes the built file that the manifest there names.
 class FakeKernel {
 public:
     struct Options {
@@ -257,8 +294,8 @@ public:
         int threads = 1;
     };
 
-    explicit FakeKernel(std::string module_file, json params = json::object());
-    FakeKernel(std::string module_file, json params, Options options);
+    explicit FakeKernel(std::string module, json params = json::object());
+    FakeKernel(std::string module, json params, Options options);
     ~FakeKernel();
     FakeKernel(const FakeKernel&) = delete;
     FakeKernel& operator=(const FakeKernel&) = delete;

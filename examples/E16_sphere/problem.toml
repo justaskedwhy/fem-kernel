@@ -1,0 +1,50 @@
+# E16: a reaction-diffusion equation on the unit sphere. grad is the gradient
+# along the surface, so the first term is the Laplace-Beltrami operator. P1 on
+# flat triangles.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E16 sphere"
+description = "-laplace(u) + u = f on the surface of the unit sphere"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+files = ["sphere.msh"]
+
+[mesher]
+use = "fem.ref.gmsh@^1"
+
+# The file has 20 triangles. Every split moves the new points to the sphere;
+# the convergence study below splits with the same settings.
+[[mesh_transform]]
+use = "fem.ref.refine@^1"
+params = { levels = 1, sphere = { radius = 1 } }
+
+[fields.u]
+space = { degree = 1 }
+units = "1"
+
+[equations]
+weak_form = "inner(grad(u), grad(v))*dx + u*v*dx = f*v*dx"
+
+# z and x*y are spherical harmonics: laplace(z) = -2 z, laplace(x*y) = -6 x*y.
+[coefficients]
+f = { expr = "3*z + 7*x*y" }
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect.exact]
+u = { expr = "z + x*y" }
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "mesh.refine"
+levels = 4
+rate = { value = 2.0, tol = 0.1 }
+
+[expect.convergence.h1]
+quantity = "error.h1"
+rate = { value = 1.0, tol = 0.1 }

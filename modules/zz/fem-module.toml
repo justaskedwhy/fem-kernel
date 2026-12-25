@@ -1,0 +1,32 @@
+manifest_version = 1
+
+[module]
+id = "fem.ref.zz"
+version = "1.0.0"
+type = "postprocessor"
+license = "Apache-2.0"
+language = "rust"
+description = "The error of every cell, estimated by comparing the gradient with a smoother one (Zienkiewicz and Zhu), for [adapt]."
+
+[interface]
+implements = ["postprocessor/1"]
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_zz.so"
+
+[[entry.driver]]
+tier = "T2"
+library = "libfem_ref_zz.dylib"
+
+[capabilities]
+locations = ["cell"]
+needs_space = true
+indicator = true
+
+[parameters]
+type = "object"
+additionalProperties = false
+
+[[conformance.cases]]
+problem = "conformance/problem.toml"

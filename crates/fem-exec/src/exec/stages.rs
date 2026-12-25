@@ -115,7 +115,7 @@ impl Stages for Run {
                 Every::Time(dt) => l.t - l.last_checkpoint.0 >= dt - l.tol,
             }),
             Guard::NextLevels => self.level > 0,
-            Guard::LastLevel => self.level + 1 == self.level_count(),
+            Guard::LastLevel => self.last_level(),
         }
     }
 
@@ -123,7 +123,7 @@ impl Stages for Run {
         match control {
             // The rest have what they need from the node before.
             Control::Newton => self.begin_newton(),
-            Control::StudyLevels => {
+            Control::StudyLevels | Control::Adapt => {
                 self.next_level = 0;
                 Ok(())
             }
@@ -138,7 +138,7 @@ impl Stages for Run {
         match control {
             Control::Module { .. } => self.more_steps(),
             Control::LoadSteps => Ok(self.more_loads()),
-            Control::StudyLevels => Ok(self.more_levels()),
+            Control::StudyLevels | Control::Adapt => Ok(self.more_levels()),
             // The residual decides.
             Control::Newton => Ok(Flow::Next),
         }
@@ -148,6 +148,10 @@ impl Stages for Run {
         match control {
             Control::Module { .. } => self.end_steps(),
             Control::LoadSteps | Control::StudyLevels => Ok(()),
+            Control::Adapt => {
+                self.end_adapt();
+                Ok(())
+            }
             Control::Newton => {
                 self.end_newton();
                 Ok(())

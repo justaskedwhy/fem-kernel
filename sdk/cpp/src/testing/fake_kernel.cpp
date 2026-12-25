@@ -7,6 +7,8 @@
 #include <fem/transport.hpp>
 #include <fem/version.hpp>
 
+#include "expr.hpp"
+
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -17,6 +19,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <csignal>
 #include <cstdlib>
@@ -34,6 +37,10 @@ namespace {
 /// [runtime] batch_max_entries and [time] max_rejects of the kernel.
 constexpr std::size_t batch_max = 256;
 constexpr int max_rejects = 20;
+/// Of the kernel's Newton loop: a residual this much larger than the smallest one ends
+/// it, and its line search halves a step this often.
+constexpr double diverged = 1e10;
+constexpr int halvings = 10;
 /// How long a program may be silent.
 constexpr int patience_ms = 60'000;
 
@@ -100,13 +107,29 @@ struct Manifest {
     bool found = false;
     bool exact = false;
     std::set<std::string> services;
+    /// The library or program of the first driver.
+    std::string file;
 
+    Manifest() = default;
     explicit Manifest(const std::filesystem::path& module) {
         if (load(given())) return;
         auto dir = std::filesystem::absolute(module).parent_path();
         for (int up = 0; up < 4 && !found; ++up, dir = dir.parent_path()) {
             load(dir / "fem-module.toml");
         }
+    }
+
+    /// The built file of the module in `folder`; any other path stays as it is.
+    static std::string built(const std::string& folder) {
+        const std::filesystem::path root(folder);
+        if (!std::filesystem::is_directory(root)) return folder;
+        Manifest m;
+        if (!m.load(root / "fem-module.toml")) throw std::invalid_argument("no fem-module.toml in " + folder);
+        if (m.file.empty()) throw std::invalid_argument("the manifest in " + folder + " names no library or program");
+        const auto file = root / m.file;
+        if (!std::filesystem::exists(file)) throw std::invalid_argument("no " + file.string() + "; build the module first");
+        given() = (root / "fem-module.toml").string();
+        return file.string();
     }
 
     /// Set by `fem_add_module_test`; otherwise the manifest is above the module's file.
@@ -136,6 +159,10 @@ private:
             std::erase(key, '"');
             std::erase(key, '\'');
             services.insert(key);
+        } else if (section == "[[entry.driver]]" && file.empty() &&
+                   (line.starts_with("library=\"") || line.starts_with("command=[\""))) {
+            const auto start = line.find('"') + 1;
+            file = line.substr(start, line.find('"', start) - start);
         } else if (section == "[capabilities]" && line.starts_with("output=\"exact\"")) {
             exact = true;
         }
@@ -491,6 +518,9 @@ struct FakeKernel::Impl {
             if (!p.contains("x")) throw Error(codes::batch::type_mismatch, "mode = action needs x");
             return vector(fold(sum.times(arg(p, "x"))));
         }
+        if (s == "assemble.term") return term(p);
+        if (s == "form.eval") return {{"values", expression(p)}};
+        if (s == "nonlinear.solve") return newton(p);
         if (s == "assemble.action") {
             Values y = matrix(p["op"]).times(arg(p, "x"));
             for (double& v : y) v *= p.value("scale", 1.0);
@@ -596,6 +626,162 @@ struct FakeKernel::Impl {
         if (s.starts_with("history.")) return history_service(s.substr(8), p);
         throw Error(codes::host::service_missing,
                     "FakeKernel has no " + method + "; give it one with k.answer(\"" + method + "\", ...)");
+    }
+
+    json term(const json& p) {
+        const auto plain = [](std::string s) {
+            std::erase_if(s, [](unsigned char c) { return std::isspace(c); });
+            return s;
+        };
+        const auto text = p.at("term").get<std::string>();
+        const bool vector_wanted = p.value("out", "matrix") == "vector";
+        System::Given given;
+        const json named = p.value("coefficients", json::object());
+        for (const auto& [n, v] : named.items()) given[n] = values_of(known(v));
+        for (const auto& [name, t] : system().terms) {
+            if (plain(name) != plain(text)) continue;
+            const Matrix* m = std::get_if<Matrix>(&t);
+            const Values* v = std::get_if<Values>(&t);
+            const auto* fm = std::get_if<std::function<Matrix(const System::Given&)>>(&t);
+            const auto* fv = std::get_if<std::function<Values(const System::Given&)>>(&t);
+            if (vector_wanted != (v != nullptr || fv != nullptr))
+                throw Error(codes::batch::type_mismatch, "\"" + text + "\" is not a " + (vector_wanted ? "vector" : "matrix"));
+            if (vector_wanted) return vector(fold(v != nullptr ? *v : (*fv)(given)));
+            return csr(fold(m != nullptr ? *m : (*fm)(given)));
+        }
+        throw Error(codes::form::parse_, "System::terms has no \"" + text + "\"");
+    }
+
+    Values expression(const json& p) {
+        const auto text = p.at("expr").get<std::string>();
+        std::map<std::string, Values> vars;
+        if (p.contains("of")) vars[p["of"].get<std::string>()] = p.value("at", Values{});
+        const json more = p.value("vars", json::object());
+        for (const auto& [n, v] : more.items()) vars[n] = v.get<Values>();
+        std::size_t n = 1;
+        for (const auto& [_, v] : vars) n = std::max(n, v.size());
+        for (const auto& [name, v] : vars)
+            if (v.size() != 1 && v.size() != n)
+                throw Error(codes::batch::type_mismatch,
+                            name + " has " + std::to_string(v.size()) + " values, others have " + std::to_string(n));
+        const auto fail = [&](const std::string& what) {
+            throw Error(codes::batch::type_mismatch, "\"" + text + "\" depends on " + what);
+        };
+        Values out;
+        for (std::size_t i = 0; i < n; ++i) {
+            double value = 0;
+            // Position and time; the coefficients of the problem know only these.
+            const std::function<const double*(const std::string&)> place = [&](const std::string& name) -> const double* {
+                const bool time = name == "t";
+                if (!time && name != "x" && name != "y" && name != "z") return nullptr;
+                const auto v = vars.find(name);
+                if (time && p.contains("t")) value = p["t"].get<double>();
+                else if (time) fail("the time: give t");
+                else if (v == vars.end()) fail(name + ": give its values in vars");
+                else value = v->second[v->second.size() == 1 ? 0 : i];
+                return &value;
+            };
+            out.push_back(evaluate(text, [&](const std::string& name) -> const double* {
+                if (const auto v = vars.find(name); v != vars.end()) return &v->second[v->second.size() == 1 ? 0 : i];
+                if (outer.system) {
+                    const auto& all = outer.system->coefficients;
+                    if (const auto c = all.find(name); c != all.end()) {
+                        const auto* number = std::get_if<double>(&c->second);
+                        value = number != nullptr ? *number : evaluate(std::get<std::string>(c->second), place);
+                        return &value;
+                    }
+                }
+                return place(name);
+            }));
+        }
+        return out;
+    }
+
+    /// The kernel's Newton loop, on the stationary equation or on that of a step (D-101).
+    json newton(const json& p) {
+        const System& s = system();
+        const bool transient = s.orders().at(0) > 0, given = p.contains("terms") || p.contains("b");
+        if (transient && !given)
+            throw Error(codes::batch::type_mismatch, "with time derivatives core.nonlinear.solve needs terms and b");
+        if (!transient && given)
+            throw Error(codes::batch::type_mismatch, "terms and b are for problems with time derivatives");
+        const std::size_t n = s.size();
+        const double t = p.value("t", 0.0), atol = p.value("atol", 0.0), rtol = p.value("rtol", 1e-10);
+        const auto most = p.value("max_iters", std::size_t{25}), every = p.value("jacobian_every", std::size_t{1});
+        const bool search = p.value("line_search", false);
+        Matrix linear(n);
+        const auto add = [&](double c, const Matrix& m) {
+            for (std::size_t i = 0; i < linear.a.size(); ++i) linear.a[i] += c * m.a.at(i);
+        };
+        if (!transient) add(1.0, matrix("K"));
+        const json terms = p.value("terms", json::array());
+        for (const json& k : terms) add(k[0].get<double>(), matrix(k[1]));
+        const Values known_part = p.contains("b") ? arg(p, "b") : Values(n, 0.0);
+
+        const auto free = free_dofs(n);
+        const auto fixed = [&](Values u) {
+            for (const auto& [d, f] : s.constraints) u.at(d) = f(t);
+            return u;
+        };
+        const auto residual = [&](const Values& u) {
+            Values r = linear.times(u);
+            const Values more = s.rhs ? s.rhs(t, u) : Values(n, 0.0);
+            double sum = 0;
+            for (std::size_t i = 0; i < n; ++i) r[i] += known_part.at(i) + more.at(i);
+            for (auto i : free) sum += r[i] * r[i];
+            return std::pair{r, std::sqrt(sum)};
+        };
+        const auto moved = [&](const Values& u, double w, const Values& du) {
+            Values v = u;
+            for (std::size_t i = 0; i < n; ++i) v[i] += w * du[i];
+            return fixed(std::move(v));
+        };
+        Values u = fixed(arg(p, "u"));
+        auto [r, norm] = residual(u);
+        Values norms{norm};
+        Matrix j;
+        bool converged = true;
+        const double enough = atol + rtol * norm;
+        while (!(norm <= enough || (norms.size() > 1 && norm == 0.0))) {
+            const std::size_t k = norms.size() - 1;
+            if (k == most) {
+                converged = false;
+                break;
+            }
+            if (j.n == 0 || k % every == 0) {
+                j = linear;
+                if (s.jacobian) {
+                    const Matrix more = s.jacobian(t, u);
+                    for (std::size_t i = 0; i < j.a.size(); ++i) j.a[i] += more.a.at(i);
+                }
+                j = fold(std::move(j));
+            }
+            for (double& v : r) v = -v;
+            const Values du = j.solve(fold(std::move(r)));
+            const Values old = u;
+            u = moved(old, 1.0, du);
+            std::tie(r, norm) = residual(u);
+            // Smaller by a little, for the length of the step (Armijo).
+            double w = 1.0;
+            for (int half = 0; search && half < halvings; ++half) {
+                if (norm <= enough || norm <= (1.0 - 1e-4 * w) * norms.back()) break;
+                w *= 0.5;
+                Values other = moved(old, w, du);
+                auto [r2, norm2] = residual(other);
+                if (!(norm <= norm2)) u = std::move(other), r = std::move(r2), norm = norm2;
+            }
+            const double least = *std::min_element(norms.begin(), norms.end());
+            norms.push_back(norm);
+            if (!std::isfinite(norm) || (norm > diverged * least && norm > atol && least > 0))
+                throw Error(codes::nonlinear::diverged, "Newton diverged in iteration " + std::to_string(k + 1) +
+                                                            ": the residual went from " + std::to_string(least) + " to " +
+                                                            std::to_string(norm));
+        }
+        json answer = vector(std::move(u), s.unit);
+        answer["converged"] = converged;
+        answer["iterations"] = norms.size() - 1;
+        answer["residuals"] = norms;
+        return answer;
     }
 
     double norm(const json& p) {
@@ -962,13 +1148,17 @@ struct FakeKernel::Impl::Program final : Driver {
 
 FakeKernel::FakeKernel(std::string file, json params) : FakeKernel(std::move(file), std::move(params), Options{}) {}
 
-FakeKernel::FakeKernel(std::string file, json params, Options o) : impl_(std::make_unique<Impl>(*this, file, o)) {
+FakeKernel::FakeKernel(std::string file, json params, Options o) {
+    file = Manifest::built(file);
+    impl_ = std::make_unique<Impl>(*this, file, o);
     if (impl_->shared) impl_->driver = std::make_unique<Impl::Program>(*impl_, file);
     else impl_->driver = std::make_unique<Impl::Library>(*impl_, file);
+    static std::atomic<unsigned> runs{0};
+    const std::string run = "fake-" + std::to_string(++runs);
     impl_->hello = impl_->request("initialize", {{"kernel_api", kernel_api},
                                                  {"pxf", {"1.0"}},
                                                  {"transports", {"shm", "file"}},
-                                                 {"host", {{"threads", o.threads}, {"run_id", "fake"}}},
+                                                 {"host", {{"threads", o.threads}, {"run_id", run}}},
                                                  {"module", "test"},
                                                  {"instance", "test"},
                                                  {"threads", o.threads},
@@ -993,6 +1183,7 @@ Outcome FakeKernel::call(const std::string& operation, const Inputs& inputs) {
     const auto id = k.hello.at("interface").get<std::string>();
     const InterfaceSpec* spec = interface_spec(id.substr(0, id.find('/')));
     const OperationSpec* op = spec != nullptr ? spec->find(operation) : nullptr;
+    if (op == nullptr) op = hook_specs().find(operation);
     const auto port = [](const std::vector<PortSpec>& ports, const std::string& name) -> const PortSpec* {
         for (const auto& p : ports)
             if (p.name == name.substr(0, name.find('['))) return &p;
@@ -1024,6 +1215,8 @@ Outcome FakeKernel::call(const std::string& operation, const Inputs& inputs) {
             params["inputs"][i == 0 ? name : name + "[" + std::to_string(i) + "]"] = k.wire.put(o);
         }
     }
+    for (const char* time : {"t", "t0", "dt"})
+        if (params.contains(time) && !params.contains("time_unit")) params["time_unit"] = system ? system->time_unit : "1";
     const json r = k.request("run", params);
     Outcome out;
     for (const auto& [name, v] : r.items())

@@ -81,6 +81,8 @@ pub struct HostConfig {
     pub hash_check: bool,
     /// D-015.
     pub units_check: UnitsCheck,
+    /// The unit of the times in calls. A module gets it as `time_unit`.
+    pub time_unit: String,
     /// Threads offered to each module in `initialize`.
     pub threads: u32,
     /// Modules that are code of the calling program; their records are in
@@ -138,6 +140,7 @@ impl HostConfig {
             shutdown_grace: Duration::from_secs(5),
             hash_check: true,
             units_check: UnitsCheck::Error,
+            time_unit: "1".into(),
             threads: 1,
             given: Vec::new(),
             observer: None,
@@ -159,6 +162,8 @@ pub struct Instance {
     pub name: String,
     handle: Box<dyn ModuleHandle>,
     busy: AtomicBool,
+    /// Held by [`Host::call_in_turn`].
+    turn: Mutex<()>,
     requires: ServiceSet,
     /// Longest time a call may take: of its slot, else of its manifest.
     timeout: Option<Duration>,
@@ -655,7 +660,7 @@ impl Host {
             Ok(LockState::Ok) => {
                 if let Some(old) = lock.outdated_suite(&rec.id) {
                     let m = format!(
-                        "{} passed version {old} of the conformance suites; run `fem conform` on it again with version {}",
+                        "{} passed version {old} of the conformance suites; the current one is {}",
                         rec.label(),
                         crate::registry::CONFORMANCE_SUITE
                     );
@@ -684,12 +689,13 @@ impl Host {
             let mut w = ErrorObject::new(
                 warnings::REGISTRY_UNPINNED,
                 format!(
-                    "dev mode: running {} anyway: {}",
+                    "dev mode: running {} anyway; {}",
                     rec.label(),
                     problem.message
                 ),
             )
-            .with_module(rec.id.as_str());
+            .with_module(rec.id.as_str())
+            .with_hint("run `fem conform` on it before you rely on the results");
             w.cause = Some(Box::new(problem));
             self.warn(w);
             let mut g = self.unverified.lock().unwrap_or_else(|e| e.into_inner());
@@ -724,10 +730,40 @@ impl Host {
     ) -> Result<InstanceId, ErrorObject> {
         let rec = Arc::new(self.registry.resolve(module_ref)?.clone());
         self.admit(&rec)?;
-        let id = InstanceId(self.read_instances().len() as u32);
+        self.open(rec, name, config, tier)
+    }
+
+    /// Another instance of the module of `id`, configured the same way, so
+    /// that two threads can call it at once (D-087, D-111).
+    pub fn copy_of(&self, id: InstanceId) -> Result<InstanceId, ErrorObject> {
+        let of = self.known(id)?;
+        let config = Value::Object(of.config.clone());
+        self.open(of.record.clone(), &of.name, config, Some(of.tier()))
+    }
+
+    /// Calls of this module may run side by side, each on a copy of its
+    /// own: it is a library, and it asks nothing of the kernel or other
+    /// modules that would have to wait its turn.
+    pub fn takes_copies(&self, id: InstanceId) -> bool {
+        const FREE: [&str; 3] = ["core.memory.", "core.log.", "core.units."];
+        let free = |s: &String| FREE.iter().any(|f| s.starts_with(f));
+        self.instance(id)
+            .is_some_and(|i| i.tier() == Tier::T2 && i.requires.iter().all(free))
+    }
+
+    fn open(
+        &self,
+        rec: Arc<ModuleRecord>,
+        name: &str,
+        config: Value,
+        tier: Option<Tier>,
+    ) -> Result<InstanceId, ErrorObject> {
         let handle = self
             .open_handle(&rec, name, tier)
             .map_err(|e| with_line(&rec, e))?;
+        // Copies are opened by several threads: one number for each.
+        let mut all = self.instances.write().unwrap_or_else(|e| e.into_inner());
+        let id = InstanceId(all.len() as u32);
         let inst = Arc::new(Instance {
             id,
             requires: requires_of(&rec),
@@ -735,15 +771,14 @@ impl Host {
             name: name.to_string(),
             handle,
             busy: AtomicBool::new(false),
+            turn: Mutex::default(),
             timeout: self.timeout_of(&rec, name),
             config: config.as_object().cloned().unwrap_or_default(),
             seeds: config.as_object().map(seeds).unwrap_or_default(),
             narrowed: OnceLock::new(),
         });
-        self.instances
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(inst.clone());
+        all.push(inst.clone());
+        drop(all);
         let run = self.cfg.run_dir.file_name().unwrap_or_default();
         let run = run.to_string_lossy();
         let mut offer = crate::negotiate::offer(&rec, &run, self.cfg.threads);
@@ -1009,6 +1044,15 @@ impl Host {
         self.call_in(id, spec, &tree)
     }
 
+    /// The same for a module that several threads need at once, such as an
+    /// element while blocks are computed side by side: they wait for each
+    /// other. Not from inside a call.
+    pub fn call_in_turn(&self, id: InstanceId, spec: CallSpec) -> Result<CallOutput, ErrorObject> {
+        let inst = self.known(id)?;
+        let _turn = inst.turn.lock().unwrap_or_else(|e| e.into_inner());
+        self.call(id, spec)
+    }
+
     /// A call made while serving a request (an `ext.*` service backed by
     /// a module, an operator evaluation, ...).
     pub fn call_nested(
@@ -1120,6 +1164,13 @@ impl Host {
             self.check_cells(&inst, &spec)?;
         }
         let mut spec = spec;
+        if ["t", "t0", "dt"]
+            .iter()
+            .any(|k| spec.params.contains_key(*k))
+        {
+            let unit = json!(self.cfg.time_unit);
+            spec.params.entry("time_unit").or_insert(unit);
+        }
         if inst.tier() == Tier::T0 && spec.method == "run" && spec.outputs.is_empty() {
             // A T0 module answers in files: the host reads back the output
             // ports its interface (or [[provides.service]]) declares.
@@ -1483,6 +1534,13 @@ impl Host {
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect(),
             ));
+        }
+        if let Some(h) = fem_schema::hook::descriptor(op) {
+            let conv = |p: &fem_schema::generated::hook::Ports| -> BTreeMap<String, String> {
+                p.iter().map(|(k, v)| (k.clone(), v.to_string())).collect()
+            };
+            let inputs = h.inputs.as_ref().map(conv).unwrap_or_default();
+            return Some((inputs, conv(&h.outputs)));
         }
         let iface = fem_schema::iface::descriptor(&inst.record.module_type())?;
         let o = fem_schema::iface::operation(iface, op)?;
@@ -2107,7 +2165,7 @@ impl HostCallbacks<'_> {
                 ErrorObject::new(
                     warnings::HOST_NESTING_DEEP,
                     format!(
-                        "service nesting reached {depth} of {max}: {}",
+                        "service nesting reached {depth} of {max}; the calls are {}",
                         chain.join(" -> ")
                     ),
                 )
