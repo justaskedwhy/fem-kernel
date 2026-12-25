@@ -268,6 +268,11 @@ class replay:
     differs = Code("replay.differs", "invalid_output")
 
 
+class run:
+    #: The processes of a run held more than the memory budget; the run was stopped (exit 4)
+    memory_exceeded = Code("run.memory_exceeded", "invalid_input")
+
+
 class runtime:
     #: A task asked for more cores than the budget holds
     budget = Code("runtime.budget", "internal")
@@ -443,9 +448,21 @@ class warnings:
         fallback = Code("linalg.fallback", None)
 
 
+    class memory:
+        #: The processes of a run hold more than 80 % of the memory budget
+        high = Code("memory.high", None)
+
+
     class mesh:
         #: Topology not declared, built during the run
         topology_jit = Code("mesh.topology_jit", None)
+
+
+    class nonlinear:
+        #: Newton stopped where round-off keeps the residual, above the tolerance asked for
+        round_off = Code("nonlinear.round_off", None)
+        #: [nonlinear] in a linear problem, which is solved once
+        unused = Code("nonlinear.unused", None)
 
 
     class output:
@@ -599,6 +616,7 @@ ALL = {
     "registry.update_blocked": registry.update_blocked,
     "registry.version_reused": registry.version_reused,
     "replay.differs": replay.differs,
+    "run.memory_exceeded": run.memory_exceeded,
     "runtime.budget": runtime.budget,
     "runtime.cancelled": runtime.cancelled,
     "runtime.invalid_config": runtime.invalid_config,

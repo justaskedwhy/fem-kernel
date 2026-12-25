@@ -215,7 +215,10 @@ impl Run {
         self.t = t.map_or(0.0, |x| x.0);
         self.u = match self.moved_state(&sys, self.t)? {
             Some(u) => {
-                self.adapting.plain = Some(self.initial_state(&sys, 0, self.t, false)?);
+                // What Newton's tolerance counts from.
+                if !sys.forms.linear {
+                    self.adapting.plain = Some(self.initial_state(&sys, 0, self.t, false)?);
+                }
                 u
             }
             None => self.initial_state(&sys, 0, self.t, false)?,
@@ -254,12 +257,25 @@ impl Run {
     }
 
     pub(super) fn residual(&mut self) -> Res<Work<Run>> {
+        let linear = self.eng.system()?.forms.linear;
+        if linear {
+            // There is no loop around it that would begin it.
+            self.begin_newton()?;
+        }
         let job = self.newton()?.residual();
-        Ok(Work::pool(job, |r: &mut Run, v| {
+        Ok(Work::pool(job, move |r: &mut Run, v| {
             let t = r.t;
+            let host = r.host.clone();
             let n = r.newton()?;
+            if linear {
+                n.take(v);
+                return Ok(Flow::Next);
+            }
             match n.check(v) {
-                Ok(NewtonStep::Converged) => return Ok(Flow::EndLoop),
+                Ok(NewtonStep::Converged) => {
+                    n.round_off().into_iter().for_each(|w| host.warn(w));
+                    return Ok(Flow::EndLoop);
+                }
                 Ok(NewtonStep::GoesOn) => return Ok(Flow::Next),
                 Ok(NewtonStep::GivesUp) => {}
                 Err(e) => {
@@ -289,7 +305,23 @@ impl Run {
         let slot = u.slot.strip_prefix("linalg.").unwrap_or(&u.slot);
         let (eng, host) = (self.eng.clone(), self.host.clone());
         self.newton()?.update(&eng, &host, None, slot)?;
+        if self.eng.system()?.forms.linear {
+            self.end_linear();
+        }
         Ok(Flow::Next)
+    }
+
+    /// The one solve of a linear problem gave the solution (D-152).
+    fn end_linear(&mut self) {
+        let Some(n) = self.newton.take() else {
+            return;
+        };
+        let solves = self.stats.get("linear_solves").and_then(Value::as_u64);
+        let solves = solves.unwrap_or(0) + 1;
+        self.stats.insert("linear_solves", json!(solves));
+        // For `[expect] newton_iterations`: Newton would need one too.
+        self.stats.insert("newton_iterations", json!(1));
+        self.u = Arc::unwrap_or_clone(n.u);
     }
 
     /// The iterate is the solution; notes how it went.

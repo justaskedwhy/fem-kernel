@@ -12,8 +12,10 @@ given with `--out`. Nothing in it is changed later. It says what ran and what ca
 | `log.jsonl` | the log, one JSON object per line: the findings of the plan, and a span for each stage, module call and service call |
 | `protocol.jsonl` | every message between the kernel and the modules, with `--dev` |
 | `results.h5` | the solution at each output time |
-| `output/` | what the writer made, such as `solution_000000.vtkhdf` |
+| `output/` | what the writer made, such as `solution_000000.vtkhdf`; `fem view` opens it, and `fem view --warp u` as the [deformed shape](cli.md#fem-view) |
 | `report.json` | where the time and the memory went, and which methods the solvers used; `fem report` prints it |
+| `warp.py` | made by `fem view --warp` |
+| `running.json` | only while the run goes on: its process, where it is and what it holds, for `fem diagnose` when the system kills it |
 | `checkpoints/` | for `--resume` |
 | `calls/` | the files that T0 modules get and give |
 | `objects/` | what went into and came out of every module call, with `--keep-intermediates` |
@@ -33,6 +35,8 @@ and who provided it.
 and the modules shared while it ran, in bytes. `module_calls` has one entry per module: calls,
 `seconds` inside of it, `around_s` for what the kernel did before and after each call, bytes in and out,
 and `peak_memory` of its process. A module that shares the process of the kernel has the peak of that.
+Under `memory`, `peak` is what the kernel shared at most, and `process_peak` what all the processes
+held together, with their heaps ([Memory](memory.md)).
 
 | Entry | |
 |---|---|

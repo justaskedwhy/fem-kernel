@@ -23,6 +23,7 @@
     "jacobian": [
       "rho*dot(dt2(u), v)*dx + inner(2*mu*sym(grad(u)) + lambda*tr(sym(grad(u)))*Identity(2), sym(grad(v)))*dx"
     ],
+    "linear": true,
     "nonlinear": false,
     "operators": [],
     "orders": [2.0,0.0],
@@ -380,6 +381,7 @@
     "budget": 4294967296,
     "budget_bytes": 4294967296,
     "estimate": {
+      "assembling": 1048576,
       "cells": 256,
       "dofs": 2178,
       "least": 942208,
@@ -387,7 +389,8 @@
       "mesh": 11032,
       "nnz": 65536,
       "per_kept_step": 17424,
-      "total": 2771864,
+      "solver": {"bytes":2090102,"module":"fem.ref.direct"},
+      "total": 4861966,
       "vectors": 139392
     },
     "shared": []

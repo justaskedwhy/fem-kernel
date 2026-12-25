@@ -336,6 +336,36 @@ impl D<'_> {
     }
 }
 
+/// Whether the residual `form` is linear (affine) in `fields`: its derivative
+/// in each of them does not depend on the current values of any (D-152).
+/// One linear solve then gives the solution. A form without a derivative, or
+/// with a finite-difference one, counts as nonlinear: nobody can tell.
+pub fn is_linear(form: &WeakForm, fields: &[&str]) -> bool {
+    let own = |f: &&&str| form.trial.iter().any(|t| t == **f);
+    fields.iter().filter(own).all(|f| {
+        let Ok(j) = derivative(form, f) else {
+            return false;
+        };
+        let mut seen = vec![false; j.graph.nodes().len()];
+        let mut todo: Vec<ExprId> = j.terms.iter().map(|t| t.expr).collect();
+        while let Some(id) = todo.pop() {
+            if std::mem::replace(&mut seen[id.0 as usize], true) {
+                continue;
+            }
+            match &j.graph.node(id).kind {
+                // The iterate. Other known values, such as what a time
+                // operator adds up, do not change with it.
+                NodeKind::Known(n) if fields.contains(&n.as_str()) => return false,
+                NodeKind::Op(Op::Fd(..), _) => return false,
+                NodeKind::Op(_, args) => todo.extend(args),
+                NodeKind::Time(_, x) => todo.push(*x),
+                _ => {}
+            }
+        }
+        true
+    })
+}
+
 /// The Gateaux derivative of `form` in the trial field `wrt`: a form
 /// bilinear in (`wrt`, test), checked like any other form. Terms that do
 /// not depend on `wrt` vanish.

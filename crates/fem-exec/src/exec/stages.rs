@@ -186,6 +186,9 @@ impl Stages for Run {
         let node = at.node();
         self.eng.set_grant(node.grant);
         self.note_peak();
+        if let Some(w) = &self.watchdog {
+            w.starts(&node.name, node.stage);
+        }
         self.running.push(Running {
             id: node.id.clone(),
             peak: self.eng.store().budget().used(),
@@ -202,6 +205,9 @@ impl Stages for Run {
     fn ended(&mut self, at: &Frame<'_>, now: u64, took: Duration) {
         let node = at.node();
         self.note_peak();
+        if let Some(w) = &self.watchdog {
+            w.look();
+        }
         // A loop stays in the list while the nodes in it come and go.
         let at_start = self.running.iter().rposition(|r| r.id == node.id);
         let was = at_start.map(|k| self.running.remove(k));

@@ -27,6 +27,13 @@ The size of the mesh without making it, for the memory estimate of fem check: { 
 - Inputs: `files: Params?`, `geometry: Params`
 - Outputs: `count: Params`
 
+### `check` (optional)
+
+Whether the params fit each other and the geometry, without making a mesh: a list of { at = "params.cell", message = "...", hint = "..." }, empty when all is well; at begins with params or geometry. Asked for by fem check, with the capability checks.
+
+- Inputs: `files: Params?`, `geometry: Params`
+- Outputs: `problems: Params`
+
 A `?` marks what may be missing, `[]` a list, and `|` a choice. Next to these, every module answers `configure` with the params of its slot; the SDKs do that.
 
 ## Capabilities
@@ -36,6 +43,7 @@ What `[capabilities]` in the manifest can say:
 | Key | Value | Default | |
 |---|---|---|---|
 | `cell_types` | `string[]` | `[]` |  |
+| `checks` | `bool` | `false` | Has the operation check |
 | `counts` | `bool` | `false` | Has the operation count |
 | `deterministic` | `bool` | `true` | Same inputs give bit-identical outputs |
 | `dims` | `int[]` | `[]` | Topological dimensions it can mesh |

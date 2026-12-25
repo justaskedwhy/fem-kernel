@@ -16,6 +16,7 @@
     "jacobian": [
       "inner(mu*(grad(u) - transpose(-(inv(Identity(2) + grad(u))*grad(u)*inv(Identity(2) + grad(u))))) + (lambda*(det(Identity(2) + grad(u))*tr(inv(Identity(2) + grad(u))*grad(u))/det(Identity(2) + grad(u)))*transpose(inv(Identity(2) + grad(u))) + lambda*log(det(Identity(2) + grad(u)))*transpose(-(inv(Identity(2) + grad(u))*grad(u)*inv(Identity(2) + grad(u))))), grad(v))*dx"
     ],
+    "linear": false,
     "nonlinear": true,
     "operators": [],
     "orders": [],
@@ -424,6 +425,7 @@
     "budget": 4294967296,
     "budget_bytes": 4294967296,
     "estimate": {
+      "assembling": 4194304,
       "cells": 1024,
       "dofs": 8450,
       "least": 4227200,
@@ -431,7 +433,8 @@
       "mesh": 42520,
       "nnz": 262144,
       "per_kept_step": null,
-      "total": 4777624,
+      "solver": {"bytes":9865425,"module":"fem.ref.direct"},
+      "total": 14643049,
       "vectors": 540800
     },
     "shared": []

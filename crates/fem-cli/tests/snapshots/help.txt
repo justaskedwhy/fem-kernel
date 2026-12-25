@@ -159,7 +159,8 @@ Arguments:
   [TABLE]  The table, e.g. time, bc or fields.space (default: list them)
 
 Options:
-      --problem <FILE>     The problem file whose modules and values to show (default: ./problem.toml, if there is one)
+      --problem <FILE>     The problem file whose modules and values to show (default: ./problem.toml, or the only problem.toml one folder down)
+      --set <KEY=VALUE>    Override a value of the problem file, as `fem check` does
       --use <ID>           Show the keys of this module, in place of the one the problem file chooses, e.g. --use fem.ref.box_mesher
       --project <PROJECT>  Project folder [default: .]
       --module-dir <DIR>   Extra folder to search for modules first
@@ -177,10 +178,12 @@ Examples:
   fem keys geometry                    the keys of the mesher in use
   fem keys geometry --use fem.ref.box_mesher
   fem keys linalg.default --problem beam/problem.toml
+  fem keys mesher --set mesher.use=fem.ref.box_mesher@^1
 
 A table filled by a module (its params, or [geometry] of the mesher) shows
 the keys of the module the problem file chooses, or lists the modules that
-fit. Everything a module has: `fem modules show <ID>`.
+fit. Everything a module has: `fem modules show <ID>`. The problem file is
+read as `fem check` reads it, with the files it includes.
 ==== fem explain --help
 What an error or warning code means, and how to fix it
 
@@ -360,13 +363,19 @@ Arguments:
   [RUN]  The run folder, runs/<name> (default: the newest run in ./runs)
 
 Options:
-  -h, --help  Print help
+      --warp <FIELD>  Show the shape moved by this vector field, e.g. a displacement u
+      --scale <S>     How many times as far to move it (default 1: as it is)
+  -h, --help          Print help
 
 Global options:
       --log <LOG>      Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
   -v, --verbose...     More console output: the log too (-v info, -vv debug, -vvv trace)
   -q, --quiet...       Less console output (-q errors only, -qq nothing but the result)
       --color <COLOR>  Colors on the console [default: auto] [possible values: auto, always, never]
+
+Examples:
+  fem view
+  fem view runs/beam --warp u --scale 100    the deformed shape, 100 times as far
 ==== fem replay --help
 Make calls of a run again and compare the results.
 

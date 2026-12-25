@@ -21,7 +21,7 @@ use std::time::Instant;
 use csr::Csr;
 use factor::{Factor, Method};
 use faer::{Mat, Side};
-use fem_module_rt::{Cx, Module, Out, Reply, Res, Stop, bad_param, codes, fail};
+use fem_module_rt::{Cx, ErrorCode, Module, Out, Reply, Res, Stop, bad_param, codes, fail};
 use serde_json::{Value, json};
 
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -133,6 +133,23 @@ struct Pair {
     residual: f64,
 }
 
+/// A pair whose residual gets no smaller counts when it is this small: only
+/// round-off is left (D-152).
+const FLOOR: f64 = 1e-6;
+
+/// What one Lanczos run gives.
+#[derive(Default)]
+struct Run {
+    /// The wanted pairs that converged, best first.
+    pairs: Vec<Pair>,
+    /// It got all it was asked for.
+    complete: bool,
+    steps: usize,
+    /// The largest residual that a larger space would not make smaller,
+    /// of the pairs that did not converge.
+    stuck: Option<f64>,
+}
+
 /// The operator of the Krylov space: `(A - s B)^-1 B`, or `B^-1 A`.
 struct Problem<'s> {
     stop: Stop<'s>,
@@ -238,8 +255,7 @@ impl<'s> Problem<'s> {
         }
     }
 
-    /// One Lanczos run, orthogonal to `found`: the wanted pairs that
-    /// converged, best first, and whether it got all it was asked for.
+    /// One Lanczos run, orthogonal to `found`.
     fn run(
         &self,
         found: &[Pair],
@@ -248,8 +264,10 @@ impl<'s> Problem<'s> {
         which: Which,
         rtol: f64,
         max: usize,
-    ) -> Res<(Vec<Pair>, bool, usize)> {
+    ) -> Res<Run> {
         let n = self.a.n;
+        // The largest residual at the last look.
+        let mut before = f64::INFINITY;
         let max = max.min(n - found.len());
         let (mut v, mut bv): (Vec<Vec<f64>>, Vec<Vec<f64>>) = (vec![], vec![]);
         let (mut alpha, mut beta): (Vec<f64>, Vec<f64>) = (vec![], vec![]);
@@ -279,7 +297,10 @@ impl<'s> Problem<'s> {
             if end || (v.len() >= want + 2 && v.len() % 5 == 0) {
                 let k = v.len();
                 if k == 0 {
-                    return Ok((vec![], true, 0));
+                    return Ok(Run {
+                        complete: true,
+                        ..Run::default()
+                    });
                 }
                 let t = Mat::from_fn(k, k, |i, j| match i.abs_diff(j) {
                     0 => alpha[i],
@@ -312,10 +333,31 @@ impl<'s> Problem<'s> {
                             self.pair(x)
                         })
                         .collect();
-                    let good = pairs.iter().all(|p| p.residual <= rtol);
-                    if good || end {
-                        let pairs = pairs.into_iter().filter(|p| p.residual <= rtol).collect();
-                        return Ok((pairs, good, k));
+                    let worst = pairs.iter().fold(0.0f64, |m, p| m.max(p.residual));
+                    // The space holds the pairs, and their residuals fall no
+                    // more.
+                    let flat = end || worst > 0.5 * before;
+                    before = worst;
+                    let settled: Vec<bool> = order.iter().map(|&i| flat && small(i)).collect();
+                    let good = |p: &Pair, settled: bool| {
+                        p.residual <= rtol || (settled && p.residual <= FLOOR)
+                    };
+                    let complete = pairs.iter().zip(&settled).all(|(p, s)| good(p, *s));
+                    if complete || end {
+                        let mut out = Run {
+                            complete,
+                            steps: k,
+                            ..Run::default()
+                        };
+                        for (p, settled) in pairs.into_iter().zip(settled) {
+                            if good(&p, settled) {
+                                out.pairs.push(p);
+                            } else if settled {
+                                let r = out.stuck.unwrap_or(0.0);
+                                out.stuck = Some(p.residual.max(r));
+                            }
+                        }
+                        return Ok(out);
                     }
                 }
             }
@@ -341,8 +383,9 @@ impl<'s> Problem<'s> {
             let last = found.get(nev - 1).map(|p| self.rank(which, p.value));
             // Later runs only look for what the first ones missed.
             let want = if last.is_some() { 1 } else { nev - found.len() };
-            let (new, complete, k) = self.run(&found, run, want, which, rtol, max)?;
-            steps += k;
+            let r = self.run(&found, run, want, which, rtol, max)?;
+            let (new, complete) = (r.pairs, r.complete);
+            steps += r.steps;
             let better = |p: &Pair| last.is_none_or(|l| self.rank(which, p.value) < l);
             let gain = new.iter().any(better);
             found.extend(new);
@@ -357,7 +400,10 @@ impl<'s> Problem<'s> {
                         codes::LINALG_EIGEN_NOT_CONVERGED,
                         format!("{have} of {nev} eigenpairs converged to rtol = {rtol:e} in a Krylov space of at most {max}"),
                     )
-                    .with_hint("raise max_subspace, or pick a target close to the eigenvalues you want");
+                    .with_hint(match r.stuck {
+                        Some(r) => format!("a larger max_subspace does not help: round-off keeps the residual at {r:.1e}. Set rtol = {:.0e} if that is enough", 10.0 * r),
+                        None => "raise max_subspace, or pick a target close to the eigenvalues you want".into(),
+                    });
                     e.details = json!({"converged": have, "wanted": nev})
                         .as_object()
                         .cloned()
@@ -416,7 +462,7 @@ impl Module for Eigen {
                 ));
             }
         };
-        let rtol = self.params["rtol"].as_f64().unwrap_or(1e-9);
+        let rtol = self.params["rtol"].as_f64().unwrap_or(1e-8);
         let max = self.params["max_subspace"].as_u64();
         let max = max.map_or(20 * nev + 100, |m| m as usize);
         let ap = cx.input("a")?;
@@ -495,9 +541,18 @@ impl Module for Eigen {
             Some("1"),
             pairs.iter().map(|p| p.residual).collect(),
         );
-        Ok(Reply::new()
+        let mut reply = Reply::new()
             .output("result", result)
-            .output("report", report))
+            .output("report", report);
+        let worst = pairs.iter().fold(0.0f64, |m, p| m.max(p.residual));
+        if worst > rtol {
+            let m = format!(
+                "round-off keeps the residuals of the eigenpairs at {worst:.1e}; rtol = {rtol:e} was asked for. They are as exact as these matrices allow; rtol = {:.0e} asks for no more than that",
+                10.0 * worst
+            );
+            reply = reply.warning(ErrorCode("fem.ref.eigen.round_off"), m);
+        }
+        Ok(reply)
     }
 }
 
@@ -631,6 +686,21 @@ mod tests {
             let v = solve(&a, None, json!({"nev": 2})).unwrap();
             assert!((v[0] - first).abs() < 1e-9, "{v:?}");
             assert!((v[1] - v[0] - 2.0 + 2.0 * (PI / 50.0).cos()).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn a_pair_at_round_off_counts() {
+        // More than 16 digits can give.
+        let a = band(400, 2.0, -1.0);
+        let mut m = Loaded::<Eigen>::new(json!({"rtol": 1e-17})).unwrap();
+        let r = m.run("eigen", json!({"nev": 3}), vec![("a", port(&a))]);
+        let r = r.unwrap();
+        assert_eq!(r.output("report").meta()["converged"], true);
+        assert_eq!(r.json["warnings"][0]["code"], "fem.ref.eigen.round_off");
+        for (k, v) in m_values(&r).iter().enumerate() {
+            let want = 2.0 - 2.0 * ((k + 1) as f64 * PI / 401.0).cos();
+            assert!((v - want).abs() < 1e-7 * want, "{v} vs {want}");
         }
     }
 

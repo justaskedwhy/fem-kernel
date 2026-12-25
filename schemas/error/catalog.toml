@@ -194,6 +194,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "replay.differs"              = { category = "invalid_output", from = "D-141", meaning = "A replayed call does something else than it did in the run" }
 "nonlinear.not_converged"     = { category = "numerical", from = "D-101", meaning = "core.nonlinear.solve hit max iterations" }
 "nonlinear.diverged"          = { category = "numerical", from = "D-101", meaning = "Residual grew past the divergence limit" }
+"run.memory_exceeded"         = { category = "invalid_input", from = "D-153", meaning = "The processes of a run held more than the memory budget; the run was stopped (exit 4)" }
 "runtime.invalid_config"      = { category = "invalid_params", from = "D-071", meaning = "Bad thread settings" }
 "runtime.pool_build"          = { category = "internal", from = "D-073", meaning = "Thread pool could not start" }
 "runtime.budget"              = { category = "internal", from = "D-052", meaning = "A task asked for more cores than the budget holds" }
@@ -226,12 +227,15 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "plan.initial_extra"          = { from = "D-036", meaning = "More initial-data entries than the time order needs" }
 "plan.output_dt_mismatch"     = { from = "D-103", meaning = "Fixed dt of a grid integrator does not divide the output interval" }
 "plan.free_motion"            = { from = "D-141", meaning = "Nothing holds a component of a field: the solution is not unique and the matrix is singular" }
+"nonlinear.unused"            = { from = "D-152", meaning = "[nonlinear] in a linear problem, which is solved once" }
+"nonlinear.round_off"         = { from = "D-152", meaning = "Newton stopped where round-off keeps the residual, above the tolerance asked for" }
 "plan.idle_params"            = { from = "D-141", meaning = "Params of a module that this problem never runs" }
 "plan.unchecked_params"       = { from = "D-141", meaning = "A module's manifest says nothing of the params it was given" }
 "plan.state_kept"             = { from = "D-141", meaning = "A formulation module has qp_state fields that nothing updates" }
 "adapt.tolerance"             = { from = "D-136", meaning = "The meshes of [adapt] ran out before the error estimate was small enough" }
 "output.snapped"              = { from = "D-103", meaning = "An output was written at the nearest step instead of the requested time" }
 "linalg.fallback"             = { from = "D-104", meaning = "A linalg module failed and its fallback took over" }
+"memory.high"                 = { from = "D-153", meaning = "The processes of a run hold more than 80 % of the memory budget" }
 "store.high_usage"            = { from = "D-066", meaning = "Memory use above the warning threshold, or growing like a leak" }
 "store.spilling"              = { level = "info", from = "D-079", meaning = "Objects are being spilled to disk" }
 "store.resume_outputs"        = { from = "D-102", meaning = "The run resumed from has no results.h5; its earlier outputs are missing in the new run" }
@@ -256,7 +260,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 #            "name: what it holds"
 
 [explain."schema.syntax"]
-causes = ["A string without its closing quote", "A key given twice in one table", "A list or an inline table that is not closed"]
+causes = ["A string without its closing quote", "A `\"` inside a text in double quotes: it ends the text there; write `\\\"`, or put the text in single quotes", "A key given twice in one table", "A list or an inline table that is not closed"]
 fix = "Look at the marked line and the one before it; an open quote or bracket is often reported a line late."
 before = '''
 [mesher]
@@ -1138,6 +1142,12 @@ causes = ["The start is too far from the solution", "The problem has no solution
 fix = "Set line_search = true in [nonlinear], raise the load in steps with [time], or start closer to the solution."
 related = ["nonlinear.not_converged", "assembly.nonfinite"]
 
+[explain."run.memory_exceeded"]
+causes = ["The factorization of a direct solver: it takes many times the memory of the matrix, above all in 3D", "A mesh or a degree too large for this machine", "A budget smaller than what the machine has"]
+fix = "Compare the budget with what `fem check` says the run needs. Raise --mem if the machine has more memory; take fewer cells or a lower degree if it does not. In 3D an iterative solver such as fem.ref.cg_amg needs much less than a direct one."
+details = ["held: bytes of the largest modules and of the kernel", "total and budget: bytes"]
+related = ["memory.high", "plan.budget", "store.over_budget"]
+
 [explain."runtime.invalid_config"]
 causes = ["More cores kept back for modules than there are", "A core list in `affinity` that does not fit the machine"]
 fix = "Correct [runtime] in the problem file or in ~/.fem/config.toml."
@@ -1263,6 +1273,17 @@ allow = ["plan.free_motion"]    # only if it is meant to be free
 '''
 related = ["linalg.singular"]
 
+[explain."nonlinear.unused"]
+causes = ["A linear problem needs one solve and no iterations, so there is nothing to set"]
+fix = "Take [nonlinear] out. The accuracy is that of the linear solver: its rtol is in [linalg]."
+related = ["plan.idle_params"]
+
+[explain."nonlinear.round_off"]
+causes = ["The matrix is ill-conditioned: long thin domains, very fine meshes, nearly incompressible materials", "A linear solver with a loose rtol"]
+fix = "Nothing, if the residual in the message is small enough for you; a larger rtol in [nonlinear] makes the warning go. The residual cannot get much smaller in double precision."
+details = ["residuals: the residual norm at every iteration"]
+related = ["nonlinear.not_converged"]
+
 [explain."plan.idle_params"]
 causes = ["The settings of a module for a kind of problem that this one is not, such as [linalg.eigen] without [eigen]"]
 fix = "Take the params out, or the whole table."
@@ -1301,6 +1322,12 @@ related = ["plan.output_dt_mismatch"]
 causes = ["The solver of the slot failed, and the one in its `fallback` solved the system"]
 fix = "The result is good. If it happens at every step, put the fallback into `use` and save the failed tries."
 related = ["linalg.not_converged"]
+
+[explain."memory.high"]
+causes = ["The run is close to its memory budget. The budget is for all of it: meshes, matrices, and what solvers and module processes hold"]
+fix = "Nothing, if the run ends well. Before you refine the mesh, raise --mem or look at what `fem check` estimates: at 100 % the run is stopped."
+details = ["held: bytes of the largest modules and of the kernel", "total and budget: bytes"]
+related = ["run.memory_exceeded", "store.high_usage"]
 
 [explain."store.high_usage"]
 causes = ["The problem is close to the memory budget", "A module holds much more than its manifest says"]

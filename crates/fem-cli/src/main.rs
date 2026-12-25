@@ -19,7 +19,7 @@ mod new;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use console::Console;
-use fem_exec::{PlanOptions, Session};
+use fem_exec::{LastWords, PlanOptions, Session};
 use fem_schema::ErrorObject;
 use fem_tools::{self as tools, ModulesScope};
 use serde_json::json;
@@ -128,7 +128,11 @@ Examples:
   fem check beam/problem.toml --all --deny-warnings")]
     Check(PlanArgs),
     /// Open a run's results (VTKHDF) in ParaView.
-    View(RunFolderArg),
+    #[command(after_help = "\
+Examples:
+  fem view
+  fem view runs/beam --warp u --scale 100    the deformed shape, 100 times as far")]
+    View(ViewArgs),
     /// Installed modules and modules.lock.
     #[command(subcommand)]
     Modules(ModulesCmd),
@@ -203,17 +207,22 @@ Examples:
   fem keys geometry                    the keys of the mesher in use
   fem keys geometry --use fem.ref.box_mesher
   fem keys linalg.default --problem beam/problem.toml
+  fem keys mesher --set mesher.use=fem.ref.box_mesher@^1
 
 A table filled by a module (its params, or [geometry] of the mesher) shows
 the keys of the module the problem file chooses, or lists the modules that
-fit. Everything a module has: `fem modules show <ID>`.")]
+fit. Everything a module has: `fem modules show <ID>`. The problem file is
+read as `fem check` reads it, with the files it includes.")]
     Keys {
         /// The table, e.g. time, bc or fields.space (default: list them).
         table: Option<String>,
         /// The problem file whose modules and values to show (default:
-        /// ./problem.toml, if there is one).
+        /// ./problem.toml, or the only problem.toml one folder down).
         #[arg(long, value_name = "FILE")]
         problem: Option<PathBuf>,
+        /// Override a value of the problem file, as `fem check` does.
+        #[arg(long = "set", value_name = "KEY=VALUE")]
+        set: Vec<String>,
         /// Show the keys of this module, in place of the one the problem file
         /// chooses, e.g. --use fem.ref.box_mesher.
         #[arg(long = "use", value_name = "ID")]
@@ -268,6 +277,23 @@ struct PlanArgs {
 struct RunFolderArg {
     /// The run folder, runs/<name> (default: the newest run in ./runs).
     run: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+struct ViewArgs {
+    #[command(flatten)]
+    folder: RunFolderArg,
+    /// Show the shape moved by this vector field, e.g. a displacement u.
+    #[arg(long, value_name = "FIELD")]
+    warp: Option<String>,
+    /// How many times as far to move it (default 1: as it is).
+    #[arg(
+        long,
+        value_name = "S",
+        requires = "warp",
+        allow_negative_numbers = true
+    )]
+    scale: Option<f64>,
 }
 
 #[derive(Args, Debug)]
@@ -714,7 +740,16 @@ fn plan(
     };
     install_log(&session.log_path(), con);
     tracing::info!(problem = %a.problem.display(), dry_run = dry, "fem start");
-    let out = if dry { session.check() } else { session.run() };
+    let out = match dry {
+        true => session.check(),
+        false => {
+            let (con, all) = (con.clone(), a.all);
+            session.run_alone(LastWords(Arc::new(move |out| {
+                console::outcome(&con, out, all);
+                std::process::exit(out.status.exit_code());
+            })))
+        }
+    };
     tracing::info!(status = out.status.name(), "fem end");
     console::outcome(con, &out, a.all);
     out.status.exit_code()
@@ -1021,6 +1056,122 @@ fn print_text(con: &Console, r: Result<String, ErrorObject>) -> i32 {
     }
 }
 
+/// `fem view`: starts ParaView with what the writer made.
+#[allow(clippy::result_large_err)] // the usual error object, once per command
+fn view(con: &Console, a: &ViewArgs) -> i32 {
+    let ready = run_folder(a.folder.run.as_ref()).and_then(|r| {
+        let files = tools::view_files(&r)?;
+        let args: Vec<std::ffi::OsString> = match &a.warp {
+            None => files.into_iter().map(Into::into).collect(),
+            Some(field) => {
+                let script = tools::warp_script(&r, &files, field, a.scale.unwrap_or(1.0))?;
+                let mut arg = std::ffi::OsString::from("--script=");
+                arg.push(script);
+                vec![arg]
+            }
+        };
+        let exe = std::env::var_os("FEM_PARAVIEW").unwrap_or_else(|| "paraview".into());
+        let started = std::process::Command::new(&exe).args(&args).spawn();
+        started.map_err(|e| {
+            ErrorObject::new(
+                fem_ids::codes::PLAN_PROBLEM,
+                format!("could not start {}: {e}", exe.to_string_lossy()),
+            )
+            .with_hint("install ParaView or set FEM_PARAVIEW to its program")
+        })
+    });
+    match ready {
+        Ok(_) => 0,
+        Err(e) => fail(con, &[e]),
+    }
+}
+
+/// The problem file of a command that got none: `./problem.toml`, or the
+/// only one a folder below. Else what was looked for.
+fn default_problem() -> Result<PathBuf, String> {
+    let name = "problem.toml";
+    let here = PathBuf::from(name);
+    if here.exists() {
+        return Ok(here);
+    }
+    let folders = std::fs::read_dir(".").into_iter().flatten().flatten();
+    let mut below: Vec<PathBuf> = folders
+        .map(|e| PathBuf::from(e.file_name()).join(name))
+        .filter(|p| p.is_file())
+        .collect();
+    below.sort();
+    match below.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err("there is no ./problem.toml and none in a folder below".into()),
+        [a, b, ..] => Err(format!(
+            "there is no ./problem.toml, but {} below ({}, {}{})",
+            below.len(),
+            a.display(),
+            b.display(),
+            if below.len() > 2 { ", ..." } else { "" }
+        )),
+    }
+}
+
+/// `fem keys`: with the problem file, if there is one, read as `fem check`
+/// reads it.
+fn keys(
+    con: &Console,
+    table: Option<&str>,
+    problem: Option<&PathBuf>,
+    set: &[String],
+    use_: Option<&str>,
+    s: &ScopeArgs,
+) -> i32 {
+    let (file, missing) = match (problem, table) {
+        (Some(p), _) => (Some(p.clone()), None),
+        // The list of tables is the same for every problem.
+        (None, None) => (None, None),
+        (None, Some(_)) => match default_problem() {
+            Ok(p) => (Some(p), None),
+            Err(why) => (None, Some(why)),
+        },
+    };
+    if let Some(p) = file
+        .as_ref()
+        .filter(|p| problem.is_none() && p.components().count() > 1)
+    {
+        eprintln!(
+            "reading {}, the only problem file below this folder",
+            p.display()
+        );
+    }
+    if file.is_none() && table.is_some() && !set.is_empty() {
+        let e = ErrorObject::new(
+            fem_ids::codes::PLAN_FILE,
+            missing.unwrap_or_default() + ", so --set has nothing to change",
+        );
+        return fail(con, &[e.with_hint("name the file: --problem <FILE>")]);
+    }
+    let doc = match file.as_ref().map(|p| fem_exec::merged(p, set)) {
+        None => None,
+        Some(Ok(doc)) => Some(doc),
+        Some(Err(d)) => {
+            con.findings(&d);
+            return fem_exec::Status::PlanFailed.exit_code();
+        }
+    };
+    let name = file.as_ref().map(|p| p.display().to_string());
+    let q = tools::KeysQuery {
+        problem: doc.as_ref().zip(name.as_deref()),
+        use_,
+        missing: missing.as_deref(),
+    };
+    // The modules of the project the file belongs to, as `fem check` has it.
+    let mut scope = scope(s);
+    if let (true, Some(p)) = (s.project.as_os_str() == ".", &file) {
+        if let Some(dir) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+            scope.project = dir.to_path_buf();
+        }
+    }
+    print_text(con, tools::keys_resolved(&scope, table, &q))
+}
+
 fn print_json(con: &Console, r: Result<serde_json::Value, ErrorObject>) -> i32 {
     print_text(con, r.map(|v| format!("{v}\n")))
 }
@@ -1143,25 +1294,7 @@ fn main() {
             plan(&con, &a.plan, Some(a), resume, false)
         }
         Command::Check(a) => plan(&con, a, None, None, true),
-        Command::View(a) => match run_folder(a.run.as_ref()).and_then(|r| tools::view_files(&r)) {
-            Ok(files) => {
-                let exe = std::env::var_os("FEM_PARAVIEW").unwrap_or_else(|| "paraview".into());
-                match std::process::Command::new(&exe).args(&files).spawn() {
-                    Ok(_) => 0,
-                    Err(e) => {
-                        con.error(
-                            &ErrorObject::new(
-                                fem_ids::codes::PLAN_PROBLEM,
-                                format!("could not start {}: {e}", exe.to_string_lossy()),
-                            )
-                            .with_hint("install ParaView or set FEM_PARAVIEW to its program"),
-                        );
-                        1
-                    }
-                }
-            }
-            Err(e) => fail(&con, &[e]),
-        },
+        Command::View(a) => view(&con, a),
         Command::Modules(m) => modules(&con, m),
         Command::New(a) => match (&a.what, &a.module) {
             (Some(NewCmd::Problem(p)), _) => new::problem(&con, p),
@@ -1223,19 +1356,19 @@ fn main() {
         Command::Keys {
             table,
             problem,
+            set,
             use_,
             scope: s,
         } => match con.json {
             true => print_json(&con, tools::keys_json(table.as_deref())),
-            false => {
-                let here = PathBuf::from("problem.toml");
-                let problem = problem.clone().or_else(|| here.exists().then_some(here));
-                let q = tools::KeysQuery {
-                    problem: problem.as_deref(),
-                    use_: use_.as_deref(),
-                };
-                print_text(&con, tools::keys_resolved(&scope(s), table.as_deref(), &q))
-            }
+            false => keys(
+                &con,
+                table.as_deref(),
+                problem.as_ref(),
+                set,
+                use_.as_deref(),
+                s,
+            ),
         },
         Command::Doctor(a) => doctor(&con, a),
         Command::Version => {

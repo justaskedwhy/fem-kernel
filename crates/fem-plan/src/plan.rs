@@ -114,6 +114,7 @@ pub fn plan(
         tables,
         rewriter: rewriter.map(Arc::new),
     };
+    checks::mesher(host, &problem.doc, &pipe, d);
     // Lowered for the mesh's likely dimension now and again on the real mesh:
     // the first dimension in which the forms make sense; if there is none,
     // the messages of the first one.
@@ -312,6 +313,7 @@ fn plan_json(
             "orders": forms.orders,
             "classical": forms.classical(),
             "nonlinear": forms.nonlinear,
+            "linear": forms.linear,
             "operators": forms.operators(),
         },
         "time": times.map(|t| json!({

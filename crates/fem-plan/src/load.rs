@@ -164,6 +164,123 @@ pub fn display_name(p: &Path) -> String {
         .unwrap_or_else(|| p.display().to_string())
 }
 
+/// The folder a problem file is in.
+fn folder_of(problem: &Path) -> PathBuf {
+    let parent = problem.parent().map(Path::to_path_buf);
+    let parent = parent.filter(|p| !p.as_os_str().is_empty());
+    parent.unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The text of a problem file as a table; what is wrong with it goes to `d`.
+fn parse(file: &str, raw: &str, d: &mut Diags) -> Option<Table> {
+    if let Ok(t) = raw.parse() {
+        return Some(t);
+    }
+    // The schema check renders TOML syntax errors with their place.
+    if let Err(diags) = check_toml::<ProblemFile>(file, raw) {
+        d.extend(diags);
+    }
+    None
+}
+
+/// The file `problem` over the files it includes, with the `--set` values
+/// in it.
+fn merge(problem: &Path, raw: &str, table: &Table, set: &[String], d: &mut Diags) -> Table {
+    let dir = folder_of(problem);
+    let includes = includes_of(table);
+    let mut inc = Includes {
+        root: &dir,
+        sources: vec![(display_name(problem), raw.to_string())],
+        open: std::fs::canonicalize(problem).into_iter().collect(),
+    };
+    // The file itself wins over its includes.
+    let mut merged = inc.merge(&includes, &dir, "include", d).table;
+    d.sources = Sources {
+        files: inc.sources,
+        set: set.to_vec(),
+    };
+    let mut own = table.clone();
+    own.remove("include");
+    overlay(&mut merged, own);
+    for o in set {
+        if let Err(e) = apply_override(&mut merged, o) {
+            d.error(
+                codes::PROBLEM_OVERRIDE_INVALID,
+                "",
+                format!("--set {o}: {e}"),
+            );
+        }
+    }
+    if !includes.is_empty() {
+        let all = includes.into_iter().map(Toml::String);
+        merged.insert("include".into(), Toml::Array(all.collect()));
+    }
+    merged
+}
+
+/// What `fem check` would read: the problem file, the files it includes and
+/// the `--set` values as one document, not checked against the schema. For
+/// `fem keys`, which also helps with files that are not finished.
+pub fn merged(problem: &Path, set: &[String]) -> Result<Json, Diags> {
+    let file = display_name(problem);
+    let mut d = Diags::new(Sources::one(&file, ""));
+    let raw = match std::fs::read_to_string(problem) {
+        Ok(t) => t,
+        Err(e) => {
+            let m = format!("cannot read {}: {e}", problem.display());
+            d.error(codes::PLAN_FILE, "", m);
+            return Err(d);
+        }
+    };
+    d.sources = Sources::one(&file, &raw);
+    let Some(table) = parse(&file, &raw, &mut d) else {
+        return Err(d);
+    };
+    let all = merge(problem, &raw, &table, set, &mut d);
+    match d.has_errors() {
+        true => Err(d),
+        false => Ok(json!(all)),
+    }
+}
+
+/// Keys next to `use` that belong into its `params`: says so, when the
+/// module is installed and has such a param (D-154).
+fn misplaced(diags: &mut Diagnostics, text: &str, dir: &Path, opts: &PlanOptions) {
+    let doc: Json = toml::from_str(text).unwrap_or_default();
+    let mut registry = None;
+    for x in &mut diags.0 {
+        if x.code != codes::SCHEMA_UNKNOWN_KEY {
+            continue;
+        }
+        let Some((at, key)) = x.path.rsplit_once('.') else {
+            continue;
+        };
+        let pointer = at.replace('[', "/").replace(']', "").replace('.', "/");
+        let slot = doc.pointer(&format!("/{pointer}"));
+        let Some(use_) = slot.and_then(|s| s["use"].as_str()) else {
+            continue;
+        };
+        // Reading the manifests waits until a key asks for it.
+        let registry = registry.get_or_insert_with(|| {
+            let mut extra = opts.module_dirs.clone();
+            for at in ["/modules/search_path", "/dev/modules"] {
+                let list = doc.pointer(at).and_then(Json::as_array);
+                let list = list.into_iter().flatten().filter_map(Json::as_str);
+                extra.extend(list.map(|p| dir.join(p)));
+            }
+            let path = fem_host::SearchPath::of_project(&opts.project(), &extra, opts.isolated);
+            fem_host::Registry::scan_all(&path).0
+        });
+        let Ok(m) = registry.resolve(use_) else {
+            continue;
+        };
+        if m.manifest.parameters["properties"].get(key).is_some() {
+            x.suggestion = Some(format!("did you mean `params.{key}`?"));
+            x.help = Some(format!("`{key}` is a param of {}", m.id));
+        }
+    }
+}
+
 /// Phase 1. On failure the diagnostics say why.
 pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
     let file = display_name(&opts.problem);
@@ -179,56 +296,17 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
             return Err(d);
         }
     };
-    let dir = opts
-        .problem
-        .parent()
-        .map(Path::to_path_buf)
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| PathBuf::from("."));
+    let dir = folder_of(&opts.problem);
     let mut d = Diags::new(Sources::one(&file, &raw));
-    let table: Table = match raw.parse() {
-        Ok(t) => t,
-        Err(_) => {
-            // The schema check renders TOML syntax errors with their place.
-            if let Err(diags) = check_toml::<ProblemFile>(&file, &raw) {
-                d.extend(diags);
-            }
-            return Err(d);
-        }
+    let Some(table) = parse(&file, &raw, &mut d) else {
+        return Err(d);
     };
     let includes = includes_of(&table);
-    let text = if includes.is_empty() && opts.overrides.is_empty() {
+    let plain = includes.is_empty() && opts.overrides.is_empty();
+    let text = if plain {
         raw.clone()
     } else {
-        let mut inc = Includes {
-            root: &dir,
-            sources: vec![(file.clone(), raw.clone())],
-            open: std::fs::canonicalize(&opts.problem).into_iter().collect(),
-        };
-        // The file itself wins over its includes.
-        let mut merged = inc.merge(&includes, &dir, "include", &mut d).table;
-        d.sources = Sources {
-            files: inc.sources,
-            set: opts.overrides.clone(),
-        };
-        let mut own = table.clone();
-        own.remove("include");
-        overlay(&mut merged, own);
-        for o in &opts.overrides {
-            if let Err(e) = apply_override(&mut merged, o) {
-                d.error(
-                    codes::PROBLEM_OVERRIDE_INVALID,
-                    "",
-                    format!("--set {o}: {e}"),
-                );
-            }
-        }
-        if !includes.is_empty() {
-            merged.insert(
-                "include".into(),
-                Toml::Array(includes.iter().map(|s| Toml::String(s.clone())).collect()),
-            );
-        }
+        let mut merged = merge(&opts.problem, &raw, &table, &opts.overrides, &mut d);
         let sources = d.sources.files.clone();
         let sources = sources.iter().map(|(_, t)| t.as_str());
         let sources: Vec<&str> = sources.filter(|s| !s.is_empty()).collect();
@@ -246,14 +324,14 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
     }
     let mut doc = match check_toml::<ProblemFile>(&file, &text) {
         Ok(doc) => doc,
-        Err(diags) => {
+        Err(mut diags) => {
+            misplaced(&mut diags, &text, &dir, opts);
             d.extend(diags);
             return Err(d);
         }
     };
     let mut own = table;
-    if includes.is_empty() && opts.overrides.is_empty() && mixed::expand(&mut own, &[&text], &mut d)
-    {
+    if plain && mixed::expand(&mut own, &[&text], &mut d) {
         match own.try_into() {
             Ok(x) => doc = x,
             Err(e) => {

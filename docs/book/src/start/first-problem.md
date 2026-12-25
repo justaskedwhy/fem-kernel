@@ -69,6 +69,7 @@ same; keep it with the problem file.
 ```sh
 fem report beam/runs/first          # what ran, and how long it took
 fem view beam/runs/first            # the pictures, in ParaView
+fem view beam/runs/first --warp u   # the deformed shape, when u is a displacement
 ```
 
 ## Change one thing

@@ -12,6 +12,7 @@ const InterfaceSpec& spec() {
         {
             {"generate", true, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"mesh", "Mesh", false, false, true}, {"refcells", "RefCell", true, true, true}}, {}},
             {"count", false, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"count", "Params", false, false, false}}, {}},
+            {"check", false, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"problems", "Params", false, false, false}}, {}},
         }};
     return s;
 }
@@ -19,6 +20,8 @@ const InterfaceSpec& spec() {
 }  // namespace mesher
 
 void Mesher::count(Ctx&, const mesher::CountIn&, mesher::CountOut&) { not_implemented("count"); }
+
+void Mesher::check(Ctx&, const mesher::CheckIn&, mesher::CheckOut&) { not_implemented("check"); }
 
 const InterfaceSpec& Mesher::interface() const { return mesher::spec(); }
 
@@ -33,6 +36,12 @@ json Mesher::dispatch(Ctx& ctx, const std::string& operation, const json& params
         const mesher::CountIn in(ctx, params);
         mesher::CountOut out(ctx, in, *mesher::spec().find("count"));
         count(ctx, in, out);
+        return out.finish();
+    }
+    if (operation == "check") {
+        const mesher::CheckIn in(ctx, params);
+        mesher::CheckOut out(ctx, in, *mesher::spec().find("check"));
+        check(ctx, in, out);
         return out.finish();
     }
     return Module::dispatch(ctx, operation, params);

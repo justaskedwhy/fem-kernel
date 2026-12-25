@@ -207,6 +207,8 @@ pub mod codes {
     pub const REGISTRY_VERSION_REUSED: ErrorCode = ErrorCode("registry.version_reused");
     /// A replayed call does something else than it did in the run
     pub const REPLAY_DIFFERS: ErrorCode = ErrorCode("replay.differs");
+    /// The processes of a run held more than the memory budget; the run was stopped (exit 4)
+    pub const RUN_MEMORY_EXCEEDED: ErrorCode = ErrorCode("run.memory_exceeded");
     /// A task asked for more cores than the budget holds
     pub const RUNTIME_BUDGET: ErrorCode = ErrorCode("runtime.budget");
     /// Task cancelled
@@ -2011,6 +2013,28 @@ pub const ERRORS: &[CatalogEntry] = &[
         },
     },
     CatalogEntry {
+        code: codes::RUN_MEMORY_EXCEEDED,
+        category: Some(Category::InvalidInput),
+        meaning: "The processes of a run held more than the memory budget; the run was stopped (exit 4)",
+        from: "D-153",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "The factorization of a direct solver: it takes many times the memory of the matrix, above all in 3D",
+                "A mesh or a degree too large for this machine",
+                "A budget smaller than what the machine has",
+            ],
+            fix: "Compare the budget with what `fem check` says the run needs. Raise --mem if the machine has more memory; take fewer cells or a lower degree if it does not. In 3D an iterative solver such as fem.ref.cg_amg needs much less than a direct one.",
+            before: "",
+            after: "",
+            related: &["memory.high", "plan.budget", "store.over_budget"],
+            details: &[
+                "held: bytes of the largest modules and of the kernel",
+                "total and budget: bytes",
+            ],
+        },
+    },
+    CatalogEntry {
         code: codes::RUNTIME_BUDGET,
         category: Some(Category::Internal),
         meaning: "A task asked for more cores than the budget holds",
@@ -2116,6 +2140,7 @@ pub const ERRORS: &[CatalogEntry] = &[
         explain: Explain {
             causes: &[
                 "A string without its closing quote",
+                "A `\"` inside a text in double quotes: it ends the text there; write `\\\"`, or put the text in single quotes",
                 "A key given twice in one table",
                 "A list or an inline table that is not closed",
             ],
@@ -3022,8 +3047,14 @@ pub mod warnings {
     pub const HOST_NESTING_DEEP: ErrorCode = ErrorCode("host.nesting_deep");
     /// A linalg module failed and its fallback took over
     pub const LINALG_FALLBACK: ErrorCode = ErrorCode("linalg.fallback");
+    /// The processes of a run hold more than 80 % of the memory budget
+    pub const MEMORY_HIGH: ErrorCode = ErrorCode("memory.high");
     /// Topology not declared, built during the run
     pub const MESH_TOPOLOGY_JIT: ErrorCode = ErrorCode("mesh.topology_jit");
+    /// Newton stopped where round-off keeps the residual, above the tolerance asked for
+    pub const NONLINEAR_ROUND_OFF: ErrorCode = ErrorCode("nonlinear.round_off");
+    /// [nonlinear] in a linear problem, which is solved once
+    pub const NONLINEAR_UNUSED: ErrorCode = ErrorCode("nonlinear.unused");
     /// An output was written at the nearest step instead of the requested time
     pub const OUTPUT_SNAPPED: ErrorCode = ErrorCode("output.snapped");
     /// Nothing holds a component of a field: the solution is not unique and the matrix is singular
@@ -3186,6 +3217,26 @@ pub const WARNINGS: &[CatalogEntry] = &[
         },
     },
     CatalogEntry {
+        code: warnings::MEMORY_HIGH,
+        category: None,
+        meaning: "The processes of a run hold more than 80 % of the memory budget",
+        from: "D-153",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "The run is close to its memory budget. The budget is for all of it: meshes, matrices, and what solvers and module processes hold",
+            ],
+            fix: "Nothing, if the run ends well. Before you refine the mesh, raise --mem or look at what `fem check` estimates: at 100 % the run is stopped.",
+            before: "",
+            after: "",
+            related: &["run.memory_exceeded", "store.high_usage"],
+            details: &[
+                "held: bytes of the largest modules and of the kernel",
+                "total and budget: bytes",
+            ],
+        },
+    },
+    CatalogEntry {
         code: warnings::MESH_TOPOLOGY_JIT,
         category: None,
         meaning: "Topology not declared, built during the run",
@@ -3200,6 +3251,41 @@ pub const WARNINGS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &[],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::NONLINEAR_ROUND_OFF,
+        category: None,
+        meaning: "Newton stopped where round-off keeps the residual, above the tolerance asked for",
+        from: "D-152",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "The matrix is ill-conditioned: long thin domains, very fine meshes, nearly incompressible materials",
+                "A linear solver with a loose rtol",
+            ],
+            fix: "Nothing, if the residual in the message is small enough for you; a larger rtol in [nonlinear] makes the warning go. The residual cannot get much smaller in double precision.",
+            before: "",
+            after: "",
+            related: &["nonlinear.not_converged"],
+            details: &["residuals: the residual norm at every iteration"],
+        },
+    },
+    CatalogEntry {
+        code: warnings::NONLINEAR_UNUSED,
+        category: None,
+        meaning: "[nonlinear] in a linear problem, which is solved once",
+        from: "D-152",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "A linear problem needs one solve and no iterations, so there is nothing to set",
+            ],
+            fix: "Take [nonlinear] out. The accuracy is that of the linear solver: its rtol is in [linalg].",
+            before: "",
+            after: "",
+            related: &["plan.idle_params"],
             details: &[],
         },
     },

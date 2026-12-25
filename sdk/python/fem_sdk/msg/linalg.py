@@ -111,9 +111,43 @@ class LinalgEigenResult(Open):
     warnings: list[dict[str, Any]] | None = None
 
 
+class LinalgEstimateInputs(Open):
+    """Input ports of estimate."""
+
+
+
+class LinalgEstimateOutputs(Open):
+    """Output ports of estimate."""
+
+
+
+class LinalgEstimateParams(Open):
+    """Params of `run` for estimate."""
+
+    operation: Literal["estimate"]
+    call: int | None = None
+    stage: str | None = None
+    cores: int | None = None
+    dim: int | None = None
+    n: int | None = None
+    nnz: int | None = None
+    symmetric: bool | None = None
+    inputs: LinalgEstimateInputs | None = None
+
+
+class LinalgEstimateResult(Open):
+    """Result of `run` for estimate."""
+
+    outputs: LinalgEstimateOutputs | None = None
+    estimate: dict[str, Any]
+    metrics: dict[str, Any] | None = None
+    warnings: list[dict[str, Any]] | None = None
+
+
 #: operation = (params model, result model)
 OPERATIONS = {
     "setup": (LinalgSetupParams, LinalgSetupResult),
     "solve": (LinalgSolveParams, LinalgSolveResult),
     "eigen": (LinalgEigenParams, LinalgEigenResult),
+    "estimate": (LinalgEstimateParams, LinalgEstimateResult),
 }

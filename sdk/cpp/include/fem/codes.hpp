@@ -260,6 +260,11 @@ namespace replay {
 inline constexpr Code differs{"replay.differs", Category::invalid_output};
 }  // namespace replay
 
+namespace run {
+/// The processes of a run held more than the memory budget; the run was stopped (exit 4)
+inline constexpr Code memory_exceeded{"run.memory_exceeded", Category::invalid_input};
+}  // namespace run
+
 namespace runtime {
 /// A task asked for more cores than the budget holds
 inline constexpr Code budget{"runtime.budget", Category::internal};
@@ -435,10 +440,22 @@ namespace linalg {
 inline constexpr Code fallback{"linalg.fallback"};
 }  // namespace linalg
 
+namespace memory {
+/// The processes of a run hold more than 80 % of the memory budget
+inline constexpr Code high{"memory.high"};
+}  // namespace memory
+
 namespace mesh {
 /// Topology not declared, built during the run
 inline constexpr Code topology_jit{"mesh.topology_jit"};
 }  // namespace mesh
+
+namespace nonlinear {
+/// Newton stopped where round-off keeps the residual, above the tolerance asked for
+inline constexpr Code round_off{"nonlinear.round_off"};
+/// [nonlinear] in a linear problem, which is solved once
+inline constexpr Code unused{"nonlinear.unused"};
+}  // namespace nonlinear
 
 namespace output {
 /// An output was written at the nearest step instead of the requested time

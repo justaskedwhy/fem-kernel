@@ -17,6 +17,7 @@
       }
     ],
     "jacobian": ["inner(grad(u), grad(v))*dx"],
+    "linear": true,
     "nonlinear": false,
     "operators": [],
     "orders": [1.0,0.0],
@@ -282,6 +283,7 @@
     "budget": 4294967296,
     "budget_bytes": 4294967296,
     "estimate": {
+      "assembling": 458752,
       "cells": 8192,
       "dofs": 4225,
       "least": 700928,
@@ -289,7 +291,8 @@
       "mesh": 199704,
       "nnz": 28672,
       "per_kept_step": null,
-      "total": 928856,
+      "solver": null,
+      "total": 1387608,
       "vectors": 270400
     },
     "shared": []

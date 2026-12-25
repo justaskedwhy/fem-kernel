@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::io::IsTerminal;
 
-use fem_exec::{Outcome, Status};
+use fem_exec::{Diags, Outcome, Status};
 use fem_ids::Level;
 use fem_schema::paint::{paint, paint_counts};
 use fem_schema::{ErrorObject, Severity};
@@ -17,6 +17,7 @@ use crate::{ColorWhen, CommonArgs, LogFormat, tools};
 const MOST_ERRORS: usize = 20;
 
 /// What the console shows.
+#[derive(Clone)]
 pub struct Console {
     pub json: bool,
     pub level: i8,
@@ -146,6 +147,16 @@ fn counts_line(errors: usize, warnings: &BTreeMap<&str, usize>) -> String {
     )
 }
 
+impl Console {
+    /// What is wrong with a problem file.
+    pub fn findings(&self, d: &Diags) {
+        match self.json {
+            true => d.json_lines().into_iter().for_each(|l| self.diag("", l)),
+            false => self.diag(&d.render_first(MOST_ERRORS), Value::Null),
+        }
+    }
+}
+
 /// How a run or a check ended. `all`: every error of the problem file.
 pub fn outcome(con: &Console, out: &Outcome, all: bool) {
     let mut diags = out.diags.clone();
@@ -164,11 +175,11 @@ pub fn outcome(con: &Console, out: &Outcome, all: bool) {
     for e in &out.errors {
         con.error(e);
     }
-    let dir = out
-        .run_dir
-        .as_ref()
-        .map(|d| d.display().to_string())
-        .unwrap_or_default();
+    let dir = out.run_dir.as_ref().map(|d| d.display().to_string());
+    // A file that did not get as far as a run folder: the findings above
+    // have said it all.
+    let nothing = dir.is_none() && out.status == Status::PlanFailed;
+    let dir = dir.unwrap_or_default();
     let summary = match out.status {
         Status::Planned => format!("plan ok: {dir}"),
         Status::Ok => format!(
@@ -214,6 +225,8 @@ pub fn outcome(con: &Console, out: &Outcome, all: bool) {
             }
         }
         // Last, for scripts: the run folder ends it.
-        println!("{summary}");
+        if !nothing || errors == 0 {
+            println!("{summary}");
+        }
     }
 }

@@ -17,6 +17,7 @@ fem-runtime.workspace = true
 fem-shm.workspace = true
 blake3.workspace = true
 gix.workspace = true
+hdf5.workspace = true
 ring.workspace = true
 semver.workspace = true
 serde.workspace = true

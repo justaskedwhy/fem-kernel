@@ -6,10 +6,10 @@
 use std::collections::BTreeMap;
 
 use fem_form::{ExprId, NodeKind, Op, WeakForm, derivative};
-use fem_host::{Host, ModuleRecord};
+use fem_host::{CallSpec, Host, ModuleRecord};
 use fem_ids::{codes, warnings};
 use fem_schema::generated::problem::{BcOn, ProblemFile};
-use fem_schema::{check_value, closest, is_cut, suggest};
+use fem_schema::{Diagnostic, Severity, check_value, closest, is_cut, suggest};
 use serde_json::{Map, Value as Json, json};
 
 use crate::diag::Diags;
@@ -533,6 +533,24 @@ fn matrices(pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
     if takes_general(&u.record) || forms.module.is_some() {
         return;
     }
+    if symmetric(forms) == Some(false) {
+        let kinds = matrix_kinds(&u.record);
+        let m = format!(
+            "{} solves with {} matrices only (capability matrix_kinds), and the matrix of this weak form is not symmetric",
+            u.record.label(),
+            kinds.join(" and ")
+        );
+        let x = d.error(codes::PLAN_PORT_MISMATCH, &format!("{}.use", u.slot), m);
+        x.help = Some("use a solver for general matrices, such as fem.ref.direct".into());
+    }
+}
+
+/// Whether the matrices of the forms are symmetric; `None` when that shows
+/// only in the run.
+pub fn symmetric(forms: &Forms) -> Option<bool> {
+    if forms.module.is_some() {
+        return None;
+    }
     let fields: Vec<(String, usize)> = forms
         .fields
         .iter()
@@ -553,17 +571,52 @@ fn matrices(pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
         }
         false => vec![forms.eqs.iter().map(|e| &e.form).collect()],
     };
-    let not =
-        |m: &Vec<&fem_form::WeakForm>| fem_form::symmetric(m, &fields, dims, &value) == Some(false);
-    if matrices.iter().any(not) {
-        let kinds = matrix_kinds(&u.record);
-        let m = format!(
-            "{} solves with {} matrices only (capability matrix_kinds), and the matrix of this weak form is not symmetric",
-            u.record.label(),
-            kinds.join(" and ")
-        );
-        let x = d.error(codes::PLAN_PORT_MISMATCH, &format!("{}.use", u.slot), m);
-        x.help = Some("use a solver for general matrices, such as fem.ref.direct".into());
+    let all = matrices
+        .iter()
+        .map(|m| fem_form::symmetric(m, &fields, dims, &value));
+    // One that is not decides, whatever is known of the others.
+    let all: Vec<Option<bool>> = all.collect();
+    match all.contains(&Some(false)) {
+        true => Some(false),
+        false => all.into_iter().collect::<Option<Vec<_>>>().map(|_| true),
+    }
+}
+
+/// Asks the mesher whether its params fit each other and the geometry
+/// (operation `check`), so that what it cannot mesh is found before the run
+/// (D-154).
+pub fn mesher(host: &Host, doc: &ProblemFile, pipe: &Pipeline, d: &mut Diags) {
+    let Some(m) = &pipe.mesher else {
+        return;
+    };
+    let mine = |p: &str| p.starts_with("mesher") || p.starts_with("geometry");
+    let known = |x: &Diagnostic| x.severity == Severity::Error && mine(&x.path);
+    if m.record.capability("checks") != Some(&true.into()) || d.list.0.iter().any(known) {
+        return;
+    }
+    let geometry = Json::Object(doc.geometry.clone().into_iter().collect());
+    let ask = CallSpec::run("check").param("geometry", geometry);
+    let r = host
+        .start(&m.module_ref, &m.slot, Json::Object(m.params.clone()))
+        .and_then(|id| host.call(id, ask));
+    let said = match r {
+        Ok(o) => o.result["problems"].clone(),
+        Err(e) => {
+            d.object(&e, "mesher");
+            return;
+        }
+    };
+    for p in said.as_array().into_iter().flatten() {
+        let text = |k: &str| p[k].as_str().map(str::to_string);
+        let at = text("at").unwrap_or_default();
+        let (code, path) = match at.starts_with("geometry") {
+            true => (codes::MESHER_GEOMETRY_INVALID, at),
+            false if at.is_empty() => (codes::PLAN_BAD_VALUE, "mesher".into()),
+            false => (codes::PLAN_BAD_VALUE, format!("mesher.{at}")),
+        };
+        let what = text("message").unwrap_or_else(|| p.to_string());
+        let said = format!("{}: {what}", m.record.label());
+        d.error(code, &path, said).help = text("hint");
     }
 }
 

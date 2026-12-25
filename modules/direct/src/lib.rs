@@ -55,6 +55,23 @@ fn solve(f: &Factor, b: &[f64], stop: Stop<'_>) -> Res<(Vec<f64>, Vec<f64>)> {
     }
 }
 
+/// Bytes that a factorization holds at its peak: the module's copy of the
+/// matrix, the factor, and the workspace of its supernodes. The fill is
+/// known only after the ordering, so this is the growth with `n` that theory
+/// has for meshes in 3D, and that was measured in 2D, with factors measured
+/// on elasticity and Poisson problems of 10 to 330 thousand unknowns. It is
+/// right within a factor of two.
+fn estimate(n: f64, nnz: f64, dim: u64, cholesky: bool) -> f64 {
+    let fill = match (dim, cholesky) {
+        (..=1, _) => 200.0 * n,
+        (2, true) => 70.0 * n.powf(1.25),
+        (2, false) => 370.0 * n.powf(1.25),
+        (_, true) => 400.0 * n.powf(4.0 / 3.0),
+        (_, false) => 1700.0 * n.powf(4.0 / 3.0),
+    };
+    16.0 * nnz + fill
+}
+
 impl Module for Direct {
     fn configure(&mut self, params: &Value) -> Res<()> {
         self.method = match params["method"].as_str() {
@@ -127,6 +144,16 @@ impl Module for Direct {
                 Ok(Reply::new()
                     .output("solution", Out::vector(x))
                     .output("report", report))
+            }
+            "estimate" => {
+                let get = |k: &str| cx.param(k).as_f64().unwrap_or(0.0);
+                let dim = cx.param("dim").as_u64().unwrap_or(3);
+                let cholesky = match self.method {
+                    Method::Auto => cx.param("symmetric") == true,
+                    m => m == Method::Cholesky,
+                };
+                let bytes = estimate(get("n"), get("nnz"), dim, cholesky);
+                Ok(Reply::new().value("estimate", json!({"bytes": bytes as u64})))
             }
             _ => Err(fem_module_rt::no_operation(operation)),
         }
@@ -322,6 +349,22 @@ mod tests {
                 e.message
             );
         }
+    }
+
+    #[test]
+    fn says_what_it_will_need() {
+        let bytes = |set: Value, dim: u64, symmetric: bool| {
+            let p = json!({"n": 100_000, "nnz": 2_000_000, "dim": dim, "symmetric": symmetric});
+            let mut m = Loaded::<Direct>::new(set).unwrap();
+            let r = m.run("estimate", p, vec![]).unwrap();
+            r.json["estimate"]["bytes"].as_u64().unwrap()
+        };
+        let auto = json!({});
+        let (flat, solid) = (bytes(auto.clone(), 2, true), bytes(auto.clone(), 3, true));
+        assert!(flat > 16 * 2_000_000 && solid > 5 * flat, "{flat} {solid}");
+        let lu = bytes(auto, 2, false);
+        assert!(lu > 2 * flat, "{lu}");
+        assert_eq!(bytes(json!({"method": "lu"}), 2, true), lu);
     }
 
     #[test]

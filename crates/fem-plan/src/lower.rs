@@ -222,6 +222,10 @@ pub struct Forms {
     pub max_order: f64,
     /// True when the rhs part depends on the unknowns.
     pub nonlinear: bool,
+    /// True when the derivative of the equations does not depend on the
+    /// unknowns: one solve gives the solution, without Newton (D-152).
+    /// Never for a module in place of the forms: nobody can look into it.
+    pub linear: bool,
     /// Coefficient values by name, one per component.
     pub coeffs: Coeffs,
     /// Coefficients from files.
@@ -908,6 +912,8 @@ pub fn lower(
             .iter()
             .any(|t| r.graph.node(t.expr).deps.has(DepSet::TRIAL))
     });
+    let unknowns: Vec<&str> = all.unknowns.iter().map(|f| f.name.as_str()).collect();
+    let linear = module.is_none() && eqs.iter().all(|e| fem_form::is_linear(&e.form, &unknowns));
     all.part(true).declare(&mut base);
     for f in &all.unknowns {
         base.test(&format!("v_{}", f.name), &f.name);
@@ -923,6 +929,7 @@ pub fn lower(
         max_order: orders.first().copied().unwrap_or(0.0).max(distributed),
         orders,
         nonlinear,
+        linear,
         coeffs: coeffs.clone(),
         tables: names.tables.clone(),
         eigen: doc.eigen.is_some(),

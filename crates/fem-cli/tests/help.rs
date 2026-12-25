@@ -167,7 +167,7 @@ fn messages_of_a_problem_file() {
     }
     std::fs::write(dir.path().join("p.toml"), "schema = \"fem.problem/1.0\"\n").unwrap();
     all += "==== an empty file\n";
-    all += &fails(dir.path(), &["check", "p.toml"]).replace("plan_failed: \n", "");
+    all += &fails(dir.path(), &["check", "p.toml"]);
     snapshot("messages.txt", &all);
 }
 
@@ -175,13 +175,15 @@ fn messages_of_a_problem_file() {
 /// `ELSEWHERE` with the test that sees it.
 #[test]
 fn every_warning_has_its_words() {
-    const ELSEWHERE: [(&str, &str); 11] = [
+    const ELSEWHERE: [(&str, &str); 13] = [
         ("form.compiler_fallback", "pipeline.rs"),
         ("form.finite_difference", "correctness.rs"),
         ("host.fallback", "correctness.rs"),
         ("host.lease_leak", "fem-host host.rs"),
         ("host.module_warning", "correctness.rs"),
         ("host.nesting_deep", "fem-host host.rs"),
+        ("memory.high", "behaviour.rs"),
+        ("nonlinear.round_off", "behaviour.rs"),
         ("registry.hash_changed", "tooling.rs"),
         ("registry.suite_outdated", "fem-host registry.rs"),
         ("schema.deprecated", "tooling.rs"),
@@ -231,6 +233,7 @@ fn every_warning_has_its_words() {
         ),
         ("check", with(&e6, "[time]", "rate = 0\n\n[time]")),
         ("check", with(&e6, form, "use = \"test.poisson@^0.1\"")),
+        ("check", format!("{POISSON}\n[nonlinear]\nrtol = 1e-6\n")),
         ("run", off),
         ("run", with(POISSON, "use = \"fem.ref.direct@^1\"", fails)),
         ("run", format!("{POISSON}{adapt}")),
@@ -337,15 +340,16 @@ fn a_run_ends_with_its_key_numbers() {
         lines[2],
         &["solver default: fem.ref.direct@", "Cholesky", "1 solve"],
     );
-    assert_eq!(lines[3], "size: 16 cells, 25 unknowns");
-    assert_eq!(lines[4], "errors 0, warnings 0");
-    assert!(lines[5].starts_with("run ok: "), "{said}");
+    assert_eq!(lines[3], "linear: 1 solve");
+    assert_eq!(lines[4], "size: 16 cells, 25 unknowns");
+    assert_eq!(lines[5], "errors 0, warnings 0");
+    assert!(lines[6].starts_with("run ok: "), "{said}");
     let whole = p.path().join("runs/a");
     assert!(
-        lines[5].ends_with(&format!(": {}", whole.display())),
+        lines[6].ends_with(&format!(": {}", whole.display())),
         "{said}"
     );
-    assert_eq!(lines.len(), 6);
+    assert_eq!(lines.len(), 7);
 
     let quiet = ok(p.path(), &["run", "p.toml", "--out", "b", "-q"]);
     assert!(!quiet.contains("solver"), "{quiet}");
@@ -839,4 +843,207 @@ fn keys_follow_the_problem_file() {
         &fails(dir.path(), &["keys", "geomentry"]),
         &["plan.unknown_table_key", "did you mean `geometry`?"],
     );
+}
+
+/// `fem keys` reads what `fem check` would: the included files and `--set`
+/// (D-154).
+#[test]
+fn keys_read_the_file_as_check_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("p");
+    std::fs::create_dir(&p).unwrap();
+    let mesher = "[mesher]\nuse = \"fem.ref.box_mesher@^1\"\nparams = { cells = 4 }\n";
+    std::fs::write(p.join("mesh.toml"), mesher).unwrap();
+    let main = format!("include = [\"mesh.toml\"]\n{}", with(POISSON, mesher, ""));
+    std::fs::write(p.join("problem.toml"), main).unwrap();
+    let said = ok(&p, &["keys", "geometry"]);
+    has(
+        &said,
+        &["fem.ref.box_mesher", "chosen by problem.toml", "shape   = "],
+    );
+    let said = ok(&p, &["keys", "mesher", "--set", "mesher.params.order=2"]);
+    has(&said, &["cells  = 4", "order  = 2"]);
+    // The only one below is taken, and named.
+    let o = fem(dir.path(), &["keys", "mesher"]);
+    let said = text(&o);
+    has(
+        &said,
+        &[
+            "reading p/problem.toml, the only problem file",
+            "cells  = 4",
+        ],
+    );
+    // Two of them: not a guess.
+    std::fs::create_dir(dir.path().join("q")).unwrap();
+    std::fs::write(dir.path().join("q/problem.toml"), POISSON).unwrap();
+    let said = ok(dir.path(), &["keys", "mesher"]);
+    let looked = "there is no ./problem.toml, but 2 below (p/problem.toml, q/problem.toml)";
+    has(
+        &said,
+        &[
+            looked,
+            "--problem names a file",
+            "Installed modules that fit",
+        ],
+    );
+    has(
+        &fails(
+            dir.path(),
+            &["keys", "mesher", "--set", "mesher.params.order=2"],
+        ),
+        &[looked, "--problem <FILE>"],
+    );
+    // A file that is not TOML gets the words of `fem check`.
+    std::fs::write(p.join("problem.toml"), "[mesher\n").unwrap();
+    has(
+        &fails(&p, &["keys", "mesher"]),
+        &["error[schema.syntax]", "problem.toml:1"],
+    );
+}
+
+/// Without its table a slot shows the modules that take what the file has,
+/// their choices, and a table to paste (D-154).
+#[test]
+fn a_missing_table_comes_ready_to_paste() {
+    let dir = tempfile::tempdir().unwrap();
+    let mesher = "[mesher]\nuse = \"fem.ref.box_mesher@^1\"\nparams = { cells = 4 }\n";
+    let none = with(POISSON, mesher, "");
+    std::fs::write(dir.path().join("problem.toml"), &none).unwrap();
+    let table = [
+        "[mesher]",
+        "use = \"fem.ref.box_mesher@^1\"",
+        "params = { cells = 1 }   # TODO",
+    ];
+    let said = fails(dir.path(), &["check", "problem.toml"]);
+    has(&said, &table);
+    has(
+        &said,
+        &[
+            "your [geometry] (shape): fem.ref.box_mesher",
+            "cell: tri | quad | tet | hex",
+        ],
+    );
+    let said = ok(dir.path(), &["keys", "mesher"]);
+    has(&said, &table);
+    has(
+        &said,
+        &[
+            "takes what [geometry] has: shape",
+            "cell: tri | quad | tet | hex",
+            "needs: cells",
+        ],
+    );
+    // Files are for the other one.
+    let files = with(&none, "shape = \"square\"", "files = [\"a.msh\"]");
+    std::fs::write(dir.path().join("problem.toml"), files).unwrap();
+    let said = ok(dir.path(), &["keys", "geometry"]);
+    let gmsh = said.find("fem.ref.gmsh").expect("gmsh");
+    assert!(
+        gmsh < said.find("fem.ref.box_mesher").expect("the other"),
+        "{said}"
+    );
+}
+
+/// Slips that a message can put right (D-154).
+#[test]
+fn slips_are_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let said = |problem: &str| {
+        std::fs::write(dir.path().join("p.toml"), problem).unwrap();
+        fails(dir.path(), &["check", "p.toml"])
+    };
+    // A param next to `use`.
+    let flat = said(&with(POISSON, "params = { cells = 4 }", "cells = 4"));
+    has(
+        &flat,
+        &[
+            "did you mean `params.cells`?",
+            "`cells` is a param of fem.ref.box_mesher",
+        ],
+    );
+    // Nothing ran, so there is no folder to name.
+    assert!(!flat.contains("plan_failed"), "{flat}");
+    assert!(flat.trim_end().ends_with("0 warnings."), "{flat}");
+    // Quotes in quotes.
+    let form = POISSON
+        .lines()
+        .find(|l| l.starts_with("weak_form"))
+        .unwrap();
+    let quoted = said(&with(POISSON, form, "weak_form = \"a(\"u\") = 0\""));
+    has(&quoted, &["error[schema.syntax]", "write `\\\"`", "'...'"]);
+    let open = said(&with(POISSON, form, "weak_form = \"a = 0"));
+    assert!(!open.contains("'...'"), "{open}");
+    has(
+        &ok(dir.path(), &["explain", "schema.syntax"]),
+        &["single quotes"],
+    );
+}
+
+/// `fem view --warp` hands ParaView a script that moves the shape (D-154).
+#[test]
+fn view_shows_the_deformed_shape() {
+    let dir = tempfile::tempdir().unwrap();
+    let e3 = example("E03_cooks_membrane/problem.toml");
+    let mesh = support::root().join("examples/E03_cooks_membrane/cook.msh");
+    let e3 = with(
+        &e3[..e3.find("[expect").unwrap()],
+        "cook.msh",
+        mesh.to_str().unwrap(),
+    );
+    std::fs::write(dir.path().join("p.toml"), e3).unwrap();
+    ok(dir.path(), &["run", "p.toml", "--out", "r"]);
+    let view = |args: &[&str]| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_fem"));
+        c.env("FEM_PARAVIEW", "echo").current_dir(dir.path());
+        c.args([&["view", "runs/r"], args].concat())
+            .output()
+            .unwrap()
+    };
+    let o = view(&["--warp", "u", "--scale", "2.5"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let script = std::fs::read_to_string(dir.path().join("runs/r/warp.py")).unwrap();
+    has(
+        &script,
+        &[
+            "solution_000000.vtkhdf",
+            "[\"POINTS\", \"u\"]",
+            "ScaleFactor = 2.5",
+        ],
+    );
+    let o = view(&["--warp", "w"]);
+    assert_eq!(o.status.code(), Some(1));
+    has(&text(&o), &["w is not in the output of this run", "u"]);
+}
+
+/// A Newton iteration that came down to round-off in one step was done
+/// (D-152).
+#[test]
+fn diagnose_names_round_off_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = dir.path().join("r");
+    std::fs::create_dir(&run).unwrap();
+    let error = |residuals: &str| {
+        format!(
+            r#"{{"status": "solver_failed", "exit_code": 2, "steps": 0, "outputs": [], "warnings": [],
+            "errors": [{{"code": "nonlinear.max_iterations", "message": "no", "details": {{"residuals": {residuals}}}}}]}}"#
+        )
+    };
+    std::fs::write(run.join("plan.json"), r#"{"forms": {"linear": true}}"#).unwrap();
+    std::fs::write(run.join("run.json"), error("[2.0, 3e-9, 2.8e-9, 3.1e-9]")).unwrap();
+    let said = ok(dir.path(), &["diagnose", "r"]);
+    let causes = said.split("usual causes\n").nth(1).expect("causes");
+    assert!(
+        causes.starts_with("  - It converged to round-off"),
+        "{said}"
+    );
+    has(
+        &said,
+        &[
+            "this problem is linear",
+            "1. ask for less: [nonlinear] rtol",
+        ],
+    );
+    std::fs::write(run.join("run.json"), error("[2.0, 0.3, 0.29, 0.31]")).unwrap();
+    let said = ok(dir.path(), &["diagnose", "r"]);
+    assert!(!said.contains("round-off"), "{said}");
 }

@@ -21,6 +21,7 @@ class Linalg(Interface):
         "aux_ports": [],
         "deterministic": True,
         "eigen_which": [],
+        "estimates": False,
         "matrix_kinds": ["general"],
         "max_cells": 0,
         "ops": ["solve"],
@@ -47,6 +48,13 @@ class Linalg(Interface):
             params=["nev", "target", "which"],
             inputs=(Port("a", ("CsrMatrix", "Operator",), False, False, True), Port("b", ("CsrMatrix",), False, True, True),),
             outputs=(Port("report", ("LinalgReport",), False, False, True), Port("result", ("EigenResult",), False, False, True),),
+        ),
+        "estimate": Operation(
+            "estimate",
+            required=False,
+            params=["dim", "n", "nnz", "symmetric"],
+            inputs=(),
+            outputs=(Port("estimate", ("Params",), False, False, False),),
         ),
     }
 
@@ -77,3 +85,13 @@ class Linalg(Interface):
         Outputs: report (LinalgReport), result (EigenResult).
         """
         return self._operation("eigen", fn)
+
+    def estimate(self, fn: F) -> F:
+        """What setup and solve will hold at most, for the memory line of fem check: { bytes = 12000000 }, without the matrix the kernel keeps. Asked for while planning, with the capability estimates; the method is that of the module's params.
+
+        Optional.
+        Params: dim (int), n (int), nnz (int), symmetric (bool).
+        Inputs: nothing.
+        Outputs: estimate (Params).
+        """
+        return self._operation("estimate", fn)

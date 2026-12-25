@@ -13,6 +13,7 @@ const InterfaceSpec& spec() {
             {"setup", true, {{"dof_coords", "Array", false, true, true}, {"field_split", "FieldSplit", false, true, true}, {"matrix", "", false, false, true}, {"near_nullspace", "Array", false, true, true}}, {}, {}},
             {"solve", false, {{"rhs", "Vector", false, false, true}, {"x0", "Vector", false, true, true}}, {{"report", "LinalgReport", false, false, true}, {"solution", "Vector", false, false, true}}, {}},
             {"eigen", false, {{"a", "", false, false, true}, {"b", "CsrMatrix", false, true, true}}, {{"report", "LinalgReport", false, false, true}, {"result", "EigenResult", false, false, true}}, {{"nev", "int"}, {"target", "number"}, {"which", "string"}}},
+            {"estimate", false, {}, {{"estimate", "Params", false, false, false}}, {{"dim", "int"}, {"n", "int"}, {"nnz", "int"}, {"symmetric", "bool"}}},
         }};
     return s;
 }
@@ -22,6 +23,8 @@ const InterfaceSpec& spec() {
 void Linalg::solve(Ctx&, const linalg::SolveIn&, linalg::SolveOut&) { not_implemented("solve"); }
 
 void Linalg::eigen(Ctx&, const linalg::EigenIn&, linalg::EigenOut&) { not_implemented("eigen"); }
+
+void Linalg::estimate(Ctx&, const linalg::EstimateIn&, linalg::EstimateOut&) { not_implemented("estimate"); }
 
 const InterfaceSpec& Linalg::interface() const { return linalg::spec(); }
 
@@ -42,6 +45,12 @@ json Linalg::dispatch(Ctx& ctx, const std::string& operation, const json& params
         const linalg::EigenIn in(ctx, params);
         linalg::EigenOut out(ctx, in, *linalg::spec().find("eigen"));
         eigen(ctx, in, out);
+        return out.finish();
+    }
+    if (operation == "estimate") {
+        const linalg::EstimateIn in(ctx, params);
+        linalg::EstimateOut out(ctx, in, *linalg::spec().find("estimate"));
+        estimate(ctx, in, out);
         return out.finish();
     }
     return Module::dispatch(ctx, operation, params);

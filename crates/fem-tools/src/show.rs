@@ -5,6 +5,9 @@
 use std::fmt::Write as _;
 
 use fem_host::ModuleRecord;
+use fem_host::fit::{
+    choices, fits, follow, module_ref, needed, paste, some_value, summary, toml_text,
+};
 use fem_ids::{ModuleId, codes};
 use fem_schema::generated::hook::HookKind;
 use fem_schema::generated::problem::ProblemFile;
@@ -16,13 +19,6 @@ use crate::tools::{ModulesScope, Res};
 /// The problem file's schema.
 fn problem_schema() -> Value {
     serde_json::from_str(ProblemFile::SOURCE).expect("the problem schema is JSON")
-}
-
-/// `s`, or what its `$ref` in `root` names; a description next to the
-/// `$ref` wins.
-fn follow<'a>(s: &'a Value, root: &'a Value) -> &'a Value {
-    let to = s["$ref"].as_str().and_then(|r| r.strip_prefix('#'));
-    to.and_then(|p| root.pointer(p)).unwrap_or(s)
 }
 
 fn description(s: &Value, root: &Value) -> String {
@@ -219,69 +215,6 @@ fn keys_text(table: &Value, root: &Value, indent: &str) -> String {
         );
     }
     out
-}
-
-/// A JSON value as it stands in a problem file.
-fn toml_text(v: &Value) -> String {
-    let key = |k: &str| {
-        let bare = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
-        match !k.is_empty() && k.chars().all(bare) {
-            true => k.to_string(),
-            false => Value::from(k).to_string(),
-        }
-    };
-    match v {
-        Value::Array(l) => {
-            let all: Vec<String> = l.iter().map(toml_text).collect();
-            format!("[{}]", all.join(", "))
-        }
-        Value::Object(m) if m.is_empty() => "{}".into(),
-        Value::Object(m) => {
-            let all = m
-                .iter()
-                .map(|(k, v)| format!("{} = {}", key(k), toml_text(v)));
-            format!("{{ {} }}", all.collect::<Vec<_>>().join(", "))
-        }
-        v => v.to_string(),
-    }
-}
-
-/// A value that the schema takes, for the keys an example cannot leave out.
-fn some_value(s: &Value, root: &Value) -> Value {
-    let to = follow(s, root);
-    if let Some(e) = to["enum"].as_array() {
-        return e.first().cloned().unwrap_or_default();
-    }
-    if let Some(d) = to.get("default") {
-        return d.clone();
-    }
-    for k in ["oneOf", "anyOf"] {
-        if let Some(x) = to[k].as_array().and_then(|l| l.first()) {
-            return some_value(x, root);
-        }
-    }
-    match to["type"].as_str() {
-        Some("integer" | "number") => to.get("minimum").cloned().unwrap_or(json!(1)),
-        Some("boolean") => json!(true),
-        Some("array") => {
-            let n = to["minItems"].as_u64().unwrap_or(1).max(1);
-            json!(vec![some_value(&to["items"], root); n as usize])
-        }
-        Some("object") => Value::Object(needed(to, root)),
-        _ => json!("..."),
-    }
-}
-
-/// The required keys of a table, filled in.
-fn needed(table: &Value, root: &Value) -> Map<String, Value> {
-    let l = table["required"].as_array().into_iter().flatten();
-    l.filter_map(Value::as_str)
-        .map(|k| (k.into(), some_value(&table["properties"][k], root)))
-        .collect()
-}
-
-fn module_ref(m: &ModuleRecord) -> String {
-    format!("{}@^{}", m.id, m.version.major)
 }
 
 fn solves_eigen(m: &ModuleRecord) -> bool {
@@ -815,10 +748,13 @@ pub fn write_project_schema(scope: &ModulesScope) -> Result<std::path::PathBuf, 
 /// What `fem keys` is asked about, beyond the table.
 #[derive(Debug, Default)]
 pub struct KeysQuery<'a> {
-    /// The problem file whose modules and values count, if any.
-    pub problem: Option<&'a std::path::Path>,
+    /// The problem whose modules and values count, if any: the document
+    /// with its includes and `--set` values in it, and the name of its file.
+    pub problem: Option<(&'a Value, &'a str)>,
     /// A module to show in place of the one the problem file chose.
     pub use_: Option<&'a str>,
+    /// Without a problem: where one was looked for.
+    pub missing: Option<&'a str>,
 }
 
 /// The modules the problem file names for the slot at `names`: one for a
@@ -904,13 +840,6 @@ fn snippet(header: &str, schema: &Value) -> String {
     out
 }
 
-/// One sentence of what a module does.
-fn summary(m: &ModuleRecord) -> String {
-    let d = m.manifest.module.description.as_deref().unwrap_or_default();
-    let first = d.split(". ").next().unwrap_or(d).trim_end_matches('.');
-    first.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 /// `fem keys [table]` that follows each table to its owner (D-150): the
 /// keys a module gives a table are shown with those of the kernel, for the
 /// module that the problem file (or `--use`) chooses, or for every installed
@@ -922,20 +851,8 @@ pub fn keys_resolved(scope: &ModulesScope, path: Option<&str>, q: &KeysQuery) ->
     };
     let t = table(&root, path)?;
     let mut out = keys_with(Some(path), false)?;
-    let file = q.problem.map(|p| p.display().to_string());
-    let doc: Value = match q.problem {
-        None => Value::Null,
-        Some(p) => {
-            let text = std::fs::read_to_string(p)
-                .map_err(|e| ErrorObject::new(codes::PLAN_FILE, format!("{}: {e}", p.display())))?;
-            toml::from_str(&text).map_err(|e| {
-                let m = format!("{}: {}", p.display(), e.message());
-                ErrorObject::new(codes::SCHEMA_INVALID, m)
-                    .with_hint("`fem check` says more about the file")
-            })?
-        }
-    };
-    let file = file.as_deref().unwrap_or("problem.toml");
+    let nothing = Value::Null;
+    let (doc, file) = q.problem.unwrap_or((&nothing, "problem.toml"));
     // Who owns the keys below this table: the module of this slot (its
     // params), or of the slot this table is a part of.
     let owner = match (&t.slot, &t.part_of) {
@@ -948,7 +865,7 @@ pub fn keys_resolved(scope: &ModulesScope, path: Option<&str>, q: &KeysQuery) ->
         _ => None,
     };
     let given = |names: &[String]| {
-        let mut at = &doc;
+        let mut at = doc;
         for n in names {
             at = &at[n.as_str()];
         }
@@ -964,7 +881,7 @@ pub fn keys_resolved(scope: &ModulesScope, path: Option<&str>, q: &KeysQuery) ->
     // `fem keys linalg` with one named table in the file: that one.
     let (mut slot_names, mut header) = (slot_names, t.header.clone());
     if header.contains("<name>") {
-        let mut at = &doc;
+        let mut at = doc;
         for n in &slot_names {
             at = &at[n.as_str()];
         }
@@ -981,7 +898,7 @@ pub fn keys_resolved(scope: &ModulesScope, path: Option<&str>, q: &KeysQuery) ->
     let reg = scope.registry().map_err(|mut e| e.swap_remove(0))?;
     let ids: Vec<String> = match q.use_ {
         Some(u) => vec![u.to_string()],
-        None => chosen(&doc, &slot_names),
+        None => chosen(doc, &slot_names),
     };
     let schema_of = |m: &ModuleRecord| match part {
         "geometry" => json!(m.manifest.geometry),
@@ -993,28 +910,56 @@ pub fn keys_resolved(scope: &ModulesScope, path: Option<&str>, q: &KeysQuery) ->
         header.clone()
     };
     if ids.is_empty() {
-        let fits: Vec<&ModuleRecord> = reg
+        let candidates: Vec<&ModuleRecord> = reg
             .modules()
             .filter(|m| m.module_type() == ty || m.hook(&ty).is_some())
             .collect();
         let why = match q.problem {
             Some(_) => format!("{file} chooses no {ty} module"),
-            None => "no problem file here to say which module is used".into(),
+            None => {
+                let looked = q.missing.unwrap_or("no problem file was given");
+                format!("{looked}, to say which one is used (--problem names a file)")
+            }
         };
         let _ = writeln!(
             out,
             "\nThe keys of {shown} are those of the {ty} module; {why}."
         );
-        if fits.is_empty() {
+        if candidates.is_empty() {
             let _ = writeln!(
                 out,
                 "No {ty} module is installed: `fem modules list` lists them."
             );
             return Ok(out);
         }
+        // What the file has for the module already tells which one was meant.
+        let has = match part {
+            "params" => {
+                let mut at = slot_names.clone();
+                at.push("params".into());
+                given(&at)
+            }
+            _ => given(&t.names),
+        };
+        // The keys of [geometry] are those of the mesher.
+        let geometry = doc["geometry"].as_object().filter(|_| ty == "mesher");
+        let (has, from) = match (has, geometry) {
+            (Some(h), _) => (Value::Object(h), t.names.join(".")),
+            (None, Some(g)) => (json!(g), "geometry".into()),
+            (None, None) => (Value::Null, String::new()),
+        };
+        let own = |m: &ModuleRecord| match from.as_str() {
+            "geometry" => m.manifest.geometry.clone(),
+            _ => m.manifest.parameters.clone(),
+        };
+        let mut all: Vec<(&ModuleRecord, Option<Vec<&str>>)> = (candidates.iter())
+            .map(|m| (*m, fits(&own(m), &has)))
+            .collect();
+        all.sort_by_key(|(_, f)| f.is_none());
         let _ = writeln!(out, "Installed modules that fit:");
-        let wide = fits.iter().map(|m| m.id.as_str().len()).max().unwrap_or(0);
-        for m in &fits {
+        let wide = all.iter().map(|(m, _)| m.id.as_str().len()).max();
+        let wide = wide.unwrap_or(0);
+        for (m, fitting) in &all {
             let _ = writeln!(out, "  {:<wide$}  {}", m.id.as_str(), summary(m));
             let s = schema_of(m);
             let need: Vec<&str> = s["required"]
@@ -1023,14 +968,29 @@ pub fn keys_resolved(scope: &ModulesScope, path: Option<&str>, q: &KeysQuery) ->
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect();
+            let mut more = Vec::new();
+            if let Some(keys) = fitting {
+                more.push(format!("takes what [{from}] has: {}", keys.join(", ")));
+            }
             if !need.is_empty() {
-                let _ = writeln!(out, "  {:<wide$}  needs: {}", "", need.join(", "));
+                more.push(format!("needs: {}", need.join(", ")));
+            }
+            more.extend(choices(&m.manifest.parameters));
+            for l in more {
+                let _ = writeln!(out, "  {:<wide$}  {l}", "");
             }
         }
-        let first = fits[0].id.as_str();
+        let first = all[0].0;
+        let slot = match &t.part_of {
+            Some(of) => table(&root, of)?.header,
+            None => header.clone(),
+        };
+        let lines = paste(&slot, first).replace('\n', "\n  ");
+        let _ = writeln!(out, "\nto start from\n  {lines}");
         let _ = writeln!(
             out,
-            "\n`fem keys {path} --use {first}` shows the keys of one in full."
+            "\n`fem keys {path} --use {}` shows the keys of one in full.",
+            first.id
         );
         return Ok(out);
     }
@@ -1082,21 +1042,8 @@ pub fn keys_resolved(scope: &ModulesScope, path: Option<&str>, q: &KeysQuery) ->
 /// keys with `TODO` values, the others left out.
 fn params_snippet(header: &str, m: &ModuleRecord, schema: &Value) -> String {
     let needed = needed(schema, schema);
-    let mut out = format!(
-        "\nto start from\n  {header}\n  use = \"{}\"\n",
-        module_ref(m)
-    );
-    if !needed.is_empty() {
-        let inline: Vec<String> = needed
-            .iter()
-            .map(|(k, v)| format!("{k} = {}", toml_text(v)))
-            .collect();
-        let _ = writeln!(
-            out,
-            "  params = {{ {} }}   # TODO: values of your own",
-            inline.join(", ")
-        );
-    }
+    let lines = paste(header, m).replace('\n', "\n  ");
+    let mut out = format!("\nto start from\n  {lines}\n");
     let rest: Vec<&String> = schema["properties"]
         .as_object()
         .into_iter()

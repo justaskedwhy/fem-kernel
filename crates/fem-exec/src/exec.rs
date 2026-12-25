@@ -41,6 +41,7 @@ use crate::engine::{Engine, LinalgSlot, Newton, Res, store_err};
 use crate::expect::{ExpectResult, Level};
 use crate::sched::{Flow, Scheduler};
 use crate::system::System;
+use crate::watchdog::{LastWords, Watchdog, Watched};
 use crate::{Outcome, OutputRecord, PlanOptions, Status};
 use fem_plan::Plan;
 use fem_plan::diag::Diags;
@@ -151,6 +152,8 @@ struct Run {
     cached: BTreeMap<String, Arc<crate::pure::Count>>,
     /// Modules that changed since the last run of this problem.
     changed: Vec<Value>,
+    /// Looks after the memory of the process.
+    watchdog: Option<Watchdog>,
 }
 
 /// The runtime as `[runtime]` asks for it (D-071, D-072, D-094).
@@ -186,7 +189,17 @@ fn store_config(s: &Settings, spill: PathBuf, cache: PathBuf) -> StoreConfig {
 }
 
 /// Runs the phases after Load. `dry` = `fem check`.
-pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) -> Outcome {
+///
+/// `last_words`: the process is the run's own, so that all of its memory
+/// counts and it may be ended. Without them nobody watches it.
+pub fn drive(
+    mut opts: PlanOptions,
+    problem: Problem,
+    folder: RunFolder,
+    dry: bool,
+    last_words: Option<LastWords>,
+) -> Outcome {
+    let cancel = opts.cancel.get_or_insert_default().clone();
     let mut run = match begin(opts, problem, folder, dry) {
         Ok(r) => r,
         Err(o) => return *o,
@@ -195,6 +208,17 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
         return run.finish(Status::Planned, true);
     }
     run.pin_modules();
+    run.watchdog = last_words.and_then(|last_words| {
+        Watchdog::start(Watched {
+            host: run.host.clone(),
+            budget: run.eng.store().budget().clone(),
+            cancel,
+            folder: run.folder.clone(),
+            record: run.record_start(),
+            diags: run.d.clone(),
+            last_words,
+        })
+    });
     // Phase 7: execute, then phase 8: report, whatever happened.
     let mut sched = Scheduler::new(run.eng.rt.clone());
     run.status = match run.execute(&mut sched) {
@@ -206,6 +230,13 @@ pub fn drive(opts: PlanOptions, problem: Problem, folder: RunFolder, dry: bool) 
             st
         }
     };
+    if let Some(e) = run.watchdog.as_ref().and_then(Watchdog::exceeded) {
+        // What was stopped for it says nothing of its own.
+        let stopped = |e: &ErrorObject| e.code.as_str() == codes::RUNTIME_CANCELLED.as_str();
+        run.errors.retain(|e| !e.chain().any(stopped));
+        run.errors.insert(0, e);
+        run.status = Status::OutOfMemory;
+    }
     let g = run.graph.clone();
     let last = g.nodes.len() - 1..g.nodes.len();
     if let Err(e) = sched.run(&mut run, &g, last) {
@@ -410,8 +441,20 @@ fn begin(
     // Check 14: the solve must have a chance to fit.
     let limit = eng.store().budget().limit();
     plan["memory"]["budget_bytes"] = json!(limit);
+    let bytes = fem_plan::estimate::bytes;
+    if let Some(e) = estimate.as_ref().filter(|e| e.total() > limit) {
+        // Only about: the run may still fit, and is stopped if not (D-153).
+        if e.least <= limit {
+            let m = format!(
+                "the run will hold about {}, more than the budget of {}",
+                bytes(e.total()),
+                bytes(limit)
+            );
+            let x = d.warn(warnings::MEMORY_HIGH, "memory.budget", m);
+            x.help = Some("raise --mem or [memory] budget if the machine has more, or take fewer cells; a run that passes its budget is stopped".into());
+        }
+    }
     if let Some(e) = estimate.filter(|e| e.least > limit) {
-        let bytes = fem_plan::estimate::bytes;
         let m = format!(
             "the solve needs at least {} for its {} unknowns, the budget is {}",
             bytes(e.least),
@@ -535,6 +578,7 @@ fn begin(
         running: vec![],
         cached,
         changed: vec![],
+        watchdog: None,
     };
     run.d.sift();
     let deny = run.opts.deny_warnings && run.d.list.counts().1 > 0;
@@ -585,7 +629,7 @@ fn log_all(d: &Diags) {
 }
 
 /// A finding of the plan phase, for run.json.
-fn plan_note(d: &fem_schema::Diagnostic) -> Value {
+pub(crate) fn plan_note(d: &fem_schema::Diagnostic) -> Value {
     let mut v = json!({"code": d.code.as_str(), "message": d.message});
     if !d.path.is_empty() {
         v["at"] = json!(d.path);
@@ -599,7 +643,7 @@ fn plan_note(d: &fem_schema::Diagnostic) -> Value {
 }
 
 /// An error or a warning of the run, for run.json.
-fn note(e: &ErrorObject) -> Value {
+pub(crate) fn note(e: &ErrorObject) -> Value {
     let mut v = json!({"code": e.code.as_str(), "message": e.message});
     let texts = [
         ("module", &e.module),
@@ -1025,7 +1069,19 @@ impl Run {
         all
     }
 
+    /// The fields of run.json that are known before the run.
+    fn record_start(&self) -> Value {
+        json!({
+            "run_version": 1,
+            "run_id": self.folder.id,
+            "kernel": {"version": env!("CARGO_PKG_VERSION"), "kernel_api": fem_host::KERNEL_API, "pxf": "1.0"},
+            "problem": {"path": self.problem.path.display().to_string(), "hash": self.problem.hash.to_hex(), "overrides": self.problem.overrides},
+            "started": self.started,
+        })
+    }
+
     fn finish(mut self, status: Status, dry: bool) -> Outcome {
+        let process_peak = self.watchdog.take().map(Watchdog::end);
         log_all(&self.d);
         for w in self.eng.store().take_warnings() {
             let e = ErrorObject::new(w.code, w.message);
@@ -1143,12 +1199,8 @@ impl Run {
             .iter()
             .map(|s| json!({"key": s.key, "value": s.value, "source": s.source.name()}))
             .collect();
-        let rec = json!({
-            "run_version": 1,
-            "run_id": self.folder.id,
-            "kernel": {"version": env!("CARGO_PKG_VERSION"), "kernel_api": fem_host::KERNEL_API, "pxf": "1.0"},
-            "problem": {"path": self.problem.path.display().to_string(), "hash": self.problem.hash.to_hex(), "overrides": self.problem.overrides},
-            "started": self.started,
+        let mut rec = self.record_start();
+        let rest = json!({
             "finished": rfc3339(),
             "status": status.name(),
             "exit_code": status.exit_code(),
@@ -1165,6 +1217,12 @@ impl Run {
             "warnings": warns,
             "errors": errs,
         });
+        if let (Value::Object(rec), Value::Object(rest)) = (&mut rec, rest) {
+            rec.extend(rest);
+        }
+        if let Some(p) = process_peak {
+            rec["memory"]["process_peak"] = json!(p);
+        }
         // run.json follows schemas/run/1.0.json.
         if let Err(e) = serde_json::from_value::<fem_schema::generated::run::RunRecord>(rec.clone())
         {
@@ -1216,7 +1274,7 @@ impl Run {
             "status": status.name(),
             "wall_s": self.clock.elapsed().as_secs_f64(),
             "steps": self.steps,
-            "memory": {"budget": budget, "peak": peak, "spilled_bytes": spilled, "spills": spills},
+            "memory": {"budget": budget, "peak": peak, "process_peak": process_peak, "spilled_bytes": spilled, "spills": spills},
             "linalg": linalg,
             "stages": self.node_report(),
             "module_calls": self.module_calls(),

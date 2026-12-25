@@ -35,6 +35,14 @@ Required when ops includes eigen; B is the optional mass matrix.
 - Inputs: `a: CsrMatrix | Operator`, `b: CsrMatrix?`
 - Outputs: `report: LinalgReport`, `result: EigenResult`
 
+### `estimate` (optional)
+
+What setup and solve will hold at most, for the memory line of fem check: { bytes = 12000000 }, without the matrix the kernel keeps. Asked for while planning, with the capability estimates; the method is that of the module's params.
+
+- Params: `dim: int`, `n: int`, `nnz: int`, `symmetric: bool`
+- Inputs: nothing
+- Outputs: `estimate: Params`
+
 A `?` marks what may be missing, `[]` a list, and `|` a choice. Next to these, every module answers `configure` with the params of its slot; the SDKs do that.
 
 ## Capabilities
@@ -47,6 +55,7 @@ What `[capabilities]` in the manifest can say:
 | `aux_ports` | `string[]` | `[]` | Auxiliary inputs wanted |
 | `deterministic` | `bool` | `true` | Same inputs give bit-identical outputs |
 | `eigen_which` | `list of "smallest", "largest", "target"` | `[]` |  |
+| `estimates` | `bool` | `false` | Has the operation estimate |
 | `matrix_kinds` | `list of "general", "symmetric", "spd"` | `["general"]` |  |
 | `max_cells` | `int` | `0` | Largest block the module accepts; 0 = no limit |
 | `ops` | `list of "solve", "eigen"` | `["solve"]` | Later minors may add lstsq, svd, expm |

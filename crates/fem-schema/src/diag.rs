@@ -105,6 +105,26 @@ pub(crate) fn note_line(why: &str) -> String {
     format!("note:{gap}{why}")
 }
 
+/// Whether a `"` that was meant to be in a text ended it: something follows
+/// the text at this place, and a later `"` on the line was to be its end.
+fn closed_early(text: &str, line: usize, col: usize) -> bool {
+    let Some(l) = text.lines().nth(line.saturating_sub(1)) else {
+        return false;
+    };
+    let at = l.char_indices().nth(col.saturating_sub(1));
+    let (before, after) = l.split_at(at.map_or(l.len(), |(i, _)| i));
+    let ended = before.trim_end();
+    // The number of quotes that count: all but the ones after a backslash.
+    let quotes = ended.replace("\\\\", "").replace("\\\"", "");
+    let quotes = quotes.matches('"').count();
+    ended.ends_with('"')
+        && !ended.ends_with("\"\"\"")
+        && quotes > 0
+        && quotes % 2 == 0
+        && after.contains('"')
+        && !after.trim_start().starts_with([',', ']', '}', '#'])
+}
+
 /// How to fix a finding that does not say so itself: every warning has a way
 /// out, so the catalog's stands in for it.
 pub fn general_help(code: &str) -> Option<&'static str> {
@@ -155,7 +175,9 @@ impl Diagnostics {
                 span: offset_of(text, *line, *col).map(|o| span(file, text, o..o + 1)),
                 message: message.clone(),
                 suggestion: None,
-                help: None,
+                help: closed_early(text, *line, *col).then(|| {
+                    "the `\"` before this ends the text; inside a text write `\\\"`, or put the whole text in single quotes: '...'".into()
+                }),
                 notes: vec![],
             }],
             SchemaError::UnsupportedVersion { .. } => vec![Diagnostic {

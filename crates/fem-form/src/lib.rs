@@ -8,6 +8,7 @@
 //!   unit of every node (D-031, D-015) and builds the [`Graph`];
 //! * [`split_time`]: time terms -> [`TimeSystem`] atoms and densities (D-033);
 //! * [`derivative`]: the symbolic Jacobian in one trial field (D-030, D-085);
+//!   [`is_linear`] says whether it is the same everywhere (D-152);
 //! * [`RefKernel`]: the reference evaluator, one implementation of the
 //!   [`LocalKernel`] plug (D-063, D-086);
 //! * [`to_json`] / [`from_json`]: the `WeakForm/1.0` tree that modules read
@@ -48,7 +49,7 @@ mod time;
 mod tests;
 
 pub use check::{Sample, crosscheck, symmetric};
-pub use diff::derivative;
+pub use diff::{derivative, is_linear};
 pub use error::{FormError, Result, Span};
 pub use eval::{eval_scalar, gamma};
 pub use graph::{DepSet, ExprId, GeomQty, Graph, GraphCtx, Node, NodeKind, Side, TimeOp};

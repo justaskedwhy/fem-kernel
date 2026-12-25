@@ -84,6 +84,9 @@ pub fn diagnose(run: &Path) -> Res<Diagnosis> {
     }
     if let Some(e) = errors.first() {
         after_error(run, e, &mut d);
+        if let Some((first, last)) = at_round_off(e) {
+            round_off(run, first, last, &mut d);
+        }
     }
     expectations(run, list("expect"), &mut d);
     if d.failures.is_empty() && !d.warnings.is_empty() {
@@ -101,15 +104,40 @@ fn unfinished(run: &Path, d: &mut Diagnosis) -> Res<()> {
         return Err(e.with_hint("give a run folder (runs/<name>)"));
     }
     d.status = "unfinished".into();
-    d.summary = "there is no run.json: the run still goes on, or something from outside ended it before it could write one".into();
     d.log = last;
+    // What the run left behind for the case that it is killed.
+    let left = read_json(&run.join("running.json")).unwrap_or_default();
+    let mib = |k: &str| left[k].as_f64().unwrap_or(0.0) / 1048576.0;
+    let at = match text(&left, "node") {
+        "" => "at its start".to_string(),
+        node => format!("in \"{node}\""),
+    };
+    let held = format!(
+        "{at}, with {:.0} MiB of its memory budget of {:.0} MiB",
+        mib("held"),
+        mib("budget")
+    );
+    match left["pid"].as_u64().map(alive) {
+        Some(true) => {
+            d.summary = format!("the run still goes on: it is {held}");
+            return Ok(());
+        }
+        Some(false) => {
+            d.summary = "the run was killed before it could write its report: probably out of memory".into();
+            d.failures = vec![vec![
+                format!("probably out of memory: the run was last seen {held}"),
+                "a program that the system ends for want of memory gets no chance to say so".into(),
+            ]];
+        }
+        None => d.summary = "there is no run.json: the run still goes on, or something from outside ended it before it could write one".into(),
+    }
     d.causes = vec![
         "The system ended it because the memory was full (`dmesg | grep -i oom` shows this on Linux)".into(),
         "A module of tier T2, which runs inside the kernel, crashed and took it down".into(),
         "It was killed by hand or by a batch system".into(),
     ];
     d.next = vec![
-        "if the memory was full: a smaller --mem, so that the kernel moves objects to disk earlier"
+        "if the memory was full: a smaller --mem, so that the kernel moves objects to disk earlier and stops the run in time; `fem check` says how much a run needs"
             .into(),
         "the last lines of the log above say in which stage it was".into(),
     ];
@@ -120,6 +148,31 @@ fn unfinished(run: &Path, d: &mut Diagnosis) -> Res<()> {
         ));
     }
     Ok(())
+}
+
+/// Whether the process still runs.
+fn alive(pid: u64) -> bool {
+    let proc = Path::new("/proc");
+    if proc.join("self").exists() {
+        return proc.join(pid.to_string()).exists();
+    }
+    let ps = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string()])
+        .output();
+    ps.is_ok_and(|o| o.status.success())
+}
+
+/// The residuals of a Newton iteration that came down to round-off in its
+/// first step and then stayed there (D-152): it was done, whatever the
+/// tolerance says.
+fn at_round_off(e: &Value) -> Option<(f64, f64)> {
+    let mut all = std::iter::once(e).chain(e["causes"].as_array().into_iter().flatten());
+    let l = all.find_map(|e| e["details"]["residuals"].as_array())?;
+    let l: Vec<f64> = l.iter().filter_map(Value::as_f64).collect();
+    let (first, rest) = l.split_first()?;
+    let least = rest.iter().copied().fold(f64::INFINITY, f64::min);
+    let flat = rest.len() > 1 && rest[0] < 1e3 * least;
+    (flat && rest[0] < 1e-6 * first).then_some((*first, *rest.last()?))
 }
 
 /// The text of one error and of what led to it.
@@ -215,6 +268,26 @@ fn after_error(run: &Path, e: &Value, d: &mut Diagnosis) {
         }
     });
     d.next = next;
+}
+
+/// The first thing to say about a Newton iteration that was done.
+fn round_off(run: &Path, first: f64, last: f64, d: &mut Diagnosis) {
+    let plan = read_json(&run.join("plan.json")).unwrap_or_default();
+    let mut why = format!(
+        "It converged to round-off: the residual fell from {first:.1e} to {last:.1e} and stayed there, which is all that 16 digits can give"
+    );
+    if plan["forms"]["linear"] == true {
+        why += "; this problem is linear, so one step solves it";
+    }
+    d.causes.insert(0, why);
+    let ratio = last / first;
+    d.next.insert(
+        0,
+        format!(
+            "ask for less: [nonlinear] rtol above {ratio:.0e}, such as {:.0e}",
+            10.0_f64.powf(ratio.log10().ceil() + 1.0)
+        ),
+    );
 }
 
 /// The checks of `[expect]` that failed.

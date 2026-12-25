@@ -22,6 +22,7 @@ mod services;
 mod show;
 mod tools;
 mod update;
+mod view;
 
 pub use attest::*;
 pub use cache::*;
@@ -35,3 +36,4 @@ pub use services::*;
 pub use show::*;
 pub use tools::*;
 pub use update::*;
+pub use view::*;

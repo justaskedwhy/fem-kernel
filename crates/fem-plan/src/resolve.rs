@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use fem_host::{Host, ModuleRecord};
+use fem_host::{Host, ModuleRecord, fit};
 use fem_ids::{codes, warnings};
 use fem_mesh::{OrderingTable, Orderings, RefCell, RefCellRegistry};
 use fem_schema::generated::problem::{
@@ -380,32 +380,59 @@ fn installed(host: &Host, ty: &str) -> String {
     format!("installed {what}{sep}modules: {all}")
 }
 
-/// The module to name in an example for the slot `table`: an installed one,
-/// of the reference modules if there is one, and for the linear solver one
-/// that takes every matrix and nothing else (iterative ones take aux ports).
-fn sample(host: &Host, table: &str, ty: &str) -> String {
+/// The module to name in an example for the slot `table`: an installed one
+/// that takes what the file already has for it, of the reference modules if
+/// there is one, and for the linear solver one that takes every matrix and
+/// nothing else (iterative ones take aux ports).
+fn sample<'a>(host: &'a Host, table: &str, ty: &str, geometry: &Json) -> Option<&'a ModuleRecord> {
     let eigen = |m: &ModuleRecord| {
         let ops = m.capability("ops").and_then(Json::as_array);
         ops.is_some_and(|o| o.contains(&json!("eigen")))
     };
     let all = host.registry().modules().filter(|m| m.module_type() == ty);
     let all = all.filter(|m| ty != "linalg" || eigen(m) == (table == "linalg.eigen"));
-    let first = all.min_by_key(|m| {
+    all.min_by_key(|m| {
         let own = !m.id.as_str().starts_with("fem.");
         let aux = m.capability("aux_ports").is_some();
-        (own, !crate::checks::takes_general(m), aux, m.id.to_string())
-    });
-    first.map_or("<module id>@^1".into(), |m| {
-        format!("{}@^{}", m.id, m.version.major)
+        let fits = fit::fits(&m.manifest.geometry, geometry).is_some();
+        let general = crate::checks::takes_general(m);
+        (!fits, own, !general, aux, m.id.to_string())
     })
 }
 
-/// How to fill an empty slot: its table, with an installed module.
-fn fill(host: &Host, table: &str, ty: &str, x: &mut fem_schema::Diagnostic) {
-    let use_ = sample(host, table, ty);
-    x.help = Some(format!(
-        "add a [{table}] table, e.g.\n[{table}]\nuse = \"{use_}\""
-    ));
+/// How to fill an empty slot: its table to paste, for an installed module,
+/// and which others there are. The keys of `[geometry]` are those of the
+/// mesher, so they tell which one was meant (D-154).
+fn fill(host: &Host, doc: &ProblemFile, table: &str, ty: &str, x: &mut fem_schema::Diagnostic) {
+    let geometry = json!(doc.geometry);
+    let header = format!("[{table}]");
+    let first = sample(host, table, ty, &geometry);
+    let lines = match first {
+        Some(m) => fit::paste(&header, m),
+        None => format!("{header}\nuse = \"<module id>@^1\""),
+    };
+    x.help = Some(format!("add a {header} table, e.g.\n{lines}"));
+    if let Some(m) = first.filter(|_| ty == "mesher") {
+        let choices = fit::choices(&m.manifest.parameters);
+        if !choices.is_empty() {
+            let id = &m.id;
+            x.notes
+                .push(format!("{id} also takes {}", choices.join("; ")));
+        }
+    }
+    let modules = host.registry().modules().filter(|m| m.module_type() == ty);
+    let fitting: Vec<String> = modules
+        .filter(|m| fit::fits(&m.manifest.geometry, &geometry).is_some())
+        .map(|m| m.id.to_string())
+        .collect();
+    if !fitting.is_empty() {
+        let keys: Vec<&str> = doc.geometry.keys().map(String::as_str).collect();
+        x.notes.push(format!(
+            "takes the keys of your [geometry] ({}): {}",
+            keys.join(", "),
+            fitting.join(", ")
+        ));
+    }
     x.notes.push(installed(host, ty));
 }
 
@@ -422,7 +449,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         Some(s) => slot(host, s, "mesher", "mesh", "mesher", d),
         None => {
             let x = d.error(codes::PLAN_MODULE_MISSING, "", "no mesher chosen");
-            fill(host, "mesher", "mesher", x);
+            fill(host, doc, "mesher", "mesher", x);
             None
         }
     };
@@ -516,7 +543,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             "linalg",
             "no linear solver chosen",
         );
-        fill(host, "linalg.default", "linalg", x);
+        fill(host, doc, "linalg.default", "linalg", x);
     }
     let mut spaces = BTreeMap::new();
     for (f, def) in doc.fields.iter().filter(|_| kept("function_space")) {
@@ -1349,7 +1376,7 @@ pub fn check_forms(
         (None, true) => {
             let m = "the weak form has time derivatives, and no time integrator is chosen";
             let x = d.error(codes::PLAN_TIME_SYSTEM, "time_integrator", m);
-            fill(host, "time_integrator", "time_integrator", x);
+            fill(host, doc, "time_integrator", "time_integrator", x);
             x.notes
                 .push("or write an eigenvalue problem with [eigen]".into());
         }
@@ -1614,6 +1641,13 @@ pub fn newton(doc: &ProblemFile, forms: &Forms, d: &mut Diags) -> NewtonSettings
             "nonlinear",
             "[nonlinear] is for stationary problems: a time integrator has its own Newton settings (its params), an eigenvalue problem has none",
         );
+    } else if forms.linear {
+        d.warn(
+            warnings::NONLINEAR_UNUSED,
+            "nonlinear",
+            "the weak form is linear in the unknowns: it is solved once, and [nonlinear] is not read",
+        )
+        .help = Some("take [nonlinear] out".into());
     }
     let mut bad = |key: &str, m: &str| {
         d.error(codes::PLAN_BAD_VALUE, &format!("nonlinear.{key}"), m);
@@ -1726,7 +1760,7 @@ fn check_eigen(
         None => {
             let m = "no eigenvalue solver chosen";
             let x = d.error(codes::PLAN_MODULE_MISSING, "linalg", m);
-            fill(host, "linalg.eigen", "linalg", x);
+            fill(host, doc, "linalg.eigen", "linalg", x);
         }
     }
     let mut bad = |at: &str, m: &str| {
