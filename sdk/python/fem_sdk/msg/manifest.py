@@ -167,7 +167,7 @@ class Port(Closed):
 class Service(Closed):
     """A provided extension service (D-029)"""
 
-    cost: Literal["cheap", "moderate", "expensive"] | None = None
+    cost: Literal["cheap", "moderate", "expensive"] | None = _F(default=None, description="How long a call takes; for a pure service that is expensive the log of a run suggests `cache`")
     inputs: dict[str, str] | None = None
     name: Annotated[str, _F(pattern="^ext\\.")] = _F(description="ext.<module id>.<object>.<verb> (D-115)")
     outputs: dict[str, str] | None = None

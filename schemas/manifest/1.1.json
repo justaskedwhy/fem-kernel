@@ -464,7 +464,8 @@
             "cheap",
             "moderate",
             "expensive"
-          ]
+          ],
+          "description": "How long a call takes; for a pure service that is expensive the log of a run suggests `cache`"
         }
       },
       "additionalProperties": false

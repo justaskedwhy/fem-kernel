@@ -51,8 +51,9 @@ pub struct LinalgSlot {
     pub fallback: Vec<String>,
     /// The started instance.
     pub instance: Option<InstanceId>,
-    /// Content hash of the matrix last set up.
-    pub setup: Option<Hash256>,
+    /// Content hash of the matrix last set up, and how often the module had
+    /// been loaded again by then.
+    pub setup: Option<(Hash256, usize)>,
     /// Setups done (reuse shows in the report).
     pub setups: u64,
     /// Solves done.
@@ -408,7 +409,7 @@ impl Engine {
         a: &Arc<PxfObject>,
     ) -> Res<InstanceId> {
         let id = self.slot_instance(host, slot)?;
-        let h = a.content_hash();
+        let h = (a.content_hash(), host.refresh(id)?);
         let same = self
             .linalg
             .lock()

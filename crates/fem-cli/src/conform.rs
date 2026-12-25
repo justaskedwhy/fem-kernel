@@ -408,7 +408,13 @@ pub fn installed(con: &Console, s: &ScopeArgs, label: &str) -> i32 {
         Ok(tools::Attested::Wrong(why)) => {
             con.say(&format!("{id}: its attestation does not count: {why}"));
         }
-        Ok(_) => {}
+        Ok(tools::Attested::Unknown(name, key)) => con.say(&format!(
+            "{id}: attested by {name}, whom you do not trust yet, so the tests run here. To trust \
+             them, compare the key with one they gave you and add it to ~/{}, below [signers]: \
+             \"{name}\" = \"{key}\"",
+            tools::TRUSTED
+        )),
+        Ok(tools::Attested::None) => {}
         Err(e) => return fail(con, &[e]),
     }
     let folder = s.project.join("modules").join(id);

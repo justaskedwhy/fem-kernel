@@ -1537,6 +1537,7 @@ pub struct Port {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Service {
+    #[doc = "How long a call takes; for a pure service that is expensive the log of a run suggests `cache`"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1558,7 +1559,7 @@ pub struct Service {
     pub pure: ::std::option::Option<bool>,
     pub version: ::std::string::String,
 }
-#[doc = "`ServiceCost`"]
+#[doc = "How long a call takes; for a pure service that is expensive the log of a run suggests `cache`"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,

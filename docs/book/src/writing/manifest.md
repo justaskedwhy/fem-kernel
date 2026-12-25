@@ -170,7 +170,7 @@ A provided extension service.
 | `inputs` | table of text |  |
 | `outputs` | table of text |  |
 | `pure` | `true` or `false` | Same inputs give same outputs: results may be cached |
-| `cost` | `"cheap"`, `"moderate"`, `"expensive"` |  |
+| `cost` | `"cheap"`, `"moderate"`, `"expensive"` | How long a call takes; for a pure service that is expensive the log of a run suggests `cache` |
 
 ## Storage
 

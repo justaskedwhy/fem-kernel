@@ -1275,18 +1275,33 @@ impl Host {
         })
     }
 
+    /// In development mode loads the module again when its files changed
+    /// (D-023). Returns how often that happened to its slot: what the module
+    /// had before without saving it is gone each time.
+    pub fn refresh(&self, id: InstanceId) -> Result<usize, ErrorObject> {
+        if !self.cfg.dev {
+            return Ok(0);
+        }
+        let inst = self.known(id)?;
+        // Not while it waits for an answer.
+        if !inst.busy.load(Ordering::Acquire) {
+            self.reload(&inst)?;
+        }
+        let all = self.reloaded.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(all.iter().filter(|(slot, _)| *slot == inst.name).count())
+    }
+
     fn call_in(
         &self,
         id: InstanceId,
         spec: CallSpec,
         tree: &Tree,
     ) -> Result<CallOutput, ErrorObject> {
-        if self.cfg.dev && spec.method == "run" {
-            let inst = self.known(id)?;
-            // Not while it waits for an answer.
-            if !inst.busy.load(Ordering::Acquire) {
-                self.reload(&inst)?;
-            }
+        // A solve needs what the module kept of its setup: `refresh` comes
+        // before that.
+        let solves = spec.operation.as_deref() == Some("solve");
+        if spec.method == "run" && !solves {
+            self.refresh(id)?;
         }
         let inst = self.known(id)?;
         let what = match &spec.operation {

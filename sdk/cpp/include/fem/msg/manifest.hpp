@@ -257,6 +257,7 @@ struct ManifestPorts {
 
 /// A provided extension service (D-029)
 struct Service {
+    /// How long a call takes; for a pure service that is expensive the log of a run suggests `cache`
     std::optional<std::string> cost{};
     std::optional<std::map<std::string, std::string>> inputs{};
     /// ext.<module id>.<object>.<verb> (D-115)

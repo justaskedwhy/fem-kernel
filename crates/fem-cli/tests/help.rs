@@ -168,10 +168,10 @@ fn every_warning_has_its_words() {
         ("host.lease_leak", "fem-host host.rs"),
         ("host.module_warning", "correctness.rs"),
         ("host.nesting_deep", "fem-host host.rs"),
-        ("registry.hash_changed", "planned"),
+        ("registry.hash_changed", "tooling.rs"),
         ("registry.suite_outdated", "fem-host registry.rs"),
-        ("schema.deprecated", "planned"),
-        ("schema.newer_minor", "planned"),
+        ("schema.deprecated", "tooling.rs"),
+        ("schema.newer_minor", "tooling.rs"),
         ("store.high_usage", "fem-store tests.rs"),
     ];
     let form = "[capabilities]\nterms = [\"dt\", \"linear\"]\n[[storage]]\nname = \"s\"\nkind = \"qp_state\"\nunits = \"1\"\n";

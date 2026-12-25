@@ -169,6 +169,9 @@ pub struct Pipeline {
     pub providers: Vec<SlotUse>,
     /// Their services whose results are kept (D-137).
     pub cached: Vec<CachedService>,
+    /// Module and name of the services that would gain from it: pure and,
+    /// by their author's `cost`, expensive.
+    pub dear: Vec<(String, String)>,
     /// Stage -> what fills it, for plan.json.
     pub stages: Vec<(&'static str, String)>,
 }
@@ -409,7 +412,7 @@ fn fill(host: &Host, table: &str, ty: &str, x: &mut fem_schema::Diagnostic) {
 /// Phase 2 and the module checks of phase 3.
 pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
     let mut stages: Vec<(&'static str, String)> = Vec::new();
-    let (providers, cached) = providers(doc, host, d);
+    let (providers, cached, dear) = providers(doc, host, d);
     let (cells, cell_types, cell_rules) = cell_types(doc, host, d);
     let spans = spans(doc, host, d);
     let by_span = |stage: &str| spans.iter().find(|s| s.replaces(stage));
@@ -672,6 +675,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
         cell_rules,
         providers,
         cached,
+        dear,
         stages,
     }
 }
@@ -933,8 +937,12 @@ fn between_steps(doc: &ProblemFile) -> bool {
 
 /// `[[service_provider]]`: their services are there for every module of
 /// the run, each other included (D-029). None starts before it is asked.
-fn providers(doc: &ProblemFile, host: &Host, d: &mut Diags) -> (Vec<SlotUse>, Vec<CachedService>) {
-    let mut cached = Vec::new();
+fn providers(
+    doc: &ProblemFile,
+    host: &Host,
+    d: &mut Diags,
+) -> (Vec<SlotUse>, Vec<CachedService>, Vec<(String, String)>) {
+    let (mut cached, mut dear) = (Vec::new(), Vec::new());
     let list = doc.service_provider.iter().enumerate();
     let list: Vec<_> = list
         .map(|(k, s)| (format!("service_provider[{k}]"), s))
@@ -952,6 +960,13 @@ fn providers(doc: &ProblemFile, host: &Host, d: &mut Diags) -> (Vec<SlotUse>, Ve
             }
             Ok(_) => {}
             Err(e) => d.object(&e, &format!("{name}.use")),
+        }
+        for x in rec.manifest.provides.iter().flat_map(|p| &p.service) {
+            let costs = x.cost.is_some_and(|c| c.to_string() == "expensive");
+            let kept = s.cache.iter().any(|c| c.as_str() == x.name.as_str());
+            if x.pure == Some(true) && costs && !kept {
+                dear.push((rec.label(), x.name.to_string()));
+            }
         }
         for (k, service) in s.cache.iter().enumerate() {
             if pure(rec, service.as_str(), &format!("{name}.cache[{k}]"), d) {
@@ -972,7 +987,7 @@ fn providers(doc: &ProblemFile, host: &Host, d: &mut Diags) -> (Vec<SlotUse>, Ve
         };
         slot(host, &s, name, "problem", ANY, d)
     });
-    (named.collect(), cached)
+    (named.collect(), cached, dear)
 }
 
 /// Whether the results of a service may be kept: its author says that the

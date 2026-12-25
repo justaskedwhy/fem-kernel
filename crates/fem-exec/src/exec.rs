@@ -419,6 +419,9 @@ fn begin(
         let x = d.error(codes::PLAN_BUDGET, "memory.budget", m);
         x.help = Some("raise --mem or [memory] budget, or take fewer cells".into());
     }
+    for (module, service) in &pipe.dear {
+        tracing::info!(target: "plan", "{service} of {module} is pure and expensive: `cache = [\"{service}\"]` in its [[service_provider]] keeps the results from run to run");
+    }
     // Not in dev mode: a module that is being written is not pure yet.
     let mut cached = BTreeMap::new();
     for c in pipe.cached.iter().filter(|_| !problem.settings.dev) {
