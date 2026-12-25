@@ -19,4 +19,5 @@ for kind in ("valid", "invalid"):
         for p in sorted((root / kind).glob("*/*"))
         if p.suffix != ".expect"
     ]
+golden["pxf"] = [{"name": p.stem, **read(p)} for p in sorted((root / "pxf").glob("*.json"))]
 out.write_text(json.dumps(golden, ensure_ascii=False), encoding="utf-8")

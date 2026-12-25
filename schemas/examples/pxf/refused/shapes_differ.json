@@ -1,0 +1,11 @@
+{
+  "about": "indptr has one entry more than there are rows",
+  "type": "CsrMatrix",
+  "meta": {"shape": [2, 2]},
+  "code": "pxf.shape",
+  "arrays": {
+    "indptr": {"dtype": "i64", "shape": [2], "values": [0, 1]},
+    "indices": {"dtype": "i32", "shape": [1], "values": [0]},
+    "data": {"dtype": "f64", "shape": [1], "unit": "1", "values": [1.0]}
+  }
+}

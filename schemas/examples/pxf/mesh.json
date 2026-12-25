@@ -1,0 +1,15 @@
+{
+  "about": "A quad, a triangle beside it and two tagged facets",
+  "type": "Mesh",
+  "meta": {"cell_blocks": [{"cell_type": "quad", "order": 1}, {"cell_type": "tri", "order": 1}], "dim": 2, "facet_blocks": [{"cell_type": "line"}], "gdim": 2, "node_ordering": "pxf-1", "tag_names": {"7": "wall"}},
+  "hash": "9a1e7d6ae46435c0f6a9efcf8a397bf3f48ecb3851f1781f66d48a8e42098138",
+  "arrays": {
+    "points": {"dtype": "f64", "shape": [5, 3], "unit": "m", "values": [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 2.0, 0.5, 0.0]},
+    "blocks/0/connectivity": {"dtype": "i32", "shape": [1, 4], "values": [0, 1, 2, 3]},
+    "blocks/0/cell_tags": {"dtype": "i32", "shape": [1], "values": [1]},
+    "blocks/1/connectivity": {"dtype": "i32", "shape": [1, 3], "values": [1, 4, 3]},
+    "blocks/1/cell_tags": {"dtype": "i32", "shape": [1], "values": [2]},
+    "facets/0/connectivity": {"dtype": "i32", "shape": [2, 2], "values": [0, 1, 0, 2]},
+    "facets/0/tags": {"dtype": "i32", "shape": [2], "values": [7, 7]}
+  }
+}

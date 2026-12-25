@@ -1,0 +1,13 @@
+{
+  "about": "Dof 3 hangs between 0 and 1",
+  "type": "Constraints",
+  "meta": {"num_dofs": 4},
+  "hash": "dc6301279ea46e44268a838abb210264bfcf0118376792f089d6a386f224a670",
+  "arrays": {
+    "rows": {"dtype": "i32", "shape": [1], "values": [3]},
+    "offsets": {"dtype": "i64", "shape": [2], "values": [0, 2]},
+    "cols": {"dtype": "i32", "shape": [2], "values": [0, 1]},
+    "vals": {"dtype": "f64", "shape": [2], "unit": "1", "values": [0.5, 0.5]},
+    "rhs": {"dtype": "f64", "shape": [1], "unit": "m", "values": [0.0]}
+  }
+}

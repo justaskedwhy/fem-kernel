@@ -1,0 +1,36 @@
+{
+  "report_version": 1,
+  "module": {
+    "id": "mylab.my_solver",
+    "tree_hash": "b24f7b3d75cb25e9d1678369f6033884b7d2857572a0acefe06c7b38491252b5",
+    "type": "linalg",
+    "version": "1.2.0"
+  },
+  "suite": "1.0.0",
+  "fixtures": "1.0.0",
+  "kernel": {
+    "kernel_api": "1.0",
+    "version": "0.0.0"
+  },
+  "level": "basic",
+  "complete": true,
+  "started": "2026-12-25T06:45:06Z",
+  "passed": false,
+  "tests": [
+    {
+      "id": "conform.common.001",
+      "level": "basic",
+      "purpose": "The answer to initialize names the module, its version and its interface",
+      "seconds": 0.019,
+      "verdict": "fine"
+    },
+    {
+      "id": "conform.common.007",
+      "level": "basic",
+      "message": "the manifest declares no units of outputs",
+      "purpose": "Outputs have the units that [ports] in the manifest declares",
+      "seconds": 0.0001,
+      "verdict": "skip"
+    }
+  ]
+}

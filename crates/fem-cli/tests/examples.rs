@@ -6,6 +6,8 @@ use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use serde_json::Value;
+
 mod support;
 use support::{copy_dir, modules, root, text};
 
@@ -412,4 +414,109 @@ fn a_failed_expectation_has_its_own_exit_code() {
     assert_eq!(list.len(), 2);
     assert_eq!(list[0]["passed"], false);
     assert_eq!(list[1]["passed"], true);
+}
+
+/// JSON with every part on one line that fits there.
+fn compact(v: &Value, depth: usize, out: &mut String) {
+    let line = v.to_string();
+    if line.len() + 2 * depth <= 110 {
+        *out += &line;
+        return;
+    }
+    let pad = "  ".repeat(depth + 1);
+    let (open, close, items): (_, _, Vec<(String, &Value)>) = match v {
+        Value::Array(l) => ('[', ']', l.iter().map(|x| (String::new(), x)).collect()),
+        Value::Object(m) => {
+            let all = m.iter().map(|(k, x)| (format!("\"{k}\": "), x));
+            ('{', '}', all.collect())
+        }
+        _ => {
+            *out += &line;
+            return;
+        }
+    };
+    out.push(open);
+    for (k, (key, x)) in items.iter().enumerate() {
+        *out += if k == 0 { "\n" } else { ",\n" };
+        *out += &(pad.clone() + key);
+        compact(x, depth + 1, out);
+    }
+    *out += &format!("\n{}{close}", "  ".repeat(depth));
+}
+
+/// Leaves out what a build or a machine decides: hashes and folders.
+fn neutral(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            m.retain(|k, _| !k.contains("hash") && k != "root");
+            m.values_mut().for_each(neutral);
+        }
+        Value::Array(l) => l.iter_mut().for_each(neutral),
+        Value::String(s) if s.starts_with('/') => *s = "(a path)".into(),
+        _ => {}
+    }
+}
+
+/// The plan of every example is the one in `snapshots/plans`: what runs, in
+/// which order, with which operators and settings.
+#[test]
+fn golden_plans() {
+    let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/plans");
+    let bless = std::env::var_os("FEM_BLESS").is_some();
+    let mut seen = Vec::new();
+    let mut wrong = String::new();
+    let folders = std::fs::read_dir(root().join("examples")).unwrap();
+    for f in folders.flat_map(|d| std::fs::read_dir(d.unwrap().path()).into_iter().flatten()) {
+        let f = f.unwrap().path();
+        if f.extension().is_none_or(|x| x != "toml") {
+            continue;
+        }
+        let project = tempfile::tempdir().unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_fem"))
+            .env("FEM_BUILTIN_MODULES", modules())
+            .arg("check")
+            .arg(&f)
+            .arg("--project")
+            .arg(project.path())
+            .args(["--threads", "4", "--mem", "4 GiB"])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}:\n{}", f.display(), text(&o));
+        let run = std::fs::read_dir(project.path().join("runs")).unwrap();
+        let plan = run.last().unwrap().unwrap().path().join("plan.json");
+        let mut plan: Value = serde_json::from_slice(&std::fs::read(plan).unwrap()).unwrap();
+        neutral(&mut plan);
+        let mut new = String::new();
+        compact(&plan, 0, &mut new);
+        new.push('\n');
+        let folder = f.parent().unwrap().file_name().unwrap().to_string_lossy();
+        let name = format!("{folder}-{}.json", f.file_stem().unwrap().to_string_lossy());
+        let file = kept.join(&name);
+        seen.push(name.clone());
+        if bless {
+            std::fs::create_dir_all(&kept).unwrap();
+            std::fs::write(&file, &new).unwrap();
+            continue;
+        }
+        let old = std::fs::read_to_string(&file).unwrap_or_default();
+        if old != new {
+            let at = old.lines().zip(new.lines()).position(|(a, b)| a != b);
+            let at = at.unwrap_or(old.lines().count().min(new.lines().count()));
+            let line = |t: &str| t.lines().nth(at).unwrap_or("(the end)").to_string();
+            let (new, old) = (line(&new), line(&old));
+            wrong += &format!("{name}:{} is\n  {new}\nand was\n  {old}\n", at + 1);
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{wrong}If that is meant: FEM_BLESS=1 cargo test -p fem-cli --test examples golden_plans"
+    );
+    // No plan of an example that is gone.
+    let mut there: Vec<String> = std::fs::read_dir(&kept)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    there.sort();
+    seen.sort();
+    assert_eq!(there, seen);
 }

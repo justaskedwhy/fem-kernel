@@ -1,0 +1,323 @@
+{
+  "fields": [{"components":1,"degree":1,"kind":"unknown","name":"u","units":"1"}],
+  "forms": {
+    "classical": true,
+    "equations": [
+      {
+        "field": "",
+        "time_system": {
+          "atoms": [
+            {
+              "form": "eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + h/2.8284271247461903*dot(b, grad(u))*dot(b, grad(v))*dx",
+              "order": 0.0,
+              "terms": [0,1,2]
+            }
+          ],
+          "densities": 0,
+          "rhs": "-(f*v)*dx + -(h/2.8284271247461903*f*dot(b, grad(v)))*dx"
+        },
+        "weak_form": "eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + h/2.8284271247461903*dot(b, grad(u))*dot(b, grad(v))*dx + -(f*v)*dx + -(h/2.8284271247461903*f*dot(b, grad(v)))*dx"
+      }
+    ],
+    "jacobian": [
+      "eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + h/2.8284271247461903*dot(b, grad(u))*dot(b, grad(v))*dx"
+    ],
+    "nonlinear": false,
+    "operators": [],
+    "orders": [0.0],
+    "weak_form": "eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + h/2.8284271247461903*dot(b, grad(u))*dot(b, grad(v))*dx + -(f*v)*dx + -(h/2.8284271247461903*f*dot(b, grad(v)))*dx"
+  },
+  "grants": {
+    "cores": 4,
+    "io_threads": 2,
+    "scheduler_threads": 1,
+    "stages": [
+      {"cores":4,"id":"0","name":"generate","stage":"mesh"},
+      {"cores":4,"id":"1","name":"relower","stage":"problem"},
+      {"cores":4,"id":"2","name":"topology","stage":"mesh"},
+      {"cores":4,"id":"3","name":"space.u","stage":"function_space"},
+      {"cores":2,"id":"4","name":"constraints","stage":"bc"},
+      {"cores":2,"id":"5","name":"kernels","stage":"local_forms"},
+      {"cores":4,"id":"6","name":"plans","stage":"assemble"},
+      {"cores":4,"id":"7","name":"guess","stage":"solve"},
+      {"cores":4,"id":"8","name":"newton","stage":"solve"},
+      {"cores":4,"id":"8.0","name":"residual","stage":"assemble"},
+      {"cores":4,"id":"8.1","name":"jacobian","stage":"assemble"},
+      {"cores":4,"id":"8.2","name":"solve","stage":"solve"},
+      {"cores":4,"id":"9","name":"commit_solution","stage":"solve"},
+      {"cores":4,"id":"10","name":"output","stage":"write"},
+      {"cores":4,"id":"11","name":"node_fields","stage":"write"},
+      {"cores":4,"id":"12","name":"write","stage":"write"},
+      {"cores":4,"id":"13","name":"measure","stage":"postprocess"},
+      {"cores":4,"id":"14","name":"report","stage":"write"}
+    ]
+  },
+  "graph": {
+    "edges": [
+      ["0","1"],
+      ["0","11"],
+      ["1","2"],
+      ["1","5"],
+      ["2","3"],
+      ["3","4"],
+      ["3","5"],
+      ["3","6"],
+      ["4","6"],
+      ["5","6"],
+      ["6","7"],
+      ["6","8"],
+      ["7","8"],
+      ["7","9"],
+      ["8","9"],
+      ["8","13"],
+      ["9","10"],
+      ["10","11"],
+      ["11","12"],
+      ["11","14"],
+      ["13","14"]
+    ],
+    "nodes": [
+      {
+        "grant": 4,
+        "id": "0",
+        "kind": "call",
+        "method": "generate",
+        "name": "generate",
+        "reads": ["geometry"],
+        "slot": "mesher",
+        "stage": "mesh",
+        "writes": ["mesh"]
+      },
+      {
+        "grant": 4,
+        "id": "1",
+        "kind": "kernel",
+        "name": "relower",
+        "reads": ["mesh"],
+        "stage": "problem",
+        "writes": ["forms"]
+      },
+      {
+        "grant": 4,
+        "id": "2",
+        "kind": "kernel",
+        "name": "topology",
+        "reads": ["forms"],
+        "stage": "mesh",
+        "writes": ["topology"]
+      },
+      {
+        "grant": 4,
+        "id": "3",
+        "kind": "kernel",
+        "name": "space.u",
+        "reads": ["topology"],
+        "stage": "function_space",
+        "writes": ["space.u"]
+      },
+      {
+        "grant": 2,
+        "id": "4",
+        "kind": "kernel",
+        "name": "constraints",
+        "reads": ["space.u"],
+        "stage": "bc",
+        "writes": ["constraints"]
+      },
+      {
+        "grant": 2,
+        "id": "5",
+        "kind": "kernel",
+        "name": "kernels",
+        "reads": ["space.u","forms"],
+        "stage": "local_forms",
+        "writes": ["kernels"]
+      },
+      {
+        "grant": 4,
+        "id": "6",
+        "kind": "kernel",
+        "name": "plans",
+        "reads": ["space.u","constraints","kernels"],
+        "stage": "assemble",
+        "writes": ["plans","pattern"]
+      },
+      {
+        "grant": 4,
+        "id": "7",
+        "kind": "kernel",
+        "name": "guess",
+        "reads": ["plans","pattern"],
+        "stage": "solve",
+        "writes": ["state","load"]
+      },
+      {
+        "body": {
+          "edges": [["8.0","8.1"],["8.0","8.2"],["8.1","8.2"]],
+          "nodes": [
+            {
+              "grant": 4,
+              "id": "8.0",
+              "kind": "kernel",
+              "name": "residual",
+              "reads": ["state","load","plans"],
+              "stage": "assemble",
+              "writes": ["residual","converged"]
+            },
+            {
+              "grant": 4,
+              "id": "8.1",
+              "kind": "kernel",
+              "name": "jacobian",
+              "reads": ["state","load","converged","plans","pattern"],
+              "stage": "assemble",
+              "writes": ["jacobian"]
+            },
+            {
+              "grant": 4,
+              "id": "8.2",
+              "kind": "call",
+              "method": "solve",
+              "name": "solve",
+              "reads": ["state","jacobian","residual"],
+              "slot": "linalg.default",
+              "stage": "solve",
+              "writes": ["state"]
+            }
+          ],
+          "uses": {
+            "converged": ["8.1"],
+            "jacobian": ["8.2"],
+            "load": ["8.0","8.1"],
+            "pattern": ["8.1"],
+            "plans": ["8.0","8.1"],
+            "residual": ["8.2"],
+            "state": ["8.0","8.1","8.2"]
+          }
+        },
+        "checkpoint": false,
+        "control": "newton",
+        "grant": 4,
+        "id": "8",
+        "kind": "loop",
+        "name": "newton",
+        "reads": ["state","load","plans","pattern"],
+        "stage": "solve",
+        "writes": ["converged","jacobian","residual","state"]
+      },
+      {
+        "grant": 4,
+        "id": "9",
+        "kind": "kernel",
+        "name": "commit_solution",
+        "reads": ["state","load"],
+        "stage": "solve",
+        "writes": ["solution"]
+      },
+      {
+        "grant": 4,
+        "id": "10",
+        "kind": "kernel",
+        "name": "output",
+        "reads": ["solution"],
+        "stage": "write",
+        "writes": ["fields","outputs"]
+      },
+      {
+        "grant": 4,
+        "id": "11",
+        "kind": "kernel",
+        "name": "node_fields",
+        "reads": ["fields","derived","mesh"],
+        "stage": "write",
+        "writes": ["node_fields","output_mesh","outputs"]
+      },
+      {
+        "grant": 4,
+        "id": "12",
+        "kind": "call",
+        "method": "write",
+        "name": "write",
+        "reads": ["node_fields","derived","output_mesh"],
+        "slot": "writer[0]",
+        "stage": "write",
+        "writes": ["files","output_mesh"]
+      },
+      {
+        "grant": 4,
+        "id": "13",
+        "kind": "kernel",
+        "name": "measure",
+        "reads": ["state","derived"],
+        "stage": "postprocess",
+        "writes": ["levels"]
+      },
+      {
+        "grant": 4,
+        "id": "14",
+        "kind": "kernel",
+        "name": "report",
+        "reads": ["outputs","levels"],
+        "stage": "write",
+        "writes": ["results.h5"]
+      }
+    ],
+    "uses": {
+      "constraints": ["6"],
+      "derived": ["11","12","13"],
+      "fields": ["11"],
+      "forms": ["2","5"],
+      "geometry": ["0"],
+      "kernels": ["6"],
+      "levels": ["14"],
+      "load": ["8","9"],
+      "mesh": ["1","11"],
+      "node_fields": ["12"],
+      "output_mesh": ["12"],
+      "outputs": ["14"],
+      "pattern": ["7","8"],
+      "plans": ["7","8"],
+      "solution": ["10"],
+      "space.u": ["4","5","6"],
+      "state": ["8","9","13"],
+      "topology": ["3"]
+    }
+  },
+  "memory": {
+    "budget": 4294967296,
+    "budget_bytes": 4294967296,
+    "estimate": {
+      "cells": 256,
+      "dofs": 289,
+      "least": 46720,
+      "matrices": 36864,
+      "mesh": 11032,
+      "nnz": 2304,
+      "per_kept_step": null,
+      "total": 66392,
+      "vectors": 18496
+    },
+    "shared": []
+  },
+  "modules": [
+    {"module":"fem.ref.box_mesher@1.0.0","params":{"cell":"quad","cells":16},"slot":"mesher","stage":"mesh"},
+    {"module":"fem.ref.direct@1.0.0","params":{},"slot":"linalg.default","stage":"solve"},
+    {"module":"fem.ref.vtkhdf@1.0.0","params":{},"slot":"writer[0]","stage":"write"}
+  ],
+  "nonlinear": {"atol":0.0,"jacobian_every":1,"line_search":false,"max_iterations":25,"rtol":1e-10},
+  "plan_version": 2,
+  "problem": {"path":"(a path)"},
+  "stages": [
+    {"by":"kernel (load, check, lower)","stage":"problem"},
+    {"by":"fem.ref.box_mesher@1.0.0","stage":"mesh"},
+    {"by":"none","stage":"mesh_transform"},
+    {"by":"kernel default (fem.ref.lagrange built in)","stage":"function_space"},
+    {"by":"kernel reference evaluator (D-030)","stage":"local_forms"},
+    {"by":"kernel (fem-assembly)","stage":"assemble"},
+    {"by":"kernel default (Dirichlet values)","stage":"bc"},
+    {"by":"kernel Newton loop (D-101); linalg.default=fem.ref.direct@1.0.0","stage":"solve"},
+    {"by":"none","stage":"postprocess"},
+    {"by":"kernel (results.h5), fem.ref.vtkhdf@1.0.0","stage":"write"}
+  ],
+  "time": null
+}

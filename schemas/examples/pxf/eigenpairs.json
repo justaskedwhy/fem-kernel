@@ -1,0 +1,10 @@
+{
+  "about": "Complex numbers: [real, imaginary]",
+  "type": "EigenResult",
+  "meta": {"converged": 2, "nev": 2, "symmetric": false},
+  "hash": "10c5515ae1ec96a3a21916fc5d6076c1cf3d904df5b8e2c72b3433e3ff30c545",
+  "arrays": {
+    "values": {"dtype": "c128", "shape": [2], "unit": "s^-1", "values": [[0.0, 1.0], [0.0, -1.0]]},
+    "vectors": {"dtype": "c128", "shape": [2, 2], "unit": "1", "values": [[0.5, 0.0], [0.5, 0.0], [0.0, 0.5], [0.0, -0.5]]}
+  }
+}

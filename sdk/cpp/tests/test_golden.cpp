@@ -42,6 +42,11 @@ json round_trip(const std::string& area, const json& data) {
     throw std::logic_error("no type for the area " + area);
 }
 
+/// Documents that only the kernel reads and writes, and lists of requests.
+bool not_for_modules(const std::string& area) {
+    return area == "services" || area == "attestation" || area == "conformance";
+}
+
 bool refused(const std::function<void()>& f) {
     try {
         f();
@@ -57,7 +62,7 @@ FEM_TEST(valid_examples_survive_a_round_trip) {
     int n = 0;
     for (const json& e : golden()["valid"]) {
         const std::string area = e["area"], at = area + "/" + e["name"].get<std::string>();
-        if (area == "services") continue;
+        if (not_for_modules(area)) continue;
         ++n;
         const json back = round_trip(area, e["data"]);
         if (back != e["data"]) throw fem::testing::Failure(at + ": " + json::diff(e["data"], back).dump());
@@ -69,7 +74,7 @@ FEM_TEST(invalid_examples_are_refused) {
     int n = 0;
     for (const json& e : golden()["invalid"]) {
         const std::string area = e["area"], at = area + "/" + e["name"].get<std::string>();
-        if (area == "services") continue;
+        if (not_for_modules(area)) continue;
         ++n;
         if (!refused([&] { round_trip(area, e["data"]); })) throw fem::testing::Failure(at + " was accepted");
     }

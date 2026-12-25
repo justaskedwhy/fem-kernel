@@ -1,0 +1,10 @@
+{
+  "about": "No degree",
+  "type": "QuadratureRule",
+  "meta": {"cell_type": "line"},
+  "code": "pxf.schema",
+  "arrays": {
+    "points": {"dtype": "f64", "shape": [1, 1], "unit": "1", "values": [0.5]},
+    "weights": {"dtype": "f64", "shape": [1], "unit": "1", "values": [1.0]}
+  }
+}

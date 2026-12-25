@@ -1,0 +1,10 @@
+{
+  "about": "Two triangles",
+  "type": "DofMap",
+  "meta": {"block_size": 1, "num_dofs": 4},
+  "hash": "bad5bf79896e26f1cab0723d1622dbc3f275f813249f745acd1d3f1456b299c4",
+  "arrays": {
+    "cell_dofs": {"dtype": "i32", "shape": [2, 3], "values": [0, 1, 2, 1, 3, 2]},
+    "dof_coords": {"dtype": "f64", "shape": [4, 3], "unit": "m", "values": [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0]}
+  }
+}

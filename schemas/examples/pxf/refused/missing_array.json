@@ -1,0 +1,10 @@
+{
+  "about": "No data",
+  "type": "CsrMatrix",
+  "meta": {"shape": [1, 1]},
+  "code": "pxf.missing_array",
+  "arrays": {
+    "indptr": {"dtype": "i64", "shape": [2], "values": [0, 1]},
+    "indices": {"dtype": "i32", "shape": [1], "values": [0]}
+  }
+}
