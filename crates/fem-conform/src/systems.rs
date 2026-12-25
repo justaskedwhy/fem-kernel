@@ -35,9 +35,11 @@ pub fn bare(problem: &Table) -> Table {
 }
 
 /// A state near one half, with small slopes: safe for logarithms and for
-/// the determinant of a deformation.
+/// the determinant of a deformation. The closer the nodes are, the smaller
+/// its steps, so that a fine mesh does not make the slopes larger.
 pub fn state(n: usize) -> Vec<f64> {
-    numbers(n).iter().map(|x| 0.5 + 0.005 * x).collect()
+    let step = 0.005 * (100.0 / n.max(100) as f64).sqrt();
+    numbers(n).iter().map(|x| 0.5 + step * x).collect()
 }
 
 /// Gives every qp_state field numbers between 1 and 2.
