@@ -196,6 +196,8 @@ inline constexpr Code span{"plan.span", Category::invalid_input};
 inline constexpr Code time_system{"plan.time_system", Category::unsupported};
 /// A name that is not a field of the problem
 inline constexpr Code unknown_field{"plan.unknown_field", Category::invalid_params};
+/// `fem keys` was asked for a table or key that the problem file does not have
+inline constexpr Code unknown_table_key{"plan.unknown_table_key", Category::invalid_params};
 /// A tag that the mesh does not have
 inline constexpr Code unknown_tag{"plan.unknown_tag", Category::invalid_params};
 /// A key that does nothing in this problem

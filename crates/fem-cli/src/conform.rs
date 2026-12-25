@@ -16,7 +16,8 @@ use crate::{ScopeArgs, fail, scope};
 
 #[derive(Args, Debug)]
 pub struct ConformArgs {
-    /// The module: its folder, or the id of an installed one.
+    /// The module: its folder, or the id of an installed one. Needed unless
+    /// --list or --explain is given.
     #[arg(required_unless_present_any = ["list", "explain", "worker"])]
     module: Option<String>,
     /// basic: protocol, shapes, units; strict: the mathematical properties

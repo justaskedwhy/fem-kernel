@@ -484,7 +484,7 @@ fn table(root: &Value, path: &str) -> Res<Table> {
                     None => format!("the keys are {}", known.join(", ")),
                 };
                 let m = format!("{place} has no key {part}");
-                return Err(ErrorObject::new(codes::PLAN_PROBLEM, m).with_hint(hint));
+                return Err(ErrorObject::new(codes::PLAN_UNKNOWN_TABLE_KEY, m).with_hint(hint));
             }
             at = free;
             let inside = at["properties"].as_object();

@@ -28,7 +28,8 @@ use serde_json::json;
 #[command(
     name = "fem",
     version,
-    about = "The FEM kernel: plan and run finite element problems built from modules"
+    about = "The FEM kernel: plan and run finite element problems built from modules",
+    help_template = TOP_HELP
 )]
 struct Cli {
     #[command(subcommand)]
@@ -37,20 +38,62 @@ struct Cli {
     common: CommonArgs,
 }
 
+/// `fem --help`: the commands in groups, with a first step for newcomers.
+/// The test `top_help_names_every_command` keeps it in step with `Command`.
+const TOP_HELP: &str = "\
+{about-with-newline}
+{usage-heading} {usage}
+
+Start:
+  new       Start a problem file, or a module from an SDK template
+  keys      The tables of a problem file, or the keys of one table
+  explain   What an error or warning code means, and how to fix it
+  doctor    Check the installation and say what to fix
+
+Run:
+  check     Check a problem file and plan it, without running it
+  run       Plan and run a problem file
+  report    Print a run's report in readable form
+  diagnose  What became of a run, why, and what to do next
+  view      Open a run's results (VTKHDF) in ParaView
+  replay    Make calls of a run again and compare the results
+
+Modules:
+  modules   Installed modules and modules.lock
+  conform   Test a module against its interface
+  test      Test a module the way its CI does
+  bench     Time and memory of a standard example, stage by stage
+  services  The services modules may ask for, with versions and providers
+  schema    Export the JSON Schemas and interface descriptors (editors, SDKs)
+  cache     The artifact cache of a project, in .fem/cache
+
+Other:
+  version   Kernel, protocol, PXF, ABI and schema versions
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+{options}
+
+New here?
+  fem new problem my_beam          a problem file that runs, with TODO marks
+  fem run my_beam/problem.toml     run it; the last line names the run folder
+  fem <command> --help             more on any command
+";
+
 #[derive(Args, Debug)]
 struct CommonArgs {
     /// Console output format: compiler-style text, or JSON lines for
     /// scripts and CI.
-    #[arg(long, global = true, value_enum, default_value_t = LogFormat::Pretty)]
+    #[arg(long, global = true, help_heading = "Global options", value_enum, default_value_t = LogFormat::Pretty)]
     log: LogFormat,
     /// More console output: the log too (-v info, -vv debug, -vvv trace).
-    #[arg(short, long, global = true, action = clap::ArgAction::Count)]
+    #[arg(short, long, global = true, help_heading = "Global options", action = clap::ArgAction::Count)]
     verbose: u8,
     /// Less console output (-q errors only, -qq nothing but the result).
-    #[arg(short, long, global = true, action = clap::ArgAction::Count)]
+    #[arg(short, long, global = true, help_heading = "Global options", action = clap::ArgAction::Count)]
     quiet: u8,
     /// Colors on the console.
-    #[arg(long, global = true, value_enum, default_value_t = ColorWhen::Auto)]
+    #[arg(long, global = true, help_heading = "Global options", value_enum, default_value_t = ColorWhen::Auto)]
     color: ColorWhen,
 }
 
@@ -70,29 +113,62 @@ enum ColorWhen {
 #[derive(Subcommand, Debug)]
 enum Command {
     /// Plan and run a problem file.
+    #[command(after_help = "\
+Examples:
+  fem run beam/problem.toml
+  fem run beam/problem.toml --set time.dt0=\"0.01 s\" --threads 4
+  fem run beam/problem.toml --resume        go on from the last checkpoint")]
     Run(RunArgs),
-    /// Dry run: load, resolve, lower, check and plan, then stop (D-091).
+    /// Check a problem file and plan it, without running it.
+    ///
+    /// A dry run: load, resolve, lower, check and plan, then stop.
+    #[command(after_help = "\
+Examples:
+  fem check beam/problem.toml
+  fem check beam/problem.toml --all --deny-warnings")]
     Check(PlanArgs),
-    /// Open a run's VTKHDF output in ParaView (D-084).
+    /// Open a run's results (VTKHDF) in ParaView.
     View(RunFolderArg),
-    /// Installed modules and modules.lock (D-016, D-087, D-105).
+    /// Installed modules and modules.lock.
     #[command(subcommand)]
     Modules(ModulesCmd),
-    /// Start a problem file (`fem new problem DIR`), or a module: a small
-    /// working project with a test, from the templates of an SDK.
-    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+    /// Start a problem file, or a module from an SDK template.
+    ///
+    /// `fem new problem DIR` writes a problem file that runs as it is;
+    /// `fem new --lang LANG TYPE ID` writes a module: a small working project
+    /// with a test.
+    #[command(
+        after_help = "\
+Examples:
+  fem new problem beam                       asks what you need
+  fem new problem beam --kind static --dim 3 --components 3
+  fem new problem heat --from E06_heat       a copy of a standard example
+  fem new --lang python linalg mylab.my_solver",
+        args_conflicts_with_subcommands = true,
+        subcommand_negates_reqs = true,
+        arg_required_else_help = true,
+        override_usage = "fem new problem [OPTIONS] <DIR>\n       fem new [OPTIONS] --lang <LANG> <TYPE> <ID>"
+    )]
     New(NewArgs),
-    /// Test a module against its interface (D-050, D-116).
+    /// Test a module against its interface.
+    #[command(after_help = "\
+Examples:
+  fem conform ./my_solver
+  fem conform mylab.my_solver --level strict --keep
+  fem conform --explain conform.element.004")]
     Conform(conform::ConformArgs),
-    /// Test a module the way its CI does: the conformance tests, or the
-    /// standard examples with the module in them (D-050, D-104).
+    /// Test a module the way its CI does.
+    ///
+    /// Runs the conformance tests, or the standard examples with the module
+    /// in them.
     Test(conform::TestArgs),
     /// Export the JSON Schemas and interface descriptors (editors, SDKs).
     Schema(SchemaArgs),
-    /// Time and memory of a standard example, stage by stage, as it is and
-    /// with your modules in it.
+    /// Time and memory of a standard example, stage by stage.
+    ///
+    /// Measures the example as it is and with your modules in it.
     Bench(conform::BenchArgs),
-    /// The services modules may ask for, with versions and providers (D-115).
+    /// The services modules may ask for, with versions and providers.
     Services {
         /// Only this one, or those whose names begin like this, e.g.
         /// core.vector.
@@ -100,20 +176,33 @@ enum Command {
         #[command(flatten)]
         scope: ScopeArgs,
     },
-    /// The artifact cache of a project, in .fem/cache (D-039).
+    /// The artifact cache of a project, in .fem/cache.
     #[command(subcommand)]
     Cache(CacheCmd),
     /// Print a run's report in readable form.
     Report(RunFolderArg),
     /// What became of a run, why, and what to do next.
     Diagnose(RunFolderArg),
-    /// Make calls of a run again with what it kept, and compare the results:
-    /// all of a run with --keep-intermediates, or the one in which a module
-    /// stopped. Ends with exit code 5 when something else comes out.
+    /// Make calls of a run again and compare the results.
+    ///
+    /// Replays every call of a run made with --keep-intermediates, or the one
+    /// in which a module stopped. Ends with exit code 5 when something else
+    /// comes out.
     Replay(ReplayArgs),
     /// What an error or warning code means, and how to fix it.
+    #[command(after_help = "\
+Examples:
+  fem explain                       every code
+  fem explain plan.module_missing")]
     Explain(ExplainArgs),
     /// The tables of a problem file, or the keys of one table.
+    #[command(after_help = "\
+Examples:
+  fem keys
+  fem keys time
+  fem keys fields.space
+
+The params of a module are not problem-file keys: see `fem modules show <ID>`.")]
     Keys {
         /// The table, e.g. time, bc or fields.space (default: list them).
         table: Option<String>,
@@ -137,30 +226,22 @@ struct PlanArgs {
     /// Worker threads (default: physical cores minus one).
     #[arg(long)]
     threads: Option<usize>,
-    /// Bit-identical results for any thread count (D-054).
+    /// Bit-identical results for any thread count.
     #[arg(long)]
     deterministic: bool,
     /// Development mode: run modules that are not pinned or conformance
     /// checked, with a warning.
     #[arg(long)]
     dev: bool,
-    /// Override a problem-file value: --set time.dt0="0.1 s" (D-104).
+    /// Override a problem-file value: --set time.dt0="0.1 s".
     #[arg(long = "set", value_name = "KEY=VALUE")]
     set: Vec<String>,
     /// Extra folder to search for modules first.
     #[arg(long = "module-dir", value_name = "DIR")]
     module_dir: Vec<PathBuf>,
-    /// Plan warnings fail the plan (D-106).
+    /// Plan warnings fail the plan.
     #[arg(long)]
     deny_warnings: bool,
-    /// What the run checks of its own results: basic (default), or strict
-    /// for the residuals of all linear solves and for compiled kernels too.
-    #[arg(long, value_name = "LEVEL", value_parser = ["off", "basic", "strict"])]
-    validate: Option<String>,
-    /// Write the inputs and outputs of every module call to objects/ of the
-    /// run folder, for `fem replay`.
-    #[arg(long)]
-    keep_intermediates: bool,
     /// Show every error of the problem file, not just the first 20.
     #[arg(long)]
     all: bool,
@@ -171,14 +252,14 @@ struct PlanArgs {
 
 #[derive(Args, Debug)]
 struct RunFolderArg {
-    /// The run folder (runs/<name>).
-    run: PathBuf,
+    /// The run folder, runs/<name> (default: the newest run in ./runs).
+    run: Option<PathBuf>,
 }
 
 #[derive(Args, Debug)]
 struct ReplayArgs {
-    /// The run folder (runs/<name>).
-    run: PathBuf,
+    /// The run folder, runs/<name> (default: the newest run in ./runs).
+    run: Option<PathBuf>,
     /// Only the calls of this stage, e.g. mesh or solve.
     #[arg(long, value_name = "ID")]
     stage: Option<String>,
@@ -212,6 +293,11 @@ enum ModulesCmd {
         scope: ScopeArgs,
     },
     /// What a module does: its params, geometry keys, ports and an example.
+    #[command(after_help = "\
+Example:
+  fem modules show fem.ref.box_mesher
+
+The tables and keys of the problem file itself: see `fem keys`.")]
     Show {
         /// The module's id, e.g. fem.ref.box_mesher.
         id: String,
@@ -227,18 +313,26 @@ enum ModulesCmd {
         #[command(flatten)]
         scope: ScopeArgs,
     },
-    /// Copy a module folder into the project's modules/, pin it and run the
-    /// basic conformance tests. A C++ module that comes as source is built
-    /// with CMake first.
+    /// Install a module into the project, pin it and test it.
+    ///
+    /// Copies the folder into the project's modules/, pins it in modules.lock
+    /// and runs the basic conformance tests. A C++ module that comes as source
+    /// is built with CMake first.
+    #[command(after_help = "\
+Examples:
+  fem modules add ../my_solver
+  fem modules add git+https://github.com/mylab/my_solver@v1.0.0")]
     Add {
         /// The module folder, or a repository: git+https://host/repo@tag.
         path: String,
         #[command(flatten)]
         scope: ScopeArgs,
     },
-    /// Take the newest versions: of a module from git, its newest tag; of
-    /// another, the newer one that is installed. Pins them and runs the basic
-    /// conformance tests.
+    /// Move modules to newer versions, pin them and test them.
+    ///
+    /// A module from git moves to its newest tag, another to the newer version
+    /// that is installed. Then they are pinned and the basic conformance tests
+    /// run.
     Update {
         /// Only these module ids (default: all of modules.lock).
         ids: Vec<String>,
@@ -259,8 +353,10 @@ enum ModulesCmd {
         #[command(flatten)]
         scope: ScopeArgs,
     },
-    /// Sign the result of the last `fem conform` of a module and put it into
-    /// its folder as attestation.json, for others who trust your key.
+    /// Sign a module's last conformance result, for others who trust your key.
+    ///
+    /// Signs the result of the last `fem conform` of the module and puts it
+    /// into its folder as attestation.json.
     Attest {
         /// The module: its folder, or the id of an installed one.
         module: String,
@@ -289,7 +385,7 @@ enum ModulesCmd {
 enum CacheCmd {
     /// Empty it. What was in it is made again when it is needed.
     Clear {
-        /// Project folder (default: the current folder).
+        /// Project folder.
         #[arg(long, default_value = ".")]
         project: PathBuf,
     },
@@ -309,6 +405,14 @@ enum UpdateLevel {
 struct RunArgs {
     #[command(flatten)]
     plan: PlanArgs,
+    /// What the run checks of its own results: basic (default), or strict
+    /// for the residuals of all linear solves and for compiled kernels too.
+    #[arg(long, value_name = "LEVEL", value_parser = ["off", "basic", "strict"])]
+    validate: Option<String>,
+    /// Write the inputs and outputs of every module call to objects/ of the
+    /// run folder, for `fem replay`.
+    #[arg(long)]
+    keep_intermediates: bool,
     /// Go on from the last checkpoint of an earlier run: its name under
     /// runs/ or its folder (default: the latest run of this problem that has
     /// one). The results go to a new run folder.
@@ -318,7 +422,7 @@ struct RunArgs {
 
 #[derive(Args, Debug)]
 struct ScopeArgs {
-    /// Project folder (default: the current folder).
+    /// Project folder.
     #[arg(long, default_value = ".")]
     project: PathBuf,
     /// Extra folder to search for modules first.
@@ -558,8 +662,6 @@ fn plan_options(a: &PlanArgs, cancel: Option<Arc<AtomicU8>>) -> PlanOptions {
     o.dev = a.dev;
     o.module_dirs = from_here(&a.module_dir);
     o.deny_warnings = a.deny_warnings;
-    o.validate = a.validate.clone();
-    o.keep_intermediates = a.keep_intermediates;
     o.cancel = cancel;
     if let Some(home) = fem_host::registry::home_dir() {
         let c = home.join(".fem").join("config.toml");
@@ -570,13 +672,24 @@ fn plan_options(a: &PlanArgs, cancel: Option<Arc<AtomicU8>>) -> PlanOptions {
     o
 }
 
-fn plan(con: &Console, a: &PlanArgs, resume: Option<PathBuf>, dry: bool) -> i32 {
+/// `run_only`: the options of `fem run` that `fem check` does not have.
+fn plan(
+    con: &Console,
+    a: &PlanArgs,
+    run_only: Option<&RunArgs>,
+    resume: Option<PathBuf>,
+    dry: bool,
+) -> i32 {
     let cancel = Arc::new(AtomicU8::new(0));
     if !dry {
         install_ctrl_c(cancel.clone());
     }
     let mut opts = plan_options(a, Some(cancel));
     opts.resume = resume;
+    if let Some(r) = run_only {
+        opts.validate = r.validate.clone();
+        opts.keep_intermediates = r.keep_intermediates;
+    }
     let session = match Session::open(opts) {
         Ok(s) => s,
         Err(out) => {
@@ -592,6 +705,31 @@ fn plan(con: &Console, a: &PlanArgs, resume: Option<PathBuf>, dry: bool) -> i32 
     out.status.exit_code()
 }
 
+/// The run folder a command was given, or the newest one in ./runs: the one
+/// whose run.json changed last.
+#[allow(clippy::result_large_err)] // the usual error object, once per command
+fn run_folder(given: Option<&PathBuf>) -> Result<PathBuf, ErrorObject> {
+    if let Some(r) = given {
+        return Ok(r.clone());
+    }
+    let newest = std::fs::read_dir("runs").ok().and_then(|dir| {
+        dir.flatten()
+            .filter_map(|e| {
+                let t = e.path().join("run.json").metadata().ok()?.modified().ok()?;
+                Some((t, e.path()))
+            })
+            .max()
+            .map(|(_, p)| p)
+    });
+    newest.ok_or_else(|| {
+        ErrorObject::new(
+            fem_ids::codes::PLAN_PROBLEM,
+            "no run folder given, and there is no run in ./runs",
+        )
+        .with_hint("name the run folder, e.g. runs/<name>, or start in the folder of the problem")
+    })
+}
+
 fn fail(con: &Console, errs: &[ErrorObject]) -> i32 {
     for e in errs {
         con.error(e);
@@ -601,13 +739,17 @@ fn fail(con: &Console, errs: &[ErrorObject]) -> i32 {
 
 /// Prints a line per call; 5 when a call gave something else.
 fn replay(con: &Console, a: &ReplayArgs) -> i32 {
+    let run = match run_folder(a.run.as_ref()) {
+        Ok(r) => r,
+        Err(e) => return fail(con, &[e]),
+    };
     let opts = tools::ReplayOptions {
         stage: a.stage.clone(),
         call: a.call,
         extra: from_here(&a.module_dir),
         project: a.project.clone(),
     };
-    let r = match tools::replay(&a.run, &opts) {
+    let r = match tools::replay(&run, &opts) {
         Ok(r) => r,
         Err(errs) => return fail(con, &errs),
     };
@@ -961,6 +1103,7 @@ fn schema(con: &Console, a: &SchemaArgs) -> i32 {
     }
 }
 
+#[allow(clippy::result_large_err)] // the usual error object, once per command
 fn main() {
     let cli = Cli::parse();
     let con = Console::new(&cli.common);
@@ -968,10 +1111,10 @@ fn main() {
         Command::Run(a) => {
             // An empty path stands for the latest run.
             let resume = a.resume.as_ref().map(|r| r.clone().unwrap_or_default());
-            plan(&con, &a.plan, resume, false)
+            plan(&con, &a.plan, Some(a), resume, false)
         }
-        Command::Check(a) => plan(&con, a, None, true),
-        Command::View(a) => match tools::view_files(&a.run) {
+        Command::Check(a) => plan(&con, a, None, None, true),
+        Command::View(a) => match run_folder(a.run.as_ref()).and_then(|r| tools::view_files(&r)) {
             Ok(files) => {
                 let exe = std::env::var_os("FEM_PARAVIEW").unwrap_or_else(|| "paraview".into());
                 match std::process::Command::new(&exe).args(&files).spawn() {
@@ -1025,24 +1168,27 @@ fn main() {
             }
             Err(e) => fail(&con, &[e]),
         },
-        Command::Report(a) => match tools::report_text(&a.run) {
+        Command::Report(a) => match run_folder(a.run.as_ref()).and_then(|r| tools::report_text(&r))
+        {
             Ok(t) => {
                 print!("{t}");
                 0
             }
             Err(e) => fail(&con, &[e]),
         },
-        Command::Diagnose(a) => match tools::diagnose(&a.run) {
-            Ok(d) if con.json => {
-                println!("{}", d.json());
-                0
+        Command::Diagnose(a) => {
+            match run_folder(a.run.as_ref()).and_then(|r| tools::diagnose(&r).map(|d| (d, r))) {
+                Ok((d, _)) if con.json => {
+                    println!("{}", d.json());
+                    0
+                }
+                Ok((d, r)) => {
+                    print!("{}", d.text(&r));
+                    0
+                }
+                Err(e) => fail(&con, &[e]),
             }
-            Ok(d) => {
-                print!("{}", d.text(&a.run));
-                0
-            }
-            Err(e) => fail(&con, &[e]),
-        },
+        }
         Command::Replay(a) => replay(&con, a),
         Command::Explain(a) => explain(&con, a),
         Command::Keys { table } => match con.json {
@@ -1076,5 +1222,33 @@ mod tests {
         assert_eq!(parse_size("1.5GiB"), Ok(3 << 29));
         assert!(parse_size("3X").is_err());
         assert!(parse_size("-1").is_err());
+    }
+
+    /// `TOP_HELP` lists the commands by hand, in groups: each command must be
+    /// in it once, and nothing else.
+    #[test]
+    fn top_help_names_every_command() {
+        use super::{Cli, TOP_HELP};
+        use clap::CommandFactory;
+        let listed: Vec<&str> = TOP_HELP
+            .lines()
+            .filter(|l| l.starts_with("  ") && !l.starts_with("  fem "))
+            .filter_map(|l| l.split_whitespace().next())
+            .collect();
+        let mut want: Vec<String> = Cli::command()
+            .get_subcommands()
+            .map(|c| c.get_name().to_string())
+            .collect();
+        want.push("help".into());
+        for name in &want {
+            let n = listed.iter().filter(|l| **l == name.as_str()).count();
+            assert_eq!(n, 1, "`{name}` is listed {n} times in TOP_HELP");
+        }
+        for l in &listed {
+            assert!(
+                want.iter().any(|w| w == l),
+                "TOP_HELP lists `{l}`, which is no command"
+            );
+        }
     }
 }

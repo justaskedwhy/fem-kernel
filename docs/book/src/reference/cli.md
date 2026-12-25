@@ -44,7 +44,8 @@ fem check problem.toml
 ```
 
 plans and stops before the first step: everything that can be wrong with the problem file is
-found here. It takes the options of `fem run` except `--resume`.
+found here. It takes the options of `fem run` except `--resume`, `--validate` and
+`--keep-intermediates`, which only matter while a run goes.
 
 ## fem view
 
@@ -54,6 +55,9 @@ fem view runs/20261224T061248Z_c4cc216e
 
 opens what the writer made in ParaView. `FEM_PARAVIEW` names the program when it is not on the
 PATH.
+
+`fem view`, `fem report`, `fem diagnose` and `fem replay` take the newest run in `./runs` when
+no run folder is given.
 
 ## fem report
 
@@ -106,7 +110,8 @@ fem keys time
 fem keys fields.space
 ```
 
-lists the tables of a problem file, or the keys of one table: type, default and meaning.
+lists the tables of a problem file, or the keys of one table: type, default and meaning. The
+params and geometry keys of a module are shown by `fem modules show <id>`.
 
 ## fem doctor
 

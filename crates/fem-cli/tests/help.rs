@@ -75,9 +75,23 @@ fn the_help_of_every_command() {
         let mut args: Vec<&str> = path.iter().map(String::as_str).collect();
         args.push("--help");
         let help = ok(dir.path(), &args);
-        let own = help.split("Commands:\n").nth(1).unwrap_or_default();
-        let names = own.lines().take_while(|l| l.starts_with("  "));
-        let names = names.filter_map(|l| l.split_whitespace().next());
+        // `fem --help` lists its commands in groups (Start:, Run:, ...)
+        // before Options:; the others in one block under Commands:.
+        let own = match help.split("Commands:\n").nth(1) {
+            Some(rest) => rest
+                .lines()
+                .take_while(|l| l.starts_with("  "))
+                .collect::<Vec<_>>(),
+            None if path.is_empty() => help
+                .split("Options:\n")
+                .next()
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| l.starts_with("  ") && !l.starts_with("  fem "))
+                .collect(),
+            None => vec![],
+        };
+        let names = own.into_iter().filter_map(|l| l.split_whitespace().next());
         let below: Vec<_> = names
             .filter(|n| *n != "help")
             .map(|n| [path.clone(), vec![n.to_string()]].concat())
@@ -718,4 +732,44 @@ fn the_defaults_of_params_are_fields() {
     let known = [".cell", ".size", ".origin", ".module", ".max_subspace"];
     wrong.retain(|w| !known.iter().any(|k| w.ends_with(k)));
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// `fem new` alone shows both of its forms, not only the module one.
+#[test]
+fn bare_new_shows_both_forms() {
+    let dir = tempfile::tempdir().unwrap();
+    let o = fem(dir.path(), &["new"]);
+    assert_eq!(o.status.code(), Some(2));
+    has(
+        &text(&o),
+        &[
+            "fem new problem [OPTIONS] <DIR>",
+            "--lang <LANG> <TYPE> <ID>",
+            "problem",
+        ],
+    );
+    let o = fem(dir.path(), &["new", "--lang", "python"]);
+    has(&text(&o), &["fem new problem [OPTIONS] <DIR>"]);
+}
+
+/// Commands on a run take the newest one when none is named, and say so
+/// when there is none.
+#[test]
+fn run_folder_defaults_to_the_newest() {
+    let dir = tempfile::tempdir().unwrap();
+    for cmd in ["report", "diagnose", "view", "replay"] {
+        has(
+            &fails(dir.path(), &[cmd]),
+            &["no run in ./runs", "name the run folder"],
+        );
+    }
+    for (name, age) in [("old", 2), ("new", 1)] {
+        let run = dir.path().join("runs").join(name);
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("run.json"), "{}").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20 * age));
+    }
+    // Both are broken runs; the message names the one that was taken.
+    let said = text(&fem(dir.path(), &["report"]));
+    assert!(said.contains("new") && !said.contains("runs/old"), "{said}");
 }
