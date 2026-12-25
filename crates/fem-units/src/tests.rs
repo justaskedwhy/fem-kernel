@@ -276,6 +276,20 @@ fn arb_unit() -> impl Strategy<Value = Unit> {
     })
 }
 
+#[test]
+fn messages_name_the_aliases() {
+    let defs = [("load", "kPa"), ("tick", "ms"), ("one", "1")];
+    let defs = defs.map(|(a, b)| (a.to_string(), b.to_string()));
+    let t = UnitTable::builtin().with_aliases(&defs).unwrap();
+    let load = u("kPa").canonical();
+    let m = format!("the value is in {load}, but {} is needed (1)", u("s"));
+    assert_eq!(
+        t.name_in(&m),
+        format!("the value is in load ({load}), but s is needed (1)")
+    );
+    assert_eq!(UnitTable::builtin().name_in(&m), m);
+}
+
 proptest! {
     #[test]
     fn round_trip(a in arb_unit()) {

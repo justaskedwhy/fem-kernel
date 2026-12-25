@@ -82,6 +82,8 @@ pub struct HostConfig {
     pub hash_check: bool,
     /// D-015.
     pub units_check: UnitsCheck,
+    /// The aliases messages about units use (D-067).
+    pub units: fem_units::UnitTable,
     /// The unit of the times in calls. A module gets it as `time_unit`.
     pub time_unit: String,
     /// Threads offered to each module in `initialize`.
@@ -141,6 +143,7 @@ impl HostConfig {
             shutdown_grace: Duration::from_secs(5),
             hash_check: true,
             units_check: UnitsCheck::Error,
+            units: fem_units::UnitTable::default(),
             time_unit: "1".into(),
             threads: 1,
             given: Vec::new(),
@@ -640,7 +643,8 @@ impl Host {
 
     /// What `units_check` makes of a wrong unit: nothing, a warning, or
     /// the error (D-015).
-    pub fn unit_mismatch(&self, e: ErrorObject) -> Result<(), ErrorObject> {
+    pub fn unit_mismatch(&self, mut e: ErrorObject) -> Result<(), ErrorObject> {
+        e.message = self.cfg.units.name_in(&e.message);
         match self.cfg.units_check {
             UnitsCheck::Off => {}
             UnitsCheck::Error => return Err(e),

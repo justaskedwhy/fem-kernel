@@ -302,6 +302,7 @@ fn begin(
             )));
         }
     };
+    d.units = ucx.table.clone();
     // Runtime: one shared pool, two I/O threads (D-052, D-071, D-073).
     let rt = match runtime_config(s).and_then(Runtime::new) {
         Ok(r) => r,
@@ -376,6 +377,7 @@ fn begin(
         fem_plan::units::Check::Warn => UnitsCheck::Warn,
         fem_plan::units::Check::Off => UnitsCheck::Off,
     };
+    hc.units = ucx.table.clone();
     hc.time_unit = ucx.time_unit().to_string();
     // Rates and times in the run's time unit.
     eng.time_unit = ucx.time_unit();

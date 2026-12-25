@@ -163,6 +163,18 @@ fn units_follow_the_check_setting() {
             text(&o)
         );
     }
+    // An alias keeps its name, in values and in the form.
+    let aliases = "[units.aliases]\ndegrees = \"mK\"\n";
+    for (old, new) in [
+        (
+            "on = \"left\"\nvalue = \"280 K\"",
+            "on = \"left\"\nvalue = \"280000 degrees\"",
+        ),
+        ("units = \"K\"", "units = \"degrees\""),
+    ] {
+        let bad = with(HEAT, old, new) + aliases;
+        wrong(&p, &bad, "units.mismatch", &["degrees (10^-3*K)"]);
+    }
     // Same dimension, another scale: the factor is in the message.
     let bad = with(
         HEAT,

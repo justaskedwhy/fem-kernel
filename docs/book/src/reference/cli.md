@@ -20,7 +20,7 @@ plans and runs a problem file, and checks its `[expect]`.
 | `--mem <MEM>` | memory budget: `32G`, `512M` or bytes |
 | `--threads <N>` | worker threads |
 | `--deterministic` | the same bits for any number of threads |
-| `--dev` | allows modules that are not in `modules.lock` or have not passed `fem conform` |
+| `--dev` | for modules that you are writing: see [While you write a module](../writing/testing.md#while-you-write-a-module) |
 | `--validate <LEVEL>` | what the run checks of its own results: `off`, `basic` (the default) or `strict`; see [When a run fails](diagnosis.md) |
 | `--keep-intermediates` | writes the inputs and outputs of every module call to `objects/`, for `fem replay` |
 | `--deny-warnings` | warnings of the plan are errors |
@@ -61,7 +61,9 @@ PATH.
 fem report runs/20261224T061248Z_c4cc216e
 ```
 
-prints the timings, the solver calls and the warnings of a run.
+prints a run stage by stage and module by module: time, memory, bytes moved, the solver calls and
+the warnings. It names the modules whose files are not those of the run before, those that do not
+promise the same result every time, and memory that a module never gave back.
 
 ## fem diagnose
 
@@ -170,7 +172,38 @@ fem test --examples .
 
 `--conformance` is `fem conform` for a folder. `--examples` runs every
 [standard example](../examples/index.md) with the module in its slot. `--level`, `--project`
-and `--module-dir` are as above.
+and `--module-dir` are as above. After the tests of the kernel, `--conformance` runs the programs that
+the module names in [`[tests]`](../writing/manifest.md#tests).
+
+## fem bench
+
+```sh
+fem bench . --refine 4 8
+fem bench --from E06/bdf2
+```
+
+runs a standard example as it is and with your module in its slot, on a mesh cut that many
+times, and prints the time and the memory of each stage side by side. Without a module it measures
+the example alone. The fastest of `--repeat` runs counts, 3 otherwise.
+
+## fem services
+
+```sh
+fem services
+fem services core.vector
+```
+
+lists what a module can ask for with versions, arguments and providers, the services that installed
+modules add included. [Services](services.md) has those of the kernel.
+
+## fem cache
+
+```sh
+fem cache clear
+```
+
+empties `.fem/cache`, where compiled forms, the results of [cached services](../writing/manifest.md#service)
+and what modules put there are kept from run to run. All of it is made again when it is needed.
 
 ## fem modules
 
@@ -179,6 +212,9 @@ and `--module-dir` are as above.
 | `fem modules list` | installed modules and their state in the lock; `--type <TYPE>` shows those of one type and what they do, `--class <CLASS>` the operators of a class, `--hook <HOOK>` those that answer a hook |
 | `fem modules show <ID>` | what a module does: its geometry keys and params with types and defaults, an example, its ports and its own errors |
 | `fem modules add <PATH>` | copies a folder or `git+https://host/repo@tag` to `modules/`, builds it with CMake when it is C++ source, tests it and pins it |
+| `fem modules info <ID>` | where a module is from, whether it may run and why not, its services and its own errors |
+| `fem modules update [<ID>]...` | takes the newest versions: the newest tag in git, or the newest one installed; tests and pins them. `--dry-run` only says what would change, `--to <VERSION>` takes this one |
+| `fem modules attest <MODULE>` | signs the result of the last `fem conform`; see [Publishing a module](../writing/publishing.md#a-signed-test-result) |
 | `fem modules lock` | pins what is installed |
 | `fem modules verify` | compares what is installed with the lock |
 | `fem modules diff <A> <B>` | what changed between two copies |

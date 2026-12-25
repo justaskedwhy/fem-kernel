@@ -67,8 +67,30 @@ E04_stokes = "needs a matrix without zeros on the diagonal"
 ```
 
 Every case is tested on its own. For a formulation module, the weak form in `problem` is what
-its matrices and vectors are compared with, entry by entry. [The manifest](manifest.md) lists
+its matrices and vectors are compared with, entry by entry. When the module computes one of the
+common equations, `form = "laplace"` instead of a problem compares it on triangles, quadrilaterals,
+tetrahedra and hexahedra; `mass`, `elasticity`, `advection`, `neo_hookean` and `fractional` are the
+others. [The manifest](manifest.md) lists
 all keys.
+
+Tests of your own can run with them: `extra` in [`[tests]`](manifest.md#tests) names programs that
+`fem test --conformance` starts after the suite.
+
+## While you write a module
+
+```sh
+fem run problem.toml --dev --module-dir ..
+```
+
+`--dev` runs modules that are not in `modules.lock` or have not passed any tests, and:
+
+- starts a module again when its files change during the run. The next call goes to the new code; a
+  solver is set up again first. What the module kept in memory is gone.
+- writes every message to `protocol.jsonl` in the run folder: who sent it, the call it belongs to and
+  its content. Of an array it has the type and shape, not the numbers.
+- asks a cached service each time.
+
+`[dev] enabled = true` in the problem file does the same. The results are marked as unverified.
 
 ## The standard examples
 

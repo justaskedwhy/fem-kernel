@@ -1,0 +1,1 @@
+inner(grad(u), grad(v))*dx - c*v*dx

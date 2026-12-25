@@ -23,6 +23,7 @@ are generated from these files.
 | `error/catalog.toml` | every error and warning code with its category | constants in `fem_ids::codes` |
 | `examples/valid/`, `examples/invalid/` | samples every reader must accept or reject | used by the golden tests of the kernel and of every SDK |
 | `examples/frames/` | frames of the T1 protocol, recorded from a run: `frames.bin` holds the bytes one after another, `frames.json` says for each who sent it, which message it is and which type its params or result have. Read by fem-transport and every SDK |
+| `examples/pxf/` | PXF objects: `<name>.json` says what is in `<name>.h5`, which the kernel wrote. The kernel, the Python and the C++ SDK read both. `refused/` holds headers no reader may accept |
 
 Each invalid example has a `.expect` file next to it listing the problems it
 must produce, one `code path` per line.

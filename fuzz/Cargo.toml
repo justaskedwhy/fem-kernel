@@ -1,7 +1,10 @@
 # Fuzz targets (cargo-fuzz). Not part of the workspace build; run with
 #   cargo install cargo-fuzz
 #   cargo +nightly fuzz run units_parse
-# Each target must never panic (LLD: fem-units, fem-schema and fem-pxf Tests).
+# or all of them for a minute each, from the files in the repository on:
+#   fuzz/run.sh 60
+# CI builds them on every pull request and runs them every night.
+# Each target must never panic (LLD: the Tests of the crates).
 [package]
 name = "fem-fuzz"
 version = "0.0.0"
@@ -14,6 +17,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 fem-units = { path = "../crates/fem-units" }
+fem-form = { path = "../crates/fem-form" }
 fem-schema = { path = "../crates/fem-schema" }
 fem-pxf = { path = "../crates/fem-pxf", default-features = false }
 fem-shm = { path = "../crates/fem-shm" }
@@ -38,13 +42,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "schema_from_toml"
-path = "fuzz_targets/schema_from_toml.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "pxf_bin"
 path = "fuzz_targets/pxf_bin.rs"
 test = false
@@ -61,6 +58,27 @@ bench = false
 [[bin]]
 name = "transport_message"
 path = "fuzz_targets/transport_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "problem_file"
+path = "fuzz_targets/problem_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest"
+path = "fuzz_targets/manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "weak_form"
+path = "fuzz_targets/weak_form.rs"
 test = false
 doc = false
 bench = false

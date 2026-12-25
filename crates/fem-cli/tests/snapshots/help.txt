@@ -12,6 +12,9 @@ Commands:
   conform   Test a module against its interface (D-050, D-116)
   test      Test a module the way its CI does: the conformance tests, or the standard examples with the module in them (D-050, D-104)
   schema    Export the JSON Schemas and interface descriptors (editors, SDKs)
+  bench     Time and memory of a standard example, stage by stage, as it is and with your modules in it
+  services  The services modules may ask for, with versions and providers (D-115)
+  cache     The artifact cache of a project, in .fem/cache (D-039)
   report    Print a run's report in readable form
   diagnose  What became of a run, why, and what to do next
   replay    Make calls of a run again with what it kept, and compare the results: all of a run with --keep-intermediates, or the one in which a module stopped. Ends with exit code 5 when something else comes out
@@ -106,6 +109,9 @@ Commands:
   verify  Check installed modules against modules.lock
   lock    Pin the installed versions and hashes in modules.lock
   add     Copy a module folder into the project's modules/, pin it and run the basic conformance tests. A C++ module that comes as source is built with CMake first
+  update  Take the newest versions: of a module from git, its newest tag; of another, the newer one that is installed. Pins them and runs the basic conformance tests
+  info    Where a module is from, whether it may run, what it runs on, its services and its own errors
+  attest  Sign the result of the last `fem conform` of a module and put it into its folder as attestation.json, for others who trust your key
   diff    What changed between two copies of a module
   help    Print this message or the help of the given subcommand(s)
 
@@ -185,6 +191,92 @@ Arguments:
   <PATH>  The module folder, or a repository: git+https://host/repo@tag
 
 Options:
+      --project <PROJECT>  Project folder (default: the current folder) [default: .]
+      --module-dir <DIR>   Extra folder to search for modules first
+      --log <LOG>          Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
+  -v, --verbose...         More console output: the log too (-v info, -vv debug, -vvv trace)
+  -q, --quiet...           Less console output (-q errors only, -qq nothing but the result)
+      --color <COLOR>      Colors on the console [default: auto] [possible values: auto, always, never]
+  -h, --help               Print help
+==== fem modules update --help
+Take the newest versions: of a module from git, its newest tag; of another, the newer one that is installed. Pins them and runs the basic conformance tests
+
+Usage: fem modules update [OPTIONS] [IDS]...
+
+Arguments:
+  [IDS]...
+          Only these module ids (default: all of modules.lock)
+
+Options:
+      --to <TO>
+          How far the version may move
+
+          Possible values:
+          - patch: Only fixes: 1.2.3 to 1.2.4
+          - minor: Nothing that breaks: 1.2.3 to 1.3.0
+          - major: Anything
+          
+          [default: minor]
+
+      --dry-run
+          Say what there is and change nothing
+
+      --project <PROJECT>
+          Project folder (default: the current folder)
+          
+          [default: .]
+
+      --module-dir <DIR>
+          Extra folder to search for modules first
+
+      --log <LOG>
+          Console output format: compiler-style text, or JSON lines for scripts and CI
+          
+          [default: pretty]
+          [possible values: pretty, json]
+
+  -v, --verbose...
+          More console output: the log too (-v info, -vv debug, -vvv trace)
+
+  -q, --quiet...
+          Less console output (-q errors only, -qq nothing but the result)
+
+      --color <COLOR>
+          Colors on the console
+          
+          [default: auto]
+          [possible values: auto, always, never]
+
+  -h, --help
+          Print help (see a summary with '-h')
+==== fem modules info --help
+Where a module is from, whether it may run, what it runs on, its services and its own errors
+
+Usage: fem modules info [OPTIONS] <ID>
+
+Arguments:
+  <ID>  The module's id, e.g. fem.ref.box_mesher
+
+Options:
+      --project <PROJECT>  Project folder (default: the current folder) [default: .]
+      --module-dir <DIR>   Extra folder to search for modules first
+      --log <LOG>          Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
+  -v, --verbose...         More console output: the log too (-v info, -vv debug, -vvv trace)
+  -q, --quiet...           Less console output (-q errors only, -qq nothing but the result)
+      --color <COLOR>      Colors on the console [default: auto] [possible values: auto, always, never]
+  -h, --help               Print help
+==== fem modules attest --help
+Sign the result of the last `fem conform` of a module and put it into its folder as attestation.json, for others who trust your key
+
+Usage: fem modules attest [OPTIONS] --key <FILE> --signer <NAME> <MODULE>
+
+Arguments:
+  <MODULE>  The module: its folder, or the id of an installed one
+
+Options:
+      --key <FILE>         The file with your private key
+      --signer <NAME>      Your name, or that of your lab
+      --new-key            Make the key; the file must not be there yet
       --project <PROJECT>  Project folder (default: the current folder) [default: .]
       --module-dir <DIR>   Extra folder to search for modules first
       --log <LOG>          Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
@@ -308,7 +400,7 @@ Test a module the way its CI does: the conformance tests, or the standard exampl
 Usage: fem test [OPTIONS] <--conformance <FOLDER>|--examples <FOLDER>>
 
 Options:
-      --conformance <FOLDER>  The conformance tests of the module in this folder, as `fem conform`
+      --conformance <FOLDER>  The conformance tests of the module in this folder, as `fem conform`, then the programs in `[tests] extra` of its manifest
       --examples <FOLDER>     Every standard example with a slot that the module in this folder fills; each checks its own answer
       --level <LEVEL>         How far the conformance tests go [default: basic] [possible values: basic, strict]
       --project <PROJECT>     Project folder (default: the current folder) [default: .]
@@ -335,6 +427,68 @@ Options:
   -q, --quiet...          Less console output (-q errors only, -qq nothing but the result)
       --color <COLOR>     Colors on the console [default: auto] [possible values: auto, always, never]
   -h, --help              Print help
+==== fem bench --help
+Time and memory of a standard example, stage by stage, as it is and with your modules in it
+
+Usage: fem bench [OPTIONS] [MODULES]...
+
+Arguments:
+  [MODULES]...  Modules to compare with the reference modules: their folders or ids
+
+Options:
+      --from <EXAMPLE>     The example, e.g. E06 or E06_heat/bdf2 (default: the first one that a module has a place in)
+      --refine <REFINE>    How often the mesh is refined, one size each [default: 2 4]
+      --repeat <REPEAT>    Runs of each; the fastest counts [default: 3]
+      --project <PROJECT>  Project folder (default: the current folder) [default: .]
+      --module-dir <DIR>   Extra folder to search for modules first
+      --log <LOG>          Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
+  -v, --verbose...         More console output: the log too (-v info, -vv debug, -vvv trace)
+  -q, --quiet...           Less console output (-q errors only, -qq nothing but the result)
+      --color <COLOR>      Colors on the console [default: auto] [possible values: auto, always, never]
+  -h, --help               Print help
+==== fem services --help
+The services modules may ask for, with versions and providers (D-115)
+
+Usage: fem services [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]  Only this one, or those whose names begin like this, e.g. core.vector
+
+Options:
+      --project <PROJECT>  Project folder (default: the current folder) [default: .]
+      --module-dir <DIR>   Extra folder to search for modules first
+      --log <LOG>          Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
+  -v, --verbose...         More console output: the log too (-v info, -vv debug, -vvv trace)
+  -q, --quiet...           Less console output (-q errors only, -qq nothing but the result)
+      --color <COLOR>      Colors on the console [default: auto] [possible values: auto, always, never]
+  -h, --help               Print help
+==== fem cache --help
+The artifact cache of a project, in .fem/cache (D-039)
+
+Usage: fem cache [OPTIONS] <COMMAND>
+
+Commands:
+  clear  Empty it. What was in it is made again when it is needed
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --log <LOG>      Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
+  -v, --verbose...     More console output: the log too (-v info, -vv debug, -vvv trace)
+  -q, --quiet...       Less console output (-q errors only, -qq nothing but the result)
+      --color <COLOR>  Colors on the console [default: auto] [possible values: auto, always, never]
+  -h, --help           Print help
+==== fem cache clear --help
+Empty it. What was in it is made again when it is needed
+
+Usage: fem cache clear [OPTIONS]
+
+Options:
+      --project <PROJECT>  Project folder (default: the current folder) [default: .]
+      --log <LOG>          Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
+  -v, --verbose...         More console output: the log too (-v info, -vv debug, -vvv trace)
+  -q, --quiet...           Less console output (-q errors only, -qq nothing but the result)
+      --color <COLOR>      Colors on the console [default: auto] [possible values: auto, always, never]
+  -h, --help               Print help
 ==== fem report --help
 Print a run's report in readable form
 

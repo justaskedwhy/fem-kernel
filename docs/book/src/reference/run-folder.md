@@ -9,10 +9,11 @@ given with `--out`. Nothing in it is changed later. It says what ran and what ca
 | `modules.lock` | the lock of the project, when it has one. `run.json` has the versions and hashes in any case |
 | `plan.json` | the plan: the equations as the kernel read them, the tasks, and an estimate of the memory |
 | `run.json` | how it went: status, settings, module calls, steps, `[expect]`, errors, memory |
-| `log.jsonl` | the log, one JSON object per line |
+| `log.jsonl` | the log, one JSON object per line: the findings of the plan, and a span for each stage, module call and service call |
+| `protocol.jsonl` | every message between the kernel and the modules, with `--dev` |
 | `results.h5` | the solution at each output time |
 | `output/` | what the writer made, such as `solution_000000.vtkhdf` |
-| `report.json` | where the time and the memory went, and which methods the solvers used |
+| `report.json` | where the time and the memory went, and which methods the solvers used; `fem report` prints it |
 | `checkpoints/` | for `--resume` |
 | `calls/` | the files that T0 modules get and give |
 | `objects/` | what went into and came out of every module call, with `--keep-intermediates` |
@@ -25,6 +26,21 @@ in and out. `peak_memory` is the most its process has held so far.
 
 Calls of modules to services of the kernel are there too, each with the version of the service
 and who provided it.
+
+## Where time and memory went
+
+`report.json` has under `stages` the seconds of each stage and `peak`, the most memory that the kernel
+and the modules shared while it ran, in bytes. `module_calls` has one entry per module: calls,
+`seconds` inside of it, `around_s` for what the kernel did before and after each call, bytes in and out,
+and `peak_memory` of its process. A module that shares the process of the kernel has the peak of that.
+
+| Entry | |
+|---|---|
+| `changed_modules` | modules whose files are not those of the last run in this project |
+| `nondeterministic` | modules that do not promise the same result every time (`deterministic = false`) |
+| `reloaded` | modules that were started again during the run, with `--dev` |
+| `service_cache` | for each cached service: answers from the cache, and calls that were made |
+| `leases` | how often modules got hold of shared memory, and what they never gave back |
 
 The checks of `[expect]` that need more than one mesh run their own problems, whose results
 are not kept.

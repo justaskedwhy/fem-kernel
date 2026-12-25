@@ -269,6 +269,7 @@ impl Run {
                 mesh.length_unit().canonical(),
                 self.ucx.length_unit().canonical()
             );
+            let msg = self.ucx.table.name_in(&msg);
             if self.ucx.check == fem_plan::units::Check::Error {
                 return Err(ErrorObject::new(codes::UNITS_MISMATCH, msg).with_stage("mesh"));
             }

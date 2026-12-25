@@ -1,0 +1,1 @@
+c*dt_frac(u, 0.5)*v*dx + dt_dist(u, phi, 0, 1)*v*dx + inner(grad(u), grad(v))*dx

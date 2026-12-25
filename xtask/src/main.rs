@@ -3,7 +3,8 @@
 //! ```text
 //! cargo xtask gen     regenerate every generated file from schemas/
 //! cargo xtask check   fail if any generated file differs from what gen would write,
-//!                     or docs/deferred.md does not list what the kernel refuses to run
+//!                     docs/deferred.md does not list what the kernel refuses to run,
+//!                     or docs/audit has a row that no fix-up settled
 //! cargo xtask modules [--release] [--out DIR]
 //!                     build the reference modules and put them where `fem` finds them
 //! ```
@@ -19,6 +20,7 @@
 //! CI runs `check`, so the committed code can never drift from the schemas
 //! (D-070, L-07).
 
+mod audit;
 mod book;
 mod codes;
 mod deferred;
@@ -135,6 +137,7 @@ fn main() -> ExitCode {
             }
             let mut missing = deferred::check(&root);
             missing.extend(codes::check(&root).unwrap_or_else(|e| vec![e]));
+            missing.extend(audit::check(&root));
             for m in &missing {
                 eprintln!("{m}");
             }
@@ -142,6 +145,7 @@ fn main() -> ExitCode {
                 println!("generated code is up to date");
                 println!("docs/deferred.md is up to date");
                 println!("every error code is raised");
+                println!("every row of docs/audit is settled");
                 ExitCode::SUCCESS
             } else if stale.is_empty() {
                 ExitCode::FAILURE

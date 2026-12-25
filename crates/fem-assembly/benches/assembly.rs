@@ -141,11 +141,15 @@ fn measure(ctx: &TaskCtx, n: usize, blocks: &[usize]) {
         );
         // The order of the additions follows the blocks, so the last bits
         // differ between block sizes, but no more than that.
+        // One product is compared, since two matrices do not fit in memory.
+        let x: Vec<f64> = (0..sp.num_dofs()).map(|i| (i as f64).sin()).collect();
+        let product = a.matvec(&x);
+        drop(a);
         match &first {
-            None => first = Some(a.data),
+            None => first = Some(product),
             Some(f) => {
-                let off = f.iter().zip(&a.data).map(|(x, y)| (x - y).abs());
-                assert!(off.fold(0.0, f64::max) < 1e-13);
+                let off = f.iter().zip(&product).map(|(x, y)| (x - y).abs());
+                assert!(off.fold(0.0, f64::max) < 1e-12);
             }
         }
     }
