@@ -496,6 +496,8 @@ fn services_and_benchmarks() {
             "whole run",
         ],
     );
+    let said = p.cli(&["bench", "--refine", "1", "2", "--repeat", "1"]);
+    has(&said, &["128 cells", "512 cells"]);
     let o = p.command(&["bench", "no.such"]).output().unwrap();
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
 }

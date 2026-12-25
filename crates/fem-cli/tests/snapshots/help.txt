@@ -436,16 +436,16 @@ Arguments:
   [MODULES]...  Modules to compare with the reference modules: their folders or ids
 
 Options:
-      --from <EXAMPLE>     The example, e.g. E06 or E06_heat/bdf2 (default: the first one that a module has a place in)
-      --refine <REFINE>    How often the mesh is refined, one size each [default: 2 4]
-      --repeat <REPEAT>    Runs of each; the fastest counts [default: 3]
-      --project <PROJECT>  Project folder (default: the current folder) [default: .]
-      --module-dir <DIR>   Extra folder to search for modules first
-      --log <LOG>          Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
-  -v, --verbose...         More console output: the log too (-v info, -vv debug, -vvv trace)
-  -q, --quiet...           Less console output (-q errors only, -qq nothing but the result)
-      --color <COLOR>      Colors on the console [default: auto] [possible values: auto, always, never]
-  -h, --help               Print help
+      --from <EXAMPLE>      The example, e.g. E06 or E06_heat/bdf2 (default: the first one that a module has a place in)
+      --refine <REFINE>...  How often the mesh is refined, one size each [default: 2 4]
+      --repeat <REPEAT>     Runs of each; the fastest counts [default: 3]
+      --project <PROJECT>   Project folder (default: the current folder) [default: .]
+      --module-dir <DIR>    Extra folder to search for modules first
+      --log <LOG>           Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
+  -v, --verbose...          More console output: the log too (-v info, -vv debug, -vvv trace)
+  -q, --quiet...            Less console output (-q errors only, -qq nothing but the result)
+      --color <COLOR>       Colors on the console [default: auto] [possible values: auto, always, never]
+  -h, --help                Print help
 ==== fem services --help
 The services modules may ask for, with versions and providers (D-115)
 

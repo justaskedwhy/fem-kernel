@@ -77,7 +77,7 @@ pub struct BenchArgs {
     #[arg(long, value_name = "EXAMPLE")]
     from: Option<String>,
     /// How often the mesh is refined, one size each.
-    #[arg(long, value_delimiter = ',', default_values_t = [2, 4])]
+    #[arg(long, value_delimiter = ',', num_args = 1.., default_values_t = [2, 4])]
     refine: Vec<u32>,
     /// Runs of each; the fastest counts.
     #[arg(long, default_value_t = 3)]

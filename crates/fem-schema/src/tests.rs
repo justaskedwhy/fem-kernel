@@ -197,3 +197,19 @@ fn generated_types_are_usable() {
     assert_eq!(m.module.id.as_str(), "org.example.quadtree_mesher");
     assert_eq!(m.entry.driver.len(), 2);
 }
+
+/// Found by fuzzing: the TOML parser names the last byte of the text, which
+/// can be inside a character.
+#[test]
+fn an_error_inside_a_character_has_a_place() {
+    for text in [
+        "a = \"\"\"\nk\0b\u{feff}",
+        "a = \"\"\"\nk\u{feff}",
+        "a = \"é",
+        "é",
+    ] {
+        let e = check_toml::<ProblemFile>("problem.toml", text).unwrap_err();
+        assert!(!e.render("problem.toml", text).is_empty(), "{text:?}");
+    }
+    assert_eq!(crate::load::line_col("a\nbé", 4), (2, 2));
+}
