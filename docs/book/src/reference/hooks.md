@@ -8,6 +8,17 @@ A module can take part in a run in three ways:
 - A *hook* is one fixed point inside a stage where the kernel calls a module. The kernel defines its name, its inputs and its outputs.
 - A *service* is called by other modules, whenever they like.
 
+A hook is of one of two kinds:
+
+| | `answer` | `event` |
+|---|---|---|
+| modules | exactly one | any number, also none |
+| `use` in the problem file | one module | one module, or a list |
+| what they return | the kernel goes on with it | not used, but for errors, which end the run |
+| called | once; `fallback` takes over when it fails | one after another in the order of `use`, all with the same inputs, which they can only read |
+
+A list for an `answer` hook is the error `plan.hook_ambiguous`. With a list, `params` has one table per module id. This version of the kernel has no `event` hook yet.
+
 A module of any type can answer hooks and provide services. One that does nothing else has the type `provider`, which fills no stage.
 
 ```toml
@@ -47,7 +58,7 @@ struct Interp : fem::Provider {
 
 ## `output.interpolate`
 
-Version 1.0. The unknowns at an output time between two steps, from the last accepted states.
+Version 1.0, of the kind `answer`. The unknowns at an output time between two steps, from the last accepted states.
 
 **When:** [output] off_grid = "interpolate" and an output time lies between two steps.
 

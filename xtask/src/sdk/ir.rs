@@ -189,6 +189,8 @@ pub struct Interface {
 #[derive(Clone, Debug)]
 pub struct Hook {
     pub id: String,
+    /// `answer` or `event`.
+    pub kind: String,
     /// When the kernel calls it.
     pub when: String,
     /// Who answers, the first that is there.
@@ -629,6 +631,7 @@ fn hook(name: &str, v: &Value) -> Hook {
     };
     Hook {
         id: text(v, "hook"),
+        kind: text(v, "kind"),
         when: text(v, "when"),
         order: list("order"),
         operation: operation(name.into(), v),

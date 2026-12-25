@@ -21,6 +21,7 @@ mod aux_inputs;
 pub mod compile;
 pub mod conditions;
 pub mod engine;
+pub mod events;
 pub mod exec;
 pub mod expect;
 pub mod files;

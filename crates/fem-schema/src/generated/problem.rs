@@ -907,6 +907,57 @@ impl ::std::str::FromStr for FieldKind {
         }
     }
 }
+#[doc = "The modules at one hook (D-148)"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HookSlot {
+    #[doc = "The module that takes over when this one fails; only of a hook of the kind answer"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub fallback: ::std::option::Option<ModuleRef>,
+    #[doc = "Parameters of the module; with a list in `use`, one table per module id: params.\"mylab.monitor\" = { ... }"]
+    #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
+    pub params: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub timeout: ::std::option::Option<Timeout>,
+    #[doc = "The module, e.g. \"mylab.interp@^1\". A hook of the kind event takes a list too; the kernel calls its modules in this order"]
+    #[serde(rename = "use")]
+    pub use_: HookSlotUse,
+}
+#[doc = "The module, e.g. \"mylab.interp@^1\". A hook of the kind event takes a list too; the kernel calls its modules in this order"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(untagged)]
+pub enum HookSlotUse {
+    ModuleRef(ModuleRef),
+    Array(::std::vec::Vec<ModuleRef>),
+}
+impl ::std::convert::From<ModuleRef> for HookSlotUse {
+    fn from(value: ModuleRef) -> Self {
+        Self::ModuleRef(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<ModuleRef>> for HookSlotUse {
+    fn from(value: ::std::vec::Vec<ModuleRef>) -> Self {
+        Self::Array(value)
+    }
+}
 #[doc = "One table per hook"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -928,7 +979,7 @@ pub struct HooksOutput {
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub interpolate: ::std::option::Option<Slot>,
+    pub interpolate: ::std::option::Option<HookSlot>,
 }
 #[doc = "Initial data for one field: value, rate, d2, ... and method (D-036)"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]

@@ -19,6 +19,8 @@ pub struct Hook {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub inputs: ::std::option::Option<Ports>,
+    #[doc = "answer: one module, whose outputs the kernel uses. event: any number of modules, called one after another in the order of the problem file, all with the same inputs; what they return is not used, and an error of one ends the run (D-148)"]
+    pub kind: HookKind,
     #[doc = "Who answers: the first of these that is there"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub order: ::std::vec::Vec<::std::string::String>,
@@ -26,8 +28,13 @@ pub struct Hook {
     #[doc = "Plain JSON values next to the ports"]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub params: ::std::collections::HashMap<::std::string::String, ::std::string::String>,
-    #[doc = "The module that answers when nothing else is chosen, as id@range"]
-    pub reference: ::std::string::String,
+    #[doc = "The module that answers when nothing else is chosen, as id@range; only of an answer hook"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub reference: ::std::option::Option<::std::string::String>,
     pub summary: ::std::string::String,
     #[doc = "When the kernel calls it"]
     pub when: ::std::string::String,
@@ -88,6 +95,57 @@ impl<'de> ::serde::Deserialize<'de> for HookHook {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+#[doc = "answer: one module, whose outputs the kernel uses. event: any number of modules, called one after another in the order of the problem file, all with the same inputs; what they return is not used, and an error of one ends the run (D-148)"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum HookKind {
+    #[serde(rename = "answer")]
+    Answer,
+    #[serde(rename = "event")]
+    Event,
+}
+impl ::std::convert::TryFrom<&str> for HookKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for HookKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for HookKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Answer => f.write_str("answer"),
+            Self::Event => f.write_str("event"),
+        }
+    }
+}
+impl ::std::str::FromStr for HookKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "answer" => Ok(Self::Answer),
+            "event" => Ok(Self::Event),
+            _ => Err("invalid value".into()),
+        }
     }
 }
 #[doc = "port name = type, as in an interface descriptor"]

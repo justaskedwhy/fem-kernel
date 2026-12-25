@@ -172,6 +172,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "plan.not_supported"          = { category = "unsupported", from = "D-136", meaning = "Something the design has and this kernel does not do yet; docs/deferred.md lists each case" }
 "plan.module_missing"         = { category = "invalid_params", from = "D-087", meaning = "use does not resolve to an installed module" }
 "plan.hook_missing"           = { category = "unsupported", from = "D-145", meaning = "No module answers a hook that the run needs, or the one chosen for it does not" }
+"plan.hook_ambiguous"         = { category = "invalid_params", from = "D-148", meaning = "More than one module for a hook that takes the answer of one" }
 "plan.port_mismatch"          = { category = "invalid_input", from = "D-014", meaning = "Ports cannot be wired" }
 "plan.operator_ambiguous"     = { category = "invalid_params", from = "D-139", meaning = "A weak form names an operator that more than one module provides" }
 "plan.span"                   = { category = "invalid_input", from = "D-014", meaning = "Span overlaps or is not contiguous" }
@@ -1003,6 +1004,20 @@ after = '''
 use = "fem.ref.interp@^1"
 '''
 related = ["plan.module_missing", "plan.service_missing"]
+
+[explain."plan.hook_ambiguous"]
+causes = ["`use` in [hooks.<name>] is a list, and the hook is of the kind answer: the kernel uses what one module returns"]
+fix = "Name one module. To go on with a second one when the first fails, use `fallback`. `fem keys hooks` shows the kind of each hook; only those of the kind event take a list."
+before = '''
+[hooks.output.interpolate]
+use = ["fem.ref.interp@^1", "mylab.interp@^1"]
+'''
+after = '''
+[hooks.output.interpolate]
+use = "mylab.interp@^1"
+fallback = "fem.ref.interp@^1"
+'''
+related = ["plan.hook_missing"]
 
 [explain."plan.operator_ambiguous"]
 causes = ["Two installed modules provide an operator of the same name, and the weak form uses it"]

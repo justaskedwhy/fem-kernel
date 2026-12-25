@@ -9,7 +9,8 @@ use fem_host::{Host, ModuleRecord};
 use fem_ids::{codes, warnings};
 use fem_mesh::{OrderingTable, Orderings, RefCell, RefCellRegistry};
 use fem_schema::generated::problem::{
-    ConstraintKind, ConvergenceVary, Eigen, OutputTimes, ProblemFile, Slot,
+    ConstraintKind, ConvergenceVary, Eigen, HookSlot, HookSlotUse, ModuleRef, OutputTimes,
+    ProblemFile, Slot,
 };
 use fem_schema::{ErrorObject, Severity, closest, suggest};
 use serde_json::{Map, Value as Json, json};
@@ -785,8 +786,12 @@ fn interpolate(
             return None;
         }
     }
-    let reference = fem_schema::hook::descriptor(HOOK).map(|h| h.reference.as_str());
+    let reference = fem_schema::hook::descriptor(HOOK).and_then(|h| h.reference.as_deref());
     let default = module_slot(reference?);
+    let given = match given {
+        Some(g) => Some(one_answer(HOOK, g, d)?),
+        None => None,
+    };
     let with = || {
         let all = host.registry().modules().filter(|m| m.hook(HOOK).is_some());
         let all: Vec<String> = all.map(ModuleRecord::label).collect();
@@ -804,7 +809,7 @@ fn interpolate(
         x.notes.push(with());
         return None;
     }
-    let s = given.unwrap_or(&default);
+    let s = given.as_ref().unwrap_or(&default);
     let u = slot(host, s, SLOT, "solve", ANY, d)?;
     // Those that may take over have to answer the hook as well.
     for r in std::iter::once(&u.module_ref).chain(&u.fallback) {
@@ -823,6 +828,86 @@ fn interpolate(
         }
     }
     of(u)
+}
+
+/// The table of an `answer` hook: one module.
+fn one_answer(hook: &str, h: &HookSlot, d: &mut Diags) -> Option<Slot> {
+    let use_ = match &h.use_ {
+        HookSlotUse::ModuleRef(m) => m.clone(),
+        HookSlotUse::Array(all) => {
+            let names: Vec<&str> = all.iter().map(|m| m.as_str()).collect();
+            let m = format!(
+                "the kernel uses the answer of one module at {hook}, and use names {}: {}",
+                names.len(),
+                names.join(", ")
+            );
+            let x = d.error(codes::PLAN_HOOK_AMBIGUOUS, &format!("hooks.{hook}.use"), m);
+            x.help = Some(format!(
+                "name one module, use = \"{}\"; `fallback` can name a second one for when it fails",
+                names[0]
+            ));
+            return None;
+        }
+    };
+    Some(Slot {
+        use_,
+        timeout: h.timeout.clone(),
+        params: h.params.clone(),
+        fallback: h.fallback.clone(),
+    })
+}
+
+/// The modules that hear of an `event` hook, in the order of the problem
+/// file, as the slots `hooks.<hook>[k]` (D-148).
+pub fn subscribers(host: &Host, hook: &str, h: &HookSlot, d: &mut Diags) -> Vec<SlotUse> {
+    let place = format!("hooks.{hook}");
+    if h.fallback.is_some() {
+        let m = "`fallback` has no use at a hook of the kind event: every module of `use` is called";
+        d.error(codes::PLAN_UNUSED_KEY, &format!("{place}.fallback"), m);
+    }
+    let (all, many): (&[ModuleRef], bool) = match &h.use_ {
+        HookSlotUse::ModuleRef(m) => (std::slice::from_ref(m), false),
+        HookSlotUse::Array(l) => (l, true),
+    };
+    let id = |m: &ModuleRef| m.split('@').next().unwrap_or_default().to_string();
+    for k in h.params.keys().filter(|_| many) {
+        if !all.iter().any(|m| id(m) == **k) {
+            let m = format!("params has a table for {k}, which `use` does not name");
+            d.error(codes::PLAN_UNUSED_KEY, &format!("{place}.params"), m);
+        }
+    }
+    let mut out = Vec::new();
+    for (k, m) in all.iter().enumerate() {
+        let params = match many {
+            false => h.params.clone(),
+            true => match h.params.get(&id(m)) {
+                None => Map::new(),
+                Some(Json::Object(p)) => p.clone(),
+                Some(_) => {
+                    let e = format!("the params of {} must be a table", id(m));
+                    d.error(codes::PLAN_BAD_VALUE, &format!("{place}.params"), e);
+                    continue;
+                }
+            },
+        };
+        let s = Slot {
+            use_: m.clone(),
+            timeout: h.timeout.clone(),
+            params,
+            fallback: None,
+        };
+        let name = format!("{place}[{k}]");
+        let Some(u) = slot(host, &s, &name, "event", ANY, d) else {
+            continue;
+        };
+        if u.record.hook(hook).is_none() {
+            let m = format!("{} does not provide the hook {hook}", u.record.label());
+            d.error(codes::PLAN_HOOK_MISSING, &format!("{place}.use"), m);
+            continue;
+        }
+        out.push(u);
+    }
+    out
 }
 
 /// `off_grid = "interpolate"`.

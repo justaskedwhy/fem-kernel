@@ -1,0 +1,8 @@
+# What it does for the kernel: `fem keys hooks` lists the hooks and what each one asks.
+[[provides.hook]]
+name = "output.interpolate"
+states = 2                      # how many accepted states the kernel keeps for it
+
+[parameters]
+type = "object"
+additionalProperties = false

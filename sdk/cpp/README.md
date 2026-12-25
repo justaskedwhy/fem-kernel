@@ -14,7 +14,8 @@ fem new --lang cpp linalg mylab.my_solver
 ```
 
 makes the folder `mylab.my_solver` with a manifest, a small working solver, a test and a
-README. Any of the 14 module types can stand in the place of `linalg`.
+README. Any of the 14 module types can stand in the place of `linalg`, and
+`provider` for a module that only answers [hooks](../../docs/book/src/reference/hooks.md).
 
 ## A complete module
 

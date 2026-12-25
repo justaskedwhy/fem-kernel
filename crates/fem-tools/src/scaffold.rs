@@ -296,9 +296,11 @@ mod tests {
             .into_iter()
             .filter_map(|(p, _)| Some(p.strip_prefix("iface/")?.split_once('/')?.0.to_owned()))
             .collect();
+        // Fills no stage, so it has no interface (D-147).
+        types.push("provider".into());
         types.sort();
         types.dedup();
-        assert_eq!(types.len(), 14, "{types:?}");
+        assert_eq!(types.len(), 15, "{types:?}");
 
         for language in [Language::Python, Language::Cpp] {
             assert_eq!(template_types(&sdk(language)).unwrap(), types);
@@ -314,7 +316,7 @@ mod tests {
             }
             let path = fem_host::SearchPath::of_project(tmp.path(), &[tmp.path().into()], true);
             let found = fem_host::Registry::scan(&path).unwrap();
-            assert_eq!(found.modules().count(), 14);
+            assert_eq!(found.modules().count(), 15);
         }
     }
 

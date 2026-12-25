@@ -8,7 +8,7 @@ fem new --lang python linalg mylab.my_solver
 fem new --lang cpp time_integrator mylab.my_scheme
 ```
 
-The id is `<publisher>.<name>`; every one of the 14 [module types](../types/index.md) can
+The id is `<publisher>.<name>`; every one of the 14 [module types](../types/index.md), and `provider`, can
 stand in the second place. Look for `TODO` in the code, and climb five rungs, each slower
 and more thorough than the one before:
 

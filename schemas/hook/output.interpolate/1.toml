@@ -1,5 +1,6 @@
 # output.interpolate/1: the solution between two steps (D-103, D-145).
 hook      = "output.interpolate/1.0"
+kind      = "answer"
 summary   = "The unknowns at an output time between two steps, from the last accepted states"
 when      = "[output] off_grid = \"interpolate\" and an output time lies between two steps"
 reference = "fem.ref.interp@^1"

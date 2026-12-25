@@ -34,10 +34,11 @@ struct Field;
 struct SpaceSettings;
 struct Time;
 struct Equations;
-struct Slot;
-struct Adapt;
+struct HookSlot;
 struct HooksOutput;
 struct Hooks;
+struct Slot;
+struct Adapt;
 struct SlotOptional;
 struct Span;
 struct Units;
@@ -469,6 +470,40 @@ struct Equations {
     json to_json() const;
 };
 
+/// The modules at one hook (D-148)
+struct HookSlot {
+    /// The module that takes over when this one fails; only of a hook of the kind answer
+    std::optional<ModuleRef> fallback{};
+    /// Parameters of the module; with a list in `use`, one table per module id: params."mylab.monitor" = { ... }
+    std::optional<std::map<std::string, json>> params{};
+    std::optional<Timeout> timeout{};
+    /// The module, e.g. "mylab.interp@^1". A hook of the kind event takes a list too; the kernel calls its modules in this order
+    std::variant<ModuleRef, std::vector<ModuleRef>> use{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static HookSlot parse(const json& j, const std::string& at = "HookSlot");
+    json to_json() const;
+};
+
+/// The hooks of the output
+struct HooksOutput {
+    /// The values at an output time between two steps, with [output] off_grid = "interpolate". Without this table the time integrator answers when it provides the hook, else fem.ref.interp
+    std::optional<HookSlot> interpolate{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static HooksOutput parse(const json& j, const std::string& at = "HooksOutput");
+    json to_json() const;
+};
+
+/// One table per hook
+struct Hooks {
+    std::optional<HooksOutput> output{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static Hooks parse(const json& j, const std::string& at = "Hooks");
+    json to_json() const;
+};
+
 /// A pipeline slot filled by one module
 struct Slot {
     /// The module that takes over when this one fails
@@ -500,25 +535,6 @@ struct Adapt {
 
     /// Reads and checks it; throws `schema.invalid`.
     static Adapt parse(const json& j, const std::string& at = "Adapt");
-    json to_json() const;
-};
-
-/// The hooks of the output
-struct HooksOutput {
-    /// The values at an output time between two steps, with [output] off_grid = "interpolate". Without this table the time integrator answers when it provides the hook, else fem.ref.interp
-    std::optional<Slot> interpolate{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static HooksOutput parse(const json& j, const std::string& at = "HooksOutput");
-    json to_json() const;
-};
-
-/// One table per hook
-struct Hooks {
-    std::optional<HooksOutput> output{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static Hooks parse(const json& j, const std::string& at = "Hooks");
     json to_json() const;
 };
 

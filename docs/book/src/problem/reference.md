@@ -76,7 +76,18 @@ The hooks of the output.
 
 | Key | Value | |
 |---|---|---|
-| `interpolate` | [Slot](#slot) | The values at an output time between two steps, with [output] off_grid = "interpolate". Without this table the time integrator answers when it provides the hook, else fem.ref.interp |
+| `interpolate` | [HookSlot](#hookslot) | The values at an output time between two steps, with [output] off_grid = "interpolate". Without this table the time integrator answers when it provides the hook, else fem.ref.interp |
+
+## HookSlot
+
+The modules at one hook.
+
+| Key | Value | |
+|---|---|---|
+| `use` (required) | [ModuleRef](#moduleref) or list of [ModuleRef](#moduleref) | The module, e.g. "mylab.interp@^1". A hook of the kind event takes a list too; the kernel calls its modules in this order |
+| `timeout` | [Timeout](#timeout) |  |
+| `params` | table | Parameters of the module; with a list in `use`, one table per module id: params."mylab.monitor" = { ... } |
+| `fallback` | [ModuleRef](#moduleref) | The module that takes over when this one fails; only of a hook of the kind answer |
 
 ## ModuleRef
 
