@@ -257,6 +257,11 @@ fn toml_has_only_keys_that_exist() {
                 continue;
             }
         };
+        // The file of trusted signers has one table and no schema.
+        let signers = v.get("signers").and_then(Value::as_object);
+        if signers.is_some_and(|s| s.values().all(Value::is_string)) {
+            continue;
+        }
         let is_manifest =
             v.get("module").is_some() || v.get("id").is_some() || b.page.starts_with("writing/");
         let schema = if is_manifest { &manifest } else { &problem };

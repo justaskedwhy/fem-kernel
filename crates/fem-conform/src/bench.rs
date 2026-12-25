@@ -287,7 +287,9 @@ pub fn bench(
     };
     let files = candidates(o.example.as_deref())?;
     // Which example each module goes into; several may share one.
-    let mut plan: Vec<(String, Table, Vec<(&ModuleRecord, Table)>)> = Vec::new();
+    // An example, its problem, and each module with the problem that has it.
+    type Row<'a> = (String, Table, Vec<(&'a ModuleRecord, Table)>);
+    let mut plan: Vec<Row> = Vec::new();
     if records.is_empty() {
         let (dir, file) = files[0];
         plan.push((label(dir, file), problem(dir, file), vec![]));

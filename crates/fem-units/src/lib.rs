@@ -327,8 +327,9 @@ impl UnitTable {
         }
         let part = |c: char| c.is_alphanumeric() || "*^-/_".contains(c);
         let named = |word: &str| {
-            let a = self.aliases.iter().find(|a| a.unit.canonical() == word)?;
-            Some(format!("{} ({word})", a.name)).filter(|_| a.unit != Unit::ONE)
+            let mut known = self.aliases.iter().filter(|a| a.unit != Unit::ONE);
+            let a = known.find(|a| a.unit.canonical() == word)?;
+            Some(format!("{} ({word})", a.name))
         };
         let mut out = String::with_capacity(message.len());
         let mut rest = message;

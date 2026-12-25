@@ -415,6 +415,11 @@ pub(crate) fn task_result<R>(r: Result<Res<R>, TaskError>) -> Res<R> {
     }
 }
 
+/// The span of a node in the log; its end has the time it took.
+fn stage_span(node: &Node) -> tracing::Span {
+    tracing::info_span!(target: "exec", "exec.stage", id = %node.id, node = %node.name, stage = node.stage)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -619,9 +624,4 @@ mod tests {
         assert_eq!(f.next_use("nothing", 7), None);
         assert_eq!(up.next_use("w", 7), Some(9));
     }
-}
-
-/// The span of a node in the log; its end has the time it took.
-fn stage_span(node: &Node) -> tracing::Span {
-    tracing::info_span!(target: "exec", "exec.stage", id = %node.id, node = %node.name, stage = node.stage)
 }

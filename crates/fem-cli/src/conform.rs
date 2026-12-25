@@ -294,6 +294,7 @@ fn run_examples(con: &Console, folder: &Path) -> i32 {
 }
 
 /// `fem bench`.
+#[allow(clippy::result_large_err)] // the usual error object
 pub fn bench(con: &Console, a: &BenchArgs) -> i32 {
     use fem_conform::bench;
     let s = scope(&a.scope);

@@ -1,5 +1,7 @@
 //! Hooks of the kind `event` (D-148), with one that only this test has.
 
+#![allow(clippy::result_large_err)]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

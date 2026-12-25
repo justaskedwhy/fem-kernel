@@ -61,3 +61,13 @@ description lists the deviations in full.
 | 59 | interfaces-and-services | mesh_transform output `parent` (required for refine and coarsen) | done | built in fix-up 5 with the adaptive loop, found without a row by this check |
 | 60 | interfaces-and-services | mesh_transform output `constraints` (hanging nodes) | done | built in fix-up 5 for unknowns at the mesh nodes, found without a row by this check; the rest is in docs/deferred.md |
 | 241 | sdks-and-docs | C++ library: load the pack meshes for unit tests | done | built in fix-up 5 (`fem/testing` fixtures), found without a row by this check |
+
+## Items without an audit row
+
+| Source | Item | Status | Notes |
+|---|---|---|---|
+| D-147 | `fem new` template for provider modules | done | Python and C++, answers `output.interpolate` |
+| D-148 | Hook kinds `answer` and `event`, `plan.hook_ambiguous` | done | `kind` in the hook descriptor, `use` takes a list for events, `fem keys hooks` shows the kind; a test hook checks the order of the calls and that each gets the same input |
+| Fix-up 5 | Polygons in the quadrature suite | done | polygon3, 5 and 6 against exact moments |
+| Fix-up 6, item 1 | Hash-change report (D-105) | done | see above |
+| Fix-up 6, item 7 | Completeness check | done | `cargo xtask check` compares docs/audit/rows.md with the tables of fix-ups 3 to 6 |

@@ -214,7 +214,7 @@ and what modules put there are kept from run to run. All of it is made again whe
 | `fem modules add <PATH>` | copies a folder or `git+https://host/repo@tag` to `modules/`, builds it with CMake when it is C++ source, tests it and pins it |
 | `fem modules info <ID>` | where a module is from, whether it may run and why not, its services and its own errors |
 | `fem modules update [<ID>]...` | takes the newest versions: the newest tag in git, or the newest one installed; tests and pins them. `--dry-run` only says what would change, `--to <VERSION>` takes this one |
-| `fem modules attest <MODULE>` | signs the result of the last `fem conform`; see [Publishing a module](../writing/publishing.md#a-signed-test-result) |
+| `fem modules attest <MODULE>` | signs the result of the last `fem conform` with the key in the file `--key`, or a `--new-key` made there, for `--signer`; see [Publishing a module](../writing/publishing.md#a-signed-test-result) |
 | `fem modules lock` | pins what is installed |
 | `fem modules verify` | compares what is installed with the lock |
 | `fem modules diff <A> <B>` | what changed between two copies |

@@ -1,6 +1,6 @@
 # Fix-up 5: operators, diagnosis, adaptive runs, SDKs
 
-What became of the rows of `rows.md` in pull request 13 and 14.
+What became of the rows of `rows.md` in pull requests 13 and 14.
 
 | Rows | Part of the audit | Item | Status | Notes |
 |---|---|---|---|---|

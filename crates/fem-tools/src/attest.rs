@@ -44,7 +44,7 @@ fn hex(b: &[u8]) -> String {
 fn unhex(s: &str) -> Option<Vec<u8>> {
     let s = s.trim();
     let two = |k: usize| u8::from_str_radix(s.get(k..k + 2)?, 16).ok();
-    let even = s.len().is_multiple_of(2);
+    let even = s.len() % 2 == 0;
     even.then(|| (0..s.len()).step_by(2).map(two).collect())?
 }
 

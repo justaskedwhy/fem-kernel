@@ -759,7 +759,7 @@ fn a_solve_with_hanging_nodes_is_exact() {
             assert!(hanging >= 2, "order {order}: {hanging} hanging rows");
             let x = sp.dofmap().dof_coords().unwrap();
             for (d, x) in x.iter().enumerate() {
-                let on = |v: f64| v < 1e-12 || v > 2.0 - 1e-12;
+                let on = |v: f64| v.min(2.0 - v) < 1e-12;
                 if on(x[0]) || on(x[1]) {
                     bc.push(d as i32, &[], Some(exact(*x)));
                 }
