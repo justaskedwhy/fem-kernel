@@ -1333,7 +1333,7 @@ fn elements_with_vector_values_are_refused() {
         assert!(s.contains("plan.not_supported"), "{s}");
         assert!(s.contains("not supported yet by the assembly"), "{s}");
     };
-    // By the manifest, while planning: no module has started.
+    // By the manifest, while planning: the module has not started.
     for (says, map) in [
         (
             "mapping = \"contravariant_piola\"",
@@ -1348,7 +1348,9 @@ fn elements_with_vector_values_are_refused() {
         assert!(text(&o).contains(map), "{}", text(&o));
         let run = std::fs::read(p.path().join("runs/said/run.json")).unwrap();
         let run: Value = serde_json::from_slice(&run).unwrap();
-        assert_eq!(run["calls"].as_array().map(Vec::len), Some(0));
+        let calls = run["calls"].as_array().expect("calls").to_vec();
+        let own = |c: &&Value| c["module"].as_str().is_some_and(|m| m.starts_with("test."));
+        assert_eq!(calls.iter().filter(own).count(), 0, "{calls:?}");
     }
     // A manifest that does not say it: by what the module answers, before
     // anything is assembled.

@@ -635,7 +635,11 @@ mod tests {
             let r = m.run("solve", json!({}), rhs).unwrap();
             assert!(iterations(&r) < 200);
             let rep = r.output("report");
-            assert_eq!(rep.meta()["method"], "CG, AMG");
+            let method = rep.meta()["method"].as_str().unwrap();
+            assert!(
+                method.starts_with("CG, smoothed-aggregation AMG"),
+                "{method}"
+            );
             let x = r.output("solution").f64("values").unwrap().to_vec();
             let rel = norm(&residual(&a, &b, &x)) / norm(&b);
             assert!(rel < 1e-7, "{rel:.2e}");
@@ -647,7 +651,7 @@ mod tests {
     #[test]
     fn says_what_it_will_need() {
         let bytes = |set: Value, symmetric: bool| {
-            let p = json!({"n": 1e5, "nnz": 2e6, "dim": 2, "symmetric": symmetric});
+            let p = json!({"n": 100_000, "nnz": 2_000_000, "dim": 2, "symmetric": symmetric});
             let mut m = Loaded::<CgAmg>::new(set).unwrap();
             let r = m.run("estimate", p, vec![]).unwrap();
             r.json["estimate"]["bytes"].as_f64().unwrap()

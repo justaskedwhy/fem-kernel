@@ -548,12 +548,13 @@ fn time_loop(g: &mut TaskGraph, i: &Inputs<'_>, t: &Times) {
     g.repeat("time_loop", "solve", control, b);
 }
 
-/// Newton's iteration on the whole form (D-101).
 /// The solve of a stationary form at one time: once for a linear one
-/// (D-152), else Newton's method.
+/// (D-152), else Newton's method on the whole form (D-101).
 fn newton(g: &mut TaskGraph, i: &Inputs<'_>) {
     if i.forms.linear {
-        let from = ["state", "load", "plans", "pattern"];
+        // One after the other, as in the loop: the matrix is most of the
+        // work and gets all the cores.
+        let from = ["state", "load", "plans", "pattern", "residual"];
         g.kernel("residual", "assemble", &from[..3], &["residual"]);
         g.kernel("jacobian", "assemble", &from, &["jacobian"]);
         if let Some(u) = i.pipe.linalg.get(LINALG) {

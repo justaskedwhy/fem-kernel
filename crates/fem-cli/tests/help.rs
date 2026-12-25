@@ -340,15 +340,16 @@ fn a_run_ends_with_its_key_numbers() {
         lines[2],
         &["solver default: fem.ref.direct@", "Cholesky", "1 solve"],
     );
-    assert_eq!(lines[3], "size: 16 cells, 25 unknowns");
-    assert_eq!(lines[4], "errors 0, warnings 0");
-    assert!(lines[5].starts_with("run ok: "), "{said}");
+    assert_eq!(lines[3], "linear: 1 solve");
+    assert_eq!(lines[4], "size: 16 cells, 25 unknowns");
+    assert_eq!(lines[5], "errors 0, warnings 0");
+    assert!(lines[6].starts_with("run ok: "), "{said}");
     let whole = p.path().join("runs/a");
     assert!(
-        lines[5].ends_with(&format!(": {}", whole.display())),
+        lines[6].ends_with(&format!(": {}", whole.display())),
         "{said}"
     );
-    assert_eq!(lines.len(), 6);
+    assert_eq!(lines.len(), 7);
 
     let quiet = ok(p.path(), &["run", "p.toml", "--out", "b", "-q"]);
     assert!(!quiet.contains("solver"), "{quiet}");
@@ -983,7 +984,12 @@ fn slips_are_named() {
 fn view_shows_the_deformed_shape() {
     let dir = tempfile::tempdir().unwrap();
     let e3 = example("E03_cooks_membrane/problem.toml");
-    let e3 = &e3[..e3.find("[expect").unwrap()];
+    let mesh = support::root().join("examples/E03_cooks_membrane/cook.msh");
+    let e3 = with(
+        &e3[..e3.find("[expect").unwrap()],
+        "cook.msh",
+        mesh.to_str().unwrap(),
+    );
     std::fs::write(dir.path().join("p.toml"), e3).unwrap();
     ok(dir.path(), &["run", "p.toml", "--out", "r"]);
     let view = |args: &[&str]| {

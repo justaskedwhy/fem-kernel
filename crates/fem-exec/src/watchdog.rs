@@ -61,6 +61,8 @@ pub(crate) struct Watched {
     pub folder: RunFolder,
     /// The fields of run.json known at the start.
     pub record: Value,
+    /// What the plan warned about.
+    pub diags: Diags,
     pub last_words: LastWords,
 }
 
@@ -213,7 +215,7 @@ impl Shared {
         total += shared;
         let modules: u64 = by.values().sum();
         let mut by: Vec<_> = by.into_iter().filter(|x| x.1 > 0).collect();
-        by.sort_by(|a, b| b.1.cmp(&a.1));
+        by.sort_by_key(|x| std::cmp::Reverse(x.1));
         by.truncate(2);
         by.push(("the kernel".into(), total.saturating_sub(modules)));
         st.peak = st.peak.max(total);
@@ -311,6 +313,9 @@ impl Shared {
         let budget = &self.run.budget;
         let warned = self.run.host.warnings();
         let notes = |l: &[ErrorObject]| l.iter().map(crate::exec::note).collect::<Vec<_>>();
+        let planned = self.run.diags.of(fem_schema::Severity::Warning);
+        let mut warnings: Vec<Value> = planned.map(crate::exec::plan_note).collect();
+        warnings.extend(notes(&warned));
         let memory = json!({
             "budget": budget.limit(), "peak": budget.peak(), "process_peak": st.peak,
         });
@@ -319,7 +324,7 @@ impl Shared {
         run["status"] = json!(status.name());
         run["exit_code"] = json!(status.exit_code());
         run["memory"] = memory.clone();
-        run["warnings"] = json!(notes(&warned));
+        run["warnings"] = json!(warnings);
         run["errors"] = json!(notes(std::slice::from_ref(&e)));
         let report = json!({
             "status": status.name(), "wall_s": self.started.elapsed().as_secs_f64(),
@@ -335,7 +340,7 @@ impl Shared {
         Outcome {
             status,
             run_dir: Some(self.run.folder.root.clone()),
-            diags: Diags::default(),
+            diags: self.run.diags.clone(),
             errors: vec![e],
             warnings: warned,
             expect: vec![],

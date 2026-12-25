@@ -249,7 +249,7 @@ fn the_fourteen_descriptors() {
     }
     let linalg = fem_schema::iface::descriptor("linalg/1").unwrap();
     let ops: Vec<&str> = linalg.operation.iter().map(|o| o.name.as_str()).collect();
-    assert_eq!(ops, ["setup", "solve", "eigen"]);
+    assert_eq!(ops, ["setup", "solve", "eigen", "estimate"]);
 }
 
 fn batch_validator() -> jsonschema::Validator {

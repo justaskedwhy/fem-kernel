@@ -215,6 +215,7 @@ pub fn drive(
             cancel,
             folder: run.folder.clone(),
             record: run.record_start(),
+            diags: run.d.clone(),
             last_words,
         })
     });
@@ -628,7 +629,7 @@ fn log_all(d: &Diags) {
 }
 
 /// A finding of the plan phase, for run.json.
-fn plan_note(d: &fem_schema::Diagnostic) -> Value {
+pub(crate) fn plan_note(d: &fem_schema::Diagnostic) -> Value {
     let mut v = json!({"code": d.code.as_str(), "message": d.message});
     if !d.path.is_empty() {
         v["at"] = json!(d.path);

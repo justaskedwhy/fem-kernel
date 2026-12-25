@@ -824,7 +824,7 @@ fn a_linear_problem_is_solved_once() {
     assert!((least / -5666.6 - 1.0).abs() < 0.02, "{least}");
     let report = run_json(&p, "direct");
     let solves = report["calls"].as_array().unwrap().iter();
-    let solves = solves.filter(|c| c["method"] == "solve" || c["operation"] == "solve");
+    let solves = solves.filter(|c| c["method"] == "run:solve");
     assert_eq!(solves.count(), 1);
 }
 
@@ -837,7 +837,7 @@ fn the_solvers_reach_their_default_tolerances() {
     let r = p.run("amg", &amg);
     let text = r["linalg"].to_string();
     assert!(
-        text.contains("CG, AMG") && !text.contains("GMRES"),
+        text.contains("aggregation AMG") && !text.contains("GMRES"),
         "{text}"
     );
     let load = "q = { expr = [\"0\", \"-1\"] }\n";
@@ -851,7 +851,7 @@ fn the_solvers_reach_their_default_tolerances() {
     let modes = format!("{modes}[linalg.eigen]\nuse = \"fem.ref.eigen@^1\"\n");
     let (said, code) = says(&p, "modes", &modes, &[]);
     assert_eq!(code, 0, "{said}");
-    has(&said, &["0.0002711", "0.0097"]);
+    has(&said, &["2.711080e-4", "0.009742", "0.067468"]);
 }
 
 /// Newton that can get no further because of round-off is done, and says so

@@ -697,14 +697,20 @@ mod tests {
         let cube = json!({"shape": "cube"});
         assert!(check(cube.clone(), json!({"cells": 2, "cell": "tet"})).is_empty());
         let l = check(cube.clone(), json!({"cells": 2, "cell": "quad"}));
-        assert_eq!(l, ["cell: quad does not fit a 3D shape"]);
+        assert_eq!(
+            l,
+            ["params.cell: quad does not fit a 3D shape; take tet or hex"]
+        );
         let l = check(
             json!({"shape": "square"}),
             json!({"cells": 2, "cell": "hex"}),
         );
-        assert_eq!(l, ["cell: hex does not fit a 2D shape"]);
+        assert_eq!(
+            l,
+            ["params.cell: hex does not fit a 2D shape; take tri or quad"]
+        );
         let l = check(cube, json!({"cells": [2, 2]}));
-        assert!(l.len() == 1 && l[0].starts_with("cells: "), "{l:?}");
+        assert!(l.len() == 1 && l[0].starts_with("params.cells: "), "{l:?}");
         let l = check(
             json!({"shape": "square", "size": "-1 m"}),
             json!({"cells": 2}),

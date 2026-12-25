@@ -120,7 +120,7 @@ fn closed_early(text: &str, line: usize, col: usize) -> bool {
     ended.ends_with('"')
         && !ended.ends_with("\"\"\"")
         && quotes > 0
-        && quotes.is_multiple_of(2)
+        && quotes % 2 == 0
         && after.contains('"')
         && !after.trim_start().starts_with([',', ']', '}', '#'])
 }

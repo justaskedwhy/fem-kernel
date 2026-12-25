@@ -10,6 +10,7 @@
       }
     ],
     "jacobian": ["(2*u*u*inner(grad(u), grad(v)) + (1 + u^2)*inner(grad(u), grad(v)))*dx"],
+    "linear": false,
     "nonlinear": true,
     "operators": [],
     "orders": [],
@@ -324,6 +325,7 @@
     "budget": 4294967296,
     "budget_bytes": 4294967296,
     "estimate": {
+      "assembling": 1048576,
       "cells": 1024,
       "dofs": 4225,
       "least": 1192000,
@@ -331,7 +333,8 @@
       "mesh": 42520,
       "nnz": 65536,
       "per_kept_step": null,
-      "total": 1361496,
+      "solver": {"bytes":13651900,"module":"fem.ref.direct"},
+      "total": 15013396,
       "vectors": 270400
     },
     "shared": []

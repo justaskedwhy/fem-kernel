@@ -36,6 +36,7 @@
       "inner(-(beta*T)*Identity(2), sym(grad(v)))*dx",
       "inner(2*mu*sym(grad(u)) + lambda*tr(sym(grad(u)))*Identity(2), sym(grad(v)))*dx"
     ],
+    "linear": true,
     "nonlinear": false,
     "operators": [],
     "orders": [0.0],
@@ -57,15 +58,14 @@
       {"cores":2,"id":"1.6","name":"kernels","stage":"local_forms"},
       {"cores":4,"id":"1.7","name":"plans","stage":"assemble"},
       {"cores":4,"id":"1.8","name":"guess","stage":"solve"},
-      {"cores":4,"id":"1.9","name":"newton","stage":"solve"},
-      {"cores":4,"id":"1.9.0","name":"residual","stage":"assemble"},
-      {"cores":4,"id":"1.9.1","name":"jacobian","stage":"assemble"},
-      {"cores":4,"id":"1.9.2","name":"solve","stage":"solve"},
-      {"cores":4,"id":"1.10","name":"commit_solution","stage":"solve"},
-      {"cores":4,"id":"1.11","name":"output","stage":"write"},
-      {"cores":4,"id":"1.12","name":"node_fields","stage":"write"},
-      {"cores":4,"id":"1.13","name":"write","stage":"write"},
-      {"cores":4,"id":"1.14","name":"measure","stage":"postprocess"},
+      {"cores":4,"id":"1.9","name":"residual","stage":"assemble"},
+      {"cores":4,"id":"1.10","name":"jacobian","stage":"assemble"},
+      {"cores":4,"id":"1.11","name":"solve","stage":"solve"},
+      {"cores":4,"id":"1.12","name":"commit_solution","stage":"solve"},
+      {"cores":4,"id":"1.13","name":"output","stage":"write"},
+      {"cores":4,"id":"1.14","name":"node_fields","stage":"write"},
+      {"cores":4,"id":"1.15","name":"write","stage":"write"},
+      {"cores":4,"id":"1.16","name":"measure","stage":"postprocess"},
       {"cores":4,"id":"2","name":"report","stage":"write"}
     ]
   },
@@ -87,7 +87,7 @@
         "body": {
           "edges": [
             ["1.0","1.1"],
-            ["1.0","1.12"],
+            ["1.0","1.14"],
             ["1.1","1.2"],
             ["1.1","1.6"],
             ["1.2","1.3"],
@@ -102,13 +102,19 @@
             ["1.6","1.7"],
             ["1.7","1.8"],
             ["1.7","1.9"],
+            ["1.7","1.10"],
             ["1.8","1.9"],
             ["1.8","1.10"],
+            ["1.8","1.11"],
+            ["1.8","1.12"],
             ["1.9","1.10"],
-            ["1.9","1.14"],
+            ["1.9","1.11"],
             ["1.10","1.11"],
             ["1.11","1.12"],
-            ["1.12","1.13"]
+            ["1.11","1.16"],
+            ["1.12","1.13"],
+            ["1.13","1.14"],
+            ["1.14","1.15"]
           ],
           "nodes": [
             {
@@ -196,62 +202,37 @@
               "writes": ["state","load"]
             },
             {
-              "body": {
-                "edges": [["1.9.0","1.9.1"],["1.9.0","1.9.2"],["1.9.1","1.9.2"]],
-                "nodes": [
-                  {
-                    "grant": 4,
-                    "id": "1.9.0",
-                    "kind": "kernel",
-                    "name": "residual",
-                    "reads": ["state","load","plans"],
-                    "stage": "assemble",
-                    "writes": ["residual","converged"]
-                  },
-                  {
-                    "grant": 4,
-                    "id": "1.9.1",
-                    "kind": "kernel",
-                    "name": "jacobian",
-                    "reads": ["state","load","converged","plans","pattern"],
-                    "stage": "assemble",
-                    "writes": ["jacobian"]
-                  },
-                  {
-                    "grant": 4,
-                    "id": "1.9.2",
-                    "kind": "call",
-                    "method": "solve",
-                    "name": "solve",
-                    "reads": ["state","jacobian","residual"],
-                    "slot": "linalg.default",
-                    "stage": "solve",
-                    "writes": ["state"]
-                  }
-                ],
-                "uses": {
-                  "converged": ["1.9.1"],
-                  "jacobian": ["1.9.2"],
-                  "load": ["1.9.0","1.9.1"],
-                  "pattern": ["1.9.1"],
-                  "plans": ["1.9.0","1.9.1"],
-                  "residual": ["1.9.2"],
-                  "state": ["1.9.0","1.9.1","1.9.2"]
-                }
-              },
-              "checkpoint": false,
-              "control": "newton",
               "grant": 4,
               "id": "1.9",
-              "kind": "loop",
-              "name": "newton",
-              "reads": ["state","load","plans","pattern"],
-              "stage": "solve",
-              "writes": ["converged","jacobian","residual","state"]
+              "kind": "kernel",
+              "name": "residual",
+              "reads": ["state","load","plans"],
+              "stage": "assemble",
+              "writes": ["residual"]
             },
             {
               "grant": 4,
               "id": "1.10",
+              "kind": "kernel",
+              "name": "jacobian",
+              "reads": ["state","load","plans","pattern","residual"],
+              "stage": "assemble",
+              "writes": ["jacobian"]
+            },
+            {
+              "grant": 4,
+              "id": "1.11",
+              "kind": "call",
+              "method": "solve",
+              "name": "solve",
+              "reads": ["state","jacobian","residual"],
+              "slot": "linalg.default",
+              "stage": "solve",
+              "writes": ["state"]
+            },
+            {
+              "grant": 4,
+              "id": "1.12",
               "kind": "kernel",
               "name": "commit_solution",
               "reads": ["state","load"],
@@ -260,7 +241,7 @@
             },
             {
               "grant": 4,
-              "id": "1.11",
+              "id": "1.13",
               "kind": "kernel",
               "name": "output",
               "reads": ["solution"],
@@ -269,7 +250,7 @@
             },
             {
               "grant": 4,
-              "id": "1.12",
+              "id": "1.14",
               "kind": "kernel",
               "name": "node_fields",
               "reads": ["fields","derived","mesh"],
@@ -279,7 +260,7 @@
             },
             {
               "grant": 4,
-              "id": "1.13",
+              "id": "1.15",
               "kind": "call",
               "method": "write",
               "name": "write",
@@ -291,7 +272,7 @@
             },
             {
               "grant": 4,
-              "id": "1.14",
+              "id": "1.16",
               "kind": "kernel",
               "name": "measure",
               "reads": ["state","derived"],
@@ -301,20 +282,22 @@
           ],
           "uses": {
             "constraints": ["1.7"],
-            "derived": ["1.12","1.13","1.14"],
-            "fields": ["1.12"],
+            "derived": ["1.14","1.15","1.16"],
+            "fields": ["1.14"],
             "forms": ["1.2","1.6"],
+            "jacobian": ["1.11"],
             "kernels": ["1.7"],
-            "load": ["1.9","1.10"],
-            "mesh": ["1.0","1.1","1.12"],
-            "node_fields": ["1.13"],
-            "output_mesh": ["1.13"],
-            "pattern": ["1.8","1.9"],
-            "plans": ["1.8","1.9"],
-            "solution": ["1.11"],
+            "load": ["1.9","1.10","1.12"],
+            "mesh": ["1.0","1.1","1.14"],
+            "node_fields": ["1.15"],
+            "output_mesh": ["1.15"],
+            "pattern": ["1.8","1.10"],
+            "plans": ["1.8","1.9","1.10"],
+            "residual": ["1.10","1.11"],
+            "solution": ["1.13"],
             "space.T": ["1.5","1.6","1.7"],
             "space.u": ["1.5","1.6","1.7"],
-            "state": ["1.9","1.10","1.14"],
+            "state": ["1.9","1.10","1.11","1.12","1.16"],
             "topology": ["1.3","1.4"]
           }
         },
@@ -328,7 +311,6 @@
         "stage": "solve",
         "writes": [
           "constraints",
-          "converged",
           "fields",
           "files",
           "forms",
@@ -366,6 +348,7 @@
     "budget": 4294967296,
     "budget_bytes": 4294967296,
     "estimate": {
+      "assembling": 9437184,
       "cells": 1024,
       "dofs": 12675,
       "least": 4497600,
@@ -373,7 +356,8 @@
       "mesh": 42520,
       "nnz": 589824,
       "per_kept_step": null,
-      "total": 10290904,
+      "solver": {"bytes":59197907,"module":"fem.ref.direct"},
+      "total": 69488811,
       "vectors": 811200
     },
     "shared": []

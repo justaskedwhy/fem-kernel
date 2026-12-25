@@ -1057,6 +1057,7 @@ fn print_text(con: &Console, r: Result<String, ErrorObject>) -> i32 {
 }
 
 /// `fem view`: starts ParaView with what the writer made.
+#[allow(clippy::result_large_err)] // the usual error object, once per command
 fn view(con: &Console, a: &ViewArgs) -> i32 {
     let ready = run_folder(a.folder.run.as_ref()).and_then(|r| {
         let files = tools::view_files(&r)?;

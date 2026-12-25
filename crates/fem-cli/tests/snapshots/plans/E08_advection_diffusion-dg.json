@@ -22,6 +22,7 @@
     "jacobian": [
       "eps*inner(grad(u), grad(v))*dx + -(u*dot(b, grad(v)))*dx + (dot(b, n('+'))*avg(u) + 0.5*abs(dot(b, n('+')))*jump(u))*jump(v)*dS + 0.5*(dot(b, n) + abs(dot(b, n)))*u*v*ds + eps*(-dot(avg(grad(u)), n('+'))*jump(v) - dot(avg(grad(v)), n('+'))*jump(u) + gamma0/avg(h)*jump(u)*jump(v))*dS + eps*(-dot(grad(u), n)*v - dot(grad(v), n)*u + gamma0/h*u*v)*ds(\"left\", \"right\")"
     ],
+    "linear": true,
     "nonlinear": false,
     "operators": [],
     "orders": [0.0],
@@ -41,22 +42,21 @@
       {"cores":2,"id":"6","name":"kernels","stage":"local_forms"},
       {"cores":4,"id":"7","name":"plans","stage":"assemble"},
       {"cores":4,"id":"8","name":"guess","stage":"solve"},
-      {"cores":4,"id":"9","name":"newton","stage":"solve"},
-      {"cores":4,"id":"9.0","name":"residual","stage":"assemble"},
-      {"cores":4,"id":"9.1","name":"jacobian","stage":"assemble"},
-      {"cores":4,"id":"9.2","name":"solve","stage":"solve"},
-      {"cores":4,"id":"10","name":"commit_solution","stage":"solve"},
-      {"cores":4,"id":"11","name":"output","stage":"write"},
-      {"cores":4,"id":"12","name":"node_fields","stage":"write"},
-      {"cores":4,"id":"13","name":"write","stage":"write"},
-      {"cores":4,"id":"14","name":"measure","stage":"postprocess"},
-      {"cores":4,"id":"15","name":"report","stage":"write"}
+      {"cores":4,"id":"9","name":"residual","stage":"assemble"},
+      {"cores":4,"id":"10","name":"jacobian","stage":"assemble"},
+      {"cores":4,"id":"11","name":"solve","stage":"solve"},
+      {"cores":4,"id":"12","name":"commit_solution","stage":"solve"},
+      {"cores":4,"id":"13","name":"output","stage":"write"},
+      {"cores":4,"id":"14","name":"node_fields","stage":"write"},
+      {"cores":4,"id":"15","name":"write","stage":"write"},
+      {"cores":4,"id":"16","name":"measure","stage":"postprocess"},
+      {"cores":4,"id":"17","name":"report","stage":"write"}
     ]
   },
   "graph": {
     "edges": [
       ["0","1"],
-      ["0","12"],
+      ["0","14"],
       ["1","2"],
       ["1","3"],
       ["1","6"],
@@ -70,15 +70,21 @@
       ["6","7"],
       ["7","8"],
       ["7","9"],
+      ["7","10"],
       ["8","9"],
       ["8","10"],
+      ["8","11"],
+      ["8","12"],
       ["9","10"],
-      ["9","14"],
+      ["9","11"],
       ["10","11"],
       ["11","12"],
+      ["11","16"],
       ["12","13"],
-      ["12","15"],
-      ["14","15"]
+      ["13","14"],
+      ["14","15"],
+      ["14","17"],
+      ["16","17"]
     ],
     "nodes": [
       {
@@ -167,62 +173,37 @@
         "writes": ["state","load"]
       },
       {
-        "body": {
-          "edges": [["9.0","9.1"],["9.0","9.2"],["9.1","9.2"]],
-          "nodes": [
-            {
-              "grant": 4,
-              "id": "9.0",
-              "kind": "kernel",
-              "name": "residual",
-              "reads": ["state","load","plans"],
-              "stage": "assemble",
-              "writes": ["residual","converged"]
-            },
-            {
-              "grant": 4,
-              "id": "9.1",
-              "kind": "kernel",
-              "name": "jacobian",
-              "reads": ["state","load","converged","plans","pattern"],
-              "stage": "assemble",
-              "writes": ["jacobian"]
-            },
-            {
-              "grant": 4,
-              "id": "9.2",
-              "kind": "call",
-              "method": "solve",
-              "name": "solve",
-              "reads": ["state","jacobian","residual"],
-              "slot": "linalg.default",
-              "stage": "solve",
-              "writes": ["state"]
-            }
-          ],
-          "uses": {
-            "converged": ["9.1"],
-            "jacobian": ["9.2"],
-            "load": ["9.0","9.1"],
-            "pattern": ["9.1"],
-            "plans": ["9.0","9.1"],
-            "residual": ["9.2"],
-            "state": ["9.0","9.1","9.2"]
-          }
-        },
-        "checkpoint": false,
-        "control": "newton",
         "grant": 4,
         "id": "9",
-        "kind": "loop",
-        "name": "newton",
-        "reads": ["state","load","plans","pattern"],
-        "stage": "solve",
-        "writes": ["converged","jacobian","residual","state"]
+        "kind": "kernel",
+        "name": "residual",
+        "reads": ["state","load","plans"],
+        "stage": "assemble",
+        "writes": ["residual"]
       },
       {
         "grant": 4,
         "id": "10",
+        "kind": "kernel",
+        "name": "jacobian",
+        "reads": ["state","load","plans","pattern","residual"],
+        "stage": "assemble",
+        "writes": ["jacobian"]
+      },
+      {
+        "grant": 4,
+        "id": "11",
+        "kind": "call",
+        "method": "solve",
+        "name": "solve",
+        "reads": ["state","jacobian","residual"],
+        "slot": "linalg.default",
+        "stage": "solve",
+        "writes": ["state"]
+      },
+      {
+        "grant": 4,
+        "id": "12",
         "kind": "kernel",
         "name": "commit_solution",
         "reads": ["state","load"],
@@ -231,7 +212,7 @@
       },
       {
         "grant": 4,
-        "id": "11",
+        "id": "13",
         "kind": "kernel",
         "name": "output",
         "reads": ["solution"],
@@ -240,7 +221,7 @@
       },
       {
         "grant": 4,
-        "id": "12",
+        "id": "14",
         "kind": "kernel",
         "name": "node_fields",
         "reads": ["fields","derived","mesh"],
@@ -249,7 +230,7 @@
       },
       {
         "grant": 4,
-        "id": "13",
+        "id": "15",
         "kind": "call",
         "method": "write",
         "name": "write",
@@ -260,7 +241,7 @@
       },
       {
         "grant": 4,
-        "id": "14",
+        "id": "16",
         "kind": "kernel",
         "name": "measure",
         "reads": ["state","derived"],
@@ -269,7 +250,7 @@
       },
       {
         "grant": 4,
-        "id": "15",
+        "id": "17",
         "kind": "kernel",
         "name": "report",
         "reads": ["outputs","levels"],
@@ -279,23 +260,25 @@
     ],
     "uses": {
       "constraints": ["7"],
-      "derived": ["12","13","14"],
+      "derived": ["14","15","16"],
       "element.u": ["3","4"],
-      "fields": ["12"],
+      "fields": ["14"],
       "forms": ["2","3","6"],
       "geometry": ["0"],
+      "jacobian": ["11"],
       "kernels": ["7"],
-      "levels": ["15"],
-      "load": ["9","10"],
-      "mesh": ["1","12"],
-      "node_fields": ["13"],
-      "output_mesh": ["13"],
-      "outputs": ["15"],
-      "pattern": ["8","9"],
-      "plans": ["8","9"],
-      "solution": ["11"],
+      "levels": ["17"],
+      "load": ["9","10","12"],
+      "mesh": ["1","14"],
+      "node_fields": ["15"],
+      "output_mesh": ["15"],
+      "outputs": ["17"],
+      "pattern": ["8","10"],
+      "plans": ["8","9","10"],
+      "residual": ["10","11"],
+      "solution": ["13"],
       "space.u": ["5","6","7"],
-      "state": ["9","10","14"],
+      "state": ["9","10","11","12","16"],
       "topology": ["4"]
     }
   },
@@ -303,6 +286,7 @@
     "budget": 4294967296,
     "budget_bytes": 4294967296,
     "estimate": {
+      "assembling": 65536,
       "cells": 256,
       "dofs": 1024,
       "least": 115712,
@@ -310,7 +294,8 @@
       "mesh": 11032,
       "nnz": 4096,
       "per_kept_step": null,
-      "total": 142104,
+      "solver": {"bytes":2208804,"module":"fem.ref.direct"},
+      "total": 2350908,
       "vectors": 65536
     },
     "shared": []

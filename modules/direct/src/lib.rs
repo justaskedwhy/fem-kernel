@@ -354,7 +354,7 @@ mod tests {
     #[test]
     fn says_what_it_will_need() {
         let bytes = |set: Value, dim: u64, symmetric: bool| {
-            let p = json!({"n": 1e5, "nnz": 2e6, "dim": dim, "symmetric": symmetric});
+            let p = json!({"n": 100_000, "nnz": 2_000_000, "dim": dim, "symmetric": symmetric});
             let mut m = Loaded::<Direct>::new(set).unwrap();
             let r = m.run("estimate", p, vec![]).unwrap();
             r.json["estimate"]["bytes"].as_u64().unwrap()

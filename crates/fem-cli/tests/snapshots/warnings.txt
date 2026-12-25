@@ -79,6 +79,17 @@ warning[registry.unpinned]: dev mode: running test.poisson@0.1.0 anyway
 
 0 errors, 2 warnings.
 
+warning[nonlinear.unused]: the weak form is linear in the unknowns: it is solved once, and [nonlinear] is not read
+   ┌─ p.toml:27:1
+   │
+27 │ [nonlinear]
+   │ ^^^^^^^^^^^
+   │
+   = help: take [nonlinear] out
+   = see: fem explain nonlinear.unused
+
+0 errors, 1 warning.
+
 warning[plan.output_dt_mismatch]: output time(s) [0.0126] are not multiples of dt0 = 0.005
    ┌─ p.toml:43:9
    │

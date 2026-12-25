@@ -36,3 +36,6 @@ ports (mesher/1; `?` marks what may be left out)
   count (optional)
     takes  files: Params?, geometry: Params
     gives  count: Params
+  check (optional)
+    takes  files: Params?, geometry: Params
+    gives  problems: Params
