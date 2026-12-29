@@ -35,7 +35,7 @@ library = "libfem_ref_bdf.dylib"
 [capabilities]
 accepts = { max_order = 1, densities = false, nonlinear_rhs = true, time_varying_constraints = true }
 adaptive_dt = true
-output = "grid"
+output = "exact"
 
 [parameters]
 type = "object"

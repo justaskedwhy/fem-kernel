@@ -90,6 +90,22 @@ warning[nonlinear.unused]: the weak form is linear in the unknowns: it is solved
 
 0 errors, 1 warning.
 
+warning[form.unused_coefficient]: no equation uses the coefficient q
+   ┌─ p.toml:35:5
+   │
+35 │ q = 1
+   │     ^
+   │
+   = help: write it into the form, or take it out of [coefficients]
+   = see: fem explain form.unused_coefficient
+
+0 errors, 1 warning.
+
+warning[linalg.not_positive_definite]: linalg.default: the matrix is not positive definite: check the signs of the material values, or the solid may have buckled
+ = note: sparse LU (faer) takes the place of the method for such matrices
+ = help: Check the signs of the values in [coefficients] and of the terms in the weak form. When the matrix is right as it is, name a method for general matrices in the solver's params, or allow the warning in [diagnostics].
+ = see: fem explain linalg.not_positive_definite
+
 warning[plan.output_dt_mismatch]: output time(s) [0.0126] are not multiples of dt0 = 0.005
    ┌─ p.toml:43:9
    │

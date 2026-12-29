@@ -137,6 +137,7 @@ TYPES: dict[str, TypeSpec] = {
         {},
         (
             ArraySpec("ref_dof_points", "f64", ("L", "dim",), False, "dimensionless", None),
+            ArraySpec("to_pxf1", "i32", ("L",), False, "index", None),
             ArraySpec("face_perms", "i32", ("F", "8", "K",), False, "index", "K"),
         ),
     ),

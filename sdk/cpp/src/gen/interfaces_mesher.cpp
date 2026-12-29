@@ -12,7 +12,7 @@ const InterfaceSpec& spec() {
         {
             {"generate", true, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"mesh", "Mesh", false, false, true}, {"refcells", "RefCell", true, true, true}}, {}},
             {"count", false, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"count", "Params", false, false, false}}, {}},
-            {"check", false, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"problems", "Params", false, false, false}}, {}},
+            {"check", false, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"mesh", "Params", false, true, false}, {"problems", "Params", false, false, false}}, {}},
         }};
     return s;
 }

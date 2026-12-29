@@ -31,6 +31,17 @@ pub fn may_be_spd(a: &Csr) -> bool {
     a.symmetric && (0..a.n).all(positive)
 }
 
+/// A symmetric matrix with a diagonal entry below 0 is not positive definite.
+/// One of 0 says less: a constraint of its own, such as that of a pressure,
+/// has it.
+fn negative_diagonal(a: &Csr) -> bool {
+    let negative = |r: usize| {
+        let mut row = a.indptr[r]..a.indptr[r + 1];
+        row.any(|k| a.indices[k] == r && a.data[k] < 0.0)
+    };
+    a.symmetric && (0..a.n).any(negative)
+}
+
 /// Which factorization to use.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum Method {
@@ -60,6 +71,8 @@ pub struct Factor {
     pub a: Csr,
     /// Cholesky was tried first and failed.
     pub fell_back: bool,
+    /// Cholesky met a pivot that is not positive, or the diagonal has one.
+    pub indefinite: bool,
     symbolic: Symbolic,
     numeric: Numeric,
 }
@@ -100,6 +113,7 @@ impl Factor {
                     return Ok(Factor {
                         a,
                         fell_back: false,
+                        indefinite: false,
                         symbolic: Symbolic::Llt(sym),
                         numeric: Numeric::Llt(f),
                     });
@@ -111,7 +125,11 @@ impl Factor {
                     ));
                 }
                 // Symmetric but not positive definite.
-                Err(_) => return Factor::after_cholesky(a, old, stop),
+                Err(_) => {
+                    let mut f = Factor::after_cholesky(a, old, stop)?;
+                    f.indefinite = true;
+                    return Ok(f);
+                }
             }
         }
         let sym = match old {
@@ -127,8 +145,9 @@ impl Factor {
         let f = Lu::try_new_with_symbolic(sym.clone(), transposed(&a)?)
             .map_err(|e| singular("LU", e))?;
         Ok(Factor {
-            a,
             fell_back: false,
+            indefinite: method == Method::Auto && negative_diagonal(&a),
+            a,
             symbolic: Symbolic::Lu(sym),
             numeric: Numeric::Lu(Box::new(f)),
         })

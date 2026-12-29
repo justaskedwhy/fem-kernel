@@ -1,6 +1,7 @@
 //! From the mesher to the assembly plans: the boxes before the solve.
 
 use fem_mesh::{RefCell, Rename, Topology, rename_cells};
+use fem_plan::facts::Facts;
 use fem_space::FunctionSpace;
 use fem_store::Reservation;
 
@@ -126,7 +127,8 @@ impl Run {
             .host
             .start(&m.module_ref, &m.slot, Value::Object(m.params.clone()))?;
         let mut spec = CallSpec::run("generate")
-            .param("geometry", Value::Object(self.problem.doc.geometry.clone()));
+            .param("geometry", Value::Object(self.problem.doc.geometry.clone()))
+            .param("length_unit", json!(self.ucx.length_unit().canonical()));
         spec.stage = Some(fem_ids::StageId::new("mesh"));
         let out = self.host.call(id, spec)?;
         self.register_cells(&out, m)?;
@@ -184,9 +186,19 @@ impl Run {
         })
     }
 
-    /// The mesh in the kernel's node ordering: converted once, where it
-    /// comes in (D-017).
+    /// The mesh in the problem's unit of length: scaled once, where it comes
+    /// in (D-159). One that has no unit of length, or has one in a problem
+    /// without, is refused later.
+    fn own_unit(&self, mesh: Arc<PxfObject>) -> Res<Arc<PxfObject>> {
+        let new = fem_mesh::in_unit(&mesh, self.ucx.length_unit(), &self.eng.alloc_of("mesh"));
+        let new = new.map_err(|e| ErrorObject::new(e.code(), e.to_string()).with_stage("mesh"))?;
+        Ok(new.map_or(mesh, Arc::new))
+    }
+
+    /// The mesh in the kernel's node ordering and in the problem's unit:
+    /// converted once, where it comes in (D-017).
     pub(super) fn own_ordering(&self, mesh: Arc<PxfObject>, m: &SlotUse) -> Res<Arc<PxfObject>> {
+        let mesh = self.own_unit(mesh)?;
         let from = mesh.meta()["node_ordering"].as_str().unwrap_or("pxf-1");
         match from {
             "pxf-1" => Ok(mesh),
@@ -234,7 +246,8 @@ impl Run {
             &self.eng.alloc_of("mesh"),
         );
         let own = own.map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
-        let (own, order) = self.like_polygons(own.map_or(new.clone(), Arc::new))?;
+        let own = self.own_unit(own.map_or(new.clone(), Arc::new))?;
+        let (own, order) = self.like_polygons(own)?;
         let parent = out.output("parent").zip(Some(order.as_deref()));
         self.refined(&mesh, &new, parent, out.output("constraints"))?;
         self.mesh = Some(own);
@@ -261,17 +274,11 @@ impl Run {
         })?;
         let mesh = Arc::new(mesh);
         self.stats.insert("cells", json!(mesh.num_cells()));
-        if mesh.length_unit() != self.ucx.length_unit()
-            && self.ucx.check != fem_plan::units::Check::Off
-        {
-            let msg = format!(
-                "the mesh is in {} but the problem's length unit is {} (D-015)",
-                mesh.length_unit().canonical(),
-                self.ucx.length_unit().canonical()
-            );
-            let msg = self.ucx.table.name_in(&msg);
+        let facts = Facts::of_mesh(&mesh);
+        if let Some((msg, hint)) = facts.other_unit(&self.ucx) {
             if self.ucx.check == fem_plan::units::Check::Error {
-                return Err(ErrorObject::new(codes::UNITS_MISMATCH, msg).with_stage("mesh"));
+                let e = ErrorObject::new(codes::UNITS_MISMATCH, msg).with_stage("mesh");
+                return Err(e.with_hint(hint));
             }
             self.host
                 .warn(ErrorObject::new(warnings::UNITS_MISMATCH, msg));
@@ -310,6 +317,10 @@ impl Run {
             mesh.gdim,
             &mut self.d,
         );
+        if let Some(f) = &forms {
+            facts.regions(&self.problem.doc, &self.pipe, f, &mut self.d);
+        }
+        facts.points(&self.pipe, &self.ucx, &mut self.d);
         let fields = self.forms.fields.len();
         self.build = Build {
             mesh: Some(mesh),
@@ -379,7 +390,7 @@ impl Run {
 
     /// Starts the module; assembly asks it for each rule once.
     pub(super) fn quadrature_module(&mut self, u: &SlotUse) -> Res<Flow> {
-        let rules = crate::plugs::rules(&self.host, u)?;
+        let rules = crate::plugs::rules(&self.host, u, self.build.mesh.as_deref())?;
         let of = |n: &String| {
             self.pipe
                 .spaces
@@ -406,7 +417,7 @@ impl Run {
         if !self.pipe.cell_rules.is_empty() {
             let mut own = std::collections::HashMap::new();
             for (cell, u) in &self.pipe.cell_rules {
-                own.insert(cell.clone(), crate::plugs::rules(&self.host, u)?);
+                own.insert(cell.clone(), crate::plugs::rules(&self.host, u, None)?);
             }
             let all: Arc<dyn fem_assembly::RuleSource> = Arc::new(crate::plugs::CellRules { own });
             for m in &mut self.build.modules {

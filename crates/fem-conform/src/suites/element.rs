@@ -96,7 +96,49 @@ const TESTS: &[Test] = &[
         causes: "Functions and points swapped in the answer, or the dofs taken in another order than in tabulate.",
         run: evaluated,
     },
+    Test {
+        id: "conform.element.010",
+        purpose: "Each function of a nodal element is 1 at the point of its own dof and 0 at those of the others",
+        level: Level::Strict,
+        needs: always,
+        expects: codes::CONFORMANCE_ACCURACY,
+        causes: "ref_dof_points in another order than the functions of the table, a to_pxf1 that is the other way round, or functions that are not nodal: then leave ref_dof_points out.",
+        run: nodal,
+    },
 ];
+
+fn nodal(cx: &mut Ctx) -> R {
+    let tol = cx.tol(1e-10);
+    let mut seen = false;
+    each(cx, &mut |_, _, cell, el| {
+        let Some(f) = el.functionals() else {
+            return Ok(());
+        };
+        if !el.spec().value_shape.is_empty() {
+            return Ok(());
+        }
+        seen = true;
+        let t = table(el, &f.points, 0)?;
+        for (j, x) in f.points.iter().enumerate() {
+            for i in 0..t.ndofs {
+                let want = if i == j { 1.0 } else { 0.0 };
+                within((t.value(j, i) - want).abs(), tol, || {
+                    format!(
+                        "function {i} at the point {:?} of dof {j}, where it has to be {want} (order {} on {}, dofs in pxf-1)",
+                        &x[..cell.dim as usize],
+                        el.spec().order,
+                        cell.name
+                    )
+                })?;
+            }
+        }
+        Ok(())
+    })?;
+    match seen {
+        true => Ok(()),
+        false => skip("no order has points for its dofs"),
+    }
+}
 
 fn evaluates(cx: &Ctx) -> Result<(), String> {
     match cx.capability("evaluate") == true {

@@ -25,6 +25,10 @@
     "fell_back": {
       "type": "boolean",
       "description": "True when the module tried another method first and that one failed"
+    },
+    "not_positive_definite": {
+      "type": "boolean",
+      "description": "True when a symmetric matrix is not positive definite: a method for such matrices failed, or the diagonal has a negative entry"
     }
   },
   "x-pxf": {

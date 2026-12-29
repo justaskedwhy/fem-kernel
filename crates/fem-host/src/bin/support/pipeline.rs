@@ -473,6 +473,12 @@ fn nodal_spec(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
     if c.module == "test.nodal_silent" {
         return Ok(o.done());
     }
+    let order = by_entity(&*el);
+    // As it was before D-158: `test.nodal_mixed` does not tell its order.
+    if c.module != "test.nodal_mixed" {
+        let to: Vec<i32> = order.iter().map(|&i| i as i32).collect();
+        o = o.i32("to_pxf1", &[to.len()], &to);
+    }
     if c.module == "test.nodal_perms" {
         let (faces, k) = (el.refcell().sub_entities(2).len(), per[2]);
         let mut v = Vec::new();
@@ -487,8 +493,13 @@ fn nodal_spec(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
         o = o.i32("face_perms", &[faces, 8, k], &v);
     }
     let at = &el.functionals().ok_or_else(|| fail("no points"))?.points;
-    let order = by_entity(&*el);
-    let at: Vec<f64> = order.iter().flat_map(|&i| at[i][..dim].to_vec()).collect();
+    let mut at: Vec<f64> = order.iter().flat_map(|&i| at[i][..dim].to_vec()).collect();
+    if c.module == "test.nodal_shifted" {
+        // Two points that are not where the functions have their dofs.
+        let n = at.len();
+        let (a, b) = at[n - 2 * dim..].split_at_mut(dim);
+        a.swap_with_slice(b);
+    }
     Ok(o.f64("ref_dof_points", &[el.ndofs(), dim], Unit::ONE, &at)
         .done())
 }

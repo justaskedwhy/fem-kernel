@@ -21,9 +21,9 @@ mod msh;
 use std::collections::{BTreeMap, HashMap};
 
 use fem_mesh::{OrderingTable, RefCellRegistry};
-use fem_module_rt::{Cx, ErrorObject, Module, Out, Reply, Res, Stop, codes, fail};
+use fem_module_rt::{Cx, ErrorCode, ErrorObject, Module, Out, Reply, Res, Stop, codes, fail};
 use fem_units::Unit;
-use msh::Msh;
+use msh::{Msh, Need};
 use serde_json::{Value, json};
 
 /// The module.
@@ -59,14 +59,33 @@ struct Block {
     tags: Vec<i32>,
 }
 
-/// Turns the file into a `Mesh`; `warn` hears about what was simplified.
-fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> Res<Out> {
-    let types = types();
+/// The dimension of the cells. Once a model has a physical group, Gmsh saves
+/// only what is in one: without a physical surface a file of a plate has
+/// nothing but lines.
+fn dimension(m: &Msh) -> Res<i32> {
     let dim = m.blocks.iter().map(|b| b.dim).max().unwrap_or(0);
-    if dim < 1 {
-        return Err(geometry("the file has no cells"));
+    if dim >= 1 && dim >= m.top {
+        return Ok(dim);
     }
-    // Physical numbers repeat between dimensions, tags must not.
+    let (what, group) = match m.top {
+        3 => ("volumes, but no cells in them", "Physical Volume"),
+        2 => ("surfaces, but no cells on them", "Physical Surface"),
+        1 => ("curves, but no cells on them", "Physical Curve"),
+        _ => return Err(geometry("the file has no cells")),
+    };
+    let e = format!("the file has {what}");
+    Err(geometry(e).with_hint(format!(
+        "add a {group} with all that is to be meshed, and mesh in {}D: once there is a physical group, Gmsh saves only what is in one",
+        m.top
+    )))
+}
+
+/// Tag of each physical group by (dimension, number), and names by tag.
+type Tags = (BTreeMap<(i32, i32), i32>, serde_json::Map<String, Value>);
+
+/// The tags of cells of dimension `dim` and their facets. Physical numbers
+/// repeat between dimensions, tags must not.
+fn tags(m: &Msh, dim: i32) -> Tags {
     let mut ids: BTreeMap<(i32, i32), i32> = BTreeMap::new();
     let mut names = serde_json::Map::new();
     for d in [dim - 1, dim] {
@@ -85,6 +104,59 @@ fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> R
             names.insert(id.to_string(), json!(name));
         }
     }
+    (ids, names)
+}
+
+/// `check`: what the mesh will have, from the file without its elements'
+/// nodes.
+fn preview(m: &Msh, dim: i32, unit: &str) -> Value {
+    let types = types();
+    let (ids, mut names) = tags(m, dim);
+    let mut on = [serde_json::Map::new(), serde_json::Map::new()];
+    let mut cells: Vec<&str> = Vec::new();
+    for b in m.blocks.iter().filter(|b| b.count > 0) {
+        let k = dim - b.dim;
+        if k == 0 {
+            cells.push(&types[&b.ty].0);
+        }
+        let first = m.groups.get(&(b.dim, b.entity)).and_then(|g| g.first());
+        let (Some(g), 0..=1) = (first, k) else {
+            continue;
+        };
+        let id = ids[&(b.dim, *g)].to_string();
+        if let Some(name) = names.remove(&id) {
+            on[k as usize].insert(id, name);
+        }
+    }
+    cells.sort_unstable();
+    cells.dedup();
+    let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+    for (_, x) in &m.nodes {
+        for a in 0..3 {
+            bounds[0][a] = bounds[0][a].min(x[a]);
+            bounds[1][a] = bounds[1][a].max(x[a]);
+        }
+    }
+    let [cell, facet] = on;
+    let mut out = json!({
+        "dim": dim, "length_unit": unit, "cell_types": cells,
+        "tags": {"cells": cell, "facets": facet, "unused": names},
+    });
+    if !m.nodes.is_empty() {
+        out["bounds"] = json!(bounds);
+        // A point out of the plane may belong to no cell.
+        if (dim as usize..3).all(|a| bounds[0][a] == 0.0 && bounds[1][a] == 0.0) {
+            out["gdim"] = json!(dim);
+        }
+    }
+    out
+}
+
+/// Turns the file into a `Mesh`; `warn` hears about what was simplified.
+fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> Res<Out> {
+    let types = types();
+    let dim = dimension(m)?;
+    let (ids, names) = tags(m, dim);
     let file_index: HashMap<u64, usize> =
         m.nodes.iter().enumerate().map(|(i, n)| (n.0, i)).collect();
     if file_index.len() != m.nodes.len() {
@@ -110,6 +182,7 @@ fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> R
         }
     }
     let mut blocks: [BTreeMap<i32, Block>; 2] = Default::default();
+    let mut shared: BTreeMap<&[i32], Vec<(i32, i32)>> = BTreeMap::new();
     for b in &m.blocks {
         if b.dim < dim - 1 {
             continue;
@@ -120,12 +193,10 @@ fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> R
             continue;
         }
         if groups.len() > 1 {
-            warn(format!(
-                "entity {} of dimension {} is in {} physical groups; only the first one counts",
-                b.entity,
-                b.dim,
-                groups.len()
-            ));
+            let all = shared.entry(groups).or_default();
+            if !all.contains(&(b.dim, b.entity)) {
+                all.push((b.dim, b.entity));
+            }
         }
         let tag = groups.first().map_or(0, |g| ids[&(b.dim, *g)]);
         let to = blocks[(dim - b.dim) as usize].entry(b.ty).or_default();
@@ -144,6 +215,23 @@ fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> R
         to.tags
             .resize(to.tags.len() + b.nodes.len() / types[&b.ty].2, tag);
         to.conn.extend(conn);
+    }
+    for (groups, entities) in shared {
+        let d = entities[0].0;
+        let name = |g: &i32| {
+            let name = &names[&ids[&(d, *g)].to_string()];
+            format!("{name} (group {g})")
+        };
+        let all: Vec<String> = groups.iter().map(name).collect();
+        let list: Vec<String> = entities.iter().map(|e| e.1.to_string()).collect();
+        let kind = ["point", "curve", "surface", "volume"][d.clamp(0, 3) as usize];
+        warn(format!(
+            "{kind} {} is in {} physical groups: {}. Only {} counts there; the others do not reach it",
+            list.join(", "),
+            groups.len(),
+            all.join(" and "),
+            all[0]
+        ));
     }
     // Coordinates that are 0 everywhere do not count.
     let used = |a: usize| points.iter().skip(a).step_by(3).any(|x| *x != 0.0);
@@ -183,9 +271,23 @@ fn count(m: &Msh) -> Value {
 
 impl Module for Gmsh {
     fn run(&mut self, operation: &str, cx: &mut Cx<'_>) -> Res<Reply> {
-        if !["generate", "count"].contains(&operation) {
-            return Err(fem_module_rt::no_operation(operation));
+        match operation {
+            "generate" => self.read(cx, Need::All),
+            "count" => self.read(cx, Need::Counts),
+            "check" => self.read(cx, Need::Nodes).or_else(|e| {
+                if e.code.as_str() == codes::RUNTIME_CANCELLED.as_str() {
+                    return Err(e);
+                }
+                let p = json!({"at": "geometry.files", "message": e.message, "hint": e.hint});
+                Ok(Reply::new().value("problems", json!([p])))
+            }),
+            _ => Err(fem_module_rt::no_operation(operation)),
         }
+    }
+}
+
+impl Gmsh {
+    fn read(&mut self, cx: &mut Cx<'_>, need: Need) -> Res<Reply> {
         let g = cx.param("geometry");
         for k in g.as_object().into_iter().flatten().map(|e| e.0) {
             if !["files", "unit"].contains(&k.as_str()) {
@@ -200,7 +302,12 @@ impl Module for Gmsh {
                 "[geometry] files: name one mesh file, such as files = [\"part.msh\"]",
             ));
         };
-        let unit = g["unit"].as_str().unwrap_or("1");
+        // Metres, unless the problem has no units.
+        let own = match cx.param("length_unit").as_str() {
+            Some("1") => "1",
+            _ => "m",
+        };
+        let unit = g["unit"].as_str().unwrap_or(own);
         unit.parse::<Unit>()
             .map_err(|e| geometry(format!("[geometry] unit {unit:?}: {e}")))?;
         let wrong = |e: String| geometry(format!("{file}: {e}"));
@@ -208,16 +315,25 @@ impl Module for Gmsh {
         let types = types();
         let stop = cx.stop();
         let nodes_of = |t| types.get(&t).map(|t| t.2);
-        let m = msh::parse(&data, operation == "count", &nodes_of, &|| {
-            stop.check().is_err()
-        });
+        let m = msh::parse(&data, need, &nodes_of, &|| stop.check().is_err());
         stop.check()?;
         let m = m.map_err(wrong)?;
-        if operation == "count" {
-            return Ok(Reply::new().value("count", count(&m)));
+        match need {
+            Need::Counts => return Ok(Reply::new().value("count", count(&m))),
+            Need::Nodes => {
+                let mesh = preview(&m, dimension(&m)?, unit);
+                return Ok(Reply::new()
+                    .value("problems", json!([]))
+                    .value("mesh", mesh));
+            }
+            Need::All => {}
         }
-        let out = build(&m, unit, &mut |w| cx.warn(&w), stop)?;
-        Ok(Reply::new().output("mesh", out))
+        let mut said = Vec::new();
+        let out = build(&m, unit, &mut |w| said.push(w), stop)?;
+        let reply = Reply::new().output("mesh", out);
+        Ok(said.into_iter().fold(reply, |r, w| {
+            r.warning(ErrorCode("fem.ref.gmsh.two_groups"), w)
+        }))
     }
 }
 
@@ -321,11 +437,11 @@ $EndElements
         g["files"] = json!([file]);
         let mut m = Loaded::<Gmsh>::new(json!({})).unwrap();
         m.cancelled = cancelled;
-        let op = match g["count"].take() == true {
-            true => "count",
-            false => "generate",
-        };
-        g.as_object_mut().unwrap().remove("count");
+        let g_ = g.as_object_mut().unwrap();
+        let op = ["count", "check"]
+            .into_iter()
+            .find(|o| g_.remove(*o).is_some());
+        let op = op.unwrap_or("generate");
         let r = m.run(op, json!({ "geometry": g }), vec![]);
         std::fs::remove_file(&file).unwrap();
         r
@@ -362,6 +478,98 @@ $EndElements
             assert_eq!(m.i32("facets/0/connectivity").unwrap(), [3, 0, 1, 2]);
             assert_eq!(m.i32("facets/0/tags").unwrap(), [1, 2]);
         }
+    }
+
+    /// `text` in format 4.2: every curve and surface ends with a list of
+    /// embedded entities, pairs of a dimension and a number.
+    fn as_42(text: &str) -> String {
+        let text = text.replace("4.1 0 8", "4.2 0 8");
+        let (a, rest) = text.split_once("0 3 1 0\n").unwrap();
+        let (b, c) = rest.split_once("$EndEntities").unwrap();
+        let mut lines: Vec<String> = b.lines().map(|l| format!("{l} 0")).collect();
+        *lines.last_mut().unwrap() = b.lines().last().unwrap().to_string() + " 2 0 9 1 7";
+        format!("{a}0 3 1 0\n{}\n$EndEntities{c}", lines.join("\n"))
+    }
+
+    #[test]
+    fn format_42_gives_the_same_mesh() {
+        let (a, b) = (SQUARE.to_string(), as_42(SQUARE));
+        let of = |t: &str| {
+            let r = read(t.as_bytes(), json!({})).unwrap();
+            let m = r.output("mesh");
+            let facets = m.i32("facets/0/tags").unwrap().to_vec();
+            let cells = m.i32("blocks/0/connectivity").unwrap().to_vec();
+            (m.meta().clone(), facets, cells)
+        };
+        assert_eq!(of(&a), of(&b));
+    }
+
+    /// Files written by Gmsh 5.0, a rectangle with a disk in it.
+    #[test]
+    fn files_of_gmsh_5() {
+        for file in ["plate42.msh", "plate42_binary.msh"] {
+            let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/");
+            let r = read(&std::fs::read(format!("{dir}{file}")).unwrap(), json!({}));
+            let r = r.unwrap();
+            let names = r.output("mesh").meta()["tag_names"].clone();
+            assert_eq!(names, json!({"1": "c", "2": "a", "3": "all"}), "{file}");
+        }
+    }
+
+    /// Only one tag fits a cell: the user hears of the group that lost it.
+    #[test]
+    fn an_entity_in_two_groups_is_a_warning() {
+        let two = SQUARE.replace("1 0 0 0 1 1 0 1 1 0\n$End", "1 0 0 0 1 1 0 2 1 7 0\n$End");
+        let r = read(two.as_bytes(), json!({})).unwrap();
+        let w = r.json["warnings"].as_array().unwrap();
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert_eq!(w[0]["code"], "fem.ref.gmsh.two_groups");
+        let m = w[0]["message"].as_str().unwrap();
+        for part in [
+            "surface 1",
+            "\"plate\" (group 1)",
+            "\"cells_7\" (group 7)",
+            "Only \"plate\"",
+        ] {
+            assert!(m.contains(part), "{m}");
+        }
+        let r = read(SQUARE.as_bytes(), json!({})).unwrap();
+        assert!(r.json.get("warnings").is_none());
+    }
+
+    #[test]
+    fn a_check_tells_what_the_mesh_will_have() {
+        for data in [SQUARE.as_bytes().to_vec(), binary()] {
+            let r = read(&data, json!({"check": true, "unit": "mm"})).unwrap();
+            assert_eq!(r.json["problems"], json!([]));
+            let want = json!({
+                "dim": 2, "gdim": 2, "length_unit": "mm", "cell_types": ["tri"],
+                "tags": {"cells": {"3": "plate"},
+                         "facets": {"1": "left", "2": "right side"}, "unused": {}},
+                "bounds": [[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
+            });
+            assert_eq!(r.json["mesh"], want);
+        }
+        // The second group of the only surface has no cell.
+        let two = SQUARE.replace("1 0 0 0 1 1 0 1 1 0\n$End", "1 0 0 0 1 1 0 2 1 7 0\n$End");
+        let r = read(two.as_bytes(), json!({"check": true})).unwrap();
+        assert_eq!(r.json["mesh"]["tags"]["unused"], json!({"4": "cells_7"}));
+        let r = read(b"solid part", json!({"check": true})).unwrap();
+        let p = &r.json["problems"][0];
+        assert_eq!(p["at"], "geometry.files");
+        assert!(p["message"].as_str().unwrap().contains("not a Gmsh file"));
+    }
+
+    #[test]
+    fn a_plate_without_a_physical_surface_is_an_error() {
+        let (head, tail) = SQUARE.split_once("2 1 2 2\n").unwrap();
+        let tail = tail.split_once("5 1 3 4\n").unwrap().1;
+        let lines = format!("{head}{tail}").replace("4 5 1 5\n", "3 3 1 3\n");
+        let e = read(lines.as_bytes(), json!({})).unwrap_err();
+        assert!(e.message.contains("no cells on them"), "{}", e.message);
+        assert!(e.hint.unwrap().contains("Physical Surface"));
+        let r = read(lines.as_bytes(), json!({"check": true})).unwrap();
+        assert_eq!(r.json["problems"].as_array().unwrap().len(), 1);
     }
 
     #[test]

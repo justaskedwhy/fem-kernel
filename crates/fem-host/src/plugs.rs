@@ -52,8 +52,9 @@ fn form_err(e: ErrorObject) -> fem_form::FormError {
 
 /// An element/1 module as an [`Element`].
 ///
-/// Local dofs follow the entity order of pxf-1: vertex dofs, then edge,
-/// face and cell dofs, entity by entity in the reference cell's order.
+/// Local dofs are in the order of pxf-1 (D-158), the one of the kernel's own
+/// elements and of the mesh nodes; what a module with another order gives is
+/// put into it here, once, before the kernel or another module sees it.
 /// Orientation: edge dofs reverse on a flipped edge; faces may carry at
 /// most one dof each, since element/1.0 has no way to give face
 /// permutations.
@@ -64,6 +65,9 @@ pub struct ModuleElement {
     refcell: Arc<RefCell>,
     ndofs: usize,
     entity: [Vec<Vec<u16>>; 4],
+    /// Number in pxf-1 of each dof of the module's own order, when that is
+    /// another one.
+    to_pxf1: Option<Vec<usize>>,
     flipped: Vec<Vec<u16>>,
     /// The dofs of every face for every orientation, when there are several.
     faces: Perms,
@@ -135,6 +139,74 @@ fn face_perms(
         }
     }
     Ok(out)
+}
+
+/// The dofs on every vertex, edge, face and inside of the cell, in pxf-1:
+/// where an element has as many as a Lagrange element, those of its nodes;
+/// else entity by entity. And how many there are.
+fn entity_order(cell: &RefCell, per: [usize; 4]) -> ([Vec<Vec<u16>>; 4], u16) {
+    let dim = cell.dim as usize;
+    let on = |d: usize| if d == dim { 3 } else { d };
+    let mut entity: [Vec<Vec<u16>>; 4] = Default::default();
+    let mut next = 0u16;
+    for (d, list) in entity.iter_mut().enumerate().take(dim + 1) {
+        let n = if d == dim { 1 } else { cell.count(d as u8) };
+        for _ in 0..n {
+            list.push((next..next + per[on(d)] as u16).collect());
+            next += per[on(d)] as u16;
+        }
+    }
+    let order = per[on(1)] + 1;
+    let nodal = (per[0] == 1)
+        .then(|| cell.layout(order.min(255) as u8))
+        .flatten();
+    if let Some(l) = nodal {
+        let alike = (0..=dim).all(|d| {
+            let counts = |v: &Vec<Vec<u16>>| v.iter().map(Vec::len).collect::<Vec<_>>();
+            counts(&entity[d])
+                == l.entity_nodes[d]
+                    .iter()
+                    .map(|e| e.len())
+                    .collect::<Vec<_>>()
+        });
+        if alike {
+            for (d, list) in entity.iter_mut().enumerate().take(dim + 1) {
+                *list = l.entity_nodes[d].iter().map(|e| e.to_vec()).collect();
+            }
+        }
+    }
+    (entity, next)
+}
+
+/// `to_pxf1` of a spec: every dof once.
+fn own_order(spec: &PxfObject, n: usize) -> Result<Option<Vec<usize>>, String> {
+    let Some(a) = spec.get("to_pxf1") else {
+        return Ok(None);
+    };
+    let v: Vec<i32> = a.to_vec().map_err(|e| e.to_string())?;
+    let mut seen = v.clone();
+    seen.sort_unstable();
+    if !seen.iter().copied().eq(0..n as i32) {
+        return Err(format!(
+            "to_pxf1 {v:?} is no order of the {n} dofs: it has each number from 0 to {} once",
+            n.saturating_sub(1)
+        ));
+    }
+    let same = v.iter().copied().eq(0..n as i32);
+    Ok((!same).then(|| v.iter().map(|&i| i as usize).collect()))
+}
+
+/// Rows of `width` numbers per dof, `n` dofs at a time, from the module's
+/// order to pxf-1.
+fn into_pxf1(to: &[usize], width: usize, v: &[f64]) -> Vec<f64> {
+    let mut out = vec![0.0; v.len()];
+    let block = to.len() * width;
+    for (o, v) in out.chunks_exact_mut(block).zip(v.chunks_exact(block)) {
+        for (row, &i) in v.chunks_exact(width).zip(to) {
+            o[i * width..][..width].copy_from_slice(row);
+        }
+    }
+    out
 }
 
 impl ModuleElement {
@@ -209,16 +281,13 @@ impl ModuleElement {
             continuity: m["continuity"].as_str().unwrap_or("H1").to_string(),
             mapping: map_kind(m["mapping"].as_str().unwrap_or("identity")),
         };
-        let mut entity: [Vec<Vec<u16>>; 4] = Default::default();
-        let mut next = 0u16;
-        for d in 0..=dim {
-            let n = if d == dim { 1 } else { refcell.count(d as u8) };
-            let k = per[if d == dim { 3 } else { d }];
-            for _ in 0..n {
-                entity[d].push((next..next + k as u16).collect());
-                next += k as u16;
-            }
-        }
+        let (entity, next) = entity_order(&refcell, per);
+        let wrong = |m: String| {
+            let id = host.instance(instance).map(|i| i.record.id.to_string());
+            ErrorObject::new(codes::HOST_PORT_TYPE, format!("describe: {m}"))
+                .with_module(id.unwrap_or_default())
+        };
+        let to_pxf1 = own_order(&obj, next.into()).map_err(wrong)?;
         let flipped = entity[1]
             .iter()
             .map(|v| v.iter().rev().copied().collect())
@@ -239,7 +308,11 @@ impl ModuleElement {
                         ),
                     ));
                 }
-                let points = v
+                let v = match &to_pxf1 {
+                    Some(to) => into_pxf1(to, dim.max(1), &v),
+                    None => v,
+                };
+                let points: Vec<[f64; 3]> = v
                     .chunks_exact(dim.max(1))
                     .map(|p| {
                         let mut x = [0.0; 3];
@@ -247,15 +320,27 @@ impl ModuleElement {
                         x
                     })
                     .collect();
+                // A module with another order that does not say so.
+                for (own, at) in entity[0].iter().zip(&refcell.vertices) {
+                    let [i] = own[..] else { continue };
+                    let x = &points[usize::from(i)];
+                    if (0..dim).any(|a| (x[a] - at[a]).abs() > 1e-6) {
+                        let m = format!(
+                            "dof {i} on {} is the one of the corner {:?}, but its point is {:?}",
+                            refcell.name,
+                            &at[..dim],
+                            &x[..dim]
+                        );
+                        return Err(wrong(m).with_hint(
+                            "the dofs are in the order pxf-1, which the page Element of the guide shows; an element with another order gives to_pxf1 in its spec",
+                        ));
+                    }
+                }
                 Some(LocalFunctionals { points })
             }
         };
         let faces = match dim >= 3 && per[2] > 1 {
-            true => face_perms(&refcell, &obj, &entity, functionals.as_ref()).map_err(|m| {
-                let id = host.instance(instance).map(|i| i.record.id.to_string());
-                ErrorObject::new(codes::HOST_PORT_TYPE, format!("describe: {m}"))
-                    .with_module(id.unwrap_or_default())
-            })?,
+            true => face_perms(&refcell, &obj, &entity, functionals.as_ref()).map_err(wrong)?,
             false => Perms::new(),
         };
         Ok(ModuleElement {
@@ -269,6 +354,7 @@ impl ModuleElement {
             refcell,
             ndofs: next as usize,
             entity,
+            to_pxf1,
             flipped,
         })
     }
@@ -331,6 +417,13 @@ impl ModuleElement {
                 ),
             )));
         }
+        let (values, derivs) = match &self.to_pxf1 {
+            Some(to) => (
+                into_pxf1(to, ncomp, &values),
+                into_pxf1(to, dim * ncomp, &derivs),
+            ),
+            None => (values, derivs),
+        };
         Ok(BasisTable {
             npts: pts.len(),
             ndofs: self.ndofs,
@@ -422,6 +515,11 @@ impl Element for ModuleElement {
         }
         let dim = self.refcell.dim as usize;
         let n = dofs.len() / self.ndofs.max(1);
+        let own: Option<Vec<f64>> = self.to_pxf1.as_ref().map(|to| {
+            let each = dofs.chunks_exact(to.len());
+            each.flat_map(|u| to.iter().map(|&i| u[i])).collect()
+        });
+        let dofs = own.as_deref().unwrap_or(dofs);
         let flat: Vec<f64> = pts.iter().flat_map(|p| p[..dim].iter().copied()).collect();
         let a = self.host.allocator_for(self.instance);
         let given = |shape: &[usize], v: &[f64]| array(&a, shape, v).map_err(space_err);

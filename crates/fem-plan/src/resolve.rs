@@ -91,6 +91,15 @@ impl SlotUse {
         let id = self.record.id.as_str();
         id.rsplit('.').next().unwrap_or(id)
     }
+
+    /// Whether a time integrator ends its steps on the output times: what
+    /// its param `output` says, else its capability of the same name.
+    pub fn exact_output(&self) -> bool {
+        let given = self.params.get("output").and_then(Json::as_str);
+        let given = given.filter(|o| ["exact", "grid"].contains(o));
+        let own = self.record.capability("output").and_then(Json::as_str);
+        given.or(own) == Some("exact")
+    }
 }
 
 /// A pure service whose results are kept from run to run (D-137).
@@ -821,12 +830,7 @@ fn interpolate(
         if let Some(own) = of(integrator.clone()) {
             return Some(own);
         }
-        if integrator
-            .record
-            .capability("output")
-            .and_then(Json::as_str)
-            == Some("exact")
-        {
+        if integrator.exact_output() {
             // It steps onto every output time.
             return None;
         }
@@ -1136,7 +1140,7 @@ fn range(list: &[String]) -> Result<(usize, usize), String> {
 /// solved step after step, each from the last (load stepping).
 pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -> Option<Times> {
     let mut t_unit = None;
-    let second = fem_units::Unit::parse("s").expect("s");
+    let second = ucx.system_time();
     let mut time = |q: Option<&fem_schema::generated::problem::Quantity>,
                     path: &str,
                     d: &mut Diags|
@@ -1442,8 +1446,7 @@ pub fn check_forms(
                 );
             }
             if let Some(t) = times {
-                let grid = u.record.capability("output").and_then(Json::as_str) != Some("exact");
-                if grid {
+                if !u.exact_output() {
                     let off: Vec<f64> = t
                         .outputs
                         .iter()

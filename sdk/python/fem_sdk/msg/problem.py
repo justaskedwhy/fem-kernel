@@ -383,12 +383,26 @@ class Time(Closed):
     start: Quantity | None = _F(default=None, description="When it starts")
 
 
+class UnitChoice(Closed):
+    """A set of units, by its base units; what is left out is that of SI"""
+
+    amount: str | None = _F(default=None, description="Unit of amount of substance")
+    current: str | None = _F(default=None, description="Unit of electric current")
+    force: str | None = _F(default=None, description="Unit of force, such as kN: with those of length and time it says what the unit of mass is")
+    length: str | None = _F(default=None, description="Unit of length, such as mm")
+    luminosity: str | None = _F(default=None, description="Unit of luminous intensity")
+    mass: str | None = _F(default=None, description="Unit of mass, such as t")
+    stress: str | None = _F(default=None, description="Unit of stress, such as MPa: with those of length and time it says what the unit of mass is")
+    temperature: str | None = _F(default=None, description="Unit of temperature")
+    time: str | None = _F(default=None, description="Unit of time, such as ms")
+
+
 class Units(Closed):
     """Units settings"""
 
     aliases: dict[str, str] | None = _F(default=None, description="name = unit expression (D-067)")
     check: Literal["error", "warn", "off"] | None = _F(default=None, description="What a wrong or missing unit does (D-015)")
-    system: Literal["si", "nondimensional"] | None = _F(default=None, description="si: every value has its unit; nondimensional: plain numbers (D-027)")
+    system: Union[UnitsSystemName, UnitChoice] | None = _F(default=None, description="The units of the run and of its results. si: metres, kilograms, seconds; nondimensional: plain numbers (D-027); a table such as { length = \"mm\", stress = \"MPa\" }: another set. Every value with a unit is brought into it once, when the file is loaded (D-160)")
     time_scale: Quantity | None = _F(default=None, description="The time that one unit of t stands for")
 
 
@@ -420,6 +434,8 @@ ModuleRef = Annotated[str, _F(pattern="^[a-z0-9_-]+(\\.[a-z0-9_-]+)+@.+$")]
 Quantity = Union[float, str, Quantity3]
 #: Longest time one call of the module may take, such as "90 s" or "2 h"; then the run ends with transport.timeout. Without it the timeout of its manifest holds, else there is no limit (D-081)
 Timeout = str
+#: A unit system by name
+UnitsSystemName = Literal["si", "nondimensional"]
 #: A value: bare number (dimensionless or nondimensional system), quantity, expression or file (D-104). Vectors are lists, matrices lists of rows (D-124)
 Value = Union[float, str, Value3, Value4, Value5, Annotated[list[Quantity], _F(min_length=1)], Annotated[list[Annotated[list[Quantity], _F(min_length=1)]], _F(min_length=1)]]
 

@@ -3,19 +3,22 @@
 //! module's schema, boundary conditions and tags, and whether the modules of
 //! a pipeline fit each other (spec "Versioning and capability negotiation").
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fem_form::{ExprId, NodeKind, Op, WeakForm, derivative};
 use fem_host::{CallSpec, Host, ModuleRecord};
 use fem_ids::{codes, warnings};
-use fem_schema::generated::problem::{BcOn, ProblemFile};
-use fem_schema::{Diagnostic, Severity, check_value, closest, is_cut, suggest};
-use serde_json::{Map, Value as Json, json};
+use fem_schema::generated::problem::{
+    EquationsWeakForm, ProblemFile, ProblemFileCoefficientsValue,
+};
+use fem_schema::{Diagnostic, Severity, check_value, is_cut, suggest};
+use serde_json::{Map, Value as Json};
 
 use crate::diag::Diags;
-use crate::lower::Forms;
+use crate::facts::Facts;
+use crate::lower::{Forms, Names};
 use crate::resolve::{Pipeline, SlotUse};
-use crate::units::{UnitCtx, Val};
+use crate::units::{Check, UnitCtx, Val};
 
 /// `params` of every slot against the `[parameters]` of its module, and
 /// `[geometry]` against that of the mesher.
@@ -127,27 +130,14 @@ pub fn start(doc: &ProblemFile, ucx: &UnitCtx, forms: &Forms, t: f64, d: &mut Di
     }
 }
 
-/// Fields, values and tags of `[[bc]]` and the tags of `[[constraint]]` and
-/// the integrals: everything about them that needs no mesh.
+/// Fields and values of `[[bc]]`: everything about them that needs no mesh.
 pub fn conditions(doc: &ProblemFile, ucx: &UnitCtx, pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
     if pipe.spans.iter().any(|s| s.replaces("bc")) {
         return;
     }
-    let tags = Tags::of(doc, pipe);
     let names: Vec<String> = forms.fields.iter().map(|f| f.name.clone()).collect();
     for (k, bc) in doc.bc.iter().enumerate() {
         let p = format!("bc[{k}]");
-        let on = match &bc.on {
-            BcOn::String(s) => std::slice::from_ref(s),
-            BcOn::Array(a) => &a[..],
-        };
-        for (i, t) in on.iter().enumerate() {
-            let at = match &bc.on {
-                BcOn::String(_) => format!("{p}.on"),
-                BcOn::Array(_) => format!("{p}.on[{i}]"),
-            };
-            tags.check(t, &at, d);
-        }
         let Some(f) = forms.fields.iter().find(|f| f.name == bc.field) else {
             d.no_field(&format!("{p}.field"), &bc.field, &names);
             continue;
@@ -189,23 +179,6 @@ pub fn conditions(doc: &ProblemFile, ucx: &UnitCtx, pipe: &Pipeline, forms: &For
                 d.error(codes::PLAN_BAD_VALUE, &at, e);
             }
         }
-    }
-    for (k, c) in doc.constraint.iter().enumerate() {
-        for (n, pair) in c.pairs.iter().enumerate() {
-            for t in pair.iter() {
-                tags.check(t, &format!("constraint[{k}].pairs[{n}]"), d);
-            }
-        }
-    }
-    let at = match (&doc.eigen, &doc.equations) {
-        (Some(_), _) => "eigen",
-        _ => "equations.weak_form",
-    };
-    let mut asked: Vec<&String> = forms.measures().flat_map(|m| &m.tags).collect();
-    asked.sort();
-    asked.dedup();
-    for t in asked {
-        tags.check(t, at, d);
     }
 }
 
@@ -315,67 +288,70 @@ fn sees_value(form: &WeakForm, field: &str) -> bool {
     form.terms.iter().any(seen)
 }
 
-/// The tags the mesh will have, when the mesher's manifest says so.
-struct Tags {
-    /// `None`: only the mesh itself can say it.
-    known: Option<Vec<String>>,
-    who: String,
-}
-
-impl Tags {
-    /// From `x-tags` in the mesher's `[geometry]` schema: `names` is the key
-    /// of the table whose keys are the tags; without that table there are
-    /// those of `default`, a list, or lists by the value of another key.
-    fn of(doc: &ProblemFile, pipe: &Pipeline) -> Tags {
-        let none = Tags {
-            known: None,
-            who: String::new(),
-        };
-        let Some(m) = &pipe.mesher else { return none };
-        // Another mesh may have other tags.
-        let keeps = |t: &SlotUse| t.record.capability("keeps_tags") == Some(&json!(true));
-        let other = pipe.spans.iter().any(|s| s.replaces("mesh_transform"));
-        let Some(x) = m.record.manifest.geometry.get("x-tags") else {
-            return none;
-        };
-        if other || !pipe.transforms.iter().all(keeps) {
-            return none;
-        }
-        let names = x.get("names").and_then(Json::as_str);
-        let given = names.and_then(|n| doc.geometry.get(n)?.as_object());
-        let list = |v: &Json| -> Option<Vec<String>> {
-            let l = v.as_array()?.iter().filter_map(Json::as_str);
-            Some(l.map(str::to_string).collect())
-        };
-        let default = || -> Option<Vec<String>> {
-            let v = x.get("default")?;
-            let Some(by) = v.as_object() else {
-                return list(v);
-            };
-            let (key, lists) = by.iter().next()?;
-            list(lists.get(doc.geometry.get(key)?.as_str()?)?)
-        };
-        Tags {
-            known: match given {
-                Some(t) => Some(t.keys().cloned().collect()),
-                None => default(),
-            },
-            who: m.record.label(),
+/// Warns about a coefficient that no equation has: a misspelled name in a
+/// form is an error, but the one that was meant would go unnoticed.
+pub fn unused_coefficients(doc: &ProblemFile, pipe: &Pipeline, names: &Names, d: &mut Diags) {
+    fn words(text: &str) -> impl Iterator<Item = &str> {
+        let parts = text.split(|c: char| !c.is_alphanumeric() && c != '_');
+        parts.filter(|w| w.starts_with(|c: char| c.is_alphabetic() || c == '_'))
+    }
+    fn texts<'a>(v: &'a Json, out: &mut Vec<&'a str>) {
+        match v {
+            Json::String(s) => out.push(s),
+            Json::Array(l) => l.iter().for_each(|v| texts(v, out)),
+            Json::Object(m) => m.values().for_each(|v| texts(v, out)),
+            _ => {}
         }
     }
-
-    fn check(&self, tag: &str, at: &str, d: &mut Diags) {
-        let Some(known) = &self.known else { return };
-        if known.iter().any(|k| k == tag) || tag.parse::<i32>().is_ok() {
-            return;
+    // What a module makes of the problem by itself cannot be seen here.
+    if names.formulation.is_some() || pipe.solver().is_some() || !pipe.form_transforms.is_empty() {
+        return;
+    }
+    let mut todo: Vec<&str> = Vec::new();
+    if let Some(e) = &doc.equations {
+        todo.extend(e.define.iter().map(String::as_str));
+        match &e.weak_form {
+            Some(EquationsWeakForm::String(s)) => todo.push(s),
+            Some(EquationsWeakForm::Object(m)) => todo.extend(m.values().map(String::as_str)),
+            None => {}
         }
-        let m = format!("tag \"{tag}\" is not one that {} makes here", self.who);
-        let x = d.error(codes::PLAN_UNKNOWN_TAG, at, m);
-        x.suggestion = suggest(tag, known).map(|s| format!("did you mean \"{s}\"?"));
-        x.help = Some(match known.is_empty() {
-            true => "it makes no tags".into(),
-            false => format!("its tags are {}", closest(tag, known)),
-        });
+    }
+    if let Some(e) = &doc.eigen {
+        todo.extend([e.a.as_str(), e.b.as_str()]);
+    }
+    // A module may be told to read one.
+    let params: Vec<Json> = pipe
+        .uses()
+        .iter()
+        .map(|u| Json::Object(u.params.clone()))
+        .collect();
+    params.iter().for_each(|p| texts(p, &mut todo));
+    let mut used: BTreeSet<&str> = BTreeSet::new();
+    while let Some(text) = todo.pop() {
+        for w in words(text).filter(|w| used.insert(w)) {
+            let body = names
+                .macros
+                .iter()
+                .filter(|m| m.0 == w)
+                .map(|m| m.1.as_str());
+            todo.extend(body);
+            if let Some(ProblemFileCoefficientsValue::Object { expr, .. }) = doc.coefficients.get(w)
+            {
+                todo.push(expr);
+            }
+        }
+    }
+    let mut idle: Vec<&String> = doc.coefficients.keys().collect();
+    idle.retain(|n| !used.contains(n.as_str()));
+    idle.sort();
+    for n in idle {
+        let m = format!("no equation uses the coefficient {n}");
+        d.warn(
+            warnings::FORM_UNUSED_COEFFICIENT,
+            &format!("coefficients.{n}"),
+            m,
+        )
+        .help = Some("write it into the form, or take it out of [coefficients]".into());
     }
 }
 
@@ -448,7 +424,9 @@ pub fn settings(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags
 /// Do the modules fit each other and the problem? Cell types and orders of
 /// the elements, degrees of the quadrature rules, and the kinds of matrices
 /// the linear solvers take.
-pub fn pairing(pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
+///
+/// `known` are the cell types the mesh will have, when the mesher says it.
+pub fn pairing(pipe: &Pipeline, forms: &Forms, known: &[String], d: &mut Diags) {
     // Two names of one cell, such as quad and quad4, are the same.
     let cells = |u: &SlotUse| -> Vec<String> {
         let l = u.record.capability("cell_types").and_then(Json::as_array);
@@ -464,6 +442,15 @@ pub fn pairing(pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
         let (Some((m, made)), own) = (&made, cells(u)) else {
             return;
         };
+        if let Some(c) = known.iter().find(|c| !own.is_empty() && !own.contains(c)) {
+            let m = format!(
+                "{} works on {} cells (capability cell_types), the mesh has {c}",
+                u.record.label(),
+                own.join(", ")
+            );
+            d.error(codes::PLAN_PORT_MISMATCH, &u.slot, m);
+            return;
+        }
         if made.is_empty() || own.is_empty() || made.iter().any(|c| own.contains(c)) {
             return;
         }
@@ -584,26 +571,40 @@ pub fn symmetric(forms: &Forms) -> Option<bool> {
 
 /// Asks the mesher whether its params fit each other and the geometry
 /// (operation `check`), so that what it cannot mesh is found before the run
-/// (D-154).
-pub fn mesher(host: &Host, doc: &ProblemFile, pipe: &Pipeline, d: &mut Diags) {
+/// (D-154), and what is known of the mesh.
+pub fn mesher(
+    host: &Host,
+    doc: &ProblemFile,
+    ucx: &UnitCtx,
+    pipe: &Pipeline,
+    d: &mut Diags,
+) -> Facts {
     let Some(m) = &pipe.mesher else {
-        return;
+        return Facts::default();
     };
+    let mut facts = Facts::of_manifest(doc, &m.record);
     let mine = |p: &str| p.starts_with("mesher") || p.starts_with("geometry");
     let known = |x: &Diagnostic| x.severity == Severity::Error && mine(&x.path);
     if m.record.capability("checks") != Some(&true.into()) || d.list.0.iter().any(known) {
-        return;
+        return facts.transformed(pipe);
     }
     let geometry = Json::Object(doc.geometry.clone().into_iter().collect());
-    let ask = CallSpec::run("check").param("geometry", geometry);
+    let ask = CallSpec::run("check")
+        .param("geometry", geometry)
+        .param("length_unit", ucx.length_unit().canonical().into());
     let r = host
         .start(&m.module_ref, &m.slot, Json::Object(m.params.clone()))
         .and_then(|id| host.call(id, ask));
     let said = match r {
-        Ok(o) => o.result["problems"].clone(),
+        Ok(o) => {
+            if o.result["mesh"].is_object() {
+                facts.told(&o.result["mesh"], pipe);
+            }
+            o.result["problems"].clone()
+        }
         Err(e) => {
             d.object(&e, "mesher");
-            return;
+            return facts.transformed(pipe);
         }
     };
     for p in said.as_array().into_iter().flatten() {
@@ -618,6 +619,14 @@ pub fn mesher(host: &Host, doc: &ProblemFile, pipe: &Pipeline, d: &mut Diags) {
         let said = format!("{}: {what}", m.record.label());
         d.error(code, &path, said).help = text("hint");
     }
+    if let Some((m, hint)) = facts.other_unit(ucx) {
+        match ucx.check {
+            Check::Error => d.error(codes::UNITS_MISMATCH, "geometry", m),
+            _ => d.warn(warnings::UNITS_MISMATCH, "geometry", m),
+        }
+        .help = Some(hint.into());
+    }
+    facts.transformed(pipe)
 }
 
 /// The `matrix_kinds` of a solver.

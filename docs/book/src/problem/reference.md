@@ -325,13 +325,35 @@ One expected result.
 | `rtol` | number | `0` | How far off it may be, relative to the value; give rtol, atol or both |
 | `atol` | [Quantity](#quantity) | `0` | How far off it may be, in the unit of the value |
 
+## UnitsSystemName
+
+A unit system by name.
+
+Text of the form `.*`.
+
+## UnitChoice
+
+A set of units, by its base units; what is left out is that of SI.
+
+| Key | Value | |
+|---|---|---|
+| `length` | text | Unit of length, such as mm |
+| `mass` | text | Unit of mass, such as t |
+| `time` | text | Unit of time, such as ms |
+| `current` | text | Unit of electric current |
+| `temperature` | text | Unit of temperature |
+| `amount` | text | Unit of amount of substance |
+| `luminosity` | text | Unit of luminous intensity |
+| `force` | text | Unit of force, such as kN: with those of length and time it says what the unit of mass is |
+| `stress` | text | Unit of stress, such as MPa: with those of length and time it says what the unit of mass is |
+
 ## Units
 
 Units settings.
 
 | Key | Value | Default | |
 |---|---|---|---|
-| `system` | `"si"`, `"nondimensional"` | `"si"` | si: every value has its unit; nondimensional: plain numbers |
+| `system` | [UnitsSystemName](#unitssystemname) or [UnitChoice](#unitchoice) | `"si"` | The units of the run and of its results. si: metres, kilograms, seconds; nondimensional: plain numbers; a table such as { length = "mm", stress = "MPa" }: another set. Every value with a unit is brought into it once, when the file is loaded |
 | `check` | `"error"`, `"warn"`, `"off"` | `"error"` | What a wrong or missing unit does |
 | `aliases` | table of text | | name = unit expression |
 | `time_scale` | [Quantity](#quantity) | | The time that one unit of t stands for |

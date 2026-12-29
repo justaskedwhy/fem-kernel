@@ -171,7 +171,7 @@ pub mod codes {
     pub const PROBLEM_INCLUDE_MISSING: ErrorCode = ErrorCode("problem.include_missing");
     /// --set path or value does not fit the schema
     pub const PROBLEM_OVERRIDE_INVALID: ErrorCode = ErrorCode("problem.override_invalid");
-    /// Two time values in units with no exact scale between them
+    /// A time in a unit with no exact scale to the units of the problem
     pub const PROBLEM_SCALE_UNRELATED: ErrorCode = ErrorCode("problem.scale_unrelated");
     /// Reference to unknown object
     pub const PXF_BAD_REF: ErrorCode = ErrorCode("pxf.bad_ref");
@@ -1720,7 +1720,7 @@ pub const ERRORS: &[CatalogEntry] = &[
     CatalogEntry {
         code: codes::PROBLEM_SCALE_UNRELATED,
         category: Some(Category::InvalidInput),
-        meaning: "Two time values in units with no exact scale between them",
+        meaning: "A time in a unit with no exact scale to the units of the problem",
         from: "D-104",
         level: Level::Error,
         explain: Explain {
@@ -3037,6 +3037,8 @@ pub mod warnings {
     pub const FORM_COMPILER_FALLBACK: ErrorCode = ErrorCode("form.compiler_fallback");
     /// An opaque operator's derivative uses finite differences
     pub const FORM_FINITE_DIFFERENCE: ErrorCode = ErrorCode("form.finite_difference");
+    /// An entry of [coefficients] that no equation uses
+    pub const FORM_UNUSED_COEFFICIENT: ErrorCode = ErrorCode("form.unused_coefficient");
     /// A module failed and the fallback of its slot took over
     pub const HOST_FALLBACK: ErrorCode = ErrorCode("host.fallback");
     /// Leases still held at call end were ended by the kernel
@@ -3047,6 +3049,8 @@ pub mod warnings {
     pub const HOST_NESTING_DEEP: ErrorCode = ErrorCode("host.nesting_deep");
     /// A linalg module failed and its fallback took over
     pub const LINALG_FALLBACK: ErrorCode = ErrorCode("linalg.fallback");
+    /// A symmetric matrix is not positive definite, so the solver took a method for general matrices
+    pub const LINALG_NOT_POSITIVE_DEFINITE: ErrorCode = ErrorCode("linalg.not_positive_definite");
     /// The processes of a run hold more than 80 % of the memory budget
     pub const MEMORY_HIGH: ErrorCode = ErrorCode("memory.high");
     /// Topology not declared, built during the run
@@ -3085,6 +3089,10 @@ pub mod warnings {
     pub const STORE_RESUME_OUTPUTS: ErrorCode = ErrorCode("store.resume_outputs");
     /// Objects are being spilled to disk
     pub const STORE_SPILLING: ErrorCode = ErrorCode("store.spilling");
+    /// Fewer than ten steps to a period of the motion
+    pub const TIME_COARSE_DT: ErrorCode = ErrorCode("time.coarse_dt");
+    /// A field is declared in another unit than the problem's own, in which its values and results are
+    pub const UNITS_FIELD_SCALED: ErrorCode = ErrorCode("units.field_scaled");
     /// Same check as the error, when [units] check = "warn"
     pub const UNITS_MISMATCH: ErrorCode = ErrorCode("units.mismatch");
 }
@@ -3136,6 +3144,24 @@ pub const WARNINGS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &["form.no_derivative"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::FORM_UNUSED_COEFFICIENT,
+        category: None,
+        meaning: "An entry of [coefficients] that no equation uses",
+        from: "D-141",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "A term was forgotten in the weak form, or taken out of it",
+                "The form uses another name for the same thing",
+            ],
+            fix: "Write the coefficient into the form, or take it out of [coefficients].",
+            before: "",
+            after: "",
+            related: &["form.unknown_symbol"],
             details: &[],
         },
     },
@@ -3213,6 +3239,26 @@ pub const WARNINGS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &["linalg.not_converged"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::LINALG_NOT_POSITIVE_DEFINITE,
+        category: None,
+        meaning: "A symmetric matrix is not positive definite, so the solver took a method for general matrices",
+        from: "D-104",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "A material value with the wrong sign, such as a negative stiffness",
+                "A Poisson ratio of 0.5 or more",
+                "A loaded solid that has buckled, or is about to: the state is not stable",
+                "A form that is so by nature, such as the Helmholtz equation above the first resonance or a mixed form with a pressure; then the warning says nothing new",
+            ],
+            fix: "Check the signs of the values in [coefficients] and of the terms in the weak form. When the matrix is right as it is, name a method for general matrices in the solver's params, or allow the warning in [diagnostics].",
+            before: "[coefficients]\nE = \"-210 GPa\"",
+            after: "[coefficients]\nE = \"210 GPa\"",
+            related: &["linalg.breakdown", "linalg.singular"],
             details: &[],
         },
     },
@@ -3525,6 +3571,41 @@ pub const WARNINGS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &["store.high_usage"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::TIME_COARSE_DT,
+        category: None,
+        meaning: "Fewer than ten steps to a period of the motion",
+        from: "D-141",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "A time step chosen for the length of the run, not for how fast the body swings",
+                "A stiff or a small part, which swings faster than the rest",
+            ],
+            fix: "Take a dt0 of a tenth of the period the message names, or smaller: with fewer steps the integrator makes the motion too slow and damps it. When that motion does not matter, allow the warning in [diagnostics].",
+            before: "",
+            after: "",
+            related: &["plan.output_dt_mismatch"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::UNITS_FIELD_SCALED,
+        category: None,
+        meaning: "A field is declared in another unit than the problem's own, in which its values and results are",
+        from: "D-160",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "A field with units = \"mm\" in a problem in SI: every value is brought into one system of units when the file is read, and results come out in it",
+            ],
+            fix: "Write the unit of the problem for the field, or choose the units of the whole problem in [units] system.",
+            before: "[fields.u]\nunits = \"mm\"",
+            after: "[units]\nsystem = { length = \"mm\", stress = \"MPa\" }\n\n[fields.u]\nunits = \"mm\"",
+            related: &["units.mismatch"],
             details: &[],
         },
     },

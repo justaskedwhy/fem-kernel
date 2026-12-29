@@ -57,6 +57,8 @@ struct CallRecord {
 struct ExpectResult {
     std::optional<double> error{};
     std::optional<double> expected{};
+    /// In a study: which of its levels a single value is from
+    std::optional<std::string> level{};
     std::string name{};
     bool passed{};
     std::optional<double> value{};

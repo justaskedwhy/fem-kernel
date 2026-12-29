@@ -12,7 +12,7 @@ mod system;
 use fem_module_rt::{Cx, Module, Out, Reply, Res, bad_param, codes, fail};
 use fem_units::Unit;
 use serde_json::{Value, json};
-use system::{Newton, Past, Step, System, axpy, constrain, norm, solve, vector};
+use system::{Newton, Past, Step, System, axpy, constrain, near, norm, solve, vector};
 
 /// Largest growth of a step; BDF2 is stable up to 1 + sqrt(2).
 const GROW: f64 = 2.0;
@@ -28,6 +28,18 @@ pub struct Bdf {
     atol_unit: Option<Unit>,
     newton: Newton,
     system: System,
+    near: f64,
+}
+
+/// The step over the one before, which began at `before`. The two are the
+/// same when only the rounding of the times tells them apart.
+fn ratio(s: &Step, before: f64) -> f64 {
+    let old = s.t - before;
+    let rounding = 8.0 * f64::EPSILON * s.t.abs().max(before.abs());
+    match (s.dt - old).abs() <= rounding.min(1e-6 * s.dt) {
+        true => 1.0,
+        false => s.dt / old,
+    }
 }
 
 impl Default for Bdf {
@@ -41,6 +53,7 @@ impl Default for Bdf {
             atol_unit: None,
             newton: Newton::read(&Value::Null),
             system: System::default(),
+            near: 0.0,
         }
     }
 }
@@ -52,7 +65,7 @@ fn bdf2(w: f64) -> (f64, f64, f64) {
 
 impl Bdf {
     fn step(&self, cx: &Cx<'_>) -> Res<Reply> {
-        let s = Step::read(cx, self.exact)?;
+        let s = Step::read(cx, self.exact, self.near)?;
         let (dt, t1) = (s.dt, s.t + s.dt);
         let sys = &self.system;
         let u = cx.input("state")?.f64("values")?;
@@ -70,7 +83,7 @@ impl Bdf {
             .collect::<Res<Vec<_>>>()?;
 
         let two = self.order == 2 && !old.is_empty();
-        let w = |k: usize| dt / (s.t - old[k].1);
+        let w = |k: usize| ratio(&s, old[k].1);
         let (a0, base) = if two {
             let (a0, a1, a2) = bdf2(w(0));
             let b = u.iter().zip(&old[0].0);
@@ -198,6 +211,7 @@ impl Module for Bdf {
             "init" => {
                 let o = cx.input("system")?;
                 self.system = System::read(o)?;
+                self.near = near(cx);
                 if self.system.ops[1].is_none() || self.system.ops[2].is_some() {
                     return Err(fail(
                         codes::PLAN_TIME_SYSTEM,

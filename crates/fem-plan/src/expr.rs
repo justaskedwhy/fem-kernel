@@ -271,6 +271,19 @@ impl Expr {
         Ok(e)
     }
 
+    /// The expression times `by`.
+    pub fn scaled(self, by: fem_units::Scale) -> Expr {
+        if by == fem_units::Scale::ONE {
+            return self;
+        }
+        // 1e-3 is no exact number, 1e3 is.
+        let (op, by) = match by.recip() {
+            Ok(r) if by.to_f64() < 1.0 => ('/', r),
+            _ => ('*', by),
+        };
+        Expr::Bin(op, Box::new(self), Box::new(Expr::Num(by.apply(1.0))))
+    }
+
     /// The value at point `x` and time `t`.
     pub fn eval(&self, x: &[f64], t: f64) -> f64 {
         match self {

@@ -64,6 +64,8 @@ pub struct LinalgSlot {
     pub methods: BTreeMap<String, u64>,
     /// Solves for which the module gave up its first choice of a method.
     pub fell_back: u64,
+    /// Solves with a symmetric matrix that is not positive definite.
+    pub indefinite: u64,
 }
 
 /// What a `h:<n>` names.
@@ -482,6 +484,7 @@ impl Engine {
             .output("report")
             .map(|r| r.meta().clone())
             .unwrap_or(Value::Null);
+        self.check_definite(host, slot, &report);
         if report.get("converged") == Some(&Value::Bool(false)) {
             return Err(ErrorObject::new(
                 codes::LINALG_NOT_CONVERGED,
@@ -500,6 +503,35 @@ impl Engine {
             s.fell_back += u64::from(report["fell_back"] == true);
         }
         Ok((x, report))
+    }
+
+    /// Warns once in a run that a symmetric matrix is not positive definite,
+    /// and counts how often, for report.json.
+    fn check_definite(&self, host: &Host, slot: &str, report: &Value) {
+        let mut g = self.linalg.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = g.get_mut(slot) else {
+            return;
+        };
+        // A mixed problem may have such a diagonal by its nature.
+        let mixed = || {
+            let sys = self.sys.read().unwrap_or_else(|e| e.into_inner());
+            sys.as_ref().is_some_and(|s| s.fields.len() > 1)
+        };
+        let tried = report["fell_back"] == true;
+        if report["not_positive_definite"] == true && (tried || !mixed()) {
+            s.indefinite += 1;
+            // Once for a run: report.json counts the others.
+            if s.indefinite == 1 {
+                let by = report["method"].as_str().unwrap_or("another method");
+                let e = format!(
+                    "linalg.{slot}: the matrix is not positive definite: check the signs of the material values, or the solid may have buckled; {by} takes the place of the method for such matrices"
+                );
+                host.warn(ErrorObject::new(
+                    fem_ids::warnings::LINALG_NOT_POSITIVE_DEFINITE,
+                    e,
+                ));
+            }
+        }
     }
 
     /// The solution is finite and, with `--validate strict`, solves the
@@ -875,7 +907,12 @@ pub struct Newton {
     pub norms: Vec<f64>,
     /// The residual norm that `rtol` counts from when it is larger than
     /// the first one: a start that is nearly right cannot get much better.
+    /// The load on the held dofs, or the first residual of an earlier load
+    /// step or of the usual start.
     pub from: f64,
+    /// The norm of the known part of a time step, whose round-off is in
+    /// every residual.
+    known: f64,
     /// Steps halved by the line search, all together.
     pub halvings: u32,
     /// It stopped where round-off is all that is left of the residual.
@@ -889,6 +926,9 @@ pub struct Newton {
 const FLOOR: f64 = 1e-6;
 /// ... and did not get half as large in this many iterations.
 const FLOOR_ITERATIONS: usize = 3;
+
+/// What is left of numbers that cancel, against their size.
+const ROUND_OFF: f64 = 1e-14;
 
 /// Whether the residual norms have come down to round-off.
 fn at_floor(norms: &[f64], first: f64) -> bool {
@@ -919,6 +959,11 @@ pub struct Residual {
     /// Its norm over the free dofs.
     pub norm: f64,
     halvings: u32,
+    /// Of the first iterate: the norm of what the held dofs carry, which is
+    /// the load on the body, ...
+    load: f64,
+    /// ... and of the known part of a time step.
+    known: f64,
 }
 
 fn norm(r: &[f64], free: &[bool]) -> f64 {
@@ -946,6 +991,7 @@ impl Newton {
             jac: None,
             norms: vec![],
             from: 0.0,
+            known: 0.0,
             halvings: 0,
             at_floor: false,
             updates: 0,
@@ -958,14 +1004,15 @@ impl Newton {
     }
 
     /// The largest of the residual norms that count as the first.
-    fn first(&self) -> f64 {
+    pub fn first(&self) -> f64 {
         let first = self.norms.first().copied().unwrap_or(0.0);
         first.max(self.from)
     }
 
     /// The residual norm that is small enough.
     fn enough(&self) -> f64 {
-        self.limits.atol + self.limits.rtol * self.first()
+        let asked = self.limits.atol + self.limits.rtol * self.first();
+        asked.max(ROUND_OFF * self.known)
     }
 
     /// The residual at the iterate, as a task.
@@ -977,15 +1024,26 @@ impl Newton {
             false => None,
         };
         let (enough, later) = (self.enough(), !self.norms.is_empty());
+        let known = match (&self.step, later) {
+            (Some(e), false) => norm(&e.b, &free),
+            _ => 0.0,
+        };
         move |ctx| {
+            let held: Vec<bool> = free.iter().map(|f| !f).collect();
+            let load = std::cell::Cell::new(0.0);
             let at = |u: &[f64]| -> Res<(Vec<f64>, f64)> {
                 let r = match &step {
                     Some(e) => e.residual(&s, ctx, t, u),
-                    None => s.vector(ctx, &s.residual, At::state(t, u)),
+                    None => s
+                        .raw_vector(ctx, &s.residual, At::state(t, u))
+                        .and_then(|raw| Ok((s.folded(&raw, t)?, raw))),
                 };
                 match r {
-                    Ok(r) => {
+                    Ok((r, raw)) => {
                         let n = norm(&r, &free);
+                        if !later {
+                            load.set(norm(&raw, &held));
+                        }
                         Ok((r, n))
                     }
                     // A step too far, not a problem without a residual.
@@ -1001,6 +1059,8 @@ impl Newton {
                 r,
                 norm: n,
                 halvings: 0,
+                load: load.get(),
+                known,
             };
             let Some((last, before)) = search else {
                 return Ok(best);
@@ -1023,6 +1083,7 @@ impl Newton {
                         r,
                         norm,
                         halvings: k,
+                        ..best
                     };
                 }
             }
@@ -1036,6 +1097,10 @@ impl Newton {
             self.u = Arc::new(u);
         }
         self.halvings += r.halvings;
+        if self.norms.is_empty() && r.load.is_finite() {
+            self.from = self.from.max(r.load);
+            self.known = r.known;
+        }
         self.r = r.r;
         self.norms.push(r.norm);
     }

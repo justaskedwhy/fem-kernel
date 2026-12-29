@@ -176,7 +176,7 @@ A code without a category takes the one of the error that caused it.
 | `problem.include_conflict` | `invalid_params` | Same key set in two included files | Set the key in the problem file itself, which wins over its includes, or take it out of one of the two files. |
 | `problem.include_missing` | `invalid_params` | Included file not found | Correct the path. An included file may include others, each with paths from its own folder. |
 | `problem.override_invalid` | `invalid_params` | --set path or value does not fit the schema | Write --set table.key=value and put quotes around text for the shell, such as --set 'time.dt0="0.1 s"'. |
-| `problem.scale_unrelated` | `invalid_input` | Two time values in units with no exact scale between them | Write the times of the problem and [units] time_scale in the same unit. |
+| `problem.scale_unrelated` | `invalid_input` | A time in a unit with no exact scale to the units of the problem | Write the times of the problem and [units] time_scale in the same unit. |
 
 ## `pxf`
 
@@ -323,11 +323,13 @@ A code without a category takes the one of the error that caused it.
 | `adapt.tolerance` | The meshes of [adapt] ran out before the error estimate was small enough | Allow more meshes or cells, use elements of a higher degree, or accept a larger error. |
 | `form.compiler_fallback` | Compiled kernel rejected; reference evaluator used | The result is right, only slower: the kernel evaluated the form itself. Report it to the author of the form compiler. |
 | `form.finite_difference` | An opaque operator's derivative uses finite differences | Nothing, if Newton converges well. Otherwise the module needs a `derivative` for the operator. |
+| `form.unused_coefficient` | An entry of [coefficients] that no equation uses | Write the coefficient into the form, or take it out of [coefficients]. |
 | `host.fallback` | A module failed and the fallback of its slot took over | Look at why the first one failed: the message has its error. |
 | `host.lease_leak` | Leases still held at call end were ended by the kernel | In the module: release what you acquire. The kernel cleaned up, so the results are not affected. |
 | `host.module_warning` | A warning a module gave with its result | Read the message. `fem modules show <id>` describes the module. |
 | `host.nesting_deep` | Service nesting reached three quarters of the limit | Nothing yet. At the limit the run stops with host.nesting_depth; max_service_depth in [runtime] raises it. |
 | `linalg.fallback` | A linalg module failed and its fallback took over | The result is good. If it happens at every step, put the fallback into `use` and save the failed tries. |
+| `linalg.not_positive_definite` | A symmetric matrix is not positive definite, so the solver took a method for general matrices | Check the signs of the values in [coefficients] and of the terms in the weak form. When the matrix is right as it is, name a method for general matrices in the solver's params, or allow the warning in [diagnostics]. |
 | `memory.high` | The processes of a run hold more than 80 % of the memory budget | Nothing, if the run ends well. Before you refine the mesh, raise --mem or look at what `fem check` estimates: at 100 % the run is stopped. |
 | `mesh.topology_jit` | Topology not declared, built during the run | Nothing: the results are the same. In the module, declare what it needs in the manifest. |
 | `nonlinear.round_off` | Newton stopped where round-off keeps the residual, above the tolerance asked for | Nothing, if the residual in the message is small enough for you; a larger rtol in [nonlinear] makes the warning go. The residual cannot get much smaller in double precision. |
@@ -347,4 +349,6 @@ A code without a category takes the one of the error that caused it.
 | `store.high_usage` | Memory use above the warning threshold, or growing like a leak | Watch the peak in `fem report`. Raise --mem before you refine the mesh further. |
 | `store.resume_outputs` | The run resumed from has no results.h5; its earlier outputs are missing in the new run | Its earlier outputs cannot be had back; the new run has those from the checkpoint on. |
 | `store.spilling` | Objects are being spilled to disk | Nothing: the results are the same, the run is slower. A higher --mem avoids it. |
+| `time.coarse_dt` | Fewer than ten steps to a period of the motion | Take a dt0 of a tenth of the period the message names, or smaller: with fewer steps the integrator makes the motion too slow and damps it. When that motion does not matter, allow the warning in [diagnostics]. |
+| `units.field_scaled` | A field is declared in another unit than the problem's own, in which its values and results are | Write the unit of the problem for the field, or choose the units of the whole problem in [units] system. |
 | `units.mismatch` | Same check as the error, when [units] check = "warn" | Convert the number yourself and write it in the unit the message names: the kernel compares units and converts only times. [units] check = "warn" or "off" turns the check down. |

@@ -893,7 +893,7 @@ fn lists_that_do_not_fit_are_plan_errors() {
             "row 2 has 1 entries",
         ),
         (
-            r#"kappa = [["2 Pa", "1 kPa"], ["0 Pa", "2 Pa"]]"#,
+            r#"kappa = [["2 Pa", "1 N"], ["0 Pa", "2 Pa"]]"#,
             "row 1, column 2",
         ),
         (r#"kappa = ["2 Pa", "2 m"]"#, "entry 2 is in m"),

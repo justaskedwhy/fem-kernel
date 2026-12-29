@@ -159,7 +159,8 @@
         "passed": { "type": "boolean" },
         "value": { "type": "number" },
         "expected": { "type": "number" },
-        "error": { "type": "number" }
+        "error": { "type": "number" },
+        "level": { "type": "string", "description": "In a study: which of its levels a single value is from" }
       },
       "additionalProperties": false
     }

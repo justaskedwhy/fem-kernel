@@ -199,11 +199,12 @@ const TIMES_KEPT: usize = 4;
 /// Coefficient and name of each matrix in a sum.
 type Terms = Vec<(f64, String)>;
 
-/// Tags of a measure (names from the form, ints in the mesh).
-pub(crate) fn tag_ids(mesh: &Mesh, names: &[String]) -> Result<Vec<i32>, String> {
+/// Tags of a measure or a boundary (names from the problem, ints in the
+/// mesh), on cells or on facets.
+pub(crate) fn tag_ids(mesh: &Mesh, names: &[String], cells: bool) -> Result<Vec<i32>, String> {
     let mut out = Vec::new();
     for n in names {
-        match mesh.tag_id(n).or_else(|| n.parse().ok()) {
+        match mesh.tag_of(n, cells) {
             Some(t) => out.push(t),
             None => {
                 let known: Vec<&String> = mesh.tag_names().values().collect();
@@ -211,8 +212,36 @@ pub(crate) fn tag_ids(mesh: &Mesh, names: &[String]) -> Result<Vec<i32>, String>
             }
         }
     }
-    out.sort();
+    out.sort_unstable();
+    out.dedup();
     Ok(out)
+}
+
+/// A tag whose facets are all on the other side of what `kind` means.
+pub(crate) fn no_facet(mesh: &Mesh, tag: i32, kind: MeasureKind) -> ErrorObject {
+    let name = mesh.tag_names().get(&tag).cloned();
+    let name = name.unwrap_or_else(|| tag.to_string());
+    let (m, hint) = match kind {
+        MeasureKind::DS => (
+            format!(
+                "tag \"{name}\" is on the boundary of the mesh, and dS integrates over facets between two cells"
+            ),
+            "write ds for the boundary",
+        ),
+        _ => (
+            format!(
+                "tag \"{name}\" is inside the mesh: no facet of it is on the boundary, where ds and [[bc]] are"
+            ),
+            "write dS, with avg or jump, for facets between two cells",
+        ),
+    };
+    let on = &mesh.used_tags()[1];
+    let names = on
+        .iter()
+        .map(|t| mesh.tag_names().get(t).cloned().unwrap_or(t.to_string()));
+    let all: Vec<String> = names.collect();
+    let hint = format!("{hint}; the mesh has tags on the facets {}", all.join(", "));
+    ErrorObject::new(codes::PLAN_UNKNOWN_TAG, m).with_hint(hint)
 }
 
 /// The test function a term is written with.
@@ -240,7 +269,8 @@ impl Splitter<'_> {
         let bad = |m: String| ErrorObject::new(codes::PLAN_PROBLEM, m);
         let mut groups: BTreeMap<PlanKey, Vec<usize>> = BTreeMap::new();
         for (i, t) in form.terms.iter().enumerate() {
-            let tags = tag_ids(self.mesh, &t.measure.tags)
+            let cells = t.measure.kind == MeasureKind::Dx;
+            let tags = tag_ids(self.mesh, &t.measure.tags, cells)
                 .map_err(|m| ErrorObject::new(codes::PLAN_UNKNOWN_TAG, m))?;
             let test = test_of(&form.graph, t.expr)
                 .and_then(|v| form.test_fields.get(v))
@@ -720,6 +750,21 @@ impl System {
             let space = &self.fields[*f].space;
             let plan =
                 AssemblyPlan::new(ctx, space, *kind, tags, Some(&local[*f]), size).map_err(asm)?;
+            if *kind != MeasureKind::Dx {
+                for t in tags {
+                    let one = std::slice::from_ref(t);
+                    let none = match tags.len() {
+                        1 => plan.work.is_empty(),
+                        _ => AssemblyPlan::new(ctx, space, *kind, one, None, size)
+                            .map_err(asm)?
+                            .work
+                            .is_empty(),
+                    };
+                    if none {
+                        return Err(no_facet(space.mesh(), *t, *kind));
+                    }
+                }
+            }
             plans.insert(p.key.clone(), plan.batched(self.batch));
         }
         let mut blocks: BTreeMap<(&PlanKey, usize), Block<'_>> = BTreeMap::new();
@@ -1386,7 +1431,12 @@ impl System {
     /// A vector form at (t, u), folded (constrained entries 0).
     pub fn vector(&self, ctx: &TaskCtx, op: &Op, at: At<'_>) -> Res<Vec<f64>> {
         let y = self.raw_vector(ctx, op, at)?;
-        fold_vector(&self.constraints(at.t, 0)?, &y).map_err(asm)
+        self.folded(&y, at.t)
+    }
+
+    /// A vector as it is assembled with the constraints at t folded in.
+    pub fn folded(&self, y: &[f64], t: f64) -> Res<Vec<f64>> {
+        fold_vector(&self.constraints(t, 0)?, y).map_err(asm)
     }
 
     /// The same as it is assembled, the constraints not folded in.

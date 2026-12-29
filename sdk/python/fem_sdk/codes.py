@@ -221,7 +221,7 @@ class problem:
     include_missing = Code("problem.include_missing", "invalid_params")
     #: --set path or value does not fit the schema
     override_invalid = Code("problem.override_invalid", "invalid_params")
-    #: Two time values in units with no exact scale between them
+    #: A time in a unit with no exact scale to the units of the problem
     scale_unrelated = Code("problem.scale_unrelated", "invalid_input")
 
 
@@ -430,6 +430,8 @@ class warnings:
         compiler_fallback = Code("form.compiler_fallback", None)
         #: An opaque operator's derivative uses finite differences
         finite_difference = Code("form.finite_difference", None)
+        #: An entry of [coefficients] that no equation uses
+        unused_coefficient = Code("form.unused_coefficient", None)
 
 
     class host:
@@ -446,6 +448,8 @@ class warnings:
     class linalg:
         #: A linalg module failed and its fallback took over
         fallback = Code("linalg.fallback", None)
+        #: A symmetric matrix is not positive definite, so the solver took a method for general matrices
+        not_positive_definite = Code("linalg.not_positive_definite", None)
 
 
     class memory:
@@ -510,7 +514,14 @@ class warnings:
         spilling = Code("store.spilling", None)
 
 
+    class time:
+        #: Fewer than ten steps to a period of the motion
+        coarse_dt = Code("time.coarse_dt", None)
+
+
     class units:
+        #: A field is declared in another unit than the problem's own, in which its values and results are
+        field_scaled = Code("units.field_scaled", None)
         #: Same check as the error, when [units] check = "warn"
         mismatch = Code("units.mismatch", None)
 

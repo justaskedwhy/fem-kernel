@@ -58,10 +58,11 @@ json Operation::to_json() const {
 }
 
 Interface Interface::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"capabilities", "checks", "interface", "operation", "stateful", "summary", "type"}, true);
+    const Fields f(j, at, {"capabilities", "checks", "guide", "interface", "operation", "stateful", "summary", "type"}, true);
     Interface o;
     f.maybe("capabilities", o.capabilities, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return Capability::parse(j, at); }); });
     f.maybe("checks", o.checks, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
+    f.maybe("guide", o.guide, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("interface", o.interface, [](const json& j, const std::string& at) { return get_text(j, at, "^[a-z_]+/1\\.[0-9]+$"); });
     f.need("operation", o.operation, [](const json& j, const std::string& at) { return get_list(j, at, 1, {}, [](const json& j, const std::string& at) { return Operation::parse(j, at); }); });
     f.maybe("stateful", o.stateful, [](const json& j, const std::string& at) { return get_bool(j, at); });
@@ -74,6 +75,7 @@ json Interface::to_json() const {
     json o = json::object();
     put(o, "capabilities", capabilities);
     put(o, "checks", checks);
+    put(o, "guide", guide);
     put(o, "interface", interface);
     put(o, "operation", operation);
     put(o, "stateful", stateful);

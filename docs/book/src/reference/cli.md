@@ -43,8 +43,11 @@ not pinned and tested stay out of it.
 fem check problem.toml
 ```
 
-plans and stops before the first step: everything that can be wrong with the problem file is
-found here. It takes the options of `fem run` except `--resume`, `--validate` and
+plans and stops before the first step, with every check that `fem run` makes before it computes:
+keys, units, the tags that `[[bc]]` and the weak form name, the points of `fem.ref.probe`, whether every
+module can do its part, and the mesh file: its format, its tags, its unit of length. What needs the mesh itself
+is left to the run when the mesher cannot tell it beforehand; `fem run` then checks it right after
+meshing. It takes the options of `fem run` except `--resume`, `--validate` and
 `--keep-intermediates`, which only matter while a run goes.
 
 ## fem view
@@ -200,7 +203,9 @@ fem test --examples .
 ```
 
 `--conformance` is `fem conform` for a folder. `--examples` runs every
-[standard example](../examples/index.md) with the module in its slot. `--level`, `--project`
+[standard example](../examples/index.md) with the module in its slot. It ends with exit code 3 when one
+fails, and also when none ran or when E1, the simplest, was skipped although it has a slot for the
+module: the last line says why. `--level`, `--project`
 and `--module-dir` are as above. After the tests of the kernel, `--conformance` runs the programs that
 the module names in [`[tests]`](../writing/manifest.md#tests).
 

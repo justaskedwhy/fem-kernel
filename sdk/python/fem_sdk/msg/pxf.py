@@ -184,6 +184,7 @@ class LinalgReportMeta(Open):
     fell_back: bool | None = _F(default=None, description="True when the module tried another method first and that one failed")
     iterations: Annotated[int, _F(ge=0)] | None = None
     method: str | None = _F(default=None, description="The method that gave the solution")
+    not_positive_definite: bool | None = _F(default=None, description="True when a symmetric matrix is not positive definite: a method for such matrices failed, or the diagonal has a negative entry")
     wall_time_s: float | None = None
 
 

@@ -33,4 +33,4 @@ deterministic = { type = "bool", default = true, description = "Same inputs give
 max_cells     = { type = "int", default = 0, description = "Largest block the module accepts; 0 = no limit" }
 accepts     = { type = "table", default = "classical", description = "{ max_order, densities, nonlinear_rhs, time_varying_constraints } or \"classical\" (D-033)" }
 adaptive_dt = { type = "bool", default = false }
-output      = { type = "enum", values = ["exact", "grid"], default = "grid", description = "D-103" }
+output      = { type = "enum", values = ["exact", "grid"], default = "grid", description = "exact: steps end on the output times; grid: the module keeps its own steps. A param `output` with one of these values goes before it (D-103)" }

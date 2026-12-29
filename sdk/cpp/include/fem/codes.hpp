@@ -213,7 +213,7 @@ inline constexpr Code include_conflict{"problem.include_conflict", Category::inv
 inline constexpr Code include_missing{"problem.include_missing", Category::invalid_params};
 /// --set path or value does not fit the schema
 inline constexpr Code override_invalid{"problem.override_invalid", Category::invalid_params};
-/// Two time values in units with no exact scale between them
+/// A time in a unit with no exact scale to the units of the problem
 inline constexpr Code scale_unrelated{"problem.scale_unrelated", Category::invalid_input};
 }  // namespace problem
 
@@ -422,6 +422,8 @@ namespace form {
 inline constexpr Code compiler_fallback{"form.compiler_fallback"};
 /// An opaque operator's derivative uses finite differences
 inline constexpr Code finite_difference{"form.finite_difference"};
+/// An entry of [coefficients] that no equation uses
+inline constexpr Code unused_coefficient{"form.unused_coefficient"};
 }  // namespace form
 
 namespace host {
@@ -438,6 +440,8 @@ inline constexpr Code nesting_deep{"host.nesting_deep"};
 namespace linalg {
 /// A linalg module failed and its fallback took over
 inline constexpr Code fallback{"linalg.fallback"};
+/// A symmetric matrix is not positive definite, so the solver took a method for general matrices
+inline constexpr Code not_positive_definite{"linalg.not_positive_definite"};
 }  // namespace linalg
 
 namespace memory {
@@ -502,7 +506,14 @@ inline constexpr Code resume_outputs{"store.resume_outputs"};
 inline constexpr Code spilling{"store.spilling"};
 }  // namespace store
 
+namespace time {
+/// Fewer than ten steps to a period of the motion
+inline constexpr Code coarse_dt{"time.coarse_dt"};
+}  // namespace time
+
 namespace units {
+/// A field is declared in another unit than the problem's own, in which its values and results are
+inline constexpr Code field_scaled{"units.field_scaled"};
 /// Same check as the error, when [units] check = "warn"
 inline constexpr Code mismatch{"units.mismatch"};
 }  // namespace units

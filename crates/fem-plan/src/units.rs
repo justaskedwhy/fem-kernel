@@ -1,14 +1,15 @@
 //! Quantities and values of the problem file (D-015, D-037, D-104).
 //!
-//! The kernel never converts a value between units (D-015): a quantity is
-//! its number and its unit, and units are only compared. The one exception
-//! are times: `end = "10 min"` in a problem in seconds is 600, by the exact
-//! scale between the two units, here and nowhere else (D-137).
+//! Every value is brought into the problem's unit system once, here, when
+//! the file is loaded (D-160): `"210 GPa"` is 2.1e11 in SI. From then on the
+//! kernel only compares units and converts nothing (D-015).
 
 use fem_form::Shape;
 use fem_ids::{ErrorCode, codes, warnings};
-use fem_schema::generated::problem::{ExprText, Quantity, Units, UnitsSystem, Value};
-use fem_units::{Unit, UnitTable};
+use fem_schema::generated::problem::{
+    ExprText, ProblemFile, Quantity, UnitChoice, Units, UnitsSystem, UnitsSystemName, Value,
+};
+use fem_units::{Dim, Scale, Unit, UnitTable, UnitsError};
 
 use crate::diag::Diags;
 use crate::expr::Expr;
@@ -116,6 +117,93 @@ pub struct UnitsProblem {
     pub message: String,
 }
 
+/// A consistent set of units: one scale for each base dimension, in the
+/// order of [`Dim`]. The unit of everything else follows from these.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct System([Scale; 7]);
+
+/// Places in [`Dim`].
+const LENGTH: usize = 0;
+const MASS: usize = 1;
+const TIME: usize = 2;
+
+impl System {
+    /// m, kg, s, A, K, mol, cd.
+    pub const SI: System = System([Scale::ONE; 7]);
+
+    /// The unit that this system has for a dimension.
+    pub fn unit(&self, dim: Dim) -> Result<Unit, UnitsError> {
+        let mut scale = Scale::ONE;
+        for (s, n) in self.0.iter().zip(dim.0) {
+            scale = scale.mul(s.powi(n)?)?;
+        }
+        Ok(Unit { dim, scale })
+    }
+
+    /// From the table `[units] system`: units of base dimensions, or of
+    /// force or stress, which say what the unit of mass is.
+    fn read(given: &UnitChoice, table: &UnitTable) -> Result<System, UnitsProblem> {
+        let bad = |key: &str, message: String| UnitsProblem {
+            code: codes::PLAN_BAD_VALUE,
+            path: "units.system",
+            message: format!("[units] system: {key}: {message}"),
+        };
+        let unit = |key: &str, text: &Option<String>, like: &str| {
+            let Some(text) = text else { return Ok(None) };
+            let u = table
+                .parse(text)
+                .map_err(|e| bad(key, format!("unit '{text}': {e}")))?;
+            let want = Unit::parse(like).expect("a unit");
+            match u.dim == want.dim {
+                true => Ok(Some(u.scale)),
+                false => Err(bad(
+                    key,
+                    format!("'{text}' is not a unit of {key}, such as {like}"),
+                )),
+            }
+        };
+        let mut s = [Scale::ONE; 7];
+        let base = [
+            ("length", &given.length, "m"),
+            ("mass", &given.mass, "kg"),
+            ("time", &given.time, "s"),
+            ("current", &given.current, "A"),
+            ("temperature", &given.temperature, "K"),
+            ("amount", &given.amount, "mol"),
+            ("luminosity", &given.luminosity, "cd"),
+        ];
+        for (s, (key, text, like)) in s.iter_mut().zip(base) {
+            *s = unit(key, text, like)?.unwrap_or(Scale::ONE);
+        }
+        let mut by = given.mass.as_ref().map(|_| ("mass", s[MASS]));
+        // Mass from a force M L T^-2 or a stress M L^-1 T^-2.
+        let derived = [
+            ("force", &given.force, "N", 1),
+            ("stress", &given.stress, "Pa", -1),
+        ];
+        for (key, text, like, l) in derived {
+            let Some(u) = unit(key, text, like)? else {
+                continue;
+            };
+            let mass = || u.mul(s[TIME].powi(2)?)?.div(s[LENGTH].powi(l)?);
+            let mass = mass().map_err(|e| bad(key, e.to_string()))?;
+            match by {
+                Some((other, m)) if m != mass => {
+                    return Err(bad(
+                        key,
+                        format!(
+                            "this unit does not go with the one of {other}: each of the two says what the unit of mass is; leave one out"
+                        ),
+                    ));
+                }
+                _ => by = Some((key, mass)),
+            }
+            s[MASS] = mass;
+        }
+        Ok(System(s))
+    }
+}
+
 /// The units context of one problem: alias table, system, time scale.
 #[derive(Debug)]
 pub struct UnitCtx {
@@ -123,6 +211,9 @@ pub struct UnitCtx {
     pub table: UnitTable,
     /// `[units] system = "nondimensional"`.
     pub nondimensional: bool,
+    /// The units everything is in; SI in a nondimensional problem, where
+    /// it is only for messages.
+    pub system: System,
     /// `[units] time_scale` as (number, unit), when set (D-037).
     pub time_scale: Option<(f64, Unit)>,
     /// `[units] check`.
@@ -130,6 +221,9 @@ pub struct UnitCtx {
     /// Reads the files values come from.
     pub files: Option<FileSource>,
 }
+
+/// How the message about a unit without an exact factor begins.
+const NO_FACTOR: &str = "there is no exact factor";
 
 impl UnitCtx {
     /// From the `[units]` table.
@@ -156,9 +250,21 @@ impl UnitCtx {
             Some(fem_schema::generated::problem::UnitsCheck::Off) => Check::Off,
             _ => Check::Error,
         };
+        let system = units.and_then(|u| u.system.as_ref());
+        let nondimensional = matches!(
+            system,
+            Some(UnitsSystem::UnitsSystemName(
+                UnitsSystemName::Nondimensional
+            ))
+        );
+        let system = match system {
+            Some(UnitsSystem::UnitChoice(c)) => System::read(c, &table)?,
+            _ => System::SI,
+        };
         let mut cx = UnitCtx {
             table,
-            nondimensional: units.and_then(|u| u.system) == Some(UnitsSystem::Nondimensional),
+            nondimensional,
+            system,
             time_scale: None,
             check,
             files: None,
@@ -204,34 +310,135 @@ impl UnitCtx {
         (0..k).try_fold(u, |u, _| u.div(time)).unwrap_or(Unit::ONE)
     }
 
-    /// A unit expression.
+    /// The number of a value and its unit, in the problem's system. The
+    /// factor between two units is exact, and 1 changes nothing.
+    pub fn scaled(&self, v: f64, u: Unit) -> Result<(f64, Unit), String> {
+        let (by, to) = self.factor(u)?;
+        Ok((if by == Scale::ONE { v } else { by.apply(v) }, to))
+    }
+
+    /// What takes numbers in `u` to the unit of the problem's system, and
+    /// that unit.
+    pub fn factor(&self, u: Unit) -> Result<(Scale, Unit), String> {
+        let to = self
+            .system
+            .unit(u.dim)
+            .and_then(|to| Ok((to, u.scale.div(to.scale)?)));
+        to.map(|(to, by)| (by, to)).map_err(|_| {
+            format!(
+                "{NO_FACTOR} between {} and the units of the problem; write the value in another unit",
+                u.canonical()
+            )
+        })
+    }
+
+    /// The problem's unit for what `text` is a unit of.
+    pub fn own_unit(&self, text: &str) -> Result<Unit, String> {
+        Ok(self.factor(self.unit(text)?)?.1)
+    }
+
+    /// The texts and tables in `v` that are quantities with a unit, in the
+    /// problem's system: the params of modules and `[geometry]`. All else
+    /// stays as it is, and so does a quantity whose unit is the system's.
+    pub fn rewrite(&self, v: &mut serde_json::Value) {
+        use serde_json::Value as Json;
+        if self.nondimensional {
+            return;
+        }
+        match v {
+            Json::String(s) => {
+                let Some((_, name)) = s.trim().split_once(' ') else {
+                    return;
+                };
+                let Ok((x, u)) = self.quantity_text(s) else {
+                    return;
+                };
+                if self.unit(name).is_ok_and(|given| given != u) {
+                    *s = format!("{x} {}", u.canonical());
+                }
+            }
+            Json::Object(m) => {
+                let q = (m.len() == 2)
+                    .then(|| m.get("value")?.as_f64().zip(m.get("units")?.as_str()))
+                    .flatten()
+                    .and_then(|(x, u)| Some((x, self.unit(u).ok()?)));
+                match q {
+                    Some((x, given)) => {
+                        if let Ok((x, u)) = self.scaled(x, given) {
+                            if u != given {
+                                m.insert("value".into(), x.into());
+                                m.insert("units".into(), u.canonical().into());
+                            }
+                        }
+                    }
+                    None => m.values_mut().for_each(|v| self.rewrite(v)),
+                }
+            }
+            Json::Array(l) => l.iter_mut().for_each(|v| self.rewrite(v)),
+            _ => {}
+        }
+    }
+
+    /// The problem with every quantity in `[geometry]` and in the params of
+    /// modules in its own system (D-160), when that changes any. The rest of
+    /// the file is read through the other functions here.
+    pub fn params_of(&self, doc: &ProblemFile) -> Option<ProblemFile> {
+        fn walk(cx: &UnitCtx, v: &mut serde_json::Value) {
+            match v {
+                serde_json::Value::Object(m) => {
+                    for (k, v) in m {
+                        match k == "params" {
+                            true => cx.rewrite(v),
+                            false => walk(cx, v),
+                        }
+                    }
+                }
+                serde_json::Value::Array(l) => l.iter_mut().for_each(|v| walk(cx, v)),
+                _ => {}
+            }
+        }
+        let old = serde_json::to_value(doc).ok()?;
+        let mut new = old.clone();
+        walk(self, &mut new);
+        if let Some(g) = new.get_mut("geometry") {
+            self.rewrite(g);
+        }
+        (new != old).then(|| serde_json::from_value(new).ok())?
+    }
+
+    /// A unit expression, as it is written.
     pub fn unit(&self, text: &str) -> Result<Unit, String> {
         self.table
             .parse(text)
             .map_err(|e| format!("unit '{text}': {e}"))
     }
 
-    /// The length unit of the run: metres, or 1 for nondimensional
-    /// problems. The mesh is checked against it after meshing.
+    /// The length unit of the run: that of the system, or 1 for
+    /// nondimensional problems. A mesh in another unit of length is scaled
+    /// to it once (D-159).
     pub fn length_unit(&self) -> Unit {
         if self.nondimensional {
-            Unit::ONE
-        } else {
-            Unit::parse("m").expect("m")
+            return Unit::ONE;
+        }
+        let m = Unit::parse("m").expect("m");
+        Unit {
+            scale: self.system.0[LENGTH],
+            ..m
         }
     }
 
     /// A quantity: `"600 s"`, `{ value, units }` or a bare number
-    /// (dimensionless).
+    /// (dimensionless), in the problem's system.
     pub fn quantity(&self, q: &Quantity) -> Result<(f64, Unit), String> {
         match q {
             Quantity::Number(v) => Ok((*v, Unit::ONE)),
-            Quantity::Object { units, value } => Ok((*value, self.unit(units)?)),
+            Quantity::Object { units, value } => self.scaled(*value, self.unit(units)?),
             Quantity::String(s) => self.quantity_text(s),
         }
     }
 
-    /// `"<number> <unit>"` (one space, D-104) or a number.
+    /// `"<number> <unit>"` (one space, D-104) or a number, in the problem's
+    /// system.
     pub fn quantity_text(&self, s: &str) -> Result<(f64, Unit), String> {
         let s = s.trim();
         let (num, unit) = match s.split_once(' ') {
@@ -247,7 +454,7 @@ impl UnitCtx {
             Some(u) if !u.is_empty() => self.unit(u)?,
             _ => Unit::ONE,
         };
-        Ok((v, u))
+        self.scaled(v, u)
     }
 
     /// The values of a file, when `v` names one.
@@ -264,7 +471,12 @@ impl UnitCtx {
         let Some(from) = &self.files else {
             return Some(Err(format!("{file} cannot be read here")));
         };
-        Some(unit.and_then(|u| from.read(file, dataset.as_deref(), u)))
+        let read = |u| {
+            let mut f = from.read(file, dataset.as_deref(), u)?;
+            (f.scale, f.unit) = self.factor(f.unit)?;
+            Ok(f)
+        };
+        Some(unit.and_then(read))
     }
 
     /// A value: number, quantity, expression.
@@ -275,7 +487,10 @@ impl UnitCtx {
                 let (x, u) = self.quantity_text(s)?;
                 Ok(Val::Const(x, u))
             }
-            Value::Variant2 { units, value } => Ok(Val::Const(*value, self.unit(units)?)),
+            Value::Variant2 { units, value } => {
+                let (x, u) = self.scaled(*value, self.unit(units)?)?;
+                Ok(Val::Const(x, u))
+            }
             Value::Variant3 {
                 expr: ExprText::Variant0(expr),
                 units,
@@ -292,10 +507,12 @@ impl UnitCtx {
         }
     }
 
+    /// What the expression gives is in `unit`; `x` and `t` in it count in the
+    /// problem's units.
     fn expression(&self, text: &str, unit: Unit) -> Result<Val, String> {
-        Expr::parse(text)
-            .map(|e| Val::Expr(e, unit))
-            .map_err(|e| format!("expr \"{text}\": {e}"))
+        let e = Expr::parse(text).map_err(|e| format!("expr \"{text}\": {e}"))?;
+        let (by, unit) = self.factor(unit)?;
+        Ok(Val::Expr(e.scaled(by), unit))
     }
 
     /// How many entries a value has: 1 unless it is a list or a list of
@@ -373,13 +590,22 @@ impl UnitCtx {
         Ok((shape, vals))
     }
 
-    /// The run's unit of time: seconds, or 1 with a time scale or in a
-    /// nondimensional problem (D-037).
+    /// The run's unit of time: that of the system, or 1 with a time scale or
+    /// in a nondimensional problem (D-037).
     pub fn time_unit(&self) -> Unit {
         if self.nondimensional || self.time_scale.is_some() {
             Unit::ONE
         } else {
-            Unit::parse("s").expect("s")
+            self.system_time()
+        }
+    }
+
+    /// The unit of time of the system: seconds in SI.
+    pub fn system_time(&self) -> Unit {
+        let s = Unit::parse("s").expect("s");
+        Unit {
+            scale: self.system.0[TIME],
+            ..s
         }
     }
 
@@ -389,6 +615,10 @@ impl UnitCtx {
     pub fn time(&self, q: &Quantity, path: &str, d: &mut Diags) -> Option<(f64, Unit)> {
         let (v, u) = match self.quantity(q) {
             Ok(q) => q,
+            Err(e) if e.starts_with(NO_FACTOR) => {
+                d.error(codes::PROBLEM_SCALE_UNRELATED, path, e);
+                return None;
+            }
             Err(e) => {
                 d.error(codes::PLAN_BAD_VALUE, path, e);
                 return None;

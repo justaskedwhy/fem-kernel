@@ -94,26 +94,15 @@ fn times_in_related_units() {
     has(&said, &["error[units."]);
 }
 
-/// Two times whose factor is no exact number of the kernel.
+/// A time whose factor to the unit of the problem is no exact number.
 #[test]
 fn times_without_an_exact_factor_are_refused() {
-    // Without time derivatives the unit of `end` is the unit of the run.
-    let load = with(HEAT, "dt(u)*v*dx + ", "");
-    let load = with(&load, "[initial.u]\nvalue = 0\n", "");
-    let load = with(
-        &load,
-        "[time_integrator]\nuse = \"fem.ref.bdf@^1\"\nparams = { order = 1 }\n",
-        "",
-    );
-    let odd = with(&load, "dt0 = \"2 s\"", "dt0 = \"2 min^24*s^-23\"");
-    let odd = with(&odd, "end = \"6 s\"", "end = \"6 min^-10*s^11\"");
+    let odd = with(HEAT, "\"si\"", "{ time = \"min^-10*s^11\" }");
+    let odd = with(&odd, "dt0 = \"2 s\"", "dt0 = \"2 min^24*s^-23\"");
     let said = Project::new().refused("odd", &odd);
     has(
         &said,
-        &[
-            "error[problem.scale_unrelated]",
-            "write both times in the same unit",
-        ],
+        &["error[problem.scale_unrelated]", "no exact factor"],
     );
 }
 

@@ -13,6 +13,7 @@ pub mod diag;
 pub mod estimate;
 pub mod expect;
 pub mod expr;
+pub mod facts;
 pub mod files;
 pub mod formulation;
 pub mod graph;

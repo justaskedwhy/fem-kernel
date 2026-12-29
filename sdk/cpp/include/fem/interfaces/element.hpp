@@ -65,7 +65,7 @@ struct EvaluateOut : Out {
 /// The base of element modules: Describes and tabulates a finite element on a reference cell.
 class Element : public Module {
 public:
-    /// Which dofs the element has, and on which vertex, edge, face or cell each sits; vertices first, then edges, faces and the inside. Required.
+    /// Which dofs the element has, and how many sit on each vertex, edge, face and inside. Their order is pxf-1, or the one that to_pxf1 of the spec says. Required.
     /// Inputs: nothing.
     /// Outputs: spec (ElementSpec).
     virtual void describe(Ctx& ctx, const element::DescribeIn& in, element::DescribeOut& out) = 0;

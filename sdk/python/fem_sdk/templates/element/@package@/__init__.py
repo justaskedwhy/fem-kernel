@@ -17,7 +17,7 @@ def describe(ctx, call):
     """Says how many dofs sit where.
 
     call.cell_type, call.order: the element that is asked for.
-    Returns spec. The local dofs are numbered vertices first, then edges, faces, cell.
+    Returns spec. The dofs are in the order pxf-1 (guide, page Element), or give to_pxf1.
     """
     check(call)
     # TODO: your element. Nodal elements give the point of each dof.

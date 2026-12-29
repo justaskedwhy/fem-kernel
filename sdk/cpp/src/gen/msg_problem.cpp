@@ -669,12 +669,45 @@ json Span::to_json() const {
     return o;
 }
 
+UnitChoice UnitChoice::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"amount", "current", "force", "length", "luminosity", "mass", "stress", "temperature", "time"}, true);
+    UnitChoice o;
+    f.maybe("amount", o.amount, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("current", o.current, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("force", o.force, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("length", o.length, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("luminosity", o.luminosity, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("mass", o.mass, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("stress", o.stress, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("temperature", o.temperature, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("time", o.time, [](const json& j, const std::string& at) { return get_text(j, at); });
+    return o;
+}
+
+json UnitChoice::to_json() const {
+    json o = json::object();
+    put(o, "amount", amount);
+    put(o, "current", current);
+    put(o, "force", force);
+    put(o, "length", length);
+    put(o, "luminosity", luminosity);
+    put(o, "mass", mass);
+    put(o, "stress", stress);
+    put(o, "temperature", temperature);
+    put(o, "time", time);
+    return o;
+}
+
+UnitsSystemName parse_UnitsSystemName(const json& j, const std::string& at) {
+    return get_choice(j, at, {"si", "nondimensional"});
+}
+
 Units Units::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"aliases", "check", "system", "time_scale"}, true);
     Units o;
     f.maybe("aliases", o.aliases, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.maybe("check", o.check, [](const json& j, const std::string& at) { return get_choice(j, at, {"error", "warn", "off"}); });
-    f.maybe("system", o.system, [](const json& j, const std::string& at) { return get_choice(j, at, {"si", "nondimensional"}); });
+    f.maybe("system", o.system, [](const json& j, const std::string& at) { return get_union<std::variant<UnitsSystemName, UnitChoice>>(j, at, [](const json& j, const std::string& at) { return parse_UnitsSystemName(j, at); }, [](const json& j, const std::string& at) { return UnitChoice::parse(j, at); }); });
     f.maybe("time_scale", o.time_scale, [](const json& j, const std::string& at) { return parse_Quantity(j, at); });
     return o;
 }

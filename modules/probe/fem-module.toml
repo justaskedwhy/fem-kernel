@@ -27,6 +27,9 @@ needs_space = true
 type = "object"
 additionalProperties = false
 required = ["points"]
+# The param with points, for `fem check`: inside the mesh, and as many
+# coordinates as it has.
+x-points = "points"
 
 [parameters.properties.points]
 description = "One list of coordinates per point, such as [[\"0.5 m\", \"0.25 m\"]]"

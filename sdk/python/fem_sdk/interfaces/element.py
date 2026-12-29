@@ -53,7 +53,7 @@ class Element(Interface):
     }
 
     def describe(self, fn: F) -> F:
-        """Which dofs the element has, and on which vertex, edge, face or cell each sits; vertices first, then edges, faces and the inside.
+        """Which dofs the element has, and how many sit on each vertex, edge, face and inside. Their order is pxf-1, or the one that to_pxf1 of the spec says.
 
         Required.
         Params: cell_type (string), order (int).

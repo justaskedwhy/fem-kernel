@@ -101,6 +101,7 @@ class MesherCheckResult(Open):
     """Result of `run` for check."""
 
     outputs: MesherCheckOutputs | None = None
+    mesh: dict[str, Any] | None = None
     problems: dict[str, Any]
     metrics: dict[str, Any] | None = None
     warnings: list[dict[str, Any]] | None = None

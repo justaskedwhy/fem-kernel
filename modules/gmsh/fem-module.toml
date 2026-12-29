@@ -6,7 +6,7 @@ version = "1.0.0"
 type = "mesher"
 license = "Apache-2.0"
 language = "rust"
-description = "Reads Gmsh mesh files (.msh, format 4.1, text or binary). Physical groups become tags."
+description = "Reads Gmsh mesh files (.msh, format 4.1 or 4.2, text or binary). Physical groups become tags."
 
 [interface]
 implements = ["mesher/1"]
@@ -24,6 +24,7 @@ dims = [1, 2, 3]
 cell_types = ["line", "tri", "quad", "tet", "hex", "wedge", "pyramid"]
 max_order = 8
 counts = true
+checks = true
 node_ordering = "gmsh"
 
 [parameters]
@@ -45,9 +46,12 @@ minItems = 1
 maxItems = 1
 
 [geometry.properties.unit]
-description = "Unit of the coordinates in the file"
-default = "1"
+description = "Unit of the coordinates in the file; the kernel scales them to the unit of the problem. In a nondimensional problem the default is \"1\""
+default = "m"
 type = "string"
+
+[conformance.not_for]
+E01_poisson = "its mesh is a shape that a box mesher makes, not a file"
 
 # What `fem conform` reads: second order triangles, quads and tetrahedra.
 [[conformance.cases]]

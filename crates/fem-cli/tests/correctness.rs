@@ -164,29 +164,27 @@ fn units_follow_the_check_setting() {
         );
     }
     // An alias keeps its name, in values and in the form.
-    let aliases = "[units.aliases]\ndegrees = \"mK\"\n";
-    for (old, new) in [
-        (
-            "on = \"left\"\nvalue = \"280 K\"",
-            "on = \"left\"\nvalue = \"280000 degrees\"",
-        ),
-        ("units = \"K\"", "units = \"degrees\""),
-    ] {
-        let bad = with(HEAT, old, new) + aliases;
-        wrong(&p, &bad, "units.mismatch", &["degrees (10^-3*K)"]);
-    }
-    // Same dimension, another scale: the factor is in the message.
+    let aliases = "[units.aliases]\ndegrees = \"mm\"\n";
+    let on_the_left = "on = \"left\"\nvalue = \"280 K\"";
     let bad = with(
         HEAT,
-        "on = \"left\"\nvalue = \"280 K\"",
-        "on = \"left\"\nvalue = \"280000 mK\"",
+        on_the_left,
+        "on = \"left\"\nvalue = \"280000 degrees\"",
     );
-    wrong(
-        &p,
-        &bad,
-        "units.mismatch",
-        &["values differ by a factor of 0.001"],
-    );
+    wrong(&p, &(bad + aliases), "units.mismatch", &["280000 degrees"]);
+    // Another scale of the same kind is brought into the units of the
+    // problem, with its alias or without (D-160).
+    let good = p.field("good", "T_nodes");
+    let aliases = "[units.aliases]\ndegrees = \"mK\"\n";
+    for (name, unit) in [("alias", "degrees"), ("prefix", "mK")] {
+        let same = with(
+            HEAT,
+            on_the_left,
+            &format!("on = \"left\"\nvalue = \"280000 {unit}\""),
+        );
+        p.run(name, &(same + aliases));
+        assert_eq!(p.field(name, "T_nodes"), good, "{unit}");
+    }
 }
 
 #[test]

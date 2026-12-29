@@ -570,7 +570,7 @@ fn tags_of(mesh: &Mesh, on: &BcOn, p: &str, d: &mut Diags) -> Option<Vec<i32>> {
         BcOn::String(s) => vec![s.clone()],
         BcOn::Array(a) => a.clone(),
     };
-    match tag_ids(mesh, &names) {
+    match tag_ids(mesh, &names, false) {
         Ok(t) => Some(t),
         Err(e) => {
             d.error(codes::PLAN_UNKNOWN_TAG, &format!("{p}.on"), e);
@@ -661,7 +661,7 @@ pub fn tables(
         }
         for (n, pair) in c.pairs.iter().enumerate() {
             let at = format!("constraint[{k}].pairs[{n}]");
-            let on = |side: &String| tag_ids(mesh, std::slice::from_ref(side));
+            let on = |side: &String| tag_ids(mesh, std::slice::from_ref(side), false);
             let (first, second) = match (on(&pair[0]), on(&pair[1])) {
                 (Ok(a), Ok(b)) => (a, b),
                 (Err(e), _) | (_, Err(e)) => {
@@ -849,6 +849,9 @@ impl Boundary {
         for &tag in tags {
             let plan = AssemblyPlan::new(ctx, space, MeasureKind::Ds, &[tag], None, 0)
                 .map_err(|e| ErrorObject::new(e.code(), e.to_string()).with_stage("bc"))?;
+            if plan.work.is_empty() {
+                return Err(crate::system::no_facet(mesh, tag, MeasureKind::Ds));
+            }
             for w in &plan.work {
                 let b = w.block as usize;
                 let el = &space.elements()[b];
@@ -856,7 +859,10 @@ impl Boundary {
                     .refcell()
                     .ok_or_else(|| ErrorObject::new(codes::PLAN_PROBLEM, "polyhedral cell"))?;
                 let fd = cell.dim - 1;
-                let fv = &cell.sub_entities(fd)[w.facet as usize];
+                // The facets of a line are its ends.
+                let end = [w.facet];
+                let fv = cell.sub_entities(fd).get(w.facet as usize);
+                let fv = fv.map_or(&end[..], |v| &v[..]);
                 let mut local: Vec<u16> = el.entity_dofs(fd, w.facet as usize).to_vec();
                 for v in fv.iter() {
                     local.extend_from_slice(el.entity_dofs(0, *v as usize));

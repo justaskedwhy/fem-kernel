@@ -53,10 +53,11 @@ json CallRecord::to_json() const {
 }
 
 ExpectResult ExpectResult::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"error", "expected", "name", "passed", "value"}, true);
+    const Fields f(j, at, {"error", "expected", "level", "name", "passed", "value"}, true);
     ExpectResult o;
     f.maybe("error", o.error, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     f.maybe("expected", o.expected, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("level", o.level, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("name", o.name, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("passed", o.passed, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("value", o.value, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
@@ -67,6 +68,7 @@ json ExpectResult::to_json() const {
     json o = json::object();
     put(o, "error", error);
     put(o, "expected", expected);
+    put(o, "level", level);
     put(o, "name", name);
     put(o, "passed", passed);
     put(o, "value", value);

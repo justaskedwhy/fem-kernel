@@ -34,6 +34,7 @@ class CallRecord(Closed):
 class ExpectResult(Closed):
     error: float | None = None
     expected: float | None = None
+    level: str | None = _F(default=None, description="In a study: which of its levels a single value is from")
     name: str
     passed: bool
     value: float | None = None

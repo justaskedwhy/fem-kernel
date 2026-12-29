@@ -170,6 +170,13 @@ pub struct ExpectResult {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub expected: ::std::option::Option<f64>,
+    #[doc = "In a study: which of its levels a single value is from"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub level: ::std::option::Option<::std::string::String>,
     pub name: ::std::string::String,
     pub passed: bool,
     #[serde(

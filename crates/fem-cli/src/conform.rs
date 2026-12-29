@@ -251,8 +251,13 @@ pub fn conform(con: &Console, a: &ConformArgs) -> i32 {
 
 fn show_example(con: &Console, e: &Example) {
     let (Verdict::Fail(why) | Verdict::Skip(why)) = &e.verdict else {
+        let notes = e.notes.join("; ");
         return match con.json {
-            true => println!("{}", json!({"example": e.name, "verdict": "pass"})),
+            true => println!(
+                "{}",
+                json!({"example": e.name, "verdict": "pass", "notes": e.notes})
+            ),
+            false if con.level > -2 && !notes.is_empty() => println!("pass {} ({notes})", e.name),
             false if con.level > -2 => println!("pass {}", e.name),
             false => {}
         };
@@ -282,16 +287,24 @@ fn run_examples(con: &Console, folder: &Path) -> i32 {
         Err(e) => return fail(con, &[e]),
     };
     let count = |v: &str| all.iter().filter(|e| e.verdict.name() == v).count();
+    let missing = examples::missing(&all);
     let (pass, failed, skip) = (count("pass"), count("fail"), count("skip"));
     if con.json {
         println!(
             "{}",
-            json!({"passed": failed == 0, "pass": pass, "fail": failed, "skip": skip})
+            json!({"passed": failed == 0 && missing.is_none(), "pass": pass, "fail": failed, "skip": skip, "missing": missing})
         );
     } else {
         println!("standard examples: {pass} passed, {failed} failed, {skip} skipped");
+        if let Some(m) = &missing {
+            println!("not enough to pass: {m}");
+        }
     }
-    if failed == 0 { 0 } else { 3 }
+    if failed == 0 && missing.is_none() {
+        0
+    } else {
+        3
+    }
 }
 
 /// `fem bench`.

@@ -51,6 +51,8 @@ struct Interface {
     std::optional<std::map<std::string, Capability>> capabilities{};
     /// What the kernel checks for this interface (interfaces doc, kernel checks column)
     std::optional<std::vector<std::string>> checks{};
+    /// More for the page of the type in the user guide, as Markdown, before what the kernel checks
+    std::optional<std::string> guide{};
     /// <type>/<major>.<minor>, e.g. linalg/1.0
     std::string interface{};
     std::vector<Operation> operation{};

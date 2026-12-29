@@ -23,12 +23,12 @@ fem doctor
 ```
 
 `fem doctor` looks for everything a run needs and says what to do about what is missing. The
-SDKs and ParaView may be: only some commands need them. `fem modules list` shows twelve
+SDKs and ParaView may be: only some commands need them. `fem modules list` shows 14
 modules whose names start with `fem.ref`. To put the
 program somewhere else, copy `target/release/fem` to `<folder>/bin` and `target/share` to
 `<folder>/share`.
 
-To look at results, install [ParaView](https://www.paraview.org) 5.11 or newer.
+To look at results, install [ParaView](https://www.paraview.org) 5.12 or newer.
 
 To run the kernel's own tests, use
 

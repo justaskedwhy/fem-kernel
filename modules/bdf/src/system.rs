@@ -170,16 +170,29 @@ pub struct Step {
     pub dt: f64,
 }
 
+/// From the arguments of `init`: the kernel takes a step that ends this close
+/// to an output time for one that ends on it (1e-12 of the time span or of
+/// 1); half of that leaves room for the rounding of the sum.
+pub fn near(cx: &Cx<'_>) -> f64 {
+    let at = |k: &str| cx.param(k).as_f64().unwrap_or(0.0);
+    0.5e-12 * (at("t_end") - at("t0")).abs().max(1.0)
+}
+
 impl Step {
-    pub fn read(cx: &Cx<'_>, exact: bool) -> Res<Step> {
+    /// `near`: how close to an output time a step may end, from [`near`].
+    pub fn read(cx: &Cx<'_>, exact: bool, near: f64) -> Res<Step> {
         let (t, wanted) = (cx.number("t")?, cx.number("dt")?);
         let mut stop = cx.number("t_end")?;
         if exact {
             stop = stop.min(cx.param("t_next_output").as_f64().unwrap_or(stop));
         }
         let left = stop - t;
-        // A sliver left over by round-off joins this step.
-        let dt = if left > 0.0 && wanted >= left * (1.0 - 1e-9) {
+        // A step that differs from the one asked for only by the rounding of
+        // the times stays as it is: its matrix is still factored. Any other
+        // sliver left over joins this step.
+        let dt = if (wanted - left).abs() <= near.min(1e-9 * wanted) {
+            wanted
+        } else if left > 0.0 && wanted >= left * (1.0 - 1e-9) {
             left
         } else {
             wanted

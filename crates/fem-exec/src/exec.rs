@@ -323,7 +323,6 @@ fn begin(
     let started = rfc3339();
     let clock = Instant::now();
     let _ = folder.write("problem.toml", problem.text.as_bytes());
-    let s = &problem.settings;
     let mut ucx = match UnitCtx::new(problem.doc.units.as_ref()) {
         Ok(u) => u,
         Err(e) => {
@@ -334,6 +333,11 @@ fn begin(
         }
     };
     d.units = ucx.table.clone();
+    let mut problem = problem;
+    if let Some(doc) = ucx.params_of(&problem.doc) {
+        problem.doc = doc;
+    }
+    let s = &problem.settings;
     // Runtime: one shared pool, two I/O threads (D-052, D-071, D-073).
     let rt = match runtime_config(s).and_then(Runtime::new) {
         Ok(r) => r,
@@ -495,6 +499,7 @@ fn begin(
                     iterations: 0,
                     methods: BTreeMap::new(),
                     fell_back: 0,
+                    indefinite: 0,
                 },
             );
         }
@@ -1244,7 +1249,8 @@ impl Run {
                 (
                     k.clone(),
                     json!({"setups": s.setups, "solves": s.solves, "iterations": s.iterations,
-                           "methods": s.methods, "fell_back": s.fell_back}),
+                           "methods": s.methods, "fell_back": s.fell_back,
+                           "not_positive_definite": s.indefinite}),
                 )
             })
             .collect::<serde_json::Map<_, _>>()

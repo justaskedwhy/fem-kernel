@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use fem_form::Shape;
 use fem_pxf::{ArrayMeta, DType, Header, bin, hdf5};
-use fem_units::Unit;
+use fem_units::{Scale, Unit};
 
 /// What a row of the values belongs to.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -52,6 +52,9 @@ pub struct FileValues {
     pub len: usize,
     /// Their unit.
     pub unit: Unit,
+    /// What the numbers in the file are multiplied by to be in `unit`
+    /// (D-160).
+    pub scale: Scale,
 }
 
 impl FileValues {
@@ -120,7 +123,7 @@ impl FileSource {
         let unit = match (unit, units) {
             (Some(a), Some(b)) if a != b => {
                 return Err(format!(
-                    "{label} is in {}, the problem says {} (the kernel converts no values, D-015)",
+                    "{label} is in {}, the problem says {}; leave units out to take that of the file",
                     a.canonical(),
                     b.canonical()
                 ));
@@ -154,6 +157,7 @@ impl FileSource {
             shape,
             len,
             unit,
+            scale: Scale::ONE,
         })
     }
 }

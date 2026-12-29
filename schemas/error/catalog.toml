@@ -41,7 +41,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "problem.include_conflict"    = { category = "invalid_params", from = "D-104", meaning = "Same key set in two included files" }
 "problem.include_missing"     = { category = "invalid_params", from = "D-104", meaning = "Included file not found" }
 "problem.override_invalid"    = { category = "invalid_params", from = "D-104", meaning = "--set path or value does not fit the schema" }
-"problem.scale_unrelated"     = { category = "invalid_input", from = "D-104", meaning = "Two time values in units with no exact scale between them" }
+"problem.scale_unrelated"     = { category = "invalid_input", from = "D-104", meaning = "A time in a unit with no exact scale to the units of the problem" }
 
 # ---------- Units ----------
 "units.syntax"                = { category = "invalid_params", from = "D-067", meaning = "Unit string does not parse" }
@@ -224,6 +224,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "schema.deprecated"           = { from = "D-070", meaning = "A deprecated key or message field is used" }
 "schema.newer_minor"          = { from = "D-070", meaning = "A message from a newer minor schema version has fields this kernel ignores" }
 "units.mismatch"              = { from = "D-015", meaning = "Same check as the error, when [units] check = \"warn\"" }
+"units.field_scaled"          = { from = "D-160", meaning = "A field is declared in another unit than the problem's own, in which its values and results are" }
 "plan.initial_extra"          = { from = "D-036", meaning = "More initial-data entries than the time order needs" }
 "plan.output_dt_mismatch"     = { from = "D-103", meaning = "Fixed dt of a grid integrator does not divide the output interval" }
 "plan.free_motion"            = { from = "D-141", meaning = "Nothing holds a component of a field: the solution is not unique and the matrix is singular" }
@@ -234,6 +235,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "plan.state_kept"             = { from = "D-141", meaning = "A formulation module has qp_state fields that nothing updates" }
 "adapt.tolerance"             = { from = "D-136", meaning = "The meshes of [adapt] ran out before the error estimate was small enough" }
 "output.snapped"              = { from = "D-103", meaning = "An output was written at the nearest step instead of the requested time" }
+"linalg.not_positive_definite" = { from = "D-104", meaning = "A symmetric matrix is not positive definite, so the solver took a method for general matrices" }
 "linalg.fallback"             = { from = "D-104", meaning = "A linalg module failed and its fallback took over" }
 "memory.high"                 = { from = "D-153", meaning = "The processes of a run hold more than 80 % of the memory budget" }
 "store.high_usage"            = { from = "D-066", meaning = "Memory use above the warning threshold, or growing like a leak" }
@@ -243,6 +245,8 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "host.module_warning"         = { from = "D-096", meaning = "A warning a module gave with its result" }
 "host.fallback"               = { from = "D-104", meaning = "A module failed and the fallback of its slot took over" }
 "form.compiler_fallback"      = { from = "D-030", meaning = "Compiled kernel rejected; reference evaluator used" }
+"form.unused_coefficient"     = { from = "D-141", meaning = "An entry of [coefficients] that no equation uses" }
+"time.coarse_dt"              = { from = "D-141", meaning = "Fewer than ten steps to a period of the motion" }
 "form.finite_difference"      = { from = "D-086", meaning = "An opaque operator's derivative uses finite differences" }
 "mesh.topology_jit"           = { level = "info", from = "D-077", meaning = "Topology not declared, built during the run" }
 "registry.unpinned"           = { from = "D-105", meaning = "Dev-mode module run without a lock entry" }
@@ -1317,6 +1321,45 @@ times = { every = "0.5 s" }
 off_grid = "interpolate"
 '''
 related = ["plan.output_dt_mismatch"]
+
+[explain."linalg.not_positive_definite"]
+causes = ["A material value with the wrong sign, such as a negative stiffness", "A Poisson ratio of 0.5 or more", "A loaded solid that has buckled, or is about to: the state is not stable", "A form that is so by nature, such as the Helmholtz equation above the first resonance or a mixed form with a pressure; then the warning says nothing new"]
+fix = "Check the signs of the values in [coefficients] and of the terms in the weak form. When the matrix is right as it is, name a method for general matrices in the solver's params, or allow the warning in [diagnostics]."
+before = '''
+[coefficients]
+E = "-210 GPa"
+'''
+after = '''
+[coefficients]
+E = "210 GPa"
+'''
+related = ["linalg.breakdown", "linalg.singular"]
+
+[explain."form.unused_coefficient"]
+causes = ["A term was forgotten in the weak form, or taken out of it", "The form uses another name for the same thing"]
+fix = "Write the coefficient into the form, or take it out of [coefficients]."
+related = ["form.unknown_symbol"]
+
+[explain."time.coarse_dt"]
+causes = ["A time step chosen for the length of the run, not for how fast the body swings", "A stiff or a small part, which swings faster than the rest"]
+fix = "Take a dt0 of a tenth of the period the message names, or smaller: with fewer steps the integrator makes the motion too slow and damps it. When that motion does not matter, allow the warning in [diagnostics]."
+related = ["plan.output_dt_mismatch"]
+
+[explain."units.field_scaled"]
+causes = ["A field with units = \"mm\" in a problem in SI: every value is brought into one system of units when the file is read, and results come out in it"]
+fix = "Write the unit of the problem for the field, or choose the units of the whole problem in [units] system."
+before = '''
+[fields.u]
+units = "mm"
+'''
+after = '''
+[units]
+system = { length = "mm", stress = "MPa" }
+
+[fields.u]
+units = "mm"
+'''
+related = ["units.mismatch"]
 
 [explain."linalg.fallback"]
 causes = ["The solver of the slot failed, and the one in its `fallback` solved the system"]
