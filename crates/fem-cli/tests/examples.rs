@@ -183,6 +183,16 @@ fn e16_sphere() {
 }
 
 #[test]
+fn e18_flux_and_robin() {
+    example("E18_flux_and_robin");
+}
+
+#[test]
+fn e19_vibrating_cantilever() {
+    example("E19_vibrating_cantilever");
+}
+
+#[test]
 fn e14_dg_poisson() {
     example("E14_dg_poisson");
 }

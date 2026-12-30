@@ -1,0 +1,50 @@
+schema = "fem.problem/1.0"
+
+[geometry]
+files = ["plate.msh"]
+unit = "mm"                   # of the numbers in the file
+
+[mesher]
+use = "fem.ref.gmsh@^1"
+
+[fields.u]
+space = { degree = 2, components = 2 }
+units = "m"
+
+# Plane stress: lambda = E nu/(1 - nu^2).
+[coefficients]
+mu_st = "80.8 GPa"            # steel, E = 210 GPa, nu = 0.3
+lam_st = "69.2 GPa"
+mu_al = "26.3 GPa"            # aluminium, E = 70 GPa, nu = 0.33
+lam_al = "25.9 GPa"
+g = ["100 MPa", "0 MPa"]      # the pull at the right side
+
+[macros]
+"stress(u, mu, lam)" = "2*mu*sym(grad(u)) + lam*div(u)*Identity(2)"
+
+[equations]
+weak_form = """
+inner(stress(u, mu_st, lam_st), sym(grad(v)))*dx("steel")
+  + inner(stress(u, mu_al, lam_al), sym(grad(v)))*dx("aluminium")
+  = dot(g, v)*ds("right")
+"""
+
+# A quarter of the plate: nothing crosses the two planes of symmetry.
+[[bc]]
+field = "u"
+on = "left"
+value = "0 m"
+params = { component = 0 }
+
+[[bc]]
+field = "u"
+on = "bottom"
+value = "0 m"
+params = { component = 1 }
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[[postprocessor]]
+use = "fem.ref.probe@^1"
+params = { points = [["140 mm", "0 mm"], ["0 mm", "20 mm"]] }

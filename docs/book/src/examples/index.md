@@ -20,6 +20,8 @@ Problems with a known answer, which ship in `examples/`. Each checks itself with
 | [E14: Poisson with discontinuous elements](E14_dg_poisson.md) |
 | [E15: adaptive refinement on an L-shaped domain](E15_adaptive_l_shape.md) |
 | [E16: the Laplace–Beltrami operator on the unit sphere](E16_sphere.md) |
+| [E18: flux, Robin and free sides](E18_flux_and_robin.md) |
+| [E19: a vibrating cantilever](E19_vibrating_cantilever.md) |
 
 ## Planned
 

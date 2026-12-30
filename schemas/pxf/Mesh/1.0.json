@@ -44,7 +44,8 @@
             "default": 1
           }
         }
-      }
+      },
+      "description": "One entry per block of cells, in the order of blocks/0, blocks/1, ...: { cell_type = \"quad\", order = 1 }. order is that of the geometry"
     },
     "facet_blocks": {
       "type": "array",
@@ -66,7 +67,8 @@
             "default": 1
           }
         }
-      }
+      },
+      "description": "The same for the tagged facets in facets/0, facets/1, ..."
     },
     "facet_tag_names": {
       "description": "Names of the tags of facets whose number is also that of a tag of cells with another name, as physical groups of Gmsh are numbered. A facet tag that is not here has its name in tag_names.",
@@ -89,12 +91,13 @@
       }
     },
     "node_ordering": {
-      "type": "string"
+      "type": "string",
+      "description": "The order of the nodes in a cell. A module always gets pxf-1"
     },
     "hanging_faces": {
       "type": "boolean",
       "default": false,
-      "description": "Non-conforming mesh: fem-mesh marks hanging faces (D-078)"
+      "description": "Cells of different size may meet at an edge or face, so that nodes hang on it (D-078)"
     }
   },
   "x-pxf": {
@@ -110,7 +113,8 @@
           3
         ],
         "required": true,
-        "unit": "required"
+        "unit": "required",
+        "description": "The nodes. Always three columns; in 2D the last is 0"
       },
       {
         "path": "blocks/*/connectivity",
@@ -122,7 +126,7 @@
         "required": false,
         "unit": "index",
         "index_of": "N",
-        "description": "Fixed-size cells"
+        "description": "The nodes of each cell of the block"
       },
       {
         "path": "blocks/*/offsets",
@@ -133,7 +137,7 @@
         "required": false,
         "unit": "index",
         "offsets_into": "blocks/*/vertices",
-        "description": "Polytopal cells (D-021)"
+        "description": "Polytopal cells (D-021): where the vertices of each cell begin"
       },
       {
         "path": "blocks/*/vertices",
@@ -143,7 +147,8 @@
         ],
         "required": false,
         "unit": "index",
-        "index_of": "N"
+        "index_of": "N",
+        "description": "Polytopal cells: the vertices of cell c are vertices[offsets[c]..offsets[c+1]]"
       },
       {
         "path": "blocks/*/cell_faces",
@@ -184,7 +189,8 @@
           "C*"
         ],
         "required": false,
-        "unit": "index"
+        "unit": "index",
+        "description": "The tag of each cell, 0 for none"
       },
       {
         "path": "facets/*/connectivity",
@@ -196,7 +202,7 @@
         "required": false,
         "unit": "index",
         "index_of": "N",
-        "description": "Facet blocks (D-020)"
+        "description": "The nodes of each tagged facet (D-020). Facets without a tag are not listed"
       },
       {
         "path": "facets/*/tags",
@@ -205,7 +211,8 @@
           "F*"
         ],
         "required": false,
-        "unit": "index"
+        "unit": "index",
+        "description": "The tag of each of them"
       },
       {
         "path": "partition",
@@ -214,7 +221,8 @@
           "Ctot"
         ],
         "required": false,
-        "unit": "index"
+        "unit": "index",
+        "description": "The part of the mesh each cell belongs to"
       }
     ]
   }

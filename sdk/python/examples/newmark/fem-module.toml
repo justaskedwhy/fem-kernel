@@ -1,0 +1,53 @@
+manifest_version = 1
+
+[module]
+id = "example.newmark"
+version = "0.1.0"
+type = "time_integrator"
+license = "Apache-2.0"
+language = "python"
+description = "Newmark's method for M u'' + C u' + K u = F(t, u), as an example of a second-order integrator in Python."
+
+[interface]
+implements = ["time_integrator/1"]
+
+[[entry.driver]]
+tier = "T1"
+command = ["python3", "-m", "newmark"]
+
+# max_order = 2 means up to 2, so equations with dt(u) only are accepted here as well;
+# `init` refuses them.
+[capabilities]
+accepts = { max_order = 2, densities = false, nonlinear_rhs = true, time_varying_constraints = true }
+adaptive_dt = false
+output = "exact"
+
+[requires.services]
+"core.assemble.combination" = "^1"
+"core.assemble.force" = "^1"
+"core.constraints.apply" = "^1"
+"core.linalg.solve" = "^1"
+"core.nonlinear.solve" = "^1"
+"core.vector.combine" = "^1"
+
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.beta]
+description = "How much of the new acceleration goes into the displacement; 0.25 is average acceleration"
+type = "number"
+exclusiveMinimum = 0
+maximum = 0.5
+default = 0.25
+
+[parameters.properties.gamma]
+description = "How much of the new acceleration goes into the velocity; above 0.5 it damps"
+type = "number"
+minimum = 0
+maximum = 1
+default = 0.5
+
+# What `fem conform` expects of the scheme with the default params.
+[[conformance.cases]]
+order = 2

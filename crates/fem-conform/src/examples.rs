@@ -38,6 +38,8 @@ examples! {
     "E14_dg_poisson": "p2.toml" "problem.toml";
     "E15_adaptive_l_shape": "p1_tri.toml" "p2_quad.toml" "problem.toml" "quad.msh" "tri.msh" "uniform.toml";
     "E16_sphere": "p2.toml" "problem.toml" "sphere.msh" "sphere_p2.msh";
+    "E18_flux_and_robin": "problem.toml" "wall.toml";
+    "E19_vibrating_cantilever": "problem.toml";
 }
 
 /// The names of the standard examples: `E01_poisson`, ...

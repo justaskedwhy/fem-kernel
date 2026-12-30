@@ -27,9 +27,60 @@ which solver it used and how big the finest problem was, and the last one where 
 
 ## The problem file
 
+<!-- gen: file examples/E01_poisson/problem.toml -->
+
 ```toml
-{{#include ../../../../examples/E01_poisson/problem.toml}}
+# E1: Poisson on the unit square with an exact solution. P1 on triangles.
+# The other files in this folder change only the element and the cells.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E1 Poisson"
+description = "-laplace(u) = f on the unit square, u = sin(pi x) sin(pi y)"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 4, cell = "tri" }
+
+[fields.u]
+space = { degree = 1 }
+units = "1"
+
+[coefficients]
+f = { expr = "2*pi^2*sin(pi*x)*sin(pi*y)" }
+
+[equations]
+weak_form = "inner(grad(u), grad(v))*dx = f*v*dx"
+
+[[bc]]
+field = "u"
+on = ["left", "right", "bottom", "top"]
+value = 0
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect.exact]
+u = { expr = "sin(pi*x)*sin(pi*y)" }
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "mesh.refine"
+levels = 5
+rate = { value = 2.0, tol = 0.1 }
+
+[expect.convergence.h1]
+quantity = "error.h1"
+rate = { value = 1.0, tol = 0.1 }
 ```
+
+<!-- /gen -->
 
 - `[geometry]` and `[mesher]`: what the domain is, and the module that meshes it.
 - `[fields.u]`: the unknown, here with linear elements. `units = "1"` says that it has none.

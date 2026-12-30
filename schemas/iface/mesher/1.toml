@@ -10,6 +10,139 @@ checks = [
   "an inverted cell is an error with a diagnostic (D-077)",
 ]
 
+guide = """
+## The keys of [geometry]
+
+The mesher decides what stands in `[geometry]`. Its manifest lists the keys as a JSON Schema, and
+`fem check` finds a wrong one before anything runs. A mesher for a plate with a hole in its middle:
+
+```toml
+[geometry]
+type = "object"
+additionalProperties = false          # any other key is an error
+required = ["size", "radius"]
+
+[geometry.properties.size]
+description = "Width and height of the plate"
+type = "array"
+items = { "$ref" = "#/$defs/length" }
+minItems = 2
+maxItems = 2
+
+[geometry.properties.radius]
+description = "Radius of the hole"
+"$ref" = "#/$defs/length"
+
+# A length is a number, or text with a unit.
+[geometry."$defs".length]
+oneOf = [{ type = "number" }, { type = "string" }]
+
+# The tags that it makes, so that fem check finds a misspelled on = "hloe".
+[geometry.x-tags]
+default = ["left", "right", "bottom", "top", "hole"]
+```
+
+A problem file then has
+
+```toml
+[geometry]
+size = ["200 mm", "100 mm"]
+radius = "10 mm"
+```
+
+| Key for the kernel | |
+|---|---|
+| `x-tags.default` | the tags, as a list. When they depend on another key, a table under the name of that key: `default.shape = { square = [...], cube = [...] }` |
+| `x-tags.names` | the key of a table whose keys are the tags, when the user may give names |
+| `x-cells` | only for a grid of boxes: `count`, `cell` and `order` name the **params** that have the cells per axis, the cell type and the order. From them `fem check` estimates the memory |
+
+A mesher that is no grid of boxes has the operation `count` in place of `x-cells`, with `counts = true` in
+`[capabilities]`. The names in `cells` are `line`, `tri`, `quad`, `tet`, `hex`, `wedge`, `pyramid`, or
+those with the number of nodes, such as `tri6`. A name that is none of these gives no estimate, and no message.
+When a manifest has both, `x-cells` counts. For tags that only a file knows, use the operation `check`.
+
+## Units
+
+The kernel hands `[geometry]` over as it is in the file, so `"10 mm"` arrives as text. `helpers.quantity` reads it:
+
+```python
+from fem_sdk import helpers
+
+unit = "m"  # call.length_unit: the unit of length of the problem
+q = helpers.quantity("10 mm", unit)
+assert (q.value, q.unit) == (10.0, "mm")
+assert helpers.quantity(0.01, unit).unit == "m"  # a number is in the unit of the problem
+```
+
+It does not convert. The rule for a mesher: **take one unit for all lengths, and give it to
+`Mesh.build`**. The kernel scales the points to the unit of the problem. So the plate above is a mesh in
+millimetres, also in a problem in metres. When the lengths have different units, refuse them, as the small example does.
+
+## The words of the box mesher
+
+`fem.ref.box_mesher` makes the meshes of the standard examples. A mesher that is to run them needs the same words:
+
+| `[geometry]` | |
+|---|---|
+| `shape` | `"square"` or `"rectangle"` in 2D, `"cube"` or `"box"` in 3D |
+| `size` | one length for a square or a cube, 1 without it; else a list with one per axis |
+| `origin` | the corner with the smallest coordinates; 0 without it |
+| `tags` | names of your own **in place of** those below: `{ wall = ["x = 0", "x = 1"], lid = "y = 1" }` |
+
+| Tag | Side | Axis |
+|---|---|---|
+| `left`, `right` | smallest and largest x | x |
+| `bottom`, `top` | smallest and largest **y**, also in 3D | y |
+| `back`, `front` | smallest and largest z | z |
+
+Its params are `cells`, one number or one per axis, `cell` with the type, and `order`, 1 or 2.
+
+The conformance tests check that every tag is on some facet, not that it is the right one. A mesher that
+calls the left side `right` passes them. In a problem it shows: solve one whose sides differ, and look at the values. With 0 on `left`
+and 1 on `right` of the unit square, `u` must be `x`:
+
+```toml
+schema = "fem.problem/1.0"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"    # yours: "mylab.my_mesher@^0.1"
+params = { cells = 4 }
+
+[fields.u]
+space = { degree = 1 }
+
+[equations]
+weak_form = "inner(grad(u), grad(v))*dx = 0"
+
+[[bc]]
+field = "u"
+on = "left"
+value = 0
+
+[[bc]]
+field = "u"
+on = "right"
+value = 1
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect.exact]
+u = { expr = "x" }
+
+[expect]
+"error.l2" = { value = 0, atol = 1e-10 }
+```
+
+Exchange `x` and `y` for `bottom` and `top`.
+"""
+
 [[operation]]
 name     = "generate"
 required = true

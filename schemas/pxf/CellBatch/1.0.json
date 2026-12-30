@@ -12,18 +12,22 @@
   "properties": {
     "cell_block": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "description": "The number of the block of the mesh"
     },
     "cell_type": {
-      "type": "string"
+      "type": "string",
+      "description": "Such as tri"
     },
     "dim": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "description": "Dimension of the cells"
     },
     "gdim": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "description": "Dimension of the space they lie in"
     },
     "time": {
       "type": "number",
@@ -62,13 +66,15 @@
           }
         },
         "additionalProperties": false
-      }
+      },
+      "description": "The test field, and for a matrix the trial field: { field = \"u\", role = \"test\", block_size = 2 }. block_size is the number of components"
     },
     "coefficients": {
       "type": "array",
       "items": {
         "type": "string"
-      }
+      },
+      "description": "The names under coefficients/, without the unknowns"
     },
     "term": {
       "type": "string",
@@ -105,7 +111,8 @@
           "C"
         ],
         "required": true,
-        "unit": "index"
+        "unit": "index",
+        "description": "The numbers of the cells"
       },
       {
         "path": "weights",
@@ -114,7 +121,8 @@
           "Q"
         ],
         "required": true,
-        "unit": "dimensionless"
+        "unit": "dimensionless",
+        "description": "Quadrature weights on the reference cell"
       },
       {
         "path": "x",
@@ -125,7 +133,8 @@
           "gdim"
         ],
         "required": true,
-        "unit": "required"
+        "unit": "required",
+        "description": "The quadrature points"
       },
       {
         "path": "detj",
@@ -135,7 +144,8 @@
           "Q"
         ],
         "required": true,
-        "unit": "required"
+        "unit": "required",
+        "description": "Volume of the real cell per volume of the reference cell. weights * detj is dx"
       },
       {
         "path": "jinv",
@@ -147,7 +157,8 @@
           "gdim"
         ],
         "required": true,
-        "unit": "required"
+        "unit": "required",
+        "description": "Derivatives of the reference coordinates by the real ones"
       },
       {
         "path": "basis/*/values",
@@ -157,7 +168,8 @@
           "L*"
         ],
         "required": false,
-        "unit": "dimensionless"
+        "unit": "dimensionless",
+        "description": "The scalar basis functions of a field"
       },
       {
         "path": "basis/*/derivs",
@@ -168,7 +180,8 @@
           "dim"
         ],
         "required": false,
-        "unit": "dimensionless"
+        "unit": "dimensionless",
+        "description": "Their derivatives on the reference cell. Times jinv they are gradients"
       },
       {
         "path": "coefficients/*/values",
@@ -179,7 +192,8 @@
           "..."
         ],
         "required": false,
-        "unit": "required"
+        "unit": "required",
+        "description": "An unknown at the state that is asked for, or a coefficient. No last axis for a scalar"
       },
       {
         "path": "coefficients/*/grads",
@@ -190,7 +204,8 @@
           "..."
         ],
         "required": false,
-        "unit": "required"
+        "unit": "required",
+        "description": "du_i/dx_j as (cells, points, i, j), without i for a scalar"
       },
       {
         "path": "j",
@@ -202,7 +217,8 @@
           "dim"
         ],
         "required": false,
-        "unit": "required"
+        "unit": "required",
+        "description": "Derivatives of the real coordinates by the reference ones"
       },
       {
         "path": "qp_state/*",
@@ -213,7 +229,8 @@
           "..."
         ],
         "required": false,
-        "unit": "required"
+        "unit": "required",
+        "description": "The state of the material at the last accepted solution, by the names in [[storage]]"
       }
     ]
   }

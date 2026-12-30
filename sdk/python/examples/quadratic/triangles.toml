@@ -1,0 +1,6 @@
+# The same on triangles.
+schema = "fem.problem/1.0"
+include = ["problem.toml"]
+
+[mesher]
+params = { cell = "tri" }

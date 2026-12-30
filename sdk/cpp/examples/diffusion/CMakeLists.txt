@@ -11,3 +11,4 @@ fem_add_module(diffusion SOURCES src/diffusion.cpp TIER T2)
 
 enable_testing()
 fem_add_module_test(test_diffusion SOURCES test/test_diffusion.cpp MODULE diffusion)
+fem_add_conformance_tests()

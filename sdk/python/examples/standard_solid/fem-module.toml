@@ -1,0 +1,63 @@
+manifest_version = 1
+
+[module]
+id = "example.standard_solid"
+version = "0.1.0"
+type = "formulation"
+license = "Apache-2.0"
+language = "python"
+description = "A viscoelastic solid (standard linear solid, plane strain), as an example of a material with memory in Python."
+
+[interface]
+implements = ["formulation/1"]
+
+[[entry.driver]]
+tier = "T1"
+command = ["python3", "-m", "standard_solid"]
+
+[capabilities]
+symmetric = true
+
+# What the material remembers at every quadrature point: the viscous strain, as (xx, yy, 2 xy).
+# The kernel keeps it, and gives the values of the last accepted solution. It starts at 0, or at
+# [initial.ev] of the problem file.
+[[storage]]
+name = "ev"
+kind = "qp_state"
+shape = [3]
+units = "1"
+
+[parameters]
+type = "object"
+additionalProperties = false
+
+[parameters.properties.lambda]
+description = "First Lame constant of the spring that is always there"
+type = "number"
+minimum = 0
+default = 1.0
+
+[parameters.properties.mu]
+description = "Its shear modulus"
+type = "number"
+exclusiveMinimum = 0
+default = 1.0
+
+[parameters.properties.mu1]
+description = "Shear modulus of the spring in series with the damper"
+type = "number"
+minimum = 0
+default = 2.0
+
+[parameters.properties.tau]
+description = "Relaxation time of that pair, in the unit of time of the problem"
+type = "number"
+exclusiveMinimum = 0
+default = 0.5
+
+# The same equation as a weak form, for `fem conform`. It has no [time], so nothing relaxes: the
+# new viscous strain is the old one. tests/ and problem.toml check how it changes in time.
+[[conformance.cases]]
+problem = "conformance/problem.toml"
+params = { lambda = 1.0, mu = 1.0, mu1 = 2.0, tau = 0.5 }
+qp_state = { ev = "ev" }

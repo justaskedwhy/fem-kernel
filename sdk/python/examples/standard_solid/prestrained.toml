@@ -1,0 +1,8 @@
+# The same test with a viscous strain at the start, ev_yy = 0.01, as after an earlier load.
+include = ["problem.toml"]
+
+[initial.ev]
+value = [0, 0.01, 0]
+
+[expect.exact]
+u = { expr = ["0.01*x", "(-0.01/3 + 4/7*(0.01 + 0.01/3)*exp(-6*t/7))*y"] }

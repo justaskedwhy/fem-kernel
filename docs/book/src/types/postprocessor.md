@@ -20,7 +20,7 @@ Called for every field at every output time. scalars go to run.json and to [expe
 - Inputs: `mesh: Mesh`, `solution: Solution`, `space: DofMap?`
 - Outputs: `fields: Field[]`, `indicator: ErrorIndicator?`, `scalar_units: Params?`, `scalars: Scalars`
 
-A `?` marks what may be missing, `[]` a list, and `|` a choice. Next to these, every module answers `configure` with the params of its slot; the SDKs do that.
+A `?` marks what may be missing, `[]` a list, and `|` a choice. [What a module receives](../writing/objects.md) says what is inside a `Mesh`, a `DofMap` and the others. Next to these operations, every module answers `configure` with the params of its slot; the SDKs do that.
 
 ## Capabilities
 

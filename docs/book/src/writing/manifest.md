@@ -178,11 +178,11 @@ Module-declared storage.
 
 | Key | Value | |
 |---|---|---|
-| `name` (required) | text |  |
-| `kind` (required) | `"aux_field"`, `"qp_state"` |  |
-| `shape` | list of whole number or text |  |
-| `units` (required) | text |  |
-| `dtype` | `"f64"`, `"f32"`, `"i64"`, `"i32"`, `"u8"` |  |
+| `name` (required) | text | The name of the array the module gets, qp_state/&lt;name>, and of the start value [initial.&lt;name>] in a problem file |
+| `kind` (required) | `"aux_field"`, `"qp_state"` | qp_state: numbers at every quadrature point that the kernel keeps for the module, such as a plastic strain; the page Formulation of the guide says how. aux_field: one more field on the mesh |
+| `shape` | list of whole number or text | How many numbers there are at a point: [] for one, [3] for three, ["gdim"] for as many as the space has axes |
+| `units` (required) | text | Their unit, such as MPa; 1 for a plain number |
+| `dtype` | `"f64"`, `"f32"`, `"i64"`, `"i32"`, `"u8"` | Only f64 for now |
 
 ## AuthorError
 

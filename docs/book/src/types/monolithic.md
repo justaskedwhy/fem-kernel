@@ -20,7 +20,7 @@ Does all the stages of its span; params is what the problem file says about them
 - Inputs: `mesh: Mesh?`, `params: Params`
 - Outputs: `mesh: Mesh?`, `solution: Solution[]`
 
-A `?` marks what may be missing, `[]` a list, and `|` a choice. Next to these, every module answers `configure` with the params of its slot; the SDKs do that.
+A `?` marks what may be missing, `[]` a list, and `|` a choice. [What a module receives](../writing/objects.md) says what is inside a `Mesh`, a `DofMap` and the others. Next to these operations, every module answers `configure` with the params of its slot; the SDKs do that.
 
 ## Capabilities
 

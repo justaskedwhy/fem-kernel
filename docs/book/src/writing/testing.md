@@ -71,7 +71,7 @@ its matrices and vectors are compared with, entry by entry. When the module comp
 common equations, `form = "laplace"` instead of a problem compares it on triangles, quadrilaterals,
 tetrahedra and hexahedra; `mass`, `elasticity`, `advection`, `neo_hookean` and `fractional` are the
 others. [The manifest](manifest.md) lists
-all keys.
+all keys. A formulation with memory adds `qp_state` to its case; [its page](../types/formulation.md#its-conformance-case) shows how.
 
 Tests of your own can run with them: `extra` in [`[tests]`](manifest.md#tests) names programs that
 `fem test --conformance` starts after the suite.
@@ -108,7 +108,9 @@ fem test --examples .
 puts the module into its slot in every [standard example](../examples/index.md) and runs it.
 Each example knows its answer. An example is skipped when it has no such slot, or when the
 module says that it cannot do this one: an element without quadratic order, an integrator for
-first-order systems only. Look at the list once, so that nothing is skipped that you thought
+first-order systems only. A module says so in its `[capabilities]`, or with the right error:
+[`element.unsupported_degree`](../types/element.md#what-the-element-cannot-do) for an element or a quadrature rule,
+[`plan.time_system`](../types/time_integrator.md#equations-that-the-scheme-does-not-fit) for an integrator. Look at the list once, so that nothing is skipped that you thought
 was tested. No standard example has a `bc`, `formulation` or `monolithic` module: test those with a
 problem of your own.
 

@@ -1,0 +1,67 @@
+# A damped elastic wave in the unit square, driven by nothing but its start:
+# u = exp(-t/2) cos(w t) (sin(pi x) cos(pi y), -cos(pi x) sin(pi y)), w^2 = 2 pi^2 - 1/4.
+schema = "fem.problem/1.0"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 6, cell = "quad" }
+
+[fields.u]
+space = { degree = 4, components = 2 }
+units = "1"
+
+[coefficients]
+rho = 1
+c = 1
+mu = 1
+lambda = 1
+
+[equations]
+define = ["eps = sym(grad(u))", "sigma = 2*mu*eps + lambda*tr(eps)*Identity(2)"]
+weak_form = """
+rho*dot(dt2(u), v)*dx + c*dot(dt(u), v)*dx + inner(sigma, sym(grad(v)))*dx = 0
+"""
+
+[[bc]]
+field = "u"
+on = ["left", "right"]
+value = 0
+params = { component = 0 }
+
+[[bc]]
+field = "u"
+on = ["bottom", "top"]
+value = 0
+params = { component = 1 }
+
+[initial.u]
+value = { expr = ["sin(pi*x)*cos(pi*y)", "-cos(pi*x)*sin(pi*y)"] }
+rate = { expr = ["-0.5*sin(pi*x)*cos(pi*y)", "0.5*cos(pi*x)*sin(pi*y)"] }
+
+[time]
+end = 0.5
+dt0 = 0.05
+
+[time_integrator]
+use = "example.newmark@^0.1"
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect.exact]
+u = { expr = [
+  "exp(-t/2)*cos(sqrt(2*pi^2 - 0.25)*t)*sin(pi*x)*cos(pi*y)",
+  "-exp(-t/2)*cos(sqrt(2*pi^2 - 0.25)*t)*cos(pi*x)*sin(pi*y)",
+] }
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "time.dt0"
+levels = 3
+rate = { value = 2.0, tol = 0.1 }

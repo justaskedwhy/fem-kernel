@@ -35,7 +35,7 @@ shows a complete problem with two fields.
 
 | | |
 |---|---|
-| Integrals | `*dx` over the cells, `*ds` over the boundary, `*ds("left", "top")` over tagged parts, `*dS` over the facets between cells |
+| Integrals | `*dx` over the cells, `*ds` over the boundary, `*dS` over the facets between cells; each also over tagged parts only, as in `*ds("left", "top")` |
 | Derivatives | `grad`, `div`, `curl`; in time `dt(u)`, `dt2(u)`, `dt_frac(u, 0.5)` (Caputo) |
 | Products | `*`, `inner(A, B)`, `dot(a, b)`, `outer`, `cross` |
 | Matrices | `tr`, `det`, `inv`, `transpose` or `A.T`, `sym`, `skew`, `dev`, `cofac`, `Identity(2)` |
@@ -55,6 +55,81 @@ Some operators have a sign, for forms that look as they do on paper:
 The form is checked before anything runs: shapes, units, and that every term has exactly
 one test function. It may be nonlinear in the unknowns; the kernel derives the Jacobian
 itself.
+
+## Conventions
+
+- **`grad(u)[i, j]` is ∂u<sub>i</sub>/∂x<sub>j</sub>**: a row for each component, a column for each direction. So the
+  convection term (w · ∇)u is `dot(grad(u), w)`, and `F = Identity(3) + grad(u)` is the deformation
+  gradient.
+- **`*` between two matrices is the matrix product**, and between a matrix and a vector it is the matrix
+  applied to the vector. The product with two sums is `inner(A, B)`, which gives a number.
+- **All integrals are over the mesh as it was made.** `dx`, `ds`, `n` and `grad` never move with a
+  displacement. A constant load on a side is then a dead load: it keeps its direction and its total. One
+  that follows the body has to be [written with F](large-strain.md#a-pressure-that-follows-the-surface).
+- **`x` is the whole point in a form**, a vector with 2 or 3 components, and there is no `y` or `z`. In
+  an `{ expr = "..." }` of the problem file it is different: there `x`, `y` and `z` are numbers.
+  Put what depends on them into a [coefficient](values.md#expressions).
+- **There is no indexing.** `u[0]` is not in the language. Take a component with a constant vector,
+  `ex = [1, 0]` in `[coefficients]` and `dot(u, ex)` in the form, and an entry of a matrix with
+  `inner(grad(u), exy)`, where `exy = [[0, 1], [0, 0]]` picks ∂u<sub>x</sub>/∂y.
+- **There is no derivative of an energy.** Write the stress; the kernel derives the tangent from it.
+- **Time is `t`.** It may stand in a form, `sin(t)*v*ds("right")`, or in a coefficient. In a problem with units it is a
+  time, so `sin(omega*t)` needs an `omega` in `s^-1`. In an `expr` it is a plain number, in the unit of
+  time of the problem.
+
+Several of these at once: water that flows through a channel with the velocity `w`, with a heat source
+that swings in time.
+
+```toml
+schema = "fem.problem/1.0"
+
+[geometry]
+shape = "rectangle"
+size = ["2 m", "1 m"]
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = [16, 8] }
+
+[fields.T]
+space = { degree = 1 }
+units = "K"
+
+[coefficients]
+rho_c = "4.2e6 J*m^-3*K^-1"
+k = "0.6 W*m^-1*K^-1"
+w = ["1e-6 m/s", "0 m/s"]
+omega = "1e-5 s^-1"
+q0 = "2 W/m^3"
+
+[equations]
+define = ["q = q0*(1 + sin(omega*t))"]
+weak_form = """
+rho_c*dt(T)*v*dx + rho_c*dot(w, grad(T))*v*dx + k*inner(grad(T), grad(v))*dx = q*v*dx
+"""
+
+[[bc]]
+field = "T"
+on = "left"
+value = "290 K"
+
+[initial.T]
+value = "290 K"
+
+[time]
+end = "10 h"
+dt0 = "0.5 h"
+
+[time_integrator]
+use = "fem.ref.bdf@^1"
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[[postprocessor]]
+use = "fem.ref.probe@^1"
+params = { points = [["2 m", "0.5 m"]] }
+```
 
 ## Operators of modules
 
@@ -83,7 +158,9 @@ past = "mylab.memory:past"
 
 A name of your own cannot be the one of a built-in operator.
 
-## Boundary conditions
+## Conditions on the boundary
+
+A **given value** (Dirichlet) is a table:
 
 ```toml
 [[bc]]
@@ -102,12 +179,104 @@ kind = "periodic"
 pairs = [["left", "right"]]
 ```
 
-A number instead of a name means the tag with that number: `ds(2)`, `dx(1)`, `on = 2`. In a mesh from
-Gmsh these are the numbers of the physical groups, as the file has them; the box mesher numbers its
-sides itself, so use their names there.
+A **given flux or force** is part of the form, as a `ds` term. Integrating by parts leaves an integral over
+the boundary on the left, and it goes to the right of the `=` sign with a plus. With `n` the outer
+normal:
 
-Fluxes and tractions are part of the form, as `ds` terms. Without either, a boundary is
-free: the natural condition of the form holds.
+| Equation | What `g` is | On the right of `=` | A plus means |
+|---|---|---|---|
+| -div(k grad T) = f | k ∂T/∂n, in W/m² | `+ g*v*ds("right")` | heat flows **into** the body |
+| -div(σ) = f | the traction σ n, in Pa | `+ dot(g, v)*ds("right")` | a force on the body in the direction of `g` |
+| the same, under a pressure `p` | -p n | `- p*dot(n, v)*ds("right")` | `p` pushes on the body |
+
+An **exchange with the surroundings** (Robin), such as cooling by air of the temperature `T_air`, is a flux that
+depends on the unknown: g = h (T_air - T). The part with the unknown is stiffness, and it can stand on
+either side of `=`, with the sign that belongs there:
+
+```toml
+[equations]
+weak_form = """
+k*inner(grad(T), grad(v))*dx + h*T*v*ds("right")
+  = q*v*ds("left") + h*T_air*v*ds("right")
+"""
+```
+
+| Condition | Left of `=` | Right of `=` |
+|---|---|---|
+| k ∂T/∂n = h (T_air - T) | `+ h*T*v*ds` | `+ h*T_air*v*ds` |
+| k ∂u/∂n + α u = r | `+ alpha*u*v*ds` | `+ r*v*ds` |
+| a spring under a body, σ n = -c u, with c in N/m³ | `+ c*dot(u, v)*ds` | |
+
+A plus on the left takes energy away. With a minus there the boundary feeds the solution, and the matrix
+may be singular.
+
+**Without a condition** a side is free: no flux, no force. Nothing has to be written for it.
+[E18](../examples/E18_flux_and_robin.md) has all four kinds on one rectangle, and a wall with a heat flux and
+cooling in SI units. In [E19](../examples/E19_vibrating_cantilever.md) a traction changes in time.
+
+## Parts of the domain and materials
+
+`dx`, `ds` and `dS` take the names of tags. A mesh with a tag for each material, as
+[from Gmsh](gmsh.md), gets a term for each:
+
+```toml
+[equations]
+weak_form = """
+k_brick*inner(grad(T), grad(v))*dx("brick") + k_wool*inner(grad(T), grad(v))*dx("wool")
+  = q*v*ds("left")
+"""
+```
+
+- `dx("brick", "wool")` is over both, `dx` over all cells. Cells that no term has make the matrix singular.
+- `ds` is for the boundary only. `ds("joint")` of a line inside the domain is refused.
+- `dS("joint")` is over the facets between two cells. A function may have two values there, so say which one:
+  a heat source `s` in W/m² in the joint is `+ s*avg(v)*dS("joint")`.
+
+The box mesher tags only the sides. There a coefficient can tell the materials apart. Let the cells end where the
+material does:
+
+```toml
+schema = "fem.problem/1.0"
+
+[geometry]
+shape = "rectangle"
+size = ["0.2 m", "0.1 m"]
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = [8, 4] }
+
+[fields.T]
+space = { degree = 1 }
+units = "K"
+
+# Brick for x < 0.1 m, wool behind it. In an expression x counts in metres.
+[coefficients]
+k = { expr = "ifelse(0.1 - x, 0.8, 0.04)", units = "W*m^-1*K^-1" }
+q = "10 W/m^2"
+
+[equations]
+weak_form = 'k*inner(grad(T), grad(v))*dx = q*v*ds("left")'
+
+[[bc]]
+field = "T"
+on = "right"
+value = "280 K"
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[[postprocessor]]
+use = "fem.ref.probe@^1"
+params = { points = [["0 m", "0.05 m"]] }
+
+[expect]
+"probe.T[0]" = { value = "306.25 K", rtol = 1e-9 }    # 280 + 10*(0.1/0.8 + 0.1/0.04)
+```
+
+A number instead of a name means the tag with that number: `ds(2)`, `dx(1)`, `on = 2`. In a mesh from
+[Gmsh](gmsh.md) these are the numbers of the physical groups, as the file has them; the box mesher numbers its
+sides itself, so use their names there.
 
 ## A module in place of the form
 

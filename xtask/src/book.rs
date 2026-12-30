@@ -2,6 +2,10 @@
 //! the problem file, the manifest, the services and the error codes, one page
 //! per module type and one per standard example. The rest of the guide is
 //! written by hand; `crates/fem-cli/tests/book.rs` checks its links and code.
+//!
+//! What stands between `<!-- gen: ... -->` and `<!-- /gen -->` in any page is
+//! filled in here ([`fill`]): a file of the repository, which GitHub would not
+//! show from an `{{#include}}` of mdBook, or the tables of a PXF type.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -248,6 +252,82 @@ fn type_pattern(d: &Value) -> String {
     code(d["pattern"].as_str().unwrap_or(".*"))
 }
 
+// ------------------------------------------------- parts of written pages
+
+const PART: &str = "<!-- gen: ";
+const PART_END: &str = "<!-- /gen -->";
+
+/// `text` with every part between the marks made anew.
+fn fill(root: &Path, page: &str, text: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        out.push_str(line);
+        out.push('\n');
+        let Some(what) = line.strip_prefix(PART) else {
+            continue;
+        };
+        let what = what.trim_end_matches("-->").trim();
+        let made = part(root, what).map_err(|e| format!("{page}: {what}: {e}"))?;
+        if !lines.any(|l| l == PART_END) {
+            return Err(format!("{page}: no {PART_END} after {what}"));
+        }
+        write!(out, "\n{}\n\n{PART_END}\n", made.trim()).unwrap();
+    }
+    Ok(out)
+}
+
+/// `file <path>`, `meta <type>` or `arrays <type>`.
+fn part(root: &Path, what: &str) -> Result<String, String> {
+    let (kind, name) = what.split_once(' ').unwrap_or((what, ""));
+    let read = |p: PathBuf| std::fs::read_to_string(&p).map_err(|e| e.to_string());
+    if kind == "file" {
+        let lang = match Path::new(name).extension().and_then(|e| e.to_str()) {
+            Some("py") => "python",
+            Some(e @ ("toml" | "cpp")) => e,
+            _ => "text",
+        };
+        return Ok(format!("```{lang}\n{}\n```", read(root.join(name))?.trim()));
+    }
+    let text = read(root.join(format!("schemas/pxf/{name}/1.0.json")))?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    match kind {
+        "meta" => {
+            let mut out = String::new();
+            properties(&mut out, &text, &v);
+            Ok(out)
+        }
+        "arrays" => Ok(arrays(&v)),
+        _ => Err("not a part the guide can have".into()),
+    }
+}
+
+/// The arrays of a PXF type.
+fn arrays(v: &Value) -> String {
+    let mut out = String::from("| Array | Numbers | Shape | |\n|---|---|---|---|\n");
+    for a in v["x-pxf"]["arrays"].as_array().into_iter().flatten() {
+        let text = |k: &str| a[k].as_str().unwrap_or_default();
+        let shape = a["shape"].as_array().into_iter().flatten();
+        let shape: Vec<String> = shape
+            .map(|n| n.as_str().map_or_else(|| n.to_string(), str::to_owned))
+            .collect();
+        let maybe = match a["required"].as_bool() {
+            Some(true) => "",
+            _ => " (optional)",
+        };
+        writeln!(
+            out,
+            "| `{}`{maybe} | `{}` | `({})` | {} |",
+            text("path"),
+            text("dtype"),
+            shape.join(", "),
+            cell(text("description"))
+        )
+        .unwrap();
+    }
+    out
+}
+
 // ------------------------------------------------------------ module types
 
 fn ports(ports: &[Port]) -> String {
@@ -343,8 +423,10 @@ fn type_page(root: &Path, s: &Schemas, ty: &str, title: &str) -> Result<String, 
         writeln!(out, "- Outputs: {}\n", ports(&o.outputs)).unwrap();
     }
     out.push_str(
-        "A `?` marks what may be missing, `[]` a list, and `|` a choice. Next to these, every \
-         module answers `configure` with the params of its slot; the SDKs do that.\n\n",
+        "A `?` marks what may be missing, `[]` a list, and `|` a choice. [What a module \
+         receives](../writing/objects.md) says what is inside a `Mesh`, a `DofMap` and the \
+         others. Next to these operations, every module answers `configure` with the params of \
+         its slot; the SDKs do that.\n\n",
     );
     out.push_str("## Capabilities\n\nWhat `[capabilities]` in the manifest can say:\n\n");
     out.push_str("| Key | Value | Default | |\n|---|---|---|---|\n");
@@ -415,6 +497,8 @@ fn examples(root: &Path) -> Result<Vec<(String, String, String)>, String> {
 }
 
 fn example_page(root: &Path, folder: &str, title: &str, readme: &str) -> Result<String, String> {
+    // Links from the README to pages of the guide.
+    let readme = readme.replace("](../../docs/book/src/", "](../");
     let mut out = format!("{NOTE}# {title}\n\n{readme}\n");
     let dir = root.join("examples").join(folder);
     let mut files: Vec<String> = std::fs::read_dir(&dir)
@@ -680,5 +764,25 @@ pub fn generate(root: &Path, s: &Schemas) -> Result<BTreeMap<PathBuf, String>, S
         .replace("@types@", summary.trim_end())
         .replace("@examples@", ex_summary.trim_end());
     add("SUMMARY.md", text);
+
+    let mut open = vec![src.clone()];
+    while let Some(dir) = open.pop() {
+        let entries = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for p in entries.map(|e| e.map(|e| e.path())) {
+            let p = p.map_err(|e| e.to_string())?;
+            if p.is_dir() {
+                open.push(p);
+            } else if p.extension().is_some_and(|e| e == "md") && !out.contains_key(&p) {
+                let text = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
+                // The rest is written by hand from top to bottom.
+                if text.contains(PART) {
+                    out.insert(p, text);
+                }
+            }
+        }
+    }
+    for (p, text) in &mut out {
+        *text = fill(root, &p.display().to_string(), text)?;
+    }
     Ok(out)
 }

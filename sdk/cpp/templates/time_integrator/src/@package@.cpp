@@ -22,7 +22,7 @@ public:
         const double t = in.t(), dt = std::min(in.dt(), in.t_next_output() - t);
         const fem::Vector u = in.u();
         // TODO: your scheme. This one solves for the change d, so that constrained values
-        // need no care: (M / dt + K) d = -(K x + f) - M (x - u) / dt.
+        // need no care: (M / dt + K) d = F - K x - M (x - u) / dt.
         const fem::Vector x = ctx.core().constraints.apply(u, t + dt);
         ctx.batch([&](fem::Batch& b) {  // one message for all of these
             const auto core = b.core();

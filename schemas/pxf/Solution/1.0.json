@@ -6,14 +6,17 @@
   "type": "object",
   "properties": {
     "space_id": {
-      "type": "string"
+      "type": "string",
+      "description": "The function space of the values"
     },
     "time": {
-      "type": "number"
+      "type": "number",
+      "description": "The time t"
     },
     "step": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "description": "The number of the step"
     }
   },
   "x-pxf": {
@@ -29,7 +32,8 @@
           "..."
         ],
         "required": true,
-        "unit": "required"
+        "unit": "required",
+        "description": "The unknowns of one field, numbered as its DofMap says. Vector fields are interleaved: u_x and u_y of the first place, then of the second"
       }
     ]
   }

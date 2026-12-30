@@ -203,7 +203,7 @@ fn fem_test_runs_what_the_ci_of_a_module_does() {
     let o = test("--examples");
     code(&o, 0);
     let s = text(&o);
-    assert!(s.contains("3 passed, 0 failed"), "{s}");
+    assert!(s.contains("4 passed, 0 failed"), "{s}");
     assert!(s.contains("skip E01_poisson/problem"), "{s}");
 
     // E7 measures the order that the manifest claims.
@@ -217,7 +217,7 @@ fn fem_test_runs_what_the_ci_of_a_module_does() {
     assert!(text(&o).contains("expect.failed"), "{}", text(&o));
 }
 
-/// "0 passed, 32 skipped" and a mesh of other cells than the example is about
+/// "0 passed, 35 skipped" and a mesh of other cells than the example is about
 /// were exit code 0 (cold test, A1).
 #[test]
 fn examples_that_show_nothing_are_no_pass() {
@@ -246,7 +246,7 @@ fn examples_that_show_nothing_are_no_pass() {
     });
     let s = text(&none);
     code(&none, 3);
-    assert!(s.contains("0 passed, 0 failed, 32 skipped"), "{s}");
+    assert!(s.contains("0 passed, 0 failed, 35 skipped"), "{s}");
     assert!(s.contains("no example ran, so nothing was tested"), "{s}");
     // It has no param `cell`, so its mesh is not the one of the example.
     let other = test(&|t| {

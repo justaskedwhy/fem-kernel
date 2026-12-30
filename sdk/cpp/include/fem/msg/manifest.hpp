@@ -287,10 +287,15 @@ struct ManifestProvides {
 
 /// Module-declared storage (D-041)
 struct Storage {
+    /// Only f64 for now
     std::optional<std::string> dtype{};
+    /// qp_state: numbers at every quadrature point that the kernel keeps for the module, such as a plastic strain; the page Formulation of the guide says how. aux_field: one more field on the mesh
     std::string kind{};
+    /// The name of the array the module gets, qp_state/<name>, and of the start value [initial.<name>] in a problem file
     std::string name{};
+    /// How many numbers there are at a point: [] for one, [3] for three, ["gdim"] for as many as the space has axes
     std::optional<std::vector<std::variant<std::int64_t, std::string>>> shape{};
+    /// Their unit, such as MPa; 1 for a plain number
     std::string units{};
 
     /// Reads and checks it; throws `schema.invalid`.

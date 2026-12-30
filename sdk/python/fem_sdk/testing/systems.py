@@ -4,7 +4,8 @@
 fixture pack, which the conformance suites use too. The other functions give
 time-dependent systems. Such a system is ``M u'' + C u' + K u + rhs(t, u) = 0``, or with a first derivative
 only ``M u' + K u + rhs(t, u) = 0``: ``M`` always belongs to the highest order
-(D-033), and ``rhs`` stands on the same side as the matrices, as in the kernel.
+(D-033), and ``rhs`` stands on the same side as the matrices. ``core.assemble.force`` gives it with the
+opposite sign, as the kernel does: ``M u'' + C u' + K u = F``.
 """
 
 from __future__ import annotations

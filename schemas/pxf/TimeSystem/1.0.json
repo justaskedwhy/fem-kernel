@@ -101,7 +101,8 @@
     },
     "max_order": {
       "type": "number",
-      "minimum": 0
+      "minimum": 0,
+      "description": "The highest time derivative in the equation"
     },
     "initial": {
       "type": "integer",
@@ -157,7 +158,8 @@
           "type": "boolean"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "How many unknowns have a prescribed value, and whether these values change in time"
     }
   },
   "x-pxf": {

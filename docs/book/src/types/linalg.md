@@ -43,7 +43,7 @@ What setup and solve will hold at most, for the memory line of fem check: { byte
 - Inputs: nothing
 - Outputs: `estimate: Params`
 
-A `?` marks what may be missing, `[]` a list, and `|` a choice. Next to these, every module answers `configure` with the params of its slot; the SDKs do that.
+A `?` marks what may be missing, `[]` a list, and `|` a choice. [What a module receives](../writing/objects.md) says what is inside a `Mesh`, a `DofMap` and the others. Next to these operations, every module answers `configure` with the params of its slot; the SDKs do that.
 
 ## Capabilities
 

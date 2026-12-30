@@ -480,9 +480,11 @@
       ],
       "properties": {
         "name": {
+          "description": "The name of the array the module gets, qp_state/<name>, and of the start value [initial.<name>] in a problem file",
           "type": "string"
         },
         "kind": {
+          "description": "qp_state: numbers at every quadrature point that the kernel keeps for the module, such as a plastic strain; the page Formulation of the guide says how. aux_field: one more field on the mesh",
           "type": "string",
           "enum": [
             "aux_field",
@@ -490,6 +492,7 @@
           ]
         },
         "shape": {
+          "description": "How many numbers there are at a point: [] for one, [3] for three, [\"gdim\"] for as many as the space has axes",
           "type": "array",
           "items": {
             "oneOf": [
@@ -504,9 +507,11 @@
           }
         },
         "units": {
+          "description": "Their unit, such as MPa; 1 for a plain number",
           "type": "string"
         },
         "dtype": {
+          "description": "Only f64 for now",
           "type": "string",
           "enum": [
             "f64",

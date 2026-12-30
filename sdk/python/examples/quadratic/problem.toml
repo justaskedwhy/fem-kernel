@@ -1,0 +1,43 @@
+# Poisson on quadrilaterals with the quadratic element of this module.
+schema = "fem.problem/1.0"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 4, cell = "quad" }
+
+[fields.u]
+space = { degree = 2, element = "example.quadratic@^0.1" }
+units = "1"
+
+[coefficients]
+f = { expr = "2*pi^2*sin(pi*x)*sin(pi*y)" }
+
+[equations]
+weak_form = "inner(grad(u), grad(v))*dx = f*v*dx"
+
+[[bc]]
+field = "u"
+on = ["left", "right", "bottom", "top"]
+value = 0
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect.exact]
+u = { expr = "sin(pi*x)*sin(pi*y)" }
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "mesh.refine"
+levels = 4
+rate = { value = 3.0, tol = 0.1 }
+
+[expect.convergence.h1]
+quantity = "error.h1"
+rate = { value = 2.0, tol = 0.1 }
