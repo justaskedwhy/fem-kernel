@@ -13,7 +13,7 @@ const InterfaceSpec& spec() {
             {"local", false, {{"block", "CellBatch", false, false, true}}, {{"matrices", "LocalMatrices", false, true, true}, {"qp_state", "Field", true, true, true}, {"vectors", "LocalVectors", false, true, true}}, {}},
             {"local_facets", false, {{"block", "FacetBatch", false, false, true}}, {{"matrices", "LocalMatrices", false, true, true}, {"vectors", "LocalVectors", false, true, true}}, {}},
             {"action", false, {{"block", "CellBatch", false, false, true}, {"u", "Vector", false, false, true}}, {{"vectors", "LocalVectors", false, false, true}}, {}},
-            {"assemble", false, {{"coefficients", "Field", true, true, true}, {"mesh", "Mesh", false, false, true}, {"pattern", "CsrMatrix", false, true, true}, {"space", "DofMap", true, false, true}, {"state", "Vector", false, true, true}}, {{"matrix", "CsrMatrix", false, true, true}, {"vector", "Vector", false, true, true}}, {{"fields", "object[]"}, {"out", "string"}, {"t", "number"}, {"term", "string"}}},
+            {"assemble", false, {{"coefficients", "Field", true, true, true}, {"mesh", "Mesh", false, false, true}, {"pattern", "CsrMatrix", false, true, true}, {"space", "DofMap", true, false, true}, {"state", "Vector", false, true, true}}, {{"matrix", "CsrMatrix", false, true, true}, {"vector", "Vector", false, true, true}}, {{"dt", "number"}, {"fields", "object[]"}, {"out", "string"}, {"step", "int"}, {"t", "number"}, {"term", "string"}}},
         }};
     return s;
 }

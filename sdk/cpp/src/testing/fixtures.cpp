@@ -155,13 +155,17 @@ CellBatch cell_batch(const std::string& name, int order, const BatchOptions& opt
                                     geometry.derivs[(q * A + a) * D + r] * here[k] * jinv[(at * D + r) * G + g];
                     }
                 }
-        o.set("coefficients/" + n + "/values", Array(std::move(v), "1", {C, Q, K}));
-        o.set("coefficients/" + n + "/grads", Array(std::move(grads), "1", {C, Q, K, G}));
+        // As in the kernel, one number has no axis of its own.
+        using Shape = std::vector<std::size_t>;
+        o.set("coefficients/" + n + "/values", Array(std::move(v), "1", K == 1 ? Shape{C, Q} : Shape{C, Q, K}));
+        o.set("coefficients/" + n + "/grads",
+              Array(std::move(grads), "1", K == 1 ? Shape{C, Q, G} : Shape{C, Q, K, G}));
     }
     for (const auto& [n, v] : options.state) {
         Values all;
         for (std::size_t i = 0; i < C * Q; ++i) all.insert(all.end(), v.begin(), v.end());
-        o.set("qp_state/" + n, Array(std::move(all), "1", {C, Q, v.size()}));
+        using Shape = std::vector<std::size_t>;
+        o.set("qp_state/" + n, Array(std::move(all), "1", v.size() == 1 ? Shape{C, Q} : Shape{C, Q, v.size()}));
     }
     o.set("jinv", Array(std::move(jinv), "1", {C, Q, D, G}));
     o.edit_meta() = {{"cell_block", options.block},
@@ -169,9 +173,12 @@ CellBatch cell_batch(const std::string& name, int order, const BatchOptions& opt
                      {"dim", D},
                      {"gdim", G},
                      {"time", options.time},
+                     {"term", options.term},
                      {"out", options.out == Kind::matrix ? "matrix" : "vector"},
                      {"coefficients", known},
                      {"arguments", arguments}};
+    if (options.dt) o.edit_meta()["dt"] = *options.dt;
+    if (options.step) o.edit_meta()["step"] = *options.step;
     return CellBatch(std::move(o));
 }
 

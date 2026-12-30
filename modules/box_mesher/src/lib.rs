@@ -467,7 +467,14 @@ fn mesh(
         .enumerate()
         .map(|(i, n)| ((i + 1).to_string(), json!(n)))
         .collect();
-    let block = |t: CellTypeId, nodes: usize| json!({"cell_type": format!("{}{nodes}", reg.get(t).name), "order": order});
+    // The number of nodes is part of the name above order 1.
+    let block = |t: CellTypeId, nodes: usize| {
+        let name = match order {
+            1 => reg.get(t).name.clone(),
+            _ => format!("{}{nodes}", reg.get(t).name),
+        };
+        json!({"cell_type": name, "order": order})
+    };
     let meta = json!({
         "dim": dim,
         "gdim": dim,
@@ -513,10 +520,10 @@ impl BoxMesher {
             v => [count(v).ok_or_else(|| bad_param("cells", "a positive count is required"))?; 3],
         };
         let cell = match (p["cell"].as_str(), dim) {
-            (None, 2) | (Some("quad"), 2) => CellTypeId::QUAD,
-            (None, _) | (Some("hex"), 3) => CellTypeId::HEX,
-            (Some("tri"), 2) => CellTypeId::TRI,
-            (Some("tet"), 3) => CellTypeId::TET,
+            (None, 2) | (Some("quad" | "quad4"), 2) => CellTypeId::QUAD,
+            (None, _) | (Some("hex" | "hex8"), 3) => CellTypeId::HEX,
+            (Some("tri" | "tri3"), 2) => CellTypeId::TRI,
+            (Some("tet" | "tet4"), 3) => CellTypeId::TET,
             (Some(c), _) => {
                 let fits = if dim == 2 {
                     "tri or quad"

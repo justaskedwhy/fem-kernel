@@ -97,22 +97,36 @@ With the points of the dofs, on a grid of order p, it is `np.rint(p * points) @ 
 What `fem new --lang python element mylab.my_element` starts with. It works as it is.
 
 ```python
-"""TODO: what this element is. For now: linear Lagrange on triangles."""
+"""TODO: what this element is. For now: linear Lagrange on triangles and quads.
+
+For another order or shape, name it in `max_order` and `cell_types` of [capabilities], and
+give its dofs and basis below. Dofs need not be values at points (a modal basis, say): then
+leave ref_dof_points out. [[bc]] needs them, though.
+"""
+
+from typing import Any
 
 import numpy as np
-from fem_sdk import FemError, Module, codes, pxf
+from fem_sdk import Call, FemError, Module, codes, pxf
+from fem_sdk.typing import Ctx, DescribeCall, TabulateCall
 
 mod = Module.from_manifest(__file__)
 
+# Cell type = the corners of its reference cell. The basis function of each is 1 there.
+CORNERS = {
+    "tri": [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+    "quad": [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]],
+}
 
-def check(call):
-    if (call.cell_type, call.order) != ("tri", 1):
+
+def check(call: Call) -> None:
+    if call.cell_type not in CORNERS or call.order != 1:
         why = f"no order {call.order} on {call.cell_type!r}"
         raise FemError(codes.element.unsupported_degree, why)
 
 
 @mod.describe
-def describe(ctx, call):
+def describe(ctx: Ctx, call: DescribeCall) -> dict[str, Any]:
     """Says how many dofs sit where.
 
     call.cell_type, call.order: the element that is asked for.
@@ -121,11 +135,11 @@ def describe(ctx, call):
     check(call)
     # TODO: your element. Nodal elements give the point of each dof.
     spec = pxf.ElementSpec(
-        {"ref_dof_points": np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])},
+        {"ref_dof_points": np.array(CORNERS[call.cell_type])},
         {
             "family": "Lagrange",
-            "order": 1,
-            "cell_type": "tri",
+            "order": call.order,
+            "cell_type": call.cell_type,
             "value_shape": [],  # a scalar
             "dofs_per_entity": {"vertex": 1, "edge": 0, "face": 0, "cell": 0},
             "continuity": "H1",
@@ -135,7 +149,7 @@ def describe(ctx, call):
 
 
 @mod.tabulate
-def tabulate(ctx, call):
+def tabulate(ctx: Ctx, call: TabulateCall) -> dict[str, Any]:
     """Evaluates the basis at points of the reference cell.
 
     call.inputs.points: (Q, dim).
@@ -144,11 +158,18 @@ def tabulate(ctx, call):
     """
     check(call)
     x, y = np.asarray(call.inputs.points).T
-    # TODO: your basis.
-    arrays = {"values": np.column_stack([1 - x - y, x, y])}
+    one, zero = np.ones_like(x), np.zeros_like(x)
+    # TODO: your basis: its values, and its derivatives in x and in y.
+    if call.cell_type == "tri":
+        values = [1 - x - y, x, y]
+        dx, dy = [-one, one, zero], [-one, zero, one]
+    else:
+        values = [(1 - x) * (1 - y), x * (1 - y), (1 - x) * y, x * y]
+        dx, dy = [y - 1, 1 - y, -y, y], [x - 1, -x, 1 - x, x]
+    arrays = {"values": np.column_stack(values)}
     if call.nderiv:
-        arrays["derivs"] = np.tile([[-1.0, -1.0], [1.0, 0.0], [0.0, 1.0]], (len(x), 1, 1))
-    return {"table": pxf.BasisTable(arrays, {"element_id": "mylab.my_element.tri.1"})}
+        arrays["derivs"] = np.stack([np.column_stack(dx), np.column_stack(dy)], axis=-1)
+    return {"table": pxf.BasisTable(arrays, {"element_id": f"mylab.my_element.{call.cell_type}.1"})}
 
 
 # Optional: @mod.evaluate gives the values of a function from its dofs.
@@ -157,7 +178,11 @@ def tabulate(ctx, call):
 The same in C++, from `fem new --lang cpp element mylab.my_element`:
 
 ```cpp
-// TODO: what this element is. For now: linear Lagrange on triangles.
+// TODO: what this element is. For now: linear Lagrange on triangles and quads.
+//
+// For another order or shape, name it in `max_order` and `cell_types` of [capabilities], and
+// give its dofs and basis below. Dofs need not be values at points (a modal basis, say): then
+// leave ref_dof_points out. [[bc]] needs them, though.
 #include <fem/sdk.hpp>
 
 class MyElement : public fem::Element {
@@ -170,12 +195,15 @@ public:
         // TODO: your element. Nodal elements give the point of each dof.
         auto spec = fem::ElementSpec::with_meta(
             {{"family", "Lagrange"},
-             {"order", 1},
-             {"cell_type", "tri"},
+             {"order", in.order()},
+             {"cell_type", in.cell_type()},
              {"value_shape", fem::json::array()},  // a scalar
              {"dofs_per_entity", {{"vertex", 1}, {"edge", 0}, {"face", 0}, {"cell", 0}}},
              {"continuity", "H1"}});
-        spec.set("ref_dof_points", fem::Array({0.0, 0.0, 1.0, 0.0, 0.0, 1.0}, "1", {3, 2}));
+        std::vector<double> corners = {0, 0, 1, 0, 0, 1};
+        if (in.cell_type() == "quad") corners.insert(corners.end(), {1, 1});
+        const std::size_t n = corners.size() / 2;
+        spec.set("ref_dof_points", fem::Array(std::move(corners), "1", {n, 2}));
         out.spec(std::move(spec));
     }
 
@@ -186,17 +214,23 @@ public:
     void tabulate(fem::Ctx&, const fem::element::TabulateIn& in, fem::element::TabulateOut& out) override {
         check(in.cell_type(), in.order());
         const fem::Array points = in.points();
-        const auto x = points.view<double, 2>();
-        const std::size_t nq = x.extent(0);
+        const auto p = points.view<double, 2>();
+        const std::size_t nq = p.extent(0), n = in.cell_type() == "tri" ? 3 : 4;
         std::vector<double> values, derivs;
-        // TODO: your basis.
+        // TODO: your basis: its values, and its derivatives in x and in y.
         for (std::size_t q = 0; q < nq; ++q) {
-            values.insert(values.end(), {1 - x(q, 0) - x(q, 1), x(q, 0), x(q, 1)});
-            derivs.insert(derivs.end(), {-1, -1, 1, 0, 0, 1});
+            const double x = p(q, 0), y = p(q, 1);
+            if (n == 3) {
+                values.insert(values.end(), {1 - x - y, x, y});
+                derivs.insert(derivs.end(), {-1, -1, 1, 0, 0, 1});
+            } else {
+                values.insert(values.end(), {(1 - x) * (1 - y), x * (1 - y), (1 - x) * y, x * y});
+                derivs.insert(derivs.end(), {y - 1, x - 1, 1 - y, -x, -y, 1 - x, y, x});
+            }
         }
-        auto table = fem::BasisTable::with_meta({{"element_id", "mylab.my_element.tri.1"}});
-        table.set("values", fem::Array(std::move(values), "1", {nq, 3}));
-        if (in.nderiv() > 0) table.set("derivs", fem::Array(std::move(derivs), "1", {nq, 3, 2}));
+        auto table = fem::BasisTable::with_meta({{"element_id", "mylab.my_element." + in.cell_type() + ".1"}});
+        table.set("values", fem::Array(std::move(values), "1", {nq, n}));
+        if (in.nderiv() > 0) table.set("derivs", fem::Array(std::move(derivs), "1", {nq, n, 2}));
         out.table(std::move(table));
     }
 
@@ -204,7 +238,7 @@ public:
 
 private:
     static void check(const std::string& cell_type, std::int64_t order) {
-        if (cell_type != "tri" || order != 1)
+        if ((cell_type != "tri" && cell_type != "quad") || order != 1)
             throw fem::Error(fem::codes::element::unsupported_degree, "no order " + std::to_string(order) + " on " + cell_type);
     }
 };

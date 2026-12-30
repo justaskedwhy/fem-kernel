@@ -1,15 +1,17 @@
 """TODO: the file format. For now: one CSV file per field."""
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from fem_sdk import Module, pxf
+from fem_sdk.typing import Ctx, WriteCall
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.write
-def write(ctx, call):
+def write(ctx: Ctx, call: WriteCall) -> dict[str, Any]:
     """Called at every output time.
 
     call.inputs.objects: the mesh first, then every field at the mesh nodes.

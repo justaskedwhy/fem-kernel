@@ -36,17 +36,17 @@
       "returns": "CsrMatrix",
       "from": "D-038"
     },
-    "core.assemble.rhs": {
+    "core.assemble.load": {
       "version": "1.0",
-      "summary": "Assemble the right-hand side F(t, u)",
-      "params": "#/$defs/AssembleRhsParams",
+      "summary": "The load at (t, u): -f of M u'' + C u' + K u + f(t, u) = 0, so it goes on the right-hand side with a plus sign",
+      "params": "#/$defs/AssembleLoadParams",
       "result": "#/$defs/Ref",
       "returns": "Vector",
-      "from": "Q-015, D-115"
+      "from": "Q-015, D-115, D-156"
     },
     "core.assemble.jacobian": {
       "version": "1.0",
-      "summary": "dF/du at (t, u), as a matrix or its action on v (D-030, D-038, D-115)",
+      "summary": "df/du of f in M u'' + C u' + K u + f(t, u) = 0 (left side, so minus the derivative of core.assemble.load): add it to K. A matrix, or its action on v",
       "params": "#/$defs/AssembleJacobianParams",
       "result": "#/$defs/Ref",
       "returns": "CsrMatrix | Vector",
@@ -503,7 +503,7 @@
         "op"
       ]
     },
-    "AssembleRhsParams": {
+    "AssembleLoadParams": {
       "type": "object",
       "x-args": ["t", "u"],
       "properties": {
@@ -823,7 +823,7 @@
             "$ref": "#/$defs/Term"
           },
           "minItems": 1,
-          "description": "In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rhs of the TimeSystem"
+          "description": "In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rest that core.assemble.load gives with the other sign"
         },
         "b": {
           "$ref": "#/$defs/ObjId",

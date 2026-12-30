@@ -20,7 +20,8 @@ and more thorough than the one before:
 | 4. `fem conform --level strict` | wrong mathematics: orders, symmetry, exactness | seconds to minutes |
 | 5. The standard examples | whether a whole simulation still gets the known answer | `fem test --examples .`, minutes |
 
-The new module passes all five as it is, so you start green and stay green. It also has a
+The new module passes all five as it is, so you start green and stay green. (No standard example
+has a place for a `bc`, `formulation` or `monolithic` module; there rung 5 is a problem of your own.) It also has a
 file for GitHub Actions that runs rungs 1 to 4 on every push and rung 5 every night.
 
 Between the rungs, use it in a problem of your own:
@@ -30,7 +31,8 @@ fem run problem.toml --dev --module-dir <the folder that holds the module's fold
 ```
 
 `--dev` lets a module run that has not passed rung 3. The results are then marked as
-unverified. A relative `--module-dir` counts from the current folder.
+unverified. A relative `--module-dir` counts from the current folder. When a module with the same id
+is installed in `modules/`, the one of `--module-dir` runs, and a line says so.
 
 ## How a module talks to the kernel
 

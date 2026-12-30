@@ -8,7 +8,7 @@ returns a placeholder until the block ends (D-100).
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Literal, NamedTuple, Union
+from typing import Any, Literal, NamedTuple, Union, overload
 
 import numpy as np
 
@@ -35,9 +35,9 @@ SERVICES: dict[str, Service] = {
     "core.assemble.action": Service(m.AssembleActionParams, m.Ref, "object", "Vector", {"x": "Vector"}),
     "core.assemble.combination": Service(m.AssembleCombinationParams, m.Ref, "object", "CsrMatrix | Vector", {"x": "Vector"}),
     "core.assemble.jacobian": Service(m.AssembleJacobianParams, m.Ref, "object", "CsrMatrix | Vector", {"u": "Vector", "v": "Vector"}),
+    "core.assemble.load": Service(m.AssembleLoadParams, m.Ref, "object", "Vector", {"u": "Vector"}),
     "core.assemble.lumped": Service(m.AssembleLumpedParams, m.Ref, "object", "Vector", {}),
     "core.assemble.matrix": Service(m.AssembleMatrixParams, m.Ref, "object", "CsrMatrix", {"u": "Vector"}),
-    "core.assemble.rhs": Service(m.AssembleRhsParams, m.Ref, "object", "Vector", {"u": "Vector"}),
     "core.assemble.term": Service(m.AssembleTermParams, m.Ref, "object", "CsrMatrix | Vector", {}),
     "core.cache.get": Service(m.CacheGetParams, m.CacheGetResult, "maybe_object", "Object", {}),
     "core.cache.put": Service(m.CachePutParams, m.NoResult, "nothing", None, {}),
@@ -80,6 +80,12 @@ class AssembleServices(_Group):
         """y = scale * op x without storing op (matrix-free)."""
         return self._call("core.assemble.action", {"op": op, "x": x, "scale": scale})
 
+    @overload
+    def combination(self, terms: Sequence[tuple[float, Any]], *, mode: Literal["matrix"] | None = None, x: VectorLike | None = None) -> CsrMatrix: ...
+
+    @overload
+    def combination(self, terms: Sequence[tuple[float, Any]], *, mode: Literal["action"], x: VectorLike | None = None) -> Vector: ...
+
     def combination(self, terms: Sequence[tuple[float, Any]], *, mode: Literal["matrix", "action"] | None = None, x: VectorLike | None = None) -> CsrMatrix | Vector:
         """sum c_k op_k in one pass over the cells, as a matrix or its action.
 
@@ -87,12 +93,22 @@ class AssembleServices(_Group):
         """
         return self._call("core.assemble.combination", {"terms": terms, "mode": mode, "x": x})
 
+    @overload
+    def jacobian(self, u: VectorLike, t: float | None = None, *, mode: Literal["matrix"] | None = None, v: VectorLike | None = None) -> CsrMatrix: ...
+
+    @overload
+    def jacobian(self, u: VectorLike, t: float | None = None, *, mode: Literal["action"], v: VectorLike | None = None) -> Vector: ...
+
     def jacobian(self, u: VectorLike, t: float | None = None, *, mode: Literal["matrix", "action"] | None = None, v: VectorLike | None = None) -> CsrMatrix | Vector:
-        """dF/du at (t, u), as a matrix or its action on v (D-030, D-038, D-115).
+        """df/du of f in M u'' + C u' + K u + f(t, u) = 0 (left side, so minus the derivative of core.assemble.load): add it to K. A matrix, or its action on v.
 
         mode: matrix (default) or matrix-free action
         """
         return self._call("core.assemble.jacobian", {"u": u, "t": t, "mode": mode, "v": v})
+
+    def load(self, t: float | None = None, u: VectorLike | None = None, *, constraints: Literal["fold", "none"] | None = None) -> Vector:
+        """The load at (t, u): -f of M u'' + C u' + K u + f(t, u) = 0, so it goes on the right-hand side with a plus sign."""
+        return self._call("core.assemble.load", {"t": t, "u": u, "constraints": constraints})
 
     def lumped(self, op: str | CsrMatrix, *, method: Literal["rowsum", "hrz"] | None = None) -> Vector:
         """Diagonal of a lumped matrix, in one pass."""
@@ -104,10 +120,6 @@ class AssembleServices(_Group):
         constraints: fold (default): constrained rows become identity rows (D-090)
         """
         return self._call("core.assemble.matrix", {"op": op, "t": t, "constraints": constraints, "u": u})
-
-    def rhs(self, t: float | None = None, u: VectorLike | None = None, *, constraints: Literal["fold", "none"] | None = None) -> Vector:
-        """Assemble the right-hand side F(t, u)."""
-        return self._call("core.assemble.rhs", {"t": t, "u": u, "constraints": constraints})
 
     def term(self, term: str, *, coefficients: Mapping[str, VectorLike] | None = None, out: Literal["matrix", "vector"] | None = None) -> CsrMatrix | Vector:
         """Assemble one weak-form term with coefficient fields the module built."""
@@ -272,7 +284,7 @@ class NonlinearServices(_Group):
 
         b: What the step knows already, such as -M u_old / dt; without it zero
         slot: linalg slot name, default "default" (D-103, D-118)
-        terms: In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rhs of the TimeSystem
+        terms: In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rest that core.assemble.load gives with the other sign
         """
         return self._call("core.nonlinear.solve", {"u": u, "t": t, "atol": atol, "b": b, "jacobian_every": jacobian_every, "line_search": line_search, "max_iters": max_iters, "out": out, "rtol": rtol, "slot": slot, "terms": terms})
 

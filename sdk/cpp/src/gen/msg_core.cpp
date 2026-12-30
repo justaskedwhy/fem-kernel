@@ -387,16 +387,16 @@ json AssembleJacobianParams::to_json() const {
     return o;
 }
 
-AssembleRhsParams AssembleRhsParams::parse(const json& j, const std::string& at) {
+AssembleLoadParams AssembleLoadParams::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"constraints", "t", "u"}, true);
-    AssembleRhsParams o;
+    AssembleLoadParams o;
     f.maybe("constraints", o.constraints, [](const json& j, const std::string& at) { return get_choice(j, at, {"fold", "none"}); });
     f.maybe("t", o.t, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     f.maybe("u", o.u, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
     return o;
 }
 
-json AssembleRhsParams::to_json() const {
+json AssembleLoadParams::to_json() const {
     json o = json::object();
     put(o, "constraints", constraints);
     put(o, "t", t);

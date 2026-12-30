@@ -12,6 +12,9 @@ public:
     //
     // The batch has everything at the quadrature points; see fem/formulation.hpp. Write to
     // out.matrices() or out.vectors(), whichever the kernel wants.
+    // Nothing here depends on the shape of the cells or the order of the elements.
+    // In a problem with [time], b.time() is the time t, b.dt() the time since the last accepted
+    // solution (the step size), and b.step() the number of the step, from 0.
     // The kernel may call this from several threads at once, which is why it is const.
     void eval_cells(fem::Ctx&, const fem::CellBatch& b, fem::LocalOut& out) const override {
         const auto grad = b.grad_basis();  // [cell][point][dof][x, y, z]
@@ -48,7 +51,8 @@ public:
     //     units = "1"
     // b.qp_state("alpha") then has the values of the last accepted solution. Once a new
     // solution is accepted, eval_cells is called with out.wants_state() true and writes the
-    // new ones to out.state("alpha"). Compute them only then, never in between.
+    // new ones to out.state("alpha"). Compute them only then, never in between. A rate
+    // is (new - old) / *b.dt().
 
 private:
     double k_ = 1.0;

@@ -128,7 +128,7 @@ mesh transform split the worst cells, and solves again:
 
 ```toml
 [[postprocessor]]
-use = "fem.ref.zz@^1"          # estimates the error from the jumps of the gradient
+use = "fem.ref.zz@^1"          # compares the gradient with a smoother one
 
 [adapt]
 levels = 8                     # at most this many meshes
@@ -140,7 +140,9 @@ use = "fem.ref.refine@^1"
 params = { theta = 0.5 }       # the worst cells, with half of the squared error
 ```
 
-The estimate of `fem.ref.zz` is relative: 0.02 is two percent of the norm of the gradient. When
+The estimate of `fem.ref.zz` is relative: 0.02 is two percent of the norm of the gradient. With
+elements of degree 1 and 2 it is close to the true error; from degree 3 on it is too large where the
+solution has a corner, up to about twice. When
 the meshes run out before the `tolerance` is met, the run ends with the warning
 `adapt.tolerance`. With several postprocessors that estimate, or several fields, say which one
 counts with `indicator` and `field`.

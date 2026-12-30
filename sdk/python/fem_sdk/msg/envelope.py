@@ -58,7 +58,9 @@ class InitializeResult(Open):
     interface: str | None = None
     kernel_api: str
     module: str
+    operations: list[str] | None = _F(default=None, description="What the module has a function for: operations of its interface, services and hooks")
     pxf: str | None = None
+    sdk: str | None = _F(default=None, description="Name and version of the SDK the module was written with, such as fem-sdk-python/0.1.0")
     transport: str | None = None
     version: str
 

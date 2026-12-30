@@ -119,10 +119,10 @@ name = "E15 adaptive L-shape, Q2"
 space = { degree = 2 }
 
 [adapt]
-levels = 20
+levels = 25
 
 [expect.convergence]
-skip = 13
+skip = 17
 rate = { value = 2.0, tol = 0.1 }
 ```
 

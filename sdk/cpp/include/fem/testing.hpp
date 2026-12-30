@@ -214,6 +214,11 @@ struct BatchOptions {
     std::map<std::string, std::vector<double>> state{};
     Kind out = Kind::matrix;
     double time = 0.0;
+    /// `dt2`, `dt`, `linear` or `rest`.
+    std::string term = "rest";
+    /// The kernel gives these in a problem with `[time]`.
+    std::optional<double> dt{};
+    std::optional<std::int64_t> step{};
 };
 /// The cells of one block of a mesh, as the kernel gives them to a formulation, with a
 /// Lagrange basis of order 1 or 2 and a rule for polynomials of degree 4.

@@ -101,7 +101,7 @@ Each call returns a `Pending`, which can be the argument of a later one:
 ctx.batch([&](fem::Batch& b) {
     auto A = b.core().assemble.combination({{1.0 / dt, "M"}, {1.0, "K"}});
     auto rhs = b.core().vector.combine({{1.0 / dt, b.core().assemble.action("M", u)},
-                                        {-1.0, b.core().assemble.rhs(t + dt)}});
+                                        {1.0, b.core().assemble.load(t + dt)}});
     b.core().linalg.solve(A, rhs, out.u_new());
 });
 ```

@@ -23,7 +23,7 @@ use fem_plan::units::Val;
 /// The names registered here.
 pub const NAMES: &[&str] = &[
     "core.assemble.matrix",
-    "core.assemble.rhs",
+    "core.assemble.load",
     "core.assemble.jacobian",
     "core.assemble.term",
     "core.assemble.action",
@@ -404,7 +404,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         }),
     )?;
     add(
-        "core.assemble.rhs",
+        "core.assemble.load",
         Box::new(|e, cx, a| {
             let sys = e.system()?;
             let u = opt_values(cx, &a["u"])?;
@@ -412,11 +412,13 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             e.time_operators(cx.host, &sys, t)?;
             let s = sys.clone();
             let raw = a["constraints"] == "none";
-            let y = e.par("assemble.rhs", move |ctx| match &s.rhs {
+            // The system keeps the rest f of its left side; the load is -f.
+            let mut y = e.par("assemble.load", move |ctx| match &s.rhs {
                 Some(op) if raw => s.raw_vector(ctx, op, At::new(t, u.as_deref())),
                 Some(op) => s.vector(ctx, op, At::new(t, u.as_deref())),
                 None => Ok(vec![0.0; s.n()]),
             })?;
+            y.iter_mut().for_each(|v| *v = 0.0 - *v);
             e.reply_vec(cx, &y, sys.forms.unit())
         }),
     )?;

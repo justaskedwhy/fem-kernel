@@ -343,8 +343,8 @@ impl Graph {
     pub fn geom(&mut self, q: GeomQty) -> ExprId {
         let c = &self.ctx;
         let (shape, unit, deps) = match q {
-            GeomQty::X => (Shape::Vector(c.gdim), c.length, DepSet::X),
-            GeomQty::N => (Shape::Vector(c.gdim), Unit::ONE, DepSet::X),
+            GeomQty::X => (Shape::Vector(c.gdim.into()), c.length, DepSet::X),
+            GeomQty::N => (Shape::Vector(c.gdim.into()), Unit::ONE, DepSet::X),
             GeomQty::H => (Shape::Scalar, c.length, DepSet::X),
             GeomQty::T => (Shape::Scalar, c.time, DepSet::T),
             GeomQty::Alpha => (Shape::Scalar, Unit::ONE, DepSet::ALPHA),

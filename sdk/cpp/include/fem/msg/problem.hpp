@@ -65,7 +65,7 @@ struct Constraint {
     /// Only periodic so far
     std::string kind{};
     /// periodic: pairs of boundary tags; the unknowns on the second equal those on the first
-    std::optional<std::vector<std::vector<std::string>>> pairs{};
+    std::optional<std::vector<std::vector<std::variant<std::string, std::int64_t>>>> pairs{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static Constraint parse(const json& j, const std::string& at = "Constraint");
@@ -672,8 +672,8 @@ Value parse_Value(const json& j, const std::string& at = "Value");
 struct Bc {
     /// The unknown it is for
     std::string field{};
-    /// Names of boundary parts, as the mesh calls them
-    std::variant<std::string, std::vector<std::string>> on{};
+    /// Boundary parts, by the name or the number that the mesh gives them
+    std::variant<std::string, std::int64_t, std::vector<std::variant<std::string, std::int64_t>>> on{};
     /// Parameters of the bc module
     std::optional<std::map<std::string, json>> params{};
     std::optional<Timeout> timeout{};

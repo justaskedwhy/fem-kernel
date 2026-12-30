@@ -96,10 +96,46 @@ pub fn new_module(new: &NewModule) -> Res<PathBuf> {
         ("@package@", package_name(id.as_str())),
         ("@class@", class_name(id.as_str())),
         ("@type@", ty.to_owned()),
+        ("@examples@", in_examples(ty)),
+        ("@use@", USE.to_owned()),
     ];
     copy_tree(&templates.join("common"), &out, &marks)?;
     copy_tree(&templates.join(ty), &out, &marks)?;
+    show_use(&out)?;
     Ok(out)
+}
+
+/// The types without a place in any standard example: rung 5 has nothing to
+/// test for them, and `fem test --examples` says so.
+pub const NOT_IN_EXAMPLES: [&str; 3] = ["bc", "formulation", "monolithic"];
+
+/// What the table of the rungs in the README says of the standard examples.
+fn in_examples(ty: &str) -> String {
+    match NOT_IN_EXAMPLES.contains(&ty) {
+        true => format!(
+            "nothing for this type: no standard example has a `{ty}` module. Its problem in \
+             `[[conformance.cases]]` and problems of your own take their place"
+        ),
+        false => "the standard examples with this module in them".into(),
+    }
+}
+
+/// Stands for the lines of a problem file until the manifest can be read.
+const USE: &str = "<how to use it>";
+
+/// Puts what a problem file says to use this module into its README: the
+/// same as in `fem modules show`.
+fn show_use(module: &Path) -> Res<()> {
+    let path = module.join("README.md");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    if !text.contains(USE) {
+        return Ok(());
+    }
+    let rec = fem_host::load_module(module, fem_host::Origin::Extra)?;
+    let text = text.replace(USE, crate::show::example(&rec).trim_end());
+    std::fs::write(&path, text).map_err(|e| io("write", &path, &e))
 }
 
 /// The pattern of the manifest schema: two or more parts between dots.
@@ -313,6 +349,20 @@ mod tests {
                 let a = read(&sdk(Language::Python).join(ty).join("manifest.toml")).unwrap();
                 let b = read(&sdk(Language::Cpp).join(ty).join("manifest.toml")).unwrap();
                 assert_eq!(a, b, "{ty}: one manifest for both languages");
+                // The README shows the table of the problem file the type goes
+                // into; an element is no `use` of its own (B6).
+                let readme = read(&dir.join("README.md")).unwrap();
+                let table = match ty.as_str() {
+                    "element" | "quadrature" | "function_space" => {
+                        format!("[fields.u]\nspace = {{ {ty} = \"{id}@")
+                    }
+                    "linalg" => format!("[linalg.default]\nuse = \"{id}@"),
+                    "formulation" => format!("[equations]\nuse = \"{id}@"),
+                    "provider" => format!("[hooks.output.interpolate]\nuse = \"{id}@"),
+                    _ => format!("use = \"{id}@"),
+                };
+                assert!(readme.contains(&table), "{ty}: {readme}");
+                assert!(readme.contains(&format!("fem modules add {id}")), "{ty}");
             }
             let path = fem_host::SearchPath::of_project(tmp.path(), &[tmp.path().into()], true);
             let found = fem_host::Registry::scan(&path).unwrap();
@@ -328,7 +378,15 @@ mod tests {
                 continue;
             }
             let text = read(&p).unwrap();
-            for mark in ["@id@", "@package@", "@class@", "@type@", "@manifest@"] {
+            for mark in [
+                "@id@",
+                "@package@",
+                "@class@",
+                "@type@",
+                "@manifest@",
+                "@use@",
+                USE,
+            ] {
                 assert!(!text.contains(mark), "{mark} in {}", p.display());
             }
         }

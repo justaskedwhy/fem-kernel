@@ -166,6 +166,8 @@ struct MeshMeta {
     facet_blocks: Vec<BlockMeta>,
     #[serde(default)]
     tag_names: BTreeMap<String, String>,
+    #[serde(default)]
+    facet_tag_names: BTreeMap<String, String>,
     node_ordering: String,
     #[serde(default)]
     hanging_faces: bool,
@@ -181,7 +183,8 @@ pub struct Mesh {
     points: PxfArray,
     blocks: Vec<CellBlock>,
     facets: Vec<FacetBlock>,
-    tag_names: BTreeMap<i32, String>,
+    /// Names of the tags of cells, and of those of facets.
+    tag_names: [BTreeMap<i32, String>; 2],
     used: OnceLock<[BTreeSet<i32>; 2]>,
     partition: Option<PxfArray>,
     length_unit: Unit,
@@ -380,13 +383,17 @@ impl Mesh {
             });
         }
 
-        let mut tag_names = BTreeMap::new();
-        for (k, v) in meta.tag_names {
-            let id: i32 = k
-                .parse()
-                .map_err(|_| MeshError::Check(format!("tag id `{k}` is not an integer")))?;
-            tag_names.insert(id, v);
-        }
+        let named = |names: BTreeMap<String, String>| -> Result<BTreeMap<i32, String>> {
+            let one = |(k, v): (String, String)| match k.parse() {
+                Ok(id) => Ok((id, v)),
+                Err(_) => Err(MeshError::Check(format!("tag id `{k}` is not an integer"))),
+            };
+            names.into_iter().map(one).collect()
+        };
+        let cells = named(meta.tag_names)?;
+        let mut facet_names = cells.clone();
+        facet_names.extend(named(meta.facet_tag_names)?);
+        let tag_names = [cells, facet_names];
         let mesh = Mesh {
             dim: meta.dim,
             gdim: meta.gdim,
@@ -455,9 +462,10 @@ impl Mesh {
         &self.facets
     }
 
-    /// Tag id to name.
-    pub fn tag_names(&self) -> &BTreeMap<i32, String> {
-        &self.tag_names
+    /// Number to name of the tags of cells or of facets. A name that nothing
+    /// tells to be of the other kind is in both.
+    pub fn tag_names(&self, cells: bool) -> &BTreeMap<i32, String> {
+        &self.tag_names[usize::from(!cells)]
     }
 
     /// The tags that a cell has, and those that a tagged facet has.
@@ -479,18 +487,11 @@ impl Mesh {
     /// The same name may stand for cells and for facets.
     pub fn tag_of(&self, name: &str, cells: bool) -> Option<i32> {
         let used = &self.used_tags()[usize::from(!cells)];
-        let ids = self.tag_names.iter().filter(|(_, n)| *n == name);
+        let ids = self.tag_names(cells).iter();
+        let ids = ids.filter(|(_, n)| *n == name);
         let ids: Vec<i32> = ids.map(|(i, _)| *i).collect();
         let right = ids.iter().find(|i| used.contains(i));
         right.or(ids.first()).copied().or_else(|| name.parse().ok())
-    }
-
-    /// The id of a named tag.
-    pub fn tag_id(&self, name: &str) -> Option<i32> {
-        self.tag_names
-            .iter()
-            .find(|(_, n)| *n == name)
-            .map(|(i, _)| *i)
     }
 
     /// The partition array, kept for v2.

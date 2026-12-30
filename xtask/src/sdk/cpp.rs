@@ -852,7 +852,8 @@ fn param_type(t: &str) -> &'static str {
     match t {
         "number" => "double",
         "int" => "std::int64_t",
-        "string" => "std::string",
+        // An optional one that is not given is empty.
+        "string" | "string?" => "std::string",
         "string[]" => "std::vector<std::string>",
         "bool" => "bool",
         _ => "json",

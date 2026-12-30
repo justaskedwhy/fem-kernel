@@ -223,6 +223,59 @@ fn a_matrix_that_is_not_positive_definite_is_told() {
     assert!(!stokes.contains("not_positive_definite"), "{stokes}");
 }
 
+/// A symmetric matrix of several fields may be indefinite by its nature: the
+/// solver tries Cholesky, takes LU, and has nothing to warn of (B20).
+#[test]
+fn an_indefinite_matrix_of_several_fields_is_no_warning() {
+    let p = Project::new();
+    let e4 = plain("E04_stokes/problem.toml");
+    for (k, second) in ["-q*div(u)*dx = 0", "1e-6*p*q*dx - q*div(u)*dx = 0"]
+        .into_iter()
+        .enumerate()
+    {
+        let symmetric = with(&e4, "q*div(u)*dx = 0", second);
+        let s = said(&p, &format!("run{k}"), &symmetric);
+        assert!(s.contains("warnings 0"), "{second}:\n{s}");
+    }
+}
+
+/// The estimate of `fem.ref.zz` over the true error, on the L-shaped domain
+/// after some steps of refinement (B19). With Q2 it was 0.14: averages at the
+/// nodes are no better than the gradient of an element of even order.
+#[test]
+fn the_estimated_error_is_near_the_true_one() {
+    let p = Project::new();
+    let e15 = example("E15_adaptive_l_shape/problem.toml");
+    let e15 = with(
+        &e15[..e15.find("[expect.convergence").unwrap()],
+        "[expect.exact]",
+        "[expect]\n\"error.h1\" = { value = 0.0, atol = 1.0 }\n[expect.exact]",
+    );
+    // The L2 norm of the gradient of the exact solution, which makes the
+    // estimate, relative to it, an error in the units of `error.h1`.
+    let whole = 1.355;
+    for (name, file, degree) in [
+        ("p1", "tri.msh", 1),
+        ("p2", "tri.msh", 2),
+        ("q1", "quad.msh", 1),
+        ("q2", "quad.msh", 2),
+        ("q3", "quad.msh", 3),
+    ] {
+        let mesh = root().join("examples/E15_adaptive_l_shape").join(file);
+        let t = with(&e15, "\"quad.msh\"", &format!("\"{}\"", mesh.display()));
+        let t = with(&t, "degree = 1", &format!("degree = {degree}"));
+        let r = p.run(name, &t);
+        let file = p.path().join("runs").join(name).join("run.json");
+        let run: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        let error = run["expect"][0]["value"].as_f64();
+        let error = error.unwrap_or_else(|| panic!("{:#}", run["expect"]));
+        let ratio = scalar(&r, "zz.error_u") * whole / error;
+        // 0.97, 1.11, 0.98, 1.10 and 2.3, where the corner has the most of it.
+        let most = if degree == 3 { 3.0 } else { 2.0 };
+        assert!((0.5..=most).contains(&ratio), "{name}: {ratio}");
+    }
+}
+
 /// The dofs of a cell have one order, whatever order a module counts in (A5),
 /// and a module that is silent about its own is found out.
 #[test]
@@ -554,4 +607,237 @@ fn the_guide_and_the_programs_agree() {
     all.sort();
     all.dedup();
     assert_eq!(all.len(), 1, "{all:?}");
+}
+
+/// Integer regions are the physical groups of the file, whatever other tags
+/// it has (B18), and a boundary may be given by its number.
+#[test]
+fn numbers_of_regions_are_those_of_the_mesh_file() {
+    let p = Project::new();
+    // left = 12, right = 7 and plate = 12 in place of 1, 2 and 1.
+    let t = msh(1.0, true);
+    let t = with(
+        &t,
+        "1 1 \"left\"\n1 2 \"right\"\n2 1 \"plate\"",
+        "1 7 \"right\"\n1 12 \"left\"\n2 12 \"plate\"",
+    );
+    let t = with(
+        &t,
+        "1 0 0 0 0 1 0 1 1 0\n2 1 0 0 1 1 0 1 2 0",
+        "1 0 0 0 0 1 0 1 12 0\n2 1 0 0 1 1 0 1 7 0",
+    );
+    let t = with(&t, "1 0 0 0 1 1 0 1 1 0", "1 0 0 0 1 1 0 1 12 0");
+    let named = wall_of_gmsh(&p, &t, METRES);
+    let want = scalar(&p.run("named", &named), "probe.T[0]");
+    let numbers = with(&named, "on = \"left\"", "on = 12");
+    let numbers = with(&numbers, "on = \"right\"", "on = [7]");
+    let numbers = with(
+        &numbers,
+        "grad(v))*dx = q*v*dx",
+        "grad(v))*dx(12) = q*v*dx(12)",
+    );
+    assert_eq!(scalar(&p.run("numbers", &numbers), "probe.T[0]"), want);
+    // Heat comes in through curve 7 in place of a temperature.
+    let flux = with(
+        &numbers,
+        "[[bc]]\nfield = \"T\"\non = [7]\nvalue = \"300 K\"\n",
+        "",
+    );
+    let flux = with(&flux, "= q*v*dx(12)", "= q*v*dx(12) + j*v*ds(REGION)");
+    let flux = with(&flux, "[equations]", "j = \"900 W*m^-2\"\n[equations]");
+    let by = |n: &str, r: &str| scalar(&p.run(n, &with(&flux, "REGION", r)), "probe.T[0]");
+    assert_eq!(by("seven", "7"), by("right", "\"right\""));
+    wrong(
+        &p,
+        &with(&flux, "REGION", "2"),
+        &["tag \"2\"", "left, right"],
+    );
+}
+
+/// Both meshers have one name for one cell, the kernel's, and take the other
+/// as a param (B14).
+#[test]
+fn a_triangle_has_one_name() {
+    let p = Project::new();
+    let tri = with(WALL, "cells = 4", "cells = 4, cell = \"tri\"");
+    let other = with(&tri, "\"tri\"", "\"tri3\"");
+    let v = |n: &str, t: &str| scalar(&p.run(n, t), "probe.T[0]");
+    assert_eq!(v("tri", &tri), v("tri3", &other));
+    let name = |n: &str| {
+        let f = p.path().join("runs").join(n).join("results.h5");
+        let a = fem_shm::Allocator::new(std::sync::Arc::new(fem_shm::NoopHook));
+        let all = fem_pxf::hdf5::names(&f).unwrap();
+        let mesh = all.iter().find(|n| n.starts_with("mesh")).expect("a mesh");
+        let o = fem_pxf::hdf5::read_named(&f, Some(mesh), &a).unwrap();
+        o.meta()["cell_blocks"][0]["cell_type"].clone()
+    };
+    p.run("gmsh", &wall_of_gmsh(&p, &msh(1.0, true), METRES));
+    assert_eq!((name("tri3"), name("gmsh")), ("tri".into(), "tri".into()));
+}
+
+/// A `[[storage]]` with 1000 numbers at every point (B10): the shape held 255.
+/// The module also checks `time`, `dt` and `step` of its calls (B13).
+#[test]
+fn a_state_may_have_a_thousand_numbers() {
+    let long = |n: &str| {
+        format!(
+            "[capabilities]\nsymmetric = true\n[[storage]]\nname = \"m\"\nkind = \"qp_state\"\n\
+             units = \"1\"\nshape = [{n}]\n"
+        )
+    };
+    let p = Project::new().module("test.long", "formulation", &long("1000"));
+    let t = with(WALL, "[fields.T]", "[fields.u]").replace("\"T\"", "\"u\"");
+    let t = with(&t, "units = \"K\"\n", "");
+    let t = with(&t, "k = \"45 W*m^-1*K^-1\"\nq = \"900 W*m^-3\"\n", "");
+    let t = with(&t, " K\"", "\"")
+        .replace("0.5 m", "0.5")
+        .replace("\"1 m\"", "1");
+    let t = with(
+        &t,
+        "weak_form = 'k*inner(grad(T), grad(v))*dx = q*v*dx'",
+        "use = \"test.long@^0.1\"",
+    );
+    let t = format!("{t}[units]\nsystem = \"nondimensional\"\n[time]\nend = 0.6\ndt0 = 0.2\n");
+    let r = p.run("long", &t);
+    assert_eq!(r["steps"], 3);
+    // As many as a mesh may have of anything.
+    let p = p.module("test.long", "formulation", &long("4294967296"));
+    wrong(&p, &t, &["m", "4294967295"]);
+}
+
+/// The key of a module where there is none, in the words of the key that is
+/// meant (B6); it was a panic.
+#[test]
+fn an_element_module_is_named_in_the_space() {
+    let p = Project::new();
+    let t = with(
+        WALL,
+        "[fields.T]\n",
+        "[fields.T]\nuse = \"mylab.nodal@^1\"\n",
+    );
+    wrong(&p, &t, &["unknown key `use`", "space = { element = "]);
+}
+
+/// Steps of `core.nonlinear.solve` that start at their solution, as when a
+/// load is held (B21), solve nothing.
+#[test]
+fn a_time_step_that_starts_at_the_solution_is_done() {
+    let takes = "[capabilities]\naccepts = { max_order = 1, nonlinear_rhs = true }\n\
+                 output = \"grid\"\n[parameters.properties.newton]\ntype = \"boolean\"\n\
+                 [requires.services]\n\"core.assemble.action\" = \"^1\"\n\"core.nonlinear.solve\" = \"^1\"\n";
+    let p = Project::new().module("test.newton", "time_integrator", takes);
+    let e9 = plain("E09_nonlinear_diffusion/problem.toml");
+    let form = e9.lines().find(|l| l.starts_with("weak_form")).unwrap();
+    let new = form.replacen("= \"", "= \"dt(u)*v*dx + ", 1);
+    // Long steps: after some of them the solution is the stationary one.
+    let steps = |n: u32| {
+        let t = with(&e9, form, &new);
+        format!(
+            "{t}\n[initial.u]\nvalue = 0\n[time]\nend = {n}e6\ndt0 = 1e6\n[time_integrator]\nuse = \"test.newton@^0.1\"\n\
+             params = {{ newton = true }}\n"
+        )
+    };
+    let solves = |r: &Value| r["linalg"]["default"]["solves"].as_u64().unwrap();
+    let few = p.run("few", &steps(4));
+    let many = p.run("many", &steps(9));
+    assert!(solves(&few) > 3);
+    assert_eq!(solves(&many), solves(&few));
+}
+
+/// `system = "SI"`, the unit of a probed value, and one line that counts the
+/// findings (B22).
+#[test]
+fn units_and_the_end_of_a_run() {
+    let p = Project::new();
+    for (k, name) in ["SI", "Si", "si"].into_iter().enumerate() {
+        let units = format!("[units]\nsystem = \"{name}\"\n[geometry]");
+        let s = said(&p, &format!("run{k}"), &with(WALL, "[geometry]", &units));
+        let line = s.lines().find(|l| l.starts_with("probe.T[0] = "));
+        assert!(line.is_some_and(|l| l.ends_with(" K")), "{s}");
+    }
+    let mm = "[units]\nsystem = { length = \"mm\", stress = \"MPa\" }\n[geometry]";
+    let mm = with(
+        &with(BEAM, "[geometry]", mm),
+        "units = \"m\"",
+        "units = \"mm\"",
+    );
+    let s = said(&p, "mm", &mm);
+    let line = s.lines().find(|l| l.starts_with("probe.u[0][1] = "));
+    assert!(line.is_some_and(|l| l.ends_with(" mm")), "{s}");
+    // Other names are still an error.
+    let other = with(WALL, "[geometry]", "[units]\nsystem = \"CGS\"\n[geometry]");
+    wrong(&p, &other, &["CGS"]);
+    // A run with a warning of the plan: the module is not pinned.
+    let p = p.module("test.solver", "linalg", "");
+    let o = p.fem(
+        "own",
+        &with(WALL, "fem.ref.direct@^1", "test.solver@^0.1"),
+        &[],
+    );
+    let s = text(&o);
+    has(&s, &["warning[registry.unpinned]", "errors 0, warnings "]);
+    let counts = s
+        .lines()
+        .filter(|l| l.contains("warning") && l.contains("error"));
+    assert_eq!(counts.count(), 1, "{s}");
+}
+
+/// What `fem conform` says of a module that fails it.
+fn not_passed(p: &Project, id: &str, only: &str) -> String {
+    let args = ["conform", id, "--level", "strict", "--only", only];
+    let o = p.command(&args).output().unwrap();
+    assert_eq!(o.status.code(), Some(3), "{}", text(&o));
+    text(&o)
+}
+
+/// Whose edge it is and what both sides say, not only that they differ (B12).
+#[test]
+fn a_jump_between_cells_names_the_edge() {
+    let takes = "[capabilities]\nmax_order = 3\ncell_types = [\"tri\"]\n";
+    let p = Project::new().module("test.nodal_twisted", "element", takes);
+    let s = not_passed(&p, "test.nodal_twisted", "conform.element.007");
+    has(
+        &s,
+        &["conform.element.007", "edge 1 from its vertices", "(tri)"],
+    );
+}
+
+/// A formulation with an equation or a state of its own failed with numbers
+/// that look like a fault of the module (B12).
+#[test]
+fn a_formulation_without_its_case_is_told_so() {
+    let state = "[capabilities]\nsymmetric = true\n[[storage]]\nname = \"m\"\n\
+                 kind = \"qp_state\"\nunits = \"1\"\nshape = []\n";
+    let p = Project::new().module("test.neo_hooke", "formulation", "");
+    let s = not_passed(&p, "test.neo_hooke", "conform.formulation.003");
+    has(&s, &["missing case", "[[conformance.cases]]"]);
+    let case = "[[conformance.cases]]\nproblem = \"case.toml\"\n";
+    let p = p.module("test.long", "formulation", &format!("{state}{case}"));
+    let problem = r#"schema = "fem.problem/1.0"
+units = { system = "nondimensional" }
+geometry = { shape = "square" }
+fields = { u = { space = { degree = 1 }, units = "1" } }
+equations = { weak_form = "inner(grad(u), grad(v))*dx = v*dx" }
+"#;
+    std::fs::write(p.path().join("modules/test.long/case.toml"), problem).unwrap();
+    let s = not_passed(&p, "test.long", "conform.formulation.003");
+    has(&s, &["missing state", "[fields.m]", "qp_state"]);
+}
+
+/// The module at hand and not the installed one of the same id (B15), and
+/// what a refusal says to do (B4).
+#[test]
+fn a_folder_of_modules_wins_over_the_installed_ones() {
+    let one = |p: Project| p.module("test.solver", "linalg", "");
+    let (p, other) = (one(Project::new()), one(Project::new()));
+    let own = with(WALL, "fem.ref.direct@^1", "test.solver@^0.1");
+    let theirs = other.path().join("modules");
+    let dir = theirs.to_str().unwrap();
+    let o = p.fem("mine", &own, &["--module-dir", dir]);
+    let s = text(&o);
+    assert!(o.status.success(), "{s}");
+    has(&s, &["registry.id_hidden", "test.solver", dir]);
+    let o = p.fem("installed", &own, &[]);
+    assert!(!text(&o).contains("id_hidden"), "{}", text(&o));
+    has(&text(&o), &["run `fem modules add ", "test.solver`"]);
 }

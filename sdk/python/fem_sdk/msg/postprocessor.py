@@ -41,6 +41,7 @@ class PostprocessorRunResult(Open):
     """Result of `run` for run."""
 
     outputs: PostprocessorRunOutputs
+    scalar_units: dict[str, Any] | None = None
     scalars: dict[str, float]
     metrics: dict[str, Any] | None = None
     warnings: list[dict[str, Any]] | None = None

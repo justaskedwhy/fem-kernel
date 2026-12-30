@@ -232,6 +232,14 @@ impl Run {
                         found.insert(format!("{}.{k}", p.short()), v);
                     }
                 }
+                for (k, u) in out.result["scalar_units"].as_object().into_iter().flatten() {
+                    // Only for people: a name that has no number is left out.
+                    let k = format!("{}.{k}", p.short());
+                    if let Some(u) = u.as_str().filter(|_| found.contains_key(&k)) {
+                        let u = self.unit_as_written(u);
+                        self.scalar_units.insert(k, u);
+                    }
+                }
                 // The indicator is one more field: an error per cell.
                 let error = match out.output("indicator") {
                     Some(o) => Some(self.indicator(p, f, o)?),
@@ -270,8 +278,25 @@ impl Run {
                 .map(|(t, m)| json!({"t": t, "values": m}))
                 .collect();
             self.stats.insert("scalars", json!(rows));
+            if !self.scalar_units.is_empty() {
+                let units = json!(self.scalar_units);
+                self.stats.insert("scalar_units", units);
+            }
         }
         Ok(Flow::Next)
+    }
+
+    /// A unit as the problem file writes it for one of its fields: `mm`, not
+    /// `10^-3*m`.
+    fn unit_as_written(&self, unit: &str) -> String {
+        let table = &self.ucx.table;
+        let Ok(u) = table.parse(unit) else {
+            return unit.into();
+        };
+        let mut given = self.problem.doc.fields.values();
+        let same = |t: &&String| table.parse(t).is_ok_and(|t| t == u);
+        let own = given.find_map(|f| f.units.as_ref().filter(same));
+        own.map_or_else(|| unit.into(), Clone::clone)
     }
 
     fn mesh_object(&self, sys: &System) -> Res<Arc<PxfObject>> {

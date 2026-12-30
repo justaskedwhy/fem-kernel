@@ -902,11 +902,14 @@ fn a_module_gets_its_state_back() {
         )
     };
     let id = start(&host, "test.t0").unwrap();
-    assert!(!host.save_state(id, &kept).unwrap(), "nothing kept yet");
+    assert!(
+        !host.save_state(id, &kept).unwrap().kept,
+        "nothing kept yet"
+    );
     let state = env.root.join("first/modules/linalg.default/test.t0.state");
     std::fs::create_dir_all(state.join("sub")).unwrap();
     std::fs::write(state.join("sub/factor"), "42").unwrap();
-    assert!(host.save_state(id, &kept).unwrap());
+    assert!(host.save_state(id, &kept).unwrap().kept);
     assert!(!kept.join("configure.json").exists());
     let again = env.host(false, |c| c.run_dir = env.root.join("second"));
     let id = start(&again, "test.t0").unwrap();
@@ -918,13 +921,13 @@ fn a_module_gets_its_state_back() {
 
     let id = start(&host, "test.t1").unwrap();
     let kept = env.root.join("kept1");
-    assert!(host.save_state(id, &kept).unwrap());
+    assert!(host.save_state(id, &kept).unwrap().kept);
     let text = std::fs::read_to_string(kept.join("state.json")).unwrap();
     assert_eq!(text, r#"{"data":{"count":0}}"#);
     host.load_state(id, &kept).unwrap();
     let plain = host
         .start("test.t1@^0.1", "linalg.other", json!({}))
         .unwrap();
-    assert!(!host.save_state(plain, &kept).unwrap());
+    assert!(!host.save_state(plain, &kept).unwrap().kept);
     host.shutdown_all();
 }

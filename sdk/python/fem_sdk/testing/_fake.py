@@ -149,7 +149,7 @@ class FakeKernel:
     ) -> None:
         if not isinstance(module, Module):
             module = load(module)
-        module.check()
+        module.self_check()
         self.module = module
         self.params = dict(params or {})
         self.system = system
@@ -707,10 +707,11 @@ class FakeKernel:
     def _core_assemble_action(self, op: Any, x: Any, scale: float = 1.0) -> Any:
         return self._fold(scale * (self._matrix(op) @ x))
 
-    def _core_assemble_rhs(self, t: float = 0.0, u: Any = None, constraints: str = "fold") -> Any:
+    def _core_assemble_load(self, t: float = 0.0, u: Any = None, constraints: str = "fold") -> Any:
         s = self._system()
         at = np.zeros(s.size) if u is None else u
         r = np.zeros(s.size) if s.rhs is None else np.asarray(s.rhs(t, at), float).reshape(-1)
+        r = -r  # the load is minus the rest of the left side
         return r if constraints == "none" else self._fold(r)
 
     def _core_assemble_jacobian(
@@ -814,7 +815,7 @@ class FakeKernel:
         free = self._free(s.size)
 
         def residual(x: np.ndarray) -> tuple[np.ndarray, float]:
-            r = linear @ x + known + self._core_assemble_rhs(t, x, "none")
+            r = linear @ x + known - self._core_assemble_load(t, x, "none")
             return r, float(np.linalg.norm(r[free]))
 
         x = self._core_constraints_apply(u, t)

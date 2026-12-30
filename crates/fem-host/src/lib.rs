@@ -51,7 +51,7 @@ pub use handle::{
 };
 pub use host::{
     CallLog, CallOutput, CallSpec, Called, Host, HostConfig, Instance, InstanceId, KERNEL_API,
-    Observer, UnitsCheck,
+    Observer, TimeStep, UnitsCheck,
 };
 pub use registry::{
     CONFORMANCE_SUITE, DiffLine, GivenModule, LOCK_FILE, LockState, MANIFEST_FILE, ModuleRecord,

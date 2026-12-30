@@ -68,7 +68,18 @@
         }
       }
     },
+    "facet_tag_names": {
+      "description": "Names of the tags of facets whose number is also that of a tag of cells with another name, as physical groups of Gmsh are numbered. A facet tag that is not here has its name in tag_names.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^-?[0-9]+$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
     "tag_names": {
+      "description": "Names of the tags of cells and facets, by their number.",
       "type": "object",
       "propertyNames": {
         "pattern": "^-?[0-9]+$"

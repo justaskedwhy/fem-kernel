@@ -21,7 +21,7 @@ library = "libfem_ref_newmark.dylib"
 
 [requires.services]
 "core.assemble.combination" = "^1"
-"core.assemble.rhs" = "^1"
+"core.assemble.load" = "^1"
 "core.assemble.jacobian" = "^1"
 "core.linalg.solve" = "^1"
 "core.constraints.apply" = "^1"

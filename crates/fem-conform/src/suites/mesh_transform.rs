@@ -261,21 +261,30 @@ fn parents(cx: &mut Ctx) -> R {
 
 /// How often each tag name is used, on cells and on facets.
 fn used(m: &Mesh) -> R<BTreeMap<String, (usize, usize)>> {
-    let mut n: BTreeMap<i32, (usize, usize)> = BTreeMap::new();
-    for t in m.blocks().iter().filter_map(|b| b.tags()) {
-        t.to_vec::<i32>()?
-            .iter()
-            .for_each(|t| n.entry(*t).or_default().0 += 1);
+    let cells = m.blocks().iter().filter_map(|b| b.tags());
+    let facets = m.facets().iter().filter_map(|f| f.tags.as_ref());
+    let mut out: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    // A name that nothing uses counts too: it was there.
+    let names = [true, false].map(|on| m.tag_names(on));
+    for name in names.iter().flat_map(|n| n.values()) {
+        out.entry(name.clone()).or_default();
     }
-    for t in m.facets().iter().filter_map(|f| f.tags.as_ref()) {
-        t.to_vec::<i32>()?
-            .iter()
-            .for_each(|t| n.entry(*t).or_default().1 += 1);
+    for (on, arrays) in [(true, cells.collect::<Vec<_>>()), (false, facets.collect())] {
+        for tags in arrays {
+            for name in tags
+                .to_vec::<i32>()?
+                .iter()
+                .filter_map(|t| m.tag_names(on).get(t))
+            {
+                let n = out.entry(name.clone()).or_default();
+                match on {
+                    true => n.0 += 1,
+                    false => n.1 += 1,
+                }
+            }
+        }
     }
-    let names = m.tag_names().iter();
-    Ok(names
-        .map(|(id, s)| (s.clone(), n.get(id).copied().unwrap_or_default()))
-        .collect())
+    Ok(out)
 }
 
 fn tags(cx: &mut Ctx) -> R {

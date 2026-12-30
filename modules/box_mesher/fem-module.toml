@@ -39,9 +39,9 @@ oneOf = [
 ]
 
 [parameters.properties.cell]
-description = "Cell type; default quad in 2D and hex in 3D"
+description = "Cell type; default quad in 2D and hex in 3D. tri3, quad4, tet4 and hex8 are other names of the same cells"
 type = "string"
-enum = ["tri", "quad", "tet", "hex"]
+enum = ["tri", "quad", "tet", "hex", "tri3", "quad4", "tet4", "hex8"]
 
 [parameters.properties.order]
 description = "Order of the geometry (nodes per cell)"

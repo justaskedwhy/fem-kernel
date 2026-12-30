@@ -449,9 +449,9 @@ fn normal(corners: &[Point]) -> Point {
 /// The largest jump of the field `u` between neighbouring cells, taken at a
 /// few points of every facet they share, small facets on the large ones of
 /// a mesh with hanging nodes included. Zero facets is an error of the test.
-pub fn jump(space: &FunctionSpace, u: &[f64], trace: Trace) -> R<f64> {
+pub fn jump(space: &FunctionSpace, u: &[f64], trace: Trace) -> R<Jump> {
     let g = Geo::new(space.mesh())?;
-    let mut worst = 0.0f64;
+    let mut worst = Jump::default();
     let mut seen = 0;
     for cells in g.facets().values() {
         let (a, f) = cells[0];
@@ -495,19 +495,68 @@ pub fn jump(space: &FunctionSpace, u: &[f64], trace: Trace) -> R<f64> {
         for q in 0..pts.len() {
             let d: Vec<f64> = (0..m).map(|k| here[q * m + k] - there[q * m + k]).collect();
             let along: f64 = d.iter().zip(&n).map(|(a, b)| a * b).sum();
-            worst = match trace {
-                Trace::Full => d.iter().fold(worst, |w, x| w.max(x.abs())),
-                Trace::Normal => worst.max(along.abs()),
+            let off = match trace {
+                Trace::Full => d.iter().fold(0.0, |w: f64, x| w.max(x.abs())),
+                Trace::Normal => along.abs(),
                 Trace::Tangential => {
-                    (d.iter().zip(&n)).fold(worst, |w, (x, n)| w.max((x - along * n).abs()))
+                    (d.iter().zip(&n)).fold(0.0, |w: f64, (x, n)| w.max((x - along * n).abs()))
                 }
             };
+            // Also a jump that is not a number.
+            if off > worst.off || (off.is_nan() && !worst.off.is_nan()) {
+                worst = Jump {
+                    off,
+                    at: format!(
+                        "{}, and {}: at ({}) the value is {} from the first and {} from the \
+                         second, where they have to agree",
+                        side(&g, a, f),
+                        match cells.get(1) {
+                            Some((b, f)) => side(&g, *b, *f),
+                            None => format!("cell {b}, which is larger"),
+                        },
+                        list(&at(q)[..g.gdim]),
+                        list(&here[q * m..(q + 1) * m]),
+                        list(&there[q * m..(q + 1) * m]),
+                    ),
+                };
+            }
         }
     }
     match seen {
         0 => contract("a test mesh without interior facets"),
         _ => Ok(worst),
     }
+}
+
+/// The largest jump between two cells.
+#[derive(Clone, Debug, Default)]
+pub struct Jump {
+    /// How large it is.
+    pub off: f64,
+    /// The two cells, the edge or face of each, and the values from both.
+    pub at: String,
+}
+
+fn list(x: &[f64]) -> String {
+    let x: Vec<String> = x.iter().map(|x| format!("{x:.4}")).collect();
+    x.join(", ")
+}
+
+/// Facet `f` of cell `a` in words: its number and vertices in the reference
+/// cell, which the order of the dofs follows.
+fn side(g: &Geo, a: usize, f: usize) -> String {
+    let cell = &g.cells[a];
+    let what = ["", "vertex", "edge", "face"][g.dim];
+    let Some((c, _)) = cell.kind.as_ref().filter(|_| g.dim > 1) else {
+        return format!("cell {a}, {what} {f}");
+    };
+    let corners = &c.sub_entities(c.dim - 1)[f];
+    let corners: Vec<String> = corners.iter().map(|v| v.to_string()).collect();
+    format!(
+        "cell {a} ({}), {what} {f} from its vertices {}",
+        c.name,
+        corners.join(", ")
+    )
 }
 
 /// Another cell with `x` in it.

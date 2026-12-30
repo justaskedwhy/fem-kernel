@@ -30,21 +30,21 @@ class Mesher(Interface):
         "generate": Operation(
             "generate",
             required=True,
-            params=[],
+            params=["length_unit"],
             inputs=(Port("files", ("Params",), False, True, False), Port("geometry", ("Params",), False, False, False),),
             outputs=(Port("mesh", ("Mesh",), False, False, True), Port("refcells", ("RefCell",), True, True, True),),
         ),
         "count": Operation(
             "count",
             required=False,
-            params=[],
+            params=["length_unit"],
             inputs=(Port("files", ("Params",), False, True, False), Port("geometry", ("Params",), False, False, False),),
             outputs=(Port("count", ("Params",), False, False, False),),
         ),
         "check": Operation(
             "check",
             required=False,
-            params=[],
+            params=["length_unit"],
             inputs=(Port("files", ("Params",), False, True, False), Port("geometry", ("Params",), False, False, False),),
             outputs=(Port("mesh", ("Params",), False, True, False), Port("problems", ("Params",), False, False, False),),
         ),
@@ -54,6 +54,7 @@ class Mesher(Interface):
         """geometry is the [geometry] table as JSON; file paths are absolute and checked at plan time (D-097). length_unit, a parameter of every operation, is the problem's unit of length: a mesh may be in any other, the kernel scales it (D-159).
 
         Required.
+        Params: length_unit (string?).
         Inputs: files (Params?), geometry (Params).
         Outputs: mesh (Mesh), refcells (RefCell[]?).
         """
@@ -63,6 +64,7 @@ class Mesher(Interface):
         """The size of the mesh without making it, for the memory estimate of fem check: { cells = { tri6 = 1200 }, nodes = 2500 }. Asked for while planning, with the capability counts.
 
         Optional.
+        Params: length_unit (string?).
         Inputs: files (Params?), geometry (Params).
         Outputs: count (Params).
         """
@@ -72,6 +74,7 @@ class Mesher(Interface):
         """Whether the params fit each other and the geometry, without making a mesh: a list of { at = "params.cell", message = "...", hint = "..." }, empty when all is well; at begins with params or geometry. Asked for by fem check, with the capability checks. mesh tells what the mesh will have, as far as the mesher knows it, so that the problem is checked against it: { dim = 2, gdim = 2, length_unit = "m", cell_types = ["tri"], tags = { cells = { 1 = "steel" }, facets = { 2 = "left" }, unused = {} }, bounds = [[0, 0, 0], [1, 1, 0]] }, tags by their number in the mesh, those that nothing has under unused, bounds in length_unit.
 
         Optional.
+        Params: length_unit (string?).
         Inputs: files (Params?), geometry (Params).
         Outputs: mesh (Params?), problems (Params).
         """

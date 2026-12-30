@@ -60,7 +60,7 @@ impl ErrorKernel {
             if n == 1 {
                 Shape::Scalar
             } else {
-                Shape::Vector(n as u8)
+                Shape::Vector(n as u32)
             }
         };
         let need = |name: &str, source, n, grad| CoefNeed {

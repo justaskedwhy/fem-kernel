@@ -328,6 +328,7 @@ A code without a category takes the one of the error that caused it.
 | `host.lease_leak` | Leases still held at call end were ended by the kernel | In the module: release what you acquire. The kernel cleaned up, so the results are not affected. |
 | `host.module_warning` | A warning a module gave with its result | Read the message. `fem modules show <id>` describes the module. |
 | `host.nesting_deep` | Service nesting reached three quarters of the limit | Nothing yet. At the limit the run stops with host.nesting_depth; max_service_depth in [runtime] raises it. |
+| `host.reload_lost` | A module was started again in development mode and something could not be brought over | Put back what the message names, or start the run again. Make in init what cannot be written to a file. |
 | `linalg.fallback` | A linalg module failed and its fallback took over | The result is good. If it happens at every step, put the fallback into `use` and save the failed tries. |
 | `linalg.not_positive_definite` | A symmetric matrix is not positive definite, so the solver took a method for general matrices | Check the signs of the values in [coefficients] and of the terms in the weak form. When the matrix is right as it is, name a method for general matrices in the solver's params, or allow the warning in [diagnostics]. |
 | `memory.high` | The processes of a run hold more than 80 % of the memory budget | Nothing, if the run ends well. Before you refine the mesh, raise --mem or look at what `fem check` estimates: at 100 % the run is stopped. |
@@ -342,6 +343,7 @@ A code without a category takes the one of the error that caused it.
 | `plan.state_kept` | A formulation module has qp_state fields that nothing updates | As the author of the module: give it the term `rest`. Otherwise nothing, if the values are meant to stay. |
 | `plan.unchecked_params` | A module's manifest says nothing of the params it was given | Compare the params with the module's own text. As its author: list them in [parameters], then a misspelled one is found here. |
 | `registry.hash_changed` | A module's content hash changed since the last run of this problem | Expect other results, or install the version of the last run: modules.lock in its run folder names it. |
+| `registry.id_hidden` | A module of --module-dir is used in place of the installed one with the same id | Nothing to do. Leave out --module-dir to run the installed one. |
 | `registry.suite_outdated` | The conformance record is from an older major version of the suites | Run `fem conform` on it again. |
 | `registry.unpinned` | Dev-mode module run without a lock entry | Run `fem conform` on the module before you rely on the results, then leave --dev out. |
 | `schema.deprecated` | A deprecated key or message field is used | Use the new key that the message names; the old one goes with the next major version. |
@@ -349,6 +351,7 @@ A code without a category takes the one of the error that caused it.
 | `store.high_usage` | Memory use above the warning threshold, or growing like a leak | Watch the peak in `fem report`. Raise --mem before you refine the mesh further. |
 | `store.resume_outputs` | The run resumed from has no results.h5; its earlier outputs are missing in the new run | Its earlier outputs cannot be had back; the new run has those from the checkpoint on. |
 | `store.spilling` | Objects are being spilled to disk | Nothing: the results are the same, the run is slower. A higher --mem avoids it. |
+| `store.state_not_saved` | A module kept something between calls that is not in the checkpoint the run goes on from | Give the module both: checkpoint returns what the next step needs, and restore, which is called after init, puts it back. Until then the resumed run may differ a little from one without a stop. |
 | `time.coarse_dt` | Fewer than ten steps to a period of the motion | Take a dt0 of a tenth of the period the message names, or smaller: with fewer steps the integrator makes the motion too slow and damps it. When that motion does not matter, allow the warning in [diagnostics]. |
 | `units.field_scaled` | A field is declared in another unit than the problem's own, in which its values and results are | Write the unit of the problem for the field, or choose the units of the whole problem in [units] system. |
 | `units.mismatch` | Same check as the error, when [units] check = "warn" | Convert the number yourself and write it in the unit the message names: the kernel compares units and converts only times. [units] check = "warn" or "off" turns the check down. |

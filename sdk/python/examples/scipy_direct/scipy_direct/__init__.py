@@ -1,17 +1,19 @@
 """A linear solver module: scipy's sparse LU behind the linalg interface."""
 
 import time
+from typing import Any
 
 import numpy as np
 from scipy.sparse.linalg import splu
 
 from fem_sdk import FemError, Module, codes
+from fem_sdk.typing import Ctx, SetupCall, SolveCall
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.setup
-def setup(ctx, call):
+def setup(ctx: Ctx, call: SetupCall) -> None:
     """Factorizes the matrix. The kernel calls this once per matrix and may then
     solve many times (``reuses_setup``)."""
     a = call.inputs.matrix
@@ -22,7 +24,7 @@ def setup(ctx, call):
 
 
 @mod.solve
-def solve(ctx, call):
+def solve(ctx: Ctx, call: SolveCall) -> dict[str, Any]:
     start = time.perf_counter()
     b = np.asarray(call.inputs.rhs)
     call.out.solution[...] = ctx.state["lu"].solve(b)

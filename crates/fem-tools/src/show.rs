@@ -245,7 +245,7 @@ fn place(m: &ModuleRecord) -> (String, &'static str) {
 
 /// How the module stands in a problem file, with the params of its first
 /// conformance case.
-fn example(m: &ModuleRecord) -> String {
+pub(crate) fn example(m: &ModuleRecord) -> String {
     let (header, keys) = place(m);
     let ty = m.module_type();
     let reference = module_ref(m);

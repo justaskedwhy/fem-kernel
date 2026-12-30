@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from fem_sdk import FemError, accept, codes, pxf, reject, stop
+from fem_sdk.interfaces import BY_TYPE
 from fem_sdk.testing import FakeKernel, ProtocolError, systems
 
 A = np.array([[4.0, 1.0], [1.0, 3.0]])
@@ -307,3 +308,16 @@ def test_local_matrices_and_vectors_can_be_bare_arrays(module):
     )
     out = FakeKernel(mod).call("local", block=batch)
     assert out.matrices.shape == (2, 3, 3) and out.vectors.shape == (2, 3)
+
+
+@pytest.mark.parametrize("type_name", BY_TYPE)
+def test_every_operation_can_be_registered(module, type_name):
+    # B5: Module.check hid the operation check of a mesher.
+    mod = module(type_name)
+    for name in mod.interface.OPERATIONS:
+
+        def fn(ctx, call):
+            return {}
+
+        assert getattr(mod, name)(fn) is fn
+        assert mod.interface.handlers[name] is fn

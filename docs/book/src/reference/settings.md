@@ -53,7 +53,7 @@ careful by default:
 
 In this order: the folders of `--module-dir` and `modules.search_path`, `modules/` in the
 project folder, `~/.fem/modules`, the folders in `FEM_MODULE_PATH`, and the built-in ones in
-`../share/fem/modules` next to the program.
+`../share/fem/modules` next to the program. The first folder that has the id wins.
 
 ## Environment variables
 

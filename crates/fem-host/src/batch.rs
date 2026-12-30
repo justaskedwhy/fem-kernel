@@ -338,7 +338,7 @@ mod tests {
         allowed(&[
             "core.assemble.combination",
             "core.assemble.action",
-            "core.assemble.rhs",
+            "core.assemble.load",
             "core.vector.combine",
             "core.linalg.solve",
         ])
@@ -405,11 +405,11 @@ mod tests {
         let ex = BatchExecutor::default();
         let fwd = entries(json!({"requests": [
             {"id": "b", "method": "core.vector.norm", "params": {"x": {"$ref": "a"}}},
-            {"id": "a", "method": "core.assemble.rhs", "params": {}}
+            {"id": "a", "method": "core.assemble.load", "params": {}}
         ]}));
         let all = allowed(&[
             "core.vector.norm",
-            "core.assemble.rhs",
+            "core.assemble.load",
             "core.history.open",
             "core.vector.dot",
         ]);
@@ -418,8 +418,8 @@ mod tests {
             "batch.bad_ref"
         );
         let dup = entries(json!({"requests": [
-            {"id": "a", "method": "core.assemble.rhs", "params": {}},
-            {"id": "a", "method": "core.assemble.rhs", "params": {}}
+            {"id": "a", "method": "core.assemble.load", "params": {}},
+            {"id": "a", "method": "core.assemble.load", "params": {}}
         ]}));
         assert_eq!(
             ex.check(&dup, &all).unwrap_err().code.as_str(),

@@ -442,10 +442,12 @@ impl Dense {
                 }
                 keep(&mut self.ops, s)
             }
-            "core.assemble.rhs" => {
+            "core.assemble.load" => {
                 let u = vec(&a["u"]);
                 let f = self.rest.as_ref();
-                Ok(json!({"vector": f.map_or(vec![0.0; u.len()], |f| f(t, &u).0)}))
+                Ok(
+                    json!({"vector": f.map_or(vec![0.0; u.len()], |f| f(t, &u).0.iter().map(|v| -v).collect())}),
+                )
             }
             "core.assemble.jacobian" => {
                 let j = self.rest.as_ref().expect("a rest")(t, &vec(&a["u"])).1;

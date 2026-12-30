@@ -1,34 +1,51 @@
 """Backward Euler for ``M u' + K u + f(t) = 0`` with an adaptive step size."""
 
+from typing import Any
+
+import numpy as np
+
 from fem_sdk import Module, accept, helpers, reject
+from fem_sdk.typing import Ctx, InitCall, Params, StepCall, StepResult
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.configure
-def configure(ctx, params):
+def configure(ctx: Ctx, params: Params) -> None:
     # The error estimate below is of second order in dt.
     ctx.state["control"] = helpers.PI(order=2)
 
 
 @mod.init
-def init(ctx, call):
+def init(ctx: Ctx, call: InitCall) -> None:
     ctx.state["control"].reset()
     ctx.state["rate"] = None  # (u_n - u_(n-1)) / dt of the step before
 
 
-def first_rate(ctx, t, u):
+@mod.checkpoint
+def checkpoint(ctx: Ctx) -> dict[str, Any]:
+    """What `step` needs of the steps before, for a run that goes on later (`--resume`)."""
+    return {"rate": ctx.state["rate"], "past": ctx.state["control"].past}
+
+
+@mod.restore
+def restore(ctx: Ctx, data: dict[str, Any]) -> None:
+    ctx.state["rate"] = data["rate"]
+    ctx.state["control"].past = data["past"]
+
+
+def first_rate(ctx: Ctx, t: float, u: np.ndarray) -> np.ndarray:
     """u' at the start, from the equation itself: M u' = -(K u + f(t))."""
     with ctx.batch() as b:
         stiff = b.core.assemble.combination([(-1.0, "K")], mode="action", x=u)
-        load = b.core.assemble.rhs(t)
-        rhs = b.core.vector.combine([(1.0, stiff), (-1.0, load)])
+        load = b.core.assemble.load(t)
+        rhs = b.core.vector.combine([(1.0, stiff), (1.0, load)])
         rate = b.core.linalg.solve(b.core.assemble.combination([(1.0, "M")]), rhs)
     return rate.copy()
 
 
 @mod.step
-def step(ctx, call):
+def step(ctx: Ctx, call: StepCall) -> StepResult:
     t, u, new = call.t, call.state.u, call.out.u_new
     dt = min(call.dt, call.t_next_output - t)  # land on output times
     t1 = t + dt
@@ -41,8 +58,8 @@ def step(ctx, call):
         lhs = b.core.assemble.combination([(1 / dt, "M"), (1.0, "K")])
         stiff = b.core.assemble.combination([(1 / dt, "M"), (1.0, "K")], mode="action", x=x)
         mass = b.core.assemble.combination([(1 / dt, "M")], mode="action", x=u)
-        load = b.core.assemble.rhs(t1)
-        rhs = b.core.vector.combine([(-1.0, stiff), (1.0, mass), (-1.0, load)])
+        load = b.core.assemble.load(t1)
+        rhs = b.core.vector.combine([(-1.0, stiff), (1.0, mass), (1.0, load)])
         d = b.core.linalg.solve(lhs, rhs)
         b.core.vector.combine([(1.0, x), (1.0, d)], out=new)
 

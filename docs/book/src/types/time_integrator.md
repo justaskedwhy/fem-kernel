@@ -59,12 +59,13 @@ What `fem new --lang python time_integrator mylab.my_time_integrator` starts wit
 """TODO: the scheme. For now: backward Euler for M u' + K u + f(t) = 0."""
 
 from fem_sdk import Module, accept
+from fem_sdk.typing import Ctx, InitCall, StepCall, StepResult
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.init
-def init(ctx, call):
+def init(ctx: Ctx, call: InitCall) -> None:
     """Called once, before the first step.
 
     call.t0, call.t_end; call.inputs.system.meta says what the equation has: the orders
@@ -74,7 +75,7 @@ def init(ctx, call):
 
 
 @mod.step
-def step(ctx, call):
+def step(ctx: Ctx, call: StepCall) -> StepResult:
     """One step from call.t, of size call.dt or less.
 
     call.state.u is the solution, and call.state.v its rate for equations of second
@@ -90,8 +91,8 @@ def step(ctx, call):
         lhs = [(1 / dt, "M"), (1.0, "K")]
         stiff = b.core.assemble.combination(lhs, mode="action", x=x)
         mass = b.core.assemble.combination([(1 / dt, "M")], mode="action", x=u)
-        load = b.core.assemble.rhs(t + dt)
-        rhs = b.core.vector.combine([(-1.0, stiff), (1.0, mass), (-1.0, load)])
+        load = b.core.assemble.load(t + dt)
+        rhs = b.core.vector.combine([(-1.0, stiff), (1.0, mass), (1.0, load)])
         d = b.core.linalg.solve(b.core.assemble.combination(lhs), rhs)
         b.core.vector.combine([(1.0, x), (1.0, d)], out=call.out.u_new)
     return accept(dt_next=call.dt, dt_taken=dt)
@@ -131,8 +132,8 @@ public:
             const auto lhs = core.assemble.combination({{1 / dt, "M"}, {1.0, "K"}});
             const auto stiff = core.assemble.combination_action({{1 / dt, "M"}, {1.0, "K"}}, x);
             const auto mass = core.assemble.combination_action({{1 / dt, "M"}}, u);
-            const auto load = core.assemble.rhs(t + dt);
-            const auto rhs = core.vector.combine({{-1.0, stiff}, {1.0, mass}, {-1.0, load}});
+            const auto load = core.assemble.load(t + dt);
+            const auto rhs = core.vector.combine({{-1.0, stiff}, {1.0, mass}, {1.0, load}});
             const auto d = core.linalg.solve(lhs, rhs);
             core.vector.combine({{1.0, x}, {1.0, d}}, out.u_new());
         });

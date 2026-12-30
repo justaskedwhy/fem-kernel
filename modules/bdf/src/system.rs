@@ -87,7 +87,8 @@ impl System {
         }
         if let (Some(u), true) = (x[0], self.rest) {
             let a = json!({"t": t, "u": vector(cx, u)?});
-            add(cx.read("core.assemble.rhs", a, "values")?);
+            let load = cx.read("core.assemble.load", a, "values")?;
+            add(load.iter().map(|v| -v).collect());
         }
         Ok(r)
     }

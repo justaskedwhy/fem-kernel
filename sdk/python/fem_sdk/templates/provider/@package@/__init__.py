@@ -1,12 +1,15 @@
 """TODO: what this module answers. For now: the solution between two steps, on a line."""
 
+from typing import Any
+
 from fem_sdk import Module
+from fem_sdk.typing import Ctx, OutputInterpolateCall
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.hook("output.interpolate")
-def interpolate(ctx, call):
+def interpolate(ctx: Ctx, call: OutputInterpolateCall) -> dict[str, Any]:
     """The unknowns at an output time between two steps.
 
     call.t: the output time. call.times: the time of every state, the newest first, with

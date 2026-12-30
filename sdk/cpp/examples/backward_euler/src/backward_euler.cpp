@@ -14,6 +14,10 @@ public:
 
     void init(fem::Ctx&, const fem::time_integrator::InitIn&, fem::time_integrator::InitOut&) override { rate_.clear(); }
 
+    // What step() needs of the step before, for a run that goes on later (`--resume`).
+    fem::json checkpoint(fem::Ctx&) override { return {{"rate", rate_}}; }
+    void restore(fem::Ctx&, const fem::json& data) override { rate_ = data.at("rate").get<std::vector<double>>(); }
+
     fem::StepResult step(fem::Ctx& ctx, const fem::time_integrator::StepIn& in,
                          fem::time_integrator::StepOut& out) override {
         const double t = in.t(), dt = std::min(in.dt(), in.t_next_output() - t);  // land on output times
@@ -30,8 +34,8 @@ public:
             const auto lhs = core.assemble.combination({{1 / dt, "M"}, {1.0, "K"}});
             const auto stiff = core.assemble.combination_action({{1 / dt, "M"}, {1.0, "K"}}, x);
             const auto mass = core.assemble.combination_action({{1 / dt, "M"}}, u);
-            const auto load = core.assemble.rhs(t1);
-            const auto rhs = core.vector.combine({{-1.0, stiff}, {1.0, mass}, {-1.0, load}});
+            const auto load = core.assemble.load(t1);
+            const auto rhs = core.vector.combine({{-1.0, stiff}, {1.0, mass}, {1.0, load}});
             const auto d = core.linalg.solve(lhs, rhs);
             core.vector.combine({{1.0, x}, {1.0, d}}, u_new);
         });
@@ -65,7 +69,7 @@ private:
         const auto rate = ctx.batch([&](fem::Batch& b) {
             const auto core = b.core();
             const auto stiff = core.assemble.combination_action({{-1.0, "K"}}, u);
-            const auto rhs = core.vector.combine({{1.0, stiff}, {-1.0, core.assemble.rhs(t)}});
+            const auto rhs = core.vector.combine({{1.0, stiff}, {1.0, core.assemble.load(t)}});
             return core.linalg.solve(core.assemble.combination({{1.0, "M"}}), rhs);
         });
         const fem::Vector v = rate.value();

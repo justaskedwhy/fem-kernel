@@ -75,14 +75,17 @@ What `fem new --lang python linalg mylab.my_linalg` starts with. It works as it 
 ```python
 """TODO: what this solver does. For now: a dense LU, for small problems only."""
 
+from typing import Any
+
 import numpy as np
 from fem_sdk import FemError, Module, codes
+from fem_sdk.typing import Ctx, SetupCall, SolveCall
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.setup
-def setup(ctx, call):
+def setup(ctx: Ctx, call: SetupCall) -> None:
     """Called for every new matrix.
 
     call.inputs.matrix: a CsrMatrix, with indptr, indices, data and to_scipy().
@@ -90,13 +93,13 @@ def setup(ctx, call):
     """
     # TODO: factorize, or set up a preconditioner. A dense matrix is for small systems only.
     n = len(call.inputs.matrix.indptr) - 1
-    if n > 2000:
+    if n > 5000:
         raise FemError(codes.module.not_implemented, f"{n} unknowns are too many for this solver")
     ctx.state["a"] = call.inputs.matrix.to_dense()
 
 
 @mod.solve
-def solve(ctx, call):
+def solve(ctx: Ctx, call: SolveCall) -> dict[str, Any]:
     """Solves for one right-hand side.
 
     call.inputs.rhs: the right-hand side. call.inputs.x0: a first guess, or None.
@@ -131,7 +134,7 @@ public:
         // TODO: factorize, or set up a preconditioner. A dense matrix is for small systems only.
         const fem::CsrMatrix a(in.matrix());
         n_ = a.rows();
-        if (n_ > 2000)
+        if (n_ > 5000)
             throw fem::Error(fem::codes::module::not_implemented,
                              std::to_string(n_) + " unknowns are too many for this solver");
         a_.assign(n_ * n_, 0.0);

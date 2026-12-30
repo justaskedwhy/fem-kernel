@@ -29,7 +29,7 @@ struct MemoryAllocResult;
 struct NoResult;
 struct ObjId2;
 struct AssembleJacobianParams;
-struct AssembleRhsParams;
+struct AssembleLoadParams;
 struct AssembleTermParams;
 struct CacheGetResult;
 struct CachePutParams;
@@ -308,13 +308,13 @@ struct AssembleJacobianParams {
     json to_json() const;
 };
 
-struct AssembleRhsParams {
+struct AssembleLoadParams {
     std::optional<std::string> constraints{};
     std::optional<double> t{};
     std::optional<ObjId> u{};
 
     /// Reads and checks it; throws `schema.invalid`.
-    static AssembleRhsParams parse(const json& j, const std::string& at = "AssembleRhsParams");
+    static AssembleLoadParams parse(const json& j, const std::string& at = "AssembleLoadParams");
     json to_json() const;
 };
 
@@ -561,7 +561,7 @@ struct NonlinearSolveParams {
     /// linalg slot name, default "default" (D-103, D-118)
     std::optional<std::string> slot{};
     std::optional<double> t{};
-    /// In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rhs of the TimeSystem
+    /// In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rest that core.assemble.load gives with the other sign
     std::optional<std::vector<Term>> terms{};
     ObjId u{};
 

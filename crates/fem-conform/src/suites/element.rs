@@ -502,11 +502,12 @@ fn traces(cx: &mut Ctx) -> R {
             for e in &elements {
                 let s = space(&rig, &mesh, e.clone(), Arc::new(DefaultSpace::default()))?;
                 let off = jump(&s, &numbers(s.num_dofs()), trace)?;
-                within(off, tol, || {
+                within(off.off, tol, || {
                     format!(
-                        "the jump between cells of {} in orientation {turn}, order {}",
+                        "a jump between two cells of {} in orientation {turn}, order {}: {}",
                         m.name,
-                        e[0].spec().order
+                        e[0].spec().order,
+                        off.at
                     )
                 })?;
                 seen += 1;

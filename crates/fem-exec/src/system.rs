@@ -207,7 +207,7 @@ pub(crate) fn tag_ids(mesh: &Mesh, names: &[String], cells: bool) -> Result<Vec<
         match mesh.tag_of(n, cells) {
             Some(t) => out.push(t),
             None => {
-                let known: Vec<&String> = mesh.tag_names().values().collect();
+                let known: Vec<&String> = mesh.tag_names(cells).values().collect();
                 return Err(format!("tag \"{n}\" is not in the mesh (tags: {known:?})"));
             }
         }
@@ -219,7 +219,7 @@ pub(crate) fn tag_ids(mesh: &Mesh, names: &[String], cells: bool) -> Result<Vec<
 
 /// A tag whose facets are all on the other side of what `kind` means.
 pub(crate) fn no_facet(mesh: &Mesh, tag: i32, kind: MeasureKind) -> ErrorObject {
-    let name = mesh.tag_names().get(&tag).cloned();
+    let name = mesh.tag_names(false).get(&tag).cloned();
     let name = name.unwrap_or_else(|| tag.to_string());
     let (m, hint) = match kind {
         MeasureKind::DS => (
@@ -236,9 +236,12 @@ pub(crate) fn no_facet(mesh: &Mesh, tag: i32, kind: MeasureKind) -> ErrorObject 
         ),
     };
     let on = &mesh.used_tags()[1];
-    let names = on
-        .iter()
-        .map(|t| mesh.tag_names().get(t).cloned().unwrap_or(t.to_string()));
+    let names = on.iter().map(|t| {
+        mesh.tag_names(false)
+            .get(t)
+            .cloned()
+            .unwrap_or(t.to_string())
+    });
     let all: Vec<String> = names.collect();
     let hint = format!("{hint}; the mesh has tags on the facets {}", all.join(", "));
     ErrorObject::new(codes::PLAN_UNKNOWN_TAG, m).with_hint(hint)

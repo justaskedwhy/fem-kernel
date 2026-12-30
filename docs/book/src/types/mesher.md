@@ -17,6 +17,7 @@ use = "mylab.my_mesher@^0.1"
 
 geometry is the [geometry] table as JSON; file paths are absolute and checked at plan time. length_unit, a parameter of every operation, is the problem's unit of length: a mesh may be in any other, the kernel scales it.
 
+- Params: `length_unit: string?`
 - Inputs: `files: Params?`, `geometry: Params`
 - Outputs: `mesh: Mesh`, `refcells: RefCell[]?`
 
@@ -24,6 +25,7 @@ geometry is the [geometry] table as JSON; file paths are absolute and checked at
 
 The size of the mesh without making it, for the memory estimate of fem check: { cells = { tri6 = 1200 }, nodes = 2500 }. Asked for while planning, with the capability counts.
 
+- Params: `length_unit: string?`
 - Inputs: `files: Params?`, `geometry: Params`
 - Outputs: `count: Params`
 
@@ -31,6 +33,7 @@ The size of the mesh without making it, for the memory estimate of fem check: { 
 
 Whether the params fit each other and the geometry, without making a mesh: a list of { at = "params.cell", message = "...", hint = "..." }, empty when all is well; at begins with params or geometry. Asked for by fem check, with the capability checks. mesh tells what the mesh will have, as far as the mesher knows it, so that the problem is checked against it: { dim = 2, gdim = 2, length_unit = "m", cell_types = ["tri"], tags = { cells = { 1 = "steel" }, facets = { 2 = "left" }, unused = {} }, bounds = [[0, 0, 0], [1, 1, 0]] }, tags by their number in the mesh, those that nothing has under unused, bounds in length_unit.
 
+- Params: `length_unit: string?`
 - Inputs: `files: Params?`, `geometry: Params`
 - Outputs: `mesh: Params?`, `problems: Params`
 
@@ -64,39 +67,66 @@ What `[capabilities]` in the manifest can say:
 What `fem new --lang python mesher mylab.my_mesher` starts with. It works as it is.
 
 ```python
-"""TODO: what this mesher does. For now: a square of equal quads."""
+"""TODO: what this mesher does. For now: a rectangle of equal quads.
+
+For other cells, name them in `cell_types` of [capabilities] and in `blocks` and
+`facet_tags` below: "tri" with "line" in 2D, "tet" with "tri" or "hex" with "quad" in 3D. For
+curved cells of order 2, set `max_order` too and give the nodes on the edges as well (guide,
+page Mesher, has the order of the nodes).
+"""
+
+from typing import Any
 
 import numpy as np
-from fem_sdk import Module, pxf
+from fem_sdk import FemError, Module, codes, helpers, pxf
+from fem_sdk.typing import Ctx, GenerateCall
 
 mod = Module.from_manifest(__file__)
 
 
+def pair(value: Any) -> list[Any]:
+    """One entry per axis, from one for both or a list of two."""
+    return list(value) if isinstance(value, list) else [value, value]
+
+
 @mod.generate
-def generate(ctx, call):
+def generate(ctx: Ctx, call: GenerateCall) -> dict[str, Any]:
     """Builds the mesh.
 
-    call.inputs.geometry: the [geometry] table of the problem, a dict. Its values
-        are numbers with units as text, such as "2 m"; file paths are absolute.
+    call.inputs.geometry: the [geometry] table of the problem, a dict. A length is a number,
+        or text such as "2 m"; file paths are absolute.
     call.params: the params of the slot, as in the manifest.
+    call.length_unit: the unit of length of the problem, such as "m"; "1" when it has none.
+        A mesh may be in another one: the kernel scales it.
     Returns mesh, and refcells for cell types of your own.
     """
-    n = call.params.cells
+    g, unit = call.inputs.geometry, call.length_unit or "1"
+    lengths = pair(g.get("size", 1.0)) + g.get("origin", [0.0, 0.0])
+    lengths = [helpers.quantity(v, unit) for v in lengths]
+    # The unit the problem uses here, if any; all of them must be the same.
+    unit = next((q.unit for q in lengths if q.unit != unit), unit)
+    if any(q.unit != unit and q.value != 0 for q in lengths):
+        raise FemError(codes.schema_.invalid, "[geometry] size and origin need one unit")
+    width, height, x0, y0 = [q.value for q in lengths]
+    nx, ny = pair(call.params.cells)
+
     # TODO: your mesh. The nodes of a quad come in the order (0,0) (1,0) (0,1) (1,1).
-    x, y = np.meshgrid(np.linspace(0, 1, n + 1), np.linspace(0, 1, n + 1))
-    points = np.column_stack([x.ravel(), y.ravel()])
-    node = np.arange(len(points)).reshape(n + 1, n + 1)
+    x, y = np.meshgrid(np.linspace(0, width, nx + 1), np.linspace(0, height, ny + 1))
+    points = np.column_stack([x0 + x.ravel(), y0 + y.ravel()])
+    node = np.arange(len(points)).reshape(ny + 1, nx + 1)
     quads = np.column_stack(
         [node[:-1, :-1].ravel(), node[:-1, 1:].ravel(), node[1:, :-1].ravel(), node[1:, 1:].ravel()]
     )
-    left = np.column_stack([node[:-1, 0], node[1:, 0]])
-    # Tags are what a problem file calls the parts: here `left`.
+    # Tags are what a problem file calls the parts, as in `on = "left"`.
+    sides = {"left": node[:, 0], "right": node[:, -1], "bottom": node[0], "top": node[-1]}
+    lines = [np.column_stack([side[:-1], side[1:]]) for side in sides.values()]
+    tags = [np.full(len(line), k + 1) for k, line in enumerate(lines)]
     mesh = pxf.Mesh.build(
         points,
-        units="m",
+        units=unit,
         blocks=[("quad", quads)],
-        facet_tags=[("line", left, np.full(n, 1))],
-        tag_names={1: "left"},
+        facet_tags=[("line", np.concatenate(lines), np.concatenate(tags))],
+        tag_names={k + 1: name for k, name in enumerate(sides)},
     )
     return {"mesh": mesh}
 ```
@@ -104,37 +134,76 @@ def generate(ctx, call):
 The same in C++, from `fem new --lang cpp mesher mylab.my_mesher`:
 
 ```cpp
-// TODO: what this mesher does. For now: a square of equal quads.
+// TODO: what this mesher does. For now: a rectangle of equal quads.
+//
+// For other cells, name them in `cell_types` of [capabilities] and in the blocks below: "tri"
+// with "line" in 2D, "tet" with "tri" or "hex" with "quad" in 3D. For curved cells of order 2,
+// set `max_order` too and give the nodes on the edges as well (guide, page Mesher).
 #include <fem/sdk.hpp>
 
 class MyMesher : public fem::Mesher {
 public:
-    void configure(fem::Ctx&, const fem::Params& p) override { n_ = p.get("cells", 8); }
+    void configure(fem::Ctx&, const fem::Params& p) override { cells_ = pair(p.get<fem::json>("cells", 8)); }
 
     // Builds the mesh.
     //
-    // in.geometry(): the [geometry] table of the problem. Its values are numbers with
-    //     units as text, such as "2 m"; fem::Quantity reads them. File paths are absolute.
+    // in.geometry(): the [geometry] table of the problem. A length is a number, or text such
+    //     as "2 m"; fem::Quantity reads it. File paths are absolute.
+    // in.length_unit(): the unit of length of the problem, such as "m"; "1" when it has none.
+    //     A mesh may be in another one: the kernel scales it.
     // Set out.mesh, and out.refcells for cell types of your own.
-    void generate(fem::Ctx&, const fem::mesher::GenerateIn&, fem::mesher::GenerateOut& out) override {
+    void generate(fem::Ctx&, const fem::mesher::GenerateIn& in, fem::mesher::GenerateOut& out) override {
+        const std::string own = in.length_unit().empty() ? "1" : in.length_unit();
+        const auto size = lengths(in.geometry().get<fem::json>("size", 1.0), own);
+        const auto origin = lengths(in.geometry().get<fem::json>("origin", 0.0), own);
+        // The unit the problem uses here, if any; all of them must be the same.
+        std::string unit = own;
+        for (const auto* list : {&origin, &size})
+            for (const auto& q : *list)
+                if (q.unit != own) unit = q.unit;
+        for (const auto* list : {&origin, &size})
+            for (const auto& q : *list)
+                if (q.unit != unit && q.value != 0.0)
+                    throw fem::Error(fem::codes::schema::invalid, "[geometry] size and origin need one unit");
+
         // TODO: your mesh. The nodes of a quad come in the order (0,0) (1,0) (0,1) (1,1).
+        const int nx = cells_[0].get<int>(), ny = cells_[1].get<int>();
         std::vector<double> points;
-        for (int j = 0; j <= n_; ++j)
-            for (int i = 0; i <= n_; ++i) points.insert(points.end(), {double(i) / n_, double(j) / n_});
-        fem::Mesh::Block quads{"quad", 4}, left{"line", 2};
-        for (int j = 0; j < n_; ++j) {
-            const int row = j * (n_ + 1), next = row + n_ + 1;
-            for (int i = 0; i < n_; ++i)
-                quads.connectivity.insert(quads.connectivity.end(), {row + i, row + i + 1, next + i, next + i + 1});
-            left.connectivity.insert(left.connectivity.end(), {row, next});
-            left.tags.push_back(1);
-        }
-        // Tags are what a problem file calls the parts: here `left`.
-        out.mesh(fem::Mesh::build(2, points, "m", {quads}, {left}, {{1, "left"}}));
+        for (int j = 0; j <= ny; ++j)
+            for (int i = 0; i <= nx; ++i)
+                points.insert(points.end(), {origin[0].value + size[0].value * i / nx,
+                                             origin[1].value + size[1].value * j / ny});
+        const auto node = [&](int i, int j) { return j * (nx + 1) + i; };
+        fem::Mesh::Block quads{"quad", 4}, sides{"line", 2};
+        for (int j = 0; j < ny; ++j)
+            for (int i = 0; i < nx; ++i)
+                quads.connectivity.insert(quads.connectivity.end(),
+                                          {node(i, j), node(i + 1, j), node(i, j + 1), node(i + 1, j + 1)});
+        // Tags are what a problem file calls the parts, as in `on = "left"`.
+        const auto side = [&](int tag, int a, int b) {
+            sides.connectivity.insert(sides.connectivity.end(), {a, b});
+            sides.tags.push_back(tag);
+        };
+        for (int j = 0; j < ny; ++j) side(1, node(0, j), node(0, j + 1));
+        for (int j = 0; j < ny; ++j) side(2, node(nx, j), node(nx, j + 1));
+        for (int i = 0; i < nx; ++i) side(3, node(i, 0), node(i + 1, 0));
+        for (int i = 0; i < nx; ++i) side(4, node(i, ny), node(i + 1, ny));
+        out.mesh(fem::Mesh::build(2, points, unit, {quads}, {sides},
+                                  {{1, "left"}, {2, "right"}, {3, "bottom"}, {4, "top"}}));
     }
 
 private:
-    int n_ = 8;
+    // One entry per axis, from one for both or a list of two.
+    static fem::json pair(const fem::json& v) { return v.is_array() ? v : fem::json::array({v, v}); }
+
+    static std::vector<fem::Quantity> lengths(const fem::json& v, const std::string& unit) {
+        std::vector<fem::Quantity> out;
+        for (const auto& x : pair(v))
+            out.push_back(x.is_string() ? fem::Quantity(x.get<std::string>(), unit) : fem::Quantity(x.get<double>(), unit));
+        return out;
+    }
+
+    fem::json cells_ = {8, 8};
 };
 
 FEM_MODULE(MyMesher)

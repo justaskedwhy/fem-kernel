@@ -29,6 +29,12 @@ class AssembleJacobianParams(Closed):
     v: ObjId | None = None
 
 
+class AssembleLoadParams(Closed):
+    constraints: Literal["fold", "none"] | None = None
+    t: float | None = None
+    u: ObjId | None = None
+
+
 class AssembleLumpedParams(Closed):
     method: Literal["rowsum", "hrz"] | None = None
     op: Operator
@@ -37,12 +43,6 @@ class AssembleLumpedParams(Closed):
 class AssembleMatrixParams(Closed):
     constraints: Literal["fold", "none"] | None = _F(default=None, description="fold (default): constrained rows become identity rows (D-090)")
     op: Operator
-    t: float | None = None
-    u: ObjId | None = None
-
-
-class AssembleRhsParams(Closed):
-    constraints: Literal["fold", "none"] | None = None
     t: float | None = None
     u: ObjId | None = None
 
@@ -262,7 +262,7 @@ class NonlinearSolveParams(Closed):
     rtol: float | None = None
     slot: str | None = _F(default=None, description="linalg slot name, default \"default\" (D-103, D-118)")
     t: float | None = None
-    terms: Annotated[list[Term], _F(min_length=1)] | None = _F(default=None, description="In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rhs of the TimeSystem")
+    terms: Annotated[list[Term], _F(min_length=1)] | None = _F(default=None, description="In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rest that core.assemble.load gives with the other sign")
     u: ObjId
 
 

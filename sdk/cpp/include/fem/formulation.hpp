@@ -2,6 +2,7 @@
 /// Formulations: element matrices and vectors, computed for a batch of cells.
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +36,11 @@ public:
     std::size_t dim() const noexcept { return dim_; }
     std::size_t gdim() const noexcept { return gdim_; }
     double time() const { return meta().value("time", 0.0); }
+    /// The time from the last accepted solution, whose values `qp_state` has, to `time()`:
+    /// the size of the step, or its part up to a stage. Nothing in a problem without `[time]`.
+    std::optional<double> dt() const { return number<double>("dt"); }
+    /// The number of the step, from 0; a step that is tried again keeps it.
+    std::optional<std::int64_t> step() const { return number<std::int64_t>("step"); }
     /// The term of the equation the kernel wants: `dt2`, `dt`, `linear` or `rest`.
     std::string term() const { return meta().value("term", "rest"); }
     std::string cell_type() const { return meta().value("cell_type", ""); }
@@ -87,6 +93,12 @@ private:
     std::size_t ncells_ = 0, nqp_ = 0, dim_ = 0, gdim_ = 0;
     /// Arrays computed on demand.
     mutable std::map<std::string, std::vector<double>> computed_;
+
+    template <class T>
+    std::optional<T> number(const char* key) const {
+        const auto i = meta().find(key);
+        return i == meta().end() ? std::nullopt : std::optional<T>(i->template get<T>());
+    }
 };
 
 /// A batch of facets. The arrays of `CellBatch` belong to the cell on the '+' side.

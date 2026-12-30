@@ -149,8 +149,8 @@ impl ModuleForm {
             sym.test(&v, n);
             sym.coefficient(&format!("{VALUE}{n}"), f.ncomp, Unit::ONE);
             let grad = match f.ncomp {
-                1 => Shape::Vector(gdim),
-                c => Shape::Matrix(c as u8, gdim),
+                1 => Shape::Vector(gdim.into()),
+                c => Shape::Matrix(c as u32, gdim.into()),
             };
             sym.coefficient_shape(&format!("{GRAD}{n}"), grad, Unit::ONE);
             state.push(square(n));

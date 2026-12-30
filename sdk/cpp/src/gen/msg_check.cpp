@@ -20,6 +20,11 @@ bool check_service(const std::string& name, const json* params, const json* resu
         if (result != nullptr) core::Ref::parse(*result, "core.assemble.jacobian");
         return true;
     }
+    if (name == "core.assemble.load") {
+        if (params != nullptr) core::AssembleLoadParams::parse(*params, "core.assemble.load");
+        if (result != nullptr) core::Ref::parse(*result, "core.assemble.load");
+        return true;
+    }
     if (name == "core.assemble.lumped") {
         if (params != nullptr) core::AssembleLumpedParams::parse(*params, "core.assemble.lumped");
         if (result != nullptr) core::Ref::parse(*result, "core.assemble.lumped");
@@ -28,11 +33,6 @@ bool check_service(const std::string& name, const json* params, const json* resu
     if (name == "core.assemble.matrix") {
         if (params != nullptr) core::AssembleMatrixParams::parse(*params, "core.assemble.matrix");
         if (result != nullptr) core::Ref::parse(*result, "core.assemble.matrix");
-        return true;
-    }
-    if (name == "core.assemble.rhs") {
-        if (params != nullptr) core::AssembleRhsParams::parse(*params, "core.assemble.rhs");
-        if (result != nullptr) core::Ref::parse(*result, "core.assemble.rhs");
         return true;
     }
     if (name == "core.assemble.term") {

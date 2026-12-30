@@ -102,6 +102,10 @@ kind = "periodic"
 pairs = [["left", "right"]]
 ```
 
+A number instead of a name means the tag with that number: `ds(2)`, `dx(1)`, `on = 2`. In a mesh from
+Gmsh these are the numbers of the physical groups, as the file has them; the box mesher numbers its
+sides itself, so use their names there.
+
 Fluxes and tractions are part of the form, as `ds` terms. Without either, a boundary is
 free: the natural condition of the form holds.
 

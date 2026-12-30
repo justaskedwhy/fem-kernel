@@ -10,10 +10,10 @@ What a module can ask of the kernel while one of its operations runs. The manife
 |---|---|---|
 | `core.assemble.action` | `op`, `x`, `scale?` | y = scale * op x without storing op (matrix-free) |
 | `core.assemble.combination` | `terms`, `mode?`, `x?` | sum c_k op_k in one pass over the cells, as a matrix or its action |
-| `core.assemble.jacobian` | `u`, `t?`, `mode?`, `v?` | dF/du at (t, u), as a matrix or its action on v |
+| `core.assemble.jacobian` | `u`, `t?`, `mode?`, `v?` | df/du of f in M u'' + C u' + K u + f(t, u) = 0 (left side, so minus the derivative of core.assemble.load): add it to K. A matrix, or its action on v |
+| `core.assemble.load` | `t?`, `u?`, `constraints?` | The load at (t, u): -f of M u'' + C u' + K u + f(t, u) = 0, so it goes on the right-hand side with a plus sign |
 | `core.assemble.lumped` | `op`, `method?` | Diagonal of a lumped matrix, in one pass |
 | `core.assemble.matrix` | `op`, `t?`, `constraints?`, `u?` | Assemble a named matrix of the system (M, K, ...) as CSR |
-| `core.assemble.rhs` | `t?`, `u?`, `constraints?` | Assemble the right-hand side F(t, u) |
 | `core.assemble.term` | `term`, `coefficients?`, `out?` | Assemble one weak-form term with coefficient fields the module built |
 
 ## `core.cache`

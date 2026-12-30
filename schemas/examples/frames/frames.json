@@ -250,7 +250,7 @@
      },
      {
       "id": "r3",
-      "method": "core.assemble.rhs",
+      "method": "core.assemble.load",
       "params": {
        "t": 0.005
       }
@@ -273,7 +273,7 @@
          }
         ],
         [
-         -1.0,
+         1.0,
          {
           "$ref": "r3"
          }

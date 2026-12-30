@@ -49,14 +49,16 @@ What `fem new --lang python form_transform mylab.my_form_transform` starts with.
 """TODO: what this transform does to a form. For now: it returns the form as it is."""
 
 import copy
+from typing import Any
 
 from fem_sdk import Module, pxf
+from fem_sdk.typing import Ctx, TransformCall
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.transform
-def transform(ctx, call):
+def transform(ctx: Ctx, call: TransformCall) -> dict[str, Any]:
     """Rewrites a weak form.
 
     call.inputs.form: the form as a tree of plain dicts and lists, in its meta:

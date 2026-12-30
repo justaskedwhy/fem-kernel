@@ -85,12 +85,19 @@ fem run problem.toml --dev --module-dir ..
 `--dev` runs modules that are not in `modules.lock` or have not passed any tests, and:
 
 - starts a module again when its files change during the run. The next call goes to the new code; a
-  solver is set up again first. What the module kept in memory is gone.
+  solver is set up again first. `ctx.state` and the params are put back, and the kernel compares the
+  operations, params and keys of the state of both. It is silent when all match, and names what it
+  could not put back: a value that cannot be saved, or the state of a C++ module without
+  [`checkpoint` and `restore`](python.md#checkpoints).
 - writes every message to `protocol.jsonl` in the run folder: who sent it, the call it belongs to and
   its content. Of an array it has the type and shape, not the numbers.
 - asks a cached service each time.
 
 `[dev] enabled = true` in the problem file does the same. The results are marked as unverified.
+
+Without `--dev`, a module that is not in `modules.lock` is refused. Install it with
+`fem modules add <folder>`, which runs the basic tests and pins it. After a change to an installed
+module, `fem conform <folder or id>` does the same for what is there now.
 
 ## The standard examples
 
@@ -102,14 +109,16 @@ puts the module into its slot in every [standard example](../examples/index.md) 
 Each example knows its answer. An example is skipped when it has no such slot, or when the
 module says that it cannot do this one: an element without quadratic order, an integrator for
 first-order systems only. Look at the list once, so that nothing is skipped that you thought
-was tested.
+was tested. No standard example has a `bc`, `formulation` or `monolithic` module: test those with a
+problem of your own.
 
 It is not a pass when nothing ran, or when E1 was skipped although it has a slot for the module.
 The summary says why, and the exit code is 3. An example that a module cannot do for a good
 reason belongs in `[conformance.not_for]`; then it is not missed.
 
 A param that the example sets for its mesher, such as `cell = "tri"`, says which mesh the example
-is about, so a mesher that does not know it fails there. A solver or a time integrator has
+is about, so a mesher that does not know it fails there. When the manifest of a mesher or an element
+names its `cell_types`, the examples with other cells are skipped, and the line says so. A solver or a time integrator has
 params of its own: those of the one it replaces are left out, and the line says which.
 
 The numbers of a postprocessor are compared where the example has a reference under the same

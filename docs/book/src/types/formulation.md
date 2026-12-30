@@ -16,7 +16,7 @@ params = { k = 2.0 }
 
 ### `local` (optional)
 
-What a module needs unless it has assemble. One pair of a test and a trial field on one block of cells; the block's meta says which term and whether the kernel wants the matrix or the vector. All terms are on the left side of `... = 0`: the vector of `rest` is the residual at the given state (coefficients named like the unknowns), its matrix the derivative. A missing matrix is 0 between two fields. After a solution is accepted, out = qp_state asks once for the new values of the qp_state fields of the module's [[storage]]: a Field per field, with its name, location qp and values (cells, points, ...); a missing one keeps its values. Only the term rest is asked.
+What a module needs unless it has assemble. One pair of a test and a trial field on one block of cells; the block's meta says which term and whether the kernel wants the matrix or the vector. All terms are on the left side of `... = 0`: the vector of `rest` is the residual at the given state (coefficients named like the unknowns), its matrix the derivative. A missing matrix is 0 between two fields. After a solution is accepted, out = qp_state asks once for the new values of the qp_state fields of the module's [[storage]]: a Field per field, with its name, location qp and values (cells, points, ...); a missing one keeps its values. Only the term rest is asked. The meta also has time, dt and step, for a material whose answer depends on the rate.
 
 - Inputs: `block: CellBatch`
 - Outputs: `matrices: LocalMatrices?`, `qp_state: Field[]?`, `vectors: LocalVectors?`
@@ -39,7 +39,7 @@ The matrices times u, without making them (capability action). u has the trial f
 
 In place of the others with the capability assembles_global: the matrix or vector (out) of one term of the whole system at time t, every row and column as assembled: the kernel folds the constraints in. fields has the name, the components and the first dof of each field, in the order of space; state holds all dofs in that numbering. coefficients are Fields with their name: at the mesh nodes, the cells or the dofs of the field they are read into. A matrix may have the entries of pattern, a zero matrix, or fewer.
 
-- Params: `fields: object[]`, `out: string`, `t: number`, `term: string`
+- Params: `dt: number?`, `fields: object[]`, `out: string`, `step: int?`, `t: number`, `term: string`
 - Inputs: `coefficients: Field[]?`, `mesh: Mesh`, `pattern: CsrMatrix?`, `space: DofMap[]`, `state: Vector?`
 - Outputs: `matrix: CsrMatrix?`, `vector: Vector?`
 
@@ -82,24 +82,32 @@ It takes the place of the weak form in a problem file:
     params = { k = 2.0 }
 """
 
+from typing import Any
+
 import numpy as np
 from fem_sdk import Module
+from fem_sdk.typing import Ctx, LocalCall
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.local
-def local(ctx, call):
+def local(ctx: Ctx, call: LocalCall) -> dict[str, Any]:
     """The element matrices or vectors of a batch of cells, for one test and one trial field.
 
     b.meta["out"] says which of them the kernel wants: "vector" is the residual at the
     state u, everything on the left side of ... = 0; "matrix" is its derivative.
+    b.meta["term"] is "rest" for the equation without its time derivatives. In a problem
+    with [time], b.meta["time"] is the time t, b.meta["dt"] the time since the last accepted
+    solution (the step size), and b.meta["step"] the number of the step, from 0.
 
     call.inputs.block: everything at the quadrature points, as arrays with the axes
     c = cell, q = point, i = local dof, r = reference direction, g = x, y, z:
         x (c, q, g), weights (q), detj (c, q), jinv (c, q, r, g),
         block["basis/<field>/values"] (q, i) and block["basis/<field>/derivs"] (q, i, r),
-        block["coefficients/<name>/values"] and /grads, the unknowns among them.
+        block["coefficients/<name>/values"] (c, q) and /grads (c, q, g), the unknowns among
+        them; a vector has its components after q: (c, q, k) and (c, q, k, g).
+    Nothing here depends on the shape of the cells or the order of the elements.
     Returns matrices (c, i, j) and/or vectors (c, i).
     """
     b = call.inputs.block
@@ -125,7 +133,8 @@ def local(ctx, call):
 #     units = "1"
 # b["qp_state/alpha"] (c, q) then has the values of the last accepted solution. Once a new
 # solution is accepted, local is called with b.meta["out"] == "qp_state" and returns the new
-# ones: {"qp_state": {"alpha": new}}. Compute them only then, never in between.
+# ones: {"qp_state": {"alpha": new}}. Compute them only then, never in between. A rate is
+# (new - old) / b.meta["dt"].
 ```
 
 The same in C++, from `fem new --lang cpp formulation mylab.my_formulation`:
@@ -145,6 +154,9 @@ public:
     //
     // The batch has everything at the quadrature points; see fem/formulation.hpp. Write to
     // out.matrices() or out.vectors(), whichever the kernel wants.
+    // Nothing here depends on the shape of the cells or the order of the elements.
+    // In a problem with [time], b.time() is the time t, b.dt() the time since the last accepted
+    // solution (the step size), and b.step() the number of the step, from 0.
     // The kernel may call this from several threads at once, which is why it is const.
     void eval_cells(fem::Ctx&, const fem::CellBatch& b, fem::LocalOut& out) const override {
         const auto grad = b.grad_basis();  // [cell][point][dof][x, y, z]
@@ -181,7 +193,8 @@ public:
     //     units = "1"
     // b.qp_state("alpha") then has the values of the last accepted solution. Once a new
     // solution is accepted, eval_cells is called with out.wants_state() true and writes the
-    // new ones to out.state("alpha"). Compute them only then, never in between.
+    // new ones to out.state("alpha"). Compute them only then, never in between. A rate
+    // is (new - old) / *b.dt().
 
 private:
     double k_ = 1.0;

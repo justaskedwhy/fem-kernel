@@ -466,6 +466,12 @@ pub fn field_defs(
             bad("a field is one number or a vector: shape = [] or [n]".into());
             continue;
         };
+        if ncomp > MOST_COMPONENTS {
+            bad(format!(
+                "{ncomp} numbers at every point are too many; at most {MOST_COMPONENTS} fit"
+            ));
+            continue;
+        }
         if s.dtype.is_some_and(|t| t != StorageDtype::F64) {
             bad("fields are f64".into());
             continue;
@@ -489,6 +495,9 @@ pub fn field_defs(
     out
 }
 
+/// Shapes count in `u32`.
+const MOST_COMPONENTS: u64 = u32::MAX as u64;
+
 fn field_def(name: &str, f: &Field, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> FieldDef {
     let p = format!("fields.{name}");
     let sp = &f.space;
@@ -502,6 +511,12 @@ fn field_def(name: &str, f: &Field, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> F
         FieldComponents::String(FieldComponentsString::Vector) => gdim as usize,
         FieldComponents::String(_) => 1,
     });
+    for (at, n) in [("space.components", from_space), ("components", from_field)] {
+        if let Some(n) = n.filter(|n| *n as u64 > MOST_COMPONENTS) {
+            let m = format!("{n} components are too many; at most {MOST_COMPONENTS} fit");
+            d.error(codes::PLAN_BAD_VALUE, &format!("{p}.{at}"), m);
+        }
+    }
     let builtin = sp
         .element
         .as_ref()
@@ -574,7 +589,7 @@ fn field_def(name: &str, f: &Field, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> F
 pub fn module_ops(reg: &Registry, ucx: &UnitCtx) -> Vec<OpSig> {
     let shape = |s: &str| -> Shape {
         let s = s.trim();
-        let nums: Vec<u8> = s
+        let nums: Vec<u32> = s
             .trim_start_matches(|c: char| c.is_alphabetic())
             .trim_matches(|c| c == '(' || c == ')')
             .split(',')

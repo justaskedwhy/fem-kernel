@@ -143,14 +143,57 @@ fn size(rig: &Rig) -> R<usize> {
     Ok(rig.engine.system()?.n())
 }
 
+/// A failure of a case, with what the case itself lacks: the numbers alone
+/// look like a fault of the module.
+fn lacks<T>(cx: &Ctx, case: &Case, r: R<T>) -> R<T> {
+    let Err(Stop::Fail(mut e)) = r else {
+        return r;
+    };
+    if !written(case) {
+        e.message.push_str(&format!(
+            "\nmissing case: no [[conformance.cases]] says which equation the module has, so it \
+             was tested on Laplace's equation with one unknown. If it has another one, {HINT}"
+        ));
+        return Err(Stop::Fail(e));
+    }
+    let Ok(p) = cx.problem(case) else {
+        return Err(Stop::Fail(e));
+    };
+    let fields = p.get("fields").and_then(Value::as_table);
+    let texts = p.get("equations").map(Value::to_string).unwrap_or_default();
+    let uses = |name: &str| {
+        let word = |c: char| !(c.is_alphanumeric() || c == '_');
+        texts.split(word).any(|w| w == name)
+    };
+    for name in stored(cx) {
+        if fields.is_none_or(|f| !f.contains_key(&name)) {
+            e.message.push_str(&format!(
+                "\nmissing state: the module stores {name:?}, and the problem of the case does not \
+                 declare it: add [fields.{name}] with kind = \"qp_state\" and the shape of the \
+                 manifest"
+            ));
+        } else if !uses(&name) {
+            e.message.push_str(&format!(
+                "\nmissing state: the module stores {name:?}, and the weak form of the case does \
+                 not contain it. The test gives it numbers between 1 and 2, so the weak form has \
+                 to say what the equation does with the old {name}"
+            ));
+        }
+    }
+    Err(Stop::Fail(e))
+}
+
 /// The module's system for every case, assembled at `state`.
 fn each(cx: &mut Ctx, mut f: impl FnMut(&mut Ctx, &Case, &Rig, Assembled) -> R) -> R {
     for case in cx.cases.clone() {
         let p = of_case(cx, &case)?;
         let p = formulated(cx, &case, &p)?;
-        let rig = cx.prepared(&p)?;
-        let a = assemble(&rig, 0.0, &state(size(&rig)?))?;
-        f(cx, &case, &rig, a)?;
+        let r = cx.prepared(&p);
+        let rig = lacks(cx, &case, r)?;
+        let a = assemble(&rig, 0.0, &state(size(&rig)?));
+        let a = lacks(cx, &case, a)?;
+        let r = f(cx, &case, &rig, a);
+        lacks(cx, &case, r)?;
         cx.done(rig);
     }
     Ok(())

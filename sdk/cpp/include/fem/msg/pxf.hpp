@@ -104,11 +104,16 @@ struct CellBatchMeta {
     std::optional<std::string> cell_type{};
     std::optional<std::vector<std::string>> coefficients{};
     std::int64_t dim{};
+    /// The time from the last accepted solution, whose values qp_state has, to this one: the size of the step, or its part up to a stage. Where time is still that of the accepted solution, the size the integrator was given. Absent in a problem without [time] (D-157)
+    std::optional<double> dt{};
     std::int64_t gdim{};
     /// What the kernel wants of it; matrix and vector when absent. qp_state: once for each accepted solution, the new values of the fields the module declares in [[storage]]
     std::optional<std::string> out{};
+    /// The number of the step, from 0; a step that is tried again keeps it. Absent in a problem without [time] (D-157)
+    std::optional<std::int64_t> step{};
     /// Which term of the equation the kernel wants (D-134)
     std::optional<std::string> term{};
+    /// The time t of the solution and the coefficients in the block
     std::optional<double> time{};
     /// Fields this version does not know.
     json unknown = json::object();
@@ -264,12 +269,17 @@ struct FacetBatchMeta {
     std::optional<std::string> cell_type{};
     std::optional<std::vector<std::string>> coefficients{};
     std::int64_t dim{};
+    /// The time from the last accepted solution, whose values qp_state has, to this one: the size of the step, or its part up to a stage. Where time is still that of the accepted solution, the size the integrator was given. Absent in a problem without [time] (D-157)
+    std::optional<double> dt{};
     std::int64_t gdim{};
     bool interior{};
     /// What the kernel wants of it; both when absent
     std::optional<std::string> out{};
+    /// The number of the step, from 0; a step that is tried again keeps it. Absent in a problem without [time] (D-157)
+    std::optional<std::int64_t> step{};
     /// Which term of the equation the kernel wants (D-134)
     std::optional<std::string> term{};
+    /// The time t of the solution and the coefficients in the block
     std::optional<double> time{};
     /// Fields this version does not know.
     json unknown = json::object();
@@ -381,11 +391,14 @@ struct MeshMeta {
     /// Topological dimension
     std::int64_t dim{};
     std::optional<std::vector<MeshMetaFacetBlocksItem>> facet_blocks{};
+    /// Names of the tags of facets whose number is also that of a tag of cells with another name, as physical groups of Gmsh are numbered. A facet tag that is not here has its name in tag_names.
+    std::optional<std::map<std::string, std::string>> facet_tag_names{};
     /// Real coordinates per point; points are padded to 3 (D-077)
     std::int64_t gdim{};
     /// Non-conforming mesh: fem-mesh marks hanging faces (D-078)
     std::optional<bool> hanging_faces{};
     std::string node_ordering{};
+    /// Names of the tags of cells and facets, by their number.
     std::optional<std::map<std::string, std::string>> tag_names{};
 
     /// Reads and checks it; throws `schema.invalid`.

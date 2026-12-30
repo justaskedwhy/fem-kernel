@@ -42,10 +42,12 @@ class CellBatchMeta(Open):
     cell_type: str | None = None
     coefficients: list[str] | None = None
     dim: Annotated[int, _F(ge=0)]
+    dt: float | None = _F(default=None, description="The time from the last accepted solution, whose values qp_state has, to this one: the size of the step, or its part up to a stage. Where time is still that of the accepted solution, the size the integrator was given. Absent in a problem without [time] (D-157)")
     gdim: Annotated[int, _F(ge=0)]
     out: Literal["matrix", "vector", "qp_state"] | None = _F(default=None, description="What the kernel wants of it; matrix and vector when absent. qp_state: once for each accepted solution, the new values of the fields the module declares in [[storage]]")
+    step: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The number of the step, from 0; a step that is tried again keeps it. Absent in a problem without [time] (D-157)")
     term: Literal["dt2", "dt", "linear", "rest"] | None = _F(default=None, description="Which term of the equation the kernel wants (D-134)")
-    time: float | None = None
+    time: float | None = _F(default=None, description="The time t of the solution and the coefficients in the block")
 
 
 class CellBatchMetaArgumentsItem(Closed):
@@ -142,11 +144,13 @@ class FacetBatchMeta(Open):
     cell_type: str | None = None
     coefficients: list[str] | None = None
     dim: Annotated[int, _F(ge=0)]
+    dt: float | None = _F(default=None, description="The time from the last accepted solution, whose values qp_state has, to this one: the size of the step, or its part up to a stage. Where time is still that of the accepted solution, the size the integrator was given. Absent in a problem without [time] (D-157)")
     gdim: Annotated[int, _F(ge=0)]
     interior: bool
     out: Literal["matrix", "vector"] | None = _F(default=None, description="What the kernel wants of it; both when absent")
+    step: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The number of the step, from 0; a step that is tried again keeps it. Absent in a problem without [time] (D-157)")
     term: Literal["dt2", "dt", "linear", "rest"] | None = _F(default=None, description="Which term of the equation the kernel wants (D-134)")
-    time: float | None = None
+    time: float | None = _F(default=None, description="The time t of the solution and the coefficients in the block")
 
 
 class FacetBatchMetaArgumentsItem(Closed):
@@ -207,10 +211,11 @@ class MeshMeta(Closed):
     cell_blocks: list[MeshMetaCellBlocksItem]
     dim: Annotated[int, _F(ge=0, le=3)] = _F(description="Topological dimension")
     facet_blocks: list[MeshMetaFacetBlocksItem] | None = None
+    facet_tag_names: dict[Annotated[str, _F(pattern="^-?[0-9]+$")], str] | None = _F(default=None, description="Names of the tags of facets whose number is also that of a tag of cells with another name, as physical groups of Gmsh are numbered. A facet tag that is not here has its name in tag_names.")
     gdim: Annotated[int, _F(ge=1, le=3)] = _F(description="Real coordinates per point; points are padded to 3 (D-077)")
     hanging_faces: bool | None = _F(default=None, description="Non-conforming mesh: fem-mesh marks hanging faces (D-078)")
     node_ordering: str
-    tag_names: dict[Annotated[str, _F(pattern="^-?[0-9]+$")], str] | None = None
+    tag_names: dict[Annotated[str, _F(pattern="^-?[0-9]+$")], str] | None = _F(default=None, description="Names of the tags of cells and facets, by their number.")
 
 
 class MeshMetaCellBlocksItem(Closed):

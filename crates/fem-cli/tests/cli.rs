@@ -63,7 +63,7 @@ impl Project {
                 "core.constraints.apply",
                 "core.assemble.combination",
                 "core.assemble.action",
-                "core.assemble.rhs",
+                "core.assemble.load",
                 "core.vector.combine",
                 "core.linalg.solve",
             ],

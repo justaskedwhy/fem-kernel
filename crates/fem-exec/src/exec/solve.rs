@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 
-use fem_host::{CallOutput, InstanceId};
+use fem_host::{CallOutput, InstanceId, TimeStep};
 use fem_ids::ObjectId;
 use fem_plan::resolve::INITIAL;
 use fem_store::{StateSet, StepStage};
@@ -395,10 +395,16 @@ impl Run {
         let times = self.times.as_ref().expect("stepped");
         let l = &mut self.loads;
         l.k += 1;
-        self.t = match l.k == l.n {
+        let t = match l.k == l.n {
             true => times.end,
             false => times.start + l.k as f64 * times.dt0,
         };
+        self.host.set_step(Some(TimeStep {
+            t: self.t,
+            dt: t - self.t,
+            step: l.k - 1,
+        }));
+        self.t = t;
         Ok(Flow::Next)
     }
 
@@ -576,6 +582,11 @@ impl Run {
         self.forget_past();
         let sys = self.eng.system()?;
         let times = self.times.as_ref().expect("transient");
+        self.host.set_step(Some(TimeStep {
+            t: s.t,
+            dt: s.dt,
+            step: self.steps,
+        }));
         let (count, bytes) = (s.states.len(), sys.n() * 8);
         let state = self.eng.with_store_ctx("state", move |st, ctx| {
             StateSet::new(st, ctx, count, bytes, &Owner::Kernel("state")).map_err(store_err)
@@ -666,6 +677,11 @@ impl Run {
         let id = l
             .integrator
             .ok_or_else(|| blame(ErrorObject::new(codes::PLAN_PROBLEM, "not initialized"), m))?;
+        self.host.set_step(Some(TimeStep {
+            t,
+            dt,
+            step: self.steps,
+        }));
         let stage = self.eng.store().begin_step().map_err(store_err)?;
         let out = self.host.call(id, spec());
         let out = out.and_then(|o| self.finite_step(&o, m, t).map(|()| o));

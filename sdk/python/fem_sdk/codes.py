@@ -443,6 +443,8 @@ class warnings:
         module_warning = Code("host.module_warning", None)
         #: Service nesting reached three quarters of the limit
         nesting_deep = Code("host.nesting_deep", None)
+        #: A module was started again in development mode and something could not be brought over
+        reload_lost = Code("host.reload_lost", None)
 
 
     class linalg:
@@ -492,6 +494,8 @@ class warnings:
     class registry:
         #: A module's content hash changed since the last run of this problem
         hash_changed = Code("registry.hash_changed", None)
+        #: A module of --module-dir is used in place of the installed one with the same id
+        id_hidden = Code("registry.id_hidden", None)
         #: The conformance record is from an older major version of the suites
         suite_outdated = Code("registry.suite_outdated", None)
         #: Dev-mode module run without a lock entry
@@ -512,6 +516,8 @@ class warnings:
         resume_outputs = Code("store.resume_outputs", None)
         #: Objects are being spilled to disk
         spilling = Code("store.spilling", None)
+        #: A module kept something between calls that is not in the checkpoint the run goes on from
+        state_not_saved = Code("store.state_not_saved", None)
 
 
     class time:

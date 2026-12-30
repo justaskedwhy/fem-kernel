@@ -8,9 +8,9 @@ pub enum Shape {
     /// One number.
     Scalar,
     /// A vector of n components.
-    Vector(u8),
+    Vector(u32),
     /// An r x c matrix, stored row-major.
-    Matrix(u8, u8),
+    Matrix(u32, u32),
 }
 
 impl Shape {
@@ -28,7 +28,7 @@ impl Shape {
         if ncomp <= 1 {
             Shape::Scalar
         } else {
-            Shape::Vector(ncomp as u8)
+            Shape::Vector(ncomp as u32)
         }
     }
 

@@ -1,5 +1,6 @@
 //! Runs the JSON Schema validator and collects every problem at once.
 
+use crate::generated::problem::BcOn;
 use serde_json::Value;
 
 use crate::{Schema, Strictness};
@@ -21,6 +22,17 @@ pub struct Problem {
     pub help: Option<String>,
     /// For an unknown key: the key itself (its location is the key, not the value).
     pub key: Option<String>,
+}
+
+impl BcOn {
+    /// The tags, by name or number.
+    pub fn tags(&self) -> Vec<String> {
+        match self {
+            BcOn::String(s) => vec![s.clone()],
+            BcOn::Integer(n) => vec![n.to_string()],
+            BcOn::Array(all) => all.iter().map(ToString::to_string).collect(),
+        }
+    }
 }
 
 impl Problem {

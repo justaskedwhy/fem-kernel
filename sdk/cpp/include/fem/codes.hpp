@@ -435,6 +435,8 @@ inline constexpr Code lease_leak{"host.lease_leak"};
 inline constexpr Code module_warning{"host.module_warning"};
 /// Service nesting reached three quarters of the limit
 inline constexpr Code nesting_deep{"host.nesting_deep"};
+/// A module was started again in development mode and something could not be brought over
+inline constexpr Code reload_lost{"host.reload_lost"};
 }  // namespace host
 
 namespace linalg {
@@ -484,6 +486,8 @@ inline constexpr Code unchecked_params{"plan.unchecked_params"};
 namespace registry {
 /// A module's content hash changed since the last run of this problem
 inline constexpr Code hash_changed{"registry.hash_changed"};
+/// A module of --module-dir is used in place of the installed one with the same id
+inline constexpr Code id_hidden{"registry.id_hidden"};
 /// The conformance record is from an older major version of the suites
 inline constexpr Code suite_outdated{"registry.suite_outdated"};
 /// Dev-mode module run without a lock entry
@@ -504,6 +508,8 @@ inline constexpr Code high_usage{"store.high_usage"};
 inline constexpr Code resume_outputs{"store.resume_outputs"};
 /// Objects are being spilled to disk
 inline constexpr Code spilling{"store.spilling"};
+/// A module kept something between calls that is not in the checkpoint the run goes on from
+inline constexpr Code state_not_saved{"store.state_not_saved"};
 }  // namespace store
 
 namespace time {

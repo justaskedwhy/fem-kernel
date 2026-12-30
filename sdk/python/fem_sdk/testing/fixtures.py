@@ -53,7 +53,10 @@ def cell_batch(
     coefficients: Mapping[str, Any] | None = None,
     state: Mapping[str, Any] | None = None,
     out: str = "matrix",
+    term: str = "rest",
     time: float = 0.0,
+    dt: float | None = None,
+    step: int | None = None,
 ) -> pxf.CellBatch:
     """The cells of one block of a mesh, as the kernel gives them to a formulation
     module, with a Lagrange basis of order 1 or 2 and a rule for polynomials of
@@ -65,6 +68,11 @@ def cell_batch(
         points ``(n, gdim)``. In the cells they are interpolated, with gradients.
     state: name = values at the quadrature points, for ``[[storage]]`` fields. One
         number stands for all points.
+    out, term, time, dt, step: what a module finds in ``block.meta``. The kernel gives
+        dt and step only in a problem with ``[time]``.
+
+    As in the kernel, a value of one number has no axis of its own: ``(cells, points)``,
+    and ``(cells, points, 3)`` for a vector of three.
     """
     m = mesh(name)
     path = f"blocks/{block}/connectivity"
@@ -102,20 +110,21 @@ def cell_batch(
         nodal = np.asarray(v(points) if callable(v) else v, dtype=float)
         nodal = np.broadcast_to(nodal, (len(points),)) if nodal.ndim == 0 else nodal
         nodal = nodal.reshape(len(points), -1)[conn]
-        arrays[f"coefficients/{key}/values"] = np.einsum("qa,cak->cqk", shape, nodal)
-        arrays[f"coefficients/{key}/grads"] = np.einsum(
-            "qar,cak,cqrg->cqkg", slopes, nodal, jinv, optimize=True
-        )
+        at_points = np.einsum("qa,cak->cqk", shape, nodal)
+        grads = np.einsum("qar,cak,cqrg->cqkg", slopes, nodal, jinv, optimize=True)
+        arrays[f"coefficients/{key}/values"] = _scalar(at_points)
+        arrays[f"coefficients/{key}/grads"] = _scalar(grads)
     for key, v in (state or {}).items():
         s = np.asarray(v, dtype=float)
         s = np.broadcast_to(s, (n_cells, n_points, 1)) if s.ndim == 0 else s
-        arrays[f"qp_state/{key}"] = np.array(s.reshape(n_cells, n_points, -1))
-    meta = {
+        arrays[f"qp_state/{key}"] = _scalar(np.array(s.reshape(n_cells, n_points, -1)))
+    meta: dict[str, Any] = {
         "cell_block": block,
         "cell_type": cell,
         "dim": dim,
         "gdim": gdim,
         "time": time,
+        "term": term,
         "out": out,
         "coefficients": list(given),
         "arguments": [
@@ -123,8 +132,17 @@ def cell_batch(
             for role in (["test", "trial"] if out == "matrix" else ["test"])
         ],
     }
+    if dt is not None:
+        meta["dt"] = float(dt)
+    if step is not None:
+        meta["step"] = int(step)
     units = {k: "1" for k in arrays if k != "cells"}
     return pxf.CellBatch(arrays, meta, units)
+
+
+def _scalar(v: np.ndarray) -> np.ndarray:
+    """Without the axis of the components where there is only one."""
+    return v[:, :, 0] if v.shape[2] == 1 else v
 
 
 def _basis(table: Any, order: int) -> tuple[np.ndarray, np.ndarray]:

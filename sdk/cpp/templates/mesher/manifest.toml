@@ -1,6 +1,6 @@
 [capabilities]
 dims = [2]
-cell_types = ["quad"]
+cell_types = ["quad"]           # `fem test --examples` skips the examples on other cells
 max_order = 1
 
 # The params of the slot. The kernel checks them before the module starts.
@@ -9,13 +9,49 @@ type = "object"
 additionalProperties = false
 
 [parameters.properties.cells]
-description = "Cells along each side"
-type = "integer"
-minimum = 1
+description = "Cells along each side, or one count per axis"
 default = 8
+oneOf = [
+    { type = "integer", minimum = 1 },
+    { type = "array", items = { type = "integer", minimum = 1 }, minItems = 2, maxItems = 2 },
+]
 
-# What the [geometry] table of a problem may hold, checked like the params.
-# TODO: the sizes and shapes your mesher takes, each under [geometry.properties.<name>].
+# What the [geometry] table of a problem may hold, checked like the params. These are the
+# keys of the standard examples and of fem.ref.box_mesher.
+# TODO: the shapes and sizes your mesher takes.
 [geometry]
 type = "object"
 additionalProperties = false
+
+[geometry.properties.shape]
+description = "What to mesh"
+default = "square"
+type = "string"
+enum = ["square", "rectangle"]
+
+[geometry.properties.size]
+description = "One length for a square (default 1), else one per axis"
+oneOf = [
+    { "$ref" = "#/$defs/length" },
+    { type = "array", items = { "$ref" = "#/$defs/length" }, minItems = 2, maxItems = 2 },
+]
+
+[geometry.properties.origin]
+description = "The lower left corner; default 0"
+type = "array"
+items = { "$ref" = "#/$defs/length" }
+minItems = 2
+maxItems = 2
+
+[geometry."$defs".length]
+description = "A number in the problem's unit of length, or text such as \"1 m\""
+oneOf = [{ type = "number" }, { type = "string" }]
+
+# The names of the boundary parts and the number of cells, for `fem check`.
+[geometry.x-tags.default.shape]
+square = ["left", "right", "bottom", "top"]
+rectangle = ["left", "right", "bottom", "top"]
+
+[geometry.x-cells]
+count = "cells"
+default = { 2 = "quad" }

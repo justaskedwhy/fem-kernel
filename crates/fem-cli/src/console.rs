@@ -130,6 +130,11 @@ fn warning_counts(out: &Outcome) -> BTreeMap<&str, usize> {
     n
 }
 
+fn plural(n: usize, what: &str) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    format!("{n} {what}{s}")
+}
+
 /// `errors 0, warnings 3 (output.snapped x2, linalg.fallback)`.
 fn counts_line(errors: usize, warnings: &BTreeMap<&str, usize>) -> String {
     let codes = warnings.iter().map(|(c, n)| match n {
@@ -163,13 +168,23 @@ pub fn outcome(con: &Console, out: &Outcome, all: bool) {
     if con.level < 0 {
         diags.list.0.retain(|d| d.severity == Severity::Error);
     }
+    let ran = !matches!(out.status, Status::Planned | Status::PlanFailed);
     if con.json {
         for l in diags.json_lines() {
             con.diag("", l);
         }
     } else if !diags.list.0.is_empty() {
         let most = if all { usize::MAX } else { MOST_ERRORS };
-        con.diag(&diags.render_first(most), Value::Null);
+        let mut text = diags.render_first(most);
+        if ran {
+            // The end of a run counts them, with those of the run.
+            let (e, w) = diags.list.counts();
+            let (e, w) = (plural(e, "error"), plural(w, "warning"));
+            if let Some(rest) = text.trim_end().strip_suffix(&format!("{e}, {w}.")) {
+                text = format!("{}\n", rest.trim_end());
+            }
+        }
+        con.diag(&text, Value::Null);
     }
     con.warnings(&out.warnings);
     for e in &out.errors {
@@ -205,7 +220,6 @@ pub fn outcome(con: &Console, out: &Outcome, all: bool) {
         for r in &out.expect {
             println!("expect {r}");
         }
-        let ran = !matches!(out.status, Status::Planned | Status::PlanFailed);
         if con.level >= 0 && ran {
             if let Some(d) = &out.run_dir {
                 print!("{}", tools::key_results(d));

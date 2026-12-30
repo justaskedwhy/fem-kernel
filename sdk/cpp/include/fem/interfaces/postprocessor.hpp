@@ -29,6 +29,8 @@ struct RunOut : Out {
     void fields(const std::vector<fem::Field>& v) { Out::set("fields", std::vector<fem::Object>(v.begin(), v.end())); }
     /// `indicator`: ErrorIndicator?.
     void indicator(fem::ErrorIndicator v) { Out::set("indicator", std::move(v)); }
+    /// `scalar_units`: Params?.
+    void scalar_units(const std::map<std::string, double>& v) { Out::value("scalar_units", v); }
     /// `scalars`: Scalars.
     void scalars(const std::map<std::string, double>& v) { Out::value("scalars", v); }
 };
@@ -38,9 +40,9 @@ struct RunOut : Out {
 /// The base of postprocessor modules: Fields, scalars and error indicators from a solution.
 class Postprocessor : public Module {
 public:
-    /// Called for every field at every output time. scalars go to run.json and to [expect]; indicator is an error per cell, for refinement. Required.
+    /// Called for every field at every output time. scalars go to run.json and to [expect], and scalar_units may give the unit of each by its name, for people; indicator is an error per cell, for refinement. Required.
     /// Inputs: mesh (Mesh), solution (Solution), space (DofMap?).
-    /// Outputs: fields (Field[]), indicator (ErrorIndicator?), scalars (Scalars).
+    /// Outputs: fields (Field[]), indicator (ErrorIndicator?), scalar_units (Params?), scalars (Scalars).
     virtual void run(Ctx& ctx, const postprocessor::RunIn& in, postprocessor::RunOut& out) = 0;
 
     const InterfaceSpec& interface() const final;

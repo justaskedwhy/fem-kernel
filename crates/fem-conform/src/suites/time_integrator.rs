@@ -393,15 +393,26 @@ fn order_ode(cx: &mut Ctx) -> R {
             "decay" => (-1.0f64).exp(),
             _ => 3.0f64.cos(),
         };
-        let mut e = Vec::new();
-        for n in [32, 64] {
+        let (coarse, fine) = halved(|n| {
             let mut p = small(cx, case, name, 1.0 / f64::from(n));
             outputs(&mut p, &[1.0]);
             let u = end_of(cx, &p)?;
-            e.push(largest(&u.iter().map(|u| u - exact).collect::<Vec<_>>()));
-        }
-        falls(e[0], e[1], order, tol, name)
+            Ok(largest(&u.iter().map(|u| u - exact).collect::<Vec<_>>()))
+        })?;
+        falls(coarse, fine, order, tol, name)
     })
+}
+
+/// The errors with `n` steps and with twice as many. The order that they
+/// show is that of the scheme only for small steps: RK4 on u'' = -9u shows
+/// 4.28 from 32 to 64 steps and 4.09 from 128 to 256. A scheme of high order is
+/// near rounding by then, so its errors with fewer steps are taken.
+fn halved(mut error: impl FnMut(u32) -> R<f64>) -> R<(f64, f64)> {
+    let (coarse, fine) = (error(64)?, error(128)?);
+    match fine > 1e-10 {
+        true => Ok((fine, error(256)?)),
+        false => Ok((coarse, fine)),
+    }
 }
 
 fn order_pde(cx: &mut Ctx) -> R {
@@ -493,4 +504,47 @@ fn caputo(cx: &mut Ctx) -> R {
         cx.metrics.insert("caputo.error".into(), e[1]);
         falls(e[0], e[1], order, tol, "the Caputo equation")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The error at t = 1 of a Runge-Kutta scheme with `stages` = `order`
+    /// (its stability function is the start of the series of exp) on
+    /// u'' = -9u, u(0) = 1, u'(0) = 0.
+    fn runge_kutta(order: u32, n: u32) -> f64 {
+        let h = 1.0 / f64::from(n);
+        let (mut u, mut v) = (1.0, 0.0);
+        for _ in 0..n {
+            let (mut du, mut dv) = (u, v);
+            for k in 1..=order {
+                let c = h / f64::from(k);
+                (du, dv) = (c * dv, -9.0 * c * du);
+                u += du;
+                v += dv;
+            }
+        }
+        (u - 3.0f64.cos()).abs()
+    }
+
+    #[test]
+    fn a_correct_runge_kutta_scheme_shows_its_order() {
+        for order in 2..=6 {
+            let (a, b) = halved(|n| Ok(runge_kutta(order, n))).unwrap();
+            let r = falls(a, b, order.into(), 0.2, "oscillation");
+            assert!(r.is_ok(), "order {order}: {} {r:?}", (a / b).log2());
+            // And no other.
+            let r = falls(a, b, f64::from(order) + 1.0, 0.2, "oscillation");
+            assert!(r.is_err() || b < 1e-13, "order {order}: {a:e} {b:e}");
+        }
+        let steps = [16, 32, 64, 128, 256];
+        let e = steps.map(|n| runge_kutta(4, n));
+        println!(
+            "{:?}",
+            e.windows(2)
+                .map(|w| (w[0] / w[1]).log2())
+                .collect::<Vec<_>>()
+        );
+    }
 }

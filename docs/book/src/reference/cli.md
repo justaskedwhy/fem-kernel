@@ -25,7 +25,7 @@ plans and runs a problem file, and checks its `[expect]`.
 | `--keep-intermediates` | writes the inputs and outputs of every module call to `objects/`, for `fem replay` |
 | `--deny-warnings` | warnings of the plan are errors |
 | `--all` | shows every error of the problem file, not just the first 20 |
-| `--module-dir <DIR>` | searches this folder for modules first; a relative one counts from the current folder |
+| `--module-dir <DIR>` | searches this folder for modules first, before `modules/` of the project: with the same id, the one here runs, and a line says so. A relative one counts from the current folder |
 | `--project <DIR>` | the folder with `runs/`, `modules/` and `modules.lock`; the one of the problem file otherwise |
 
 At the end it prints the checks of `[expect]`, the values of the postprocessors, the solvers

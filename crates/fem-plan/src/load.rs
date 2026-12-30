@@ -183,6 +183,26 @@ fn parse(file: &str, raw: &str, d: &mut Diags) -> Option<Table> {
     None
 }
 
+/// `[units] system = "SI"` in the case that the schema has. The text keeps
+/// its length, so that places in it stay right.
+fn system_in_lower_case(text: &str, table: &Table) -> Option<String> {
+    let name = table.get("units")?.get("system")?.as_str()?;
+    let low = name.to_ascii_lowercase();
+    if low == name || !["si", "nondimensional"].contains(&low.as_str()) {
+        return None;
+    }
+    let is_it = |at: usize| {
+        let before = text[..at].trim_end_matches(['"', '\'']).trim_end();
+        let key = before.strip_suffix('=').map(str::trim_end);
+        key.is_some_and(|k| k.ends_with("system"))
+    };
+    let at = text
+        .match_indices(name)
+        .map(|(at, _)| at)
+        .find(|at| is_it(*at))?;
+    Some(format!("{}{low}{}", &text[..at], &text[at + name.len()..]))
+}
+
 /// The file `problem` over the files it includes, with the `--set` values
 /// in it.
 fn merge(problem: &Path, raw: &str, table: &Table, set: &[String], d: &mut Diags) -> Table {
@@ -255,6 +275,13 @@ fn misplaced(diags: &mut Diagnostics, text: &str, dir: &Path, opts: &PlanOptions
         let Some((at, key)) = x.path.rsplit_once('.') else {
             continue;
         };
+        let in_field = at.strip_prefix("fields.").is_some_and(|f| !f.contains('.'));
+        if in_field && ["use", "element"].contains(&key) {
+            // What the README of an element module looks like it asks for.
+            x.suggestion = None;
+            x.help = Some("an element is chosen with `space = { element = \"...\" }`".into());
+            continue;
+        }
         let pointer = at.replace('[', "/").replace(']', "").replace('.', "/");
         let slot = doc.pointer(&format!("/{pointer}"));
         let Some(use_) = slot.and_then(|s| s["use"].as_str()) else {
@@ -274,7 +301,8 @@ fn misplaced(diags: &mut Diagnostics, text: &str, dir: &Path, opts: &PlanOptions
         let Ok(m) = registry.resolve(use_) else {
             continue;
         };
-        if m.manifest.parameters["properties"].get(key).is_some() {
+        let params = m.manifest.parameters.get("properties");
+        if params.is_some_and(|p| p.get(key).is_some()) {
             x.suggestion = Some(format!("did you mean `params.{key}`?"));
             x.help = Some(format!("`{key}` is a param of {}", m.id));
         }
@@ -298,20 +326,25 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
     };
     let dir = folder_of(&opts.problem);
     let mut d = Diags::new(Sources::one(&file, &raw));
-    let Some(table) = parse(&file, &raw, &mut d) else {
+    let Some(mut table) = parse(&file, &raw, &mut d) else {
         return Err(d);
     };
     let includes = includes_of(&table);
     let plain = includes.is_empty() && opts.overrides.is_empty();
     let text = if plain {
-        raw.clone()
+        let low = system_in_lower_case(&raw, &table);
+        if let Some(t) = low.as_ref().and_then(|t| t.parse().ok()) {
+            table = t;
+        }
+        low.unwrap_or_else(|| raw.clone())
     } else {
         let mut merged = merge(&opts.problem, &raw, &table, &opts.overrides, &mut d);
         let sources = d.sources.files.clone();
         let sources = sources.iter().map(|(_, t)| t.as_str());
         let sources: Vec<&str> = sources.filter(|s| !s.is_empty()).collect();
         mixed::expand(&mut merged, &sources, &mut d);
-        toml::to_string(&merged).unwrap_or_default()
+        let text = toml::to_string(&merged).unwrap_or_default();
+        system_in_lower_case(&text, &merged).unwrap_or(text)
     };
     if d.has_errors() {
         return Err(d);

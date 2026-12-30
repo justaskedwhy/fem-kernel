@@ -9,7 +9,16 @@
 //! the norm of the whole gradient, so they have no unit and a tolerance of
 //! 0.05 is five percent.
 //!
-//! The averages stay within the cells of one tag: across the border of two
+//! Averages at the nodes are better than the gradient itself for linear
+//! elements only. For order 2 the gradient is wrong at a node by the same amount from all
+//! sides (in 1D by the ends of a Legendre polynomial, which is even), so the
+//! average is as wrong and the estimate tends to nothing. From order 2 on, the
+//! smoother gradient is therefore a polynomial, one order above that of the
+//! elements, fitted to the gradient at Gauss points of the cell and its
+//! neighbours, after O. C. Zienkiewicz and J. Z. Zhu, "The superconvergent patch recovery
+//! and a posteriori error estimates", Int. J. Numer. Meth. Engng. 33 (1992).
+//!
+//! Both stay within the cells of one tag: across the border of two
 //! materials the gradient may well jump.
 
 // Module errors are ErrorObjects, the wire type (D-096).
@@ -38,6 +47,171 @@ struct Tables {
     /// Both at the points of the rule.
     points: (BasisTable, BasisTable),
     weights: Vec<f64>,
+    /// Both at the points where the gradient is best, for the patches.
+    best: (BasisTable, BasisTable),
+}
+
+/// The gradient at the best points of a cell: where they are, and the
+/// gradients of all components.
+type Samples = Vec<([f64; 3], Vec<[f64; 3]>)>;
+
+/// A polynomial in the coordinates of a cell, scaled to the patch around it.
+struct Patch {
+    center: [f64; 3],
+    axes: Vec<[f64; 3]>,
+    size: f64,
+    /// Exponents of the terms.
+    terms: Vec<[i32; 3]>,
+    /// A number for every term, component and direction.
+    c: Vec<f64>,
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The products of coordinates up to `degree`: in each, or (not `tensor`) of
+/// all together.
+fn terms(dim: usize, degree: i32, tensor: bool) -> Vec<[i32; 3]> {
+    let top = |d: usize| if d < dim { degree } else { 0 };
+    let mut out = Vec::new();
+    for i in 0..=top(0) {
+        for j in 0..=top(1) {
+            for k in 0..=top(2) {
+                if tensor || i + j + k <= degree {
+                    out.push([i, j, k]);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Solves `a x = b` for a symmetric positive definite `a` with `n` rows and
+/// for `m` right sides; false when it is singular.
+fn cholesky(a: &mut [f64], b: &mut [f64], n: usize, m: usize) -> bool {
+    for i in 0..n {
+        let whole = a[i * n + i];
+        for j in 0..=i {
+            let sum: f64 = (0..j).map(|k| a[i * n + k] * a[j * n + k]).sum();
+            let v = a[i * n + j] - sum;
+            if i > j {
+                a[i * n + j] = v / a[j * n + j];
+            } else if v > 1e-10 * whole {
+                a[i * n + i] = v.sqrt();
+            } else {
+                return false;
+            }
+        }
+    }
+    for c in 0..m {
+        for i in 0..n {
+            let sum: f64 = (0..i).map(|k| a[i * n + k] * b[k * m + c]).sum();
+            b[i * m + c] = (b[i * m + c] - sum) / a[i * n + i];
+        }
+        for i in (0..n).rev() {
+            let sum: f64 = (i + 1..n).map(|k| a[k * n + i] * b[k * m + c]).sum();
+            b[i * m + c] = (b[i * m + c] - sum) / a[i * n + i];
+        }
+    }
+    true
+}
+
+impl Patch {
+    /// The least-squares fit of `degree`, or of a lower one when the patch
+    /// has too few points.
+    fn fit(
+        corners: &[[f64; 3]],
+        samples: &[&Samples],
+        dim: usize,
+        degree: u8,
+        tensor: bool,
+    ) -> Patch {
+        let mut center = [0.0; 3];
+        for x in corners {
+            (0..3).for_each(|d| center[d] += x[d] / corners.len() as f64);
+        }
+        let from = |x: &[f64; 3]| [0, 1, 2].map(|d| x[d] - center[d]);
+        // Directions in the cell, for one on a surface in space too.
+        let mut axes: Vec<[f64; 3]> = Vec::new();
+        for x in corners {
+            let mut a = from(x);
+            let long = dot(a, a).sqrt();
+            for e in &axes {
+                let c = dot(a, *e);
+                (0..3).for_each(|d| a[d] -= c * e[d]);
+            }
+            let left = dot(a, a).sqrt();
+            if axes.len() < dim && left > 1e-6 * long {
+                axes.push(a.map(|v| v / left));
+            }
+        }
+        let points = || samples.iter().flat_map(|s| s.iter());
+        let far = points().map(|(x, _)| dot(from(x), from(x)));
+        let size = far.fold(0.0, f64::max).sqrt();
+        let nc = points().next().map_or(0, |(_, g)| g.len());
+        let mut patch = Patch {
+            center,
+            axes,
+            size,
+            terms: Vec::new(),
+            c: Vec::new(),
+        };
+        for degree in (0..=i32::from(degree)).rev() {
+            patch.terms = terms(dim, degree, tensor);
+            let (n, m) = (patch.terms.len(), 3 * nc);
+            if points().count() < n {
+                continue;
+            }
+            let (mut a, mut b) = (vec![0.0; n * n], vec![0.0; n * m]);
+            for (x, g) in points() {
+                let t = patch.at(x);
+                for i in 0..n {
+                    for j in 0..n {
+                        a[i * n + j] += t[i] * t[j];
+                    }
+                    for (b, g) in b[i * m..].iter_mut().zip(g.as_flattened()) {
+                        *b += t[i] * g;
+                    }
+                }
+            }
+            if cholesky(&mut a, &mut b, n, m) {
+                patch.c = b;
+                break;
+            }
+        }
+        patch
+    }
+
+    /// The terms at a point.
+    fn at(&self, x: &[f64; 3]) -> Vec<f64> {
+        let d = [0, 1, 2].map(|d| (x[d] - self.center[d]) / self.size);
+        let mut y = [0.0; 3];
+        for (y, a) in y.iter_mut().zip(&self.axes) {
+            *y = dot(d, *a);
+        }
+        let one = |e: &[i32; 3]| (0..3).map(|k| y[k].powi(e[k])).product();
+        self.terms.iter().map(one).collect()
+    }
+
+    /// The gradients of all components at a point.
+    fn gradient(&self, x: &[f64; 3], out: &mut [[f64; 3]]) {
+        let t = self.at(x);
+        let m = 3 * out.len();
+        for (k, o) in out.as_flattened_mut().iter_mut().enumerate() {
+            *o = t
+                .iter()
+                .enumerate()
+                .map(|(i, t)| t * self.c[i * m + k])
+                .sum();
+        }
+    }
+}
+
+/// The point `q` of a table on a cell with these nodes.
+fn place_of(geometry: &BasisTable, q: usize, x: &[[f64; 3]]) -> [f64; 3] {
+    let at = |d: usize| -> f64 { (0..x.len()).map(|i| geometry.value(q, i) * x[i][d]).sum() };
+    [0, 1, 2].map(at)
 }
 
 /// Points and weights of a block's cells with everything needed there.
@@ -46,6 +220,8 @@ struct Block<'a> {
     conn: &'a [i32],
     tags: Option<&'a [i32]>,
     width: usize,
+    /// Squares and cubes: polynomials of one degree in each coordinate.
+    tensor: bool,
 }
 
 impl Block<'_> {
@@ -94,7 +270,6 @@ fn gradient(
             a[0] * b[1] - a[1] * b[0],
         ]
     };
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let co = [cross(g[1], g[2]), cross(g[2], g[0]), cross(g[0], g[1])];
     let det = dot(g[0], co[0]);
     if !(det > 0.0 && det.is_finite()) {
@@ -135,6 +310,7 @@ impl Module for Zz {
         let reg = RefCellRegistry::builtin();
         let mut blocks = Vec::new();
         let mut first = 0;
+        let mut top = 1;
         let list = mesh.meta()["cell_blocks"].as_array();
         for (b, m) in list.into_iter().flatten().enumerate() {
             let name = m["cell_type"].as_str().unwrap_or_default();
@@ -156,8 +332,13 @@ impl Module for Zz {
                     refcell.name
                 ))
             })?;
+            top = top.max(order);
             let basis = Lagrange::on(refcell.clone(), order).map_err(wrong)?;
             let rule = fem_quadrature::rule(&refcell.name, 2 * order)
+                .ok_or_else(|| wrong(format!("no quadrature rule for {}", refcell.name)))?;
+            // With as many points per direction as the order, the gradient of a
+            // solution on quadrilaterals is one order better there.
+            let best = fem_quadrature::rule(&refcell.name, 2 * order - 1)
                 .ok_or_else(|| wrong(format!("no quadrature rule for {}", refcell.name)))?;
             let both = |x: &[[f64; 3]]| {
                 let (mut g, mut b) = (BasisTable::default(), BasisTable::default());
@@ -171,10 +352,12 @@ impl Module for Zz {
                     nodes: both(&basis.layout().points)?,
                     points: both(&rule.points)?,
                     weights: rule.weights,
+                    best: both(&best.points)?,
                 },
                 conn,
                 tags: mesh.has(&tags).then(|| mesh.i32(&tags)).transpose()?,
                 width,
+                tensor: matches!(refcell.shape(), "quad" | "hex"),
             });
         }
         // The averages: sums of gradients by dof and tag, and of sizes.
@@ -233,6 +416,30 @@ impl Module for Zz {
                 *a = a.map(|x| x / s);
             }
         }
+        // From order 2 on: the cells around each cell, and the gradients there.
+        let mut around: Vec<Vec<usize>> = Vec::new();
+        let mut samples: Vec<Samples> = Vec::new();
+        if top > 1 {
+            around.resize(place.len(), Vec::new());
+            cell = 0;
+            for b in &blocks {
+                let on = (&b.tables.best.0, &b.tables.best.1);
+                for c in 0..b.len() {
+                    cx.stop().at(cell)?;
+                    let (x, v) = (corners(b, c), values(cell));
+                    for d in dofs.cell(cell) {
+                        around[place[&(*d, b.tag(c))]].push(cell);
+                    }
+                    let mut one = Vec::with_capacity(on.0.npts);
+                    for q in 0..on.0.npts {
+                        gradient(on, q, &x, &v, dims, &mut grad).ok_or_else(|| flat(cell))?;
+                        one.push((place_of(on.0, q, &x), grad.clone()));
+                    }
+                    samples.push(one);
+                    cell += 1;
+                }
+            }
+        }
         // The difference in every cell, and the whole gradient.
         let mut errors = Vec::with_capacity(cell);
         let mut whole = 0.0;
@@ -247,15 +454,35 @@ impl Module for Zz {
                     .iter()
                     .map(|d| place[&(*d, b.tag(c))] * nc)
                     .collect();
+                let patch = (top > 1).then(|| {
+                    let near = at.iter().flat_map(|k| &around[k / nc]).copied();
+                    let mut near: Vec<usize> = near.collect();
+                    near.sort_unstable();
+                    near.dedup();
+                    let near: Vec<&Samples> = near.iter().map(|c| &samples[*c]).collect();
+                    Patch::fit(&x, &near, dims.0, top + 1, b.tensor)
+                });
+                let mut mean = vec![[0.0; 3]; nc];
                 let mut sum = 0.0;
                 for (q, w) in t.weights.iter().enumerate() {
                     let on = (&t.points.0, &t.points.1);
                     let s = gradient(on, q, &x, &v, dims, &mut grad).ok_or_else(|| flat(cell))?;
-                    for (k, g) in grad.iter().enumerate() {
+                    match &patch {
+                        Some(p) => p.gradient(&place_of(on.0, q, &x), &mut mean),
+                        None => {
+                            for (k, mean) in mean.iter_mut().enumerate() {
+                                *mean = [0, 1, 2].map(|d| {
+                                    let of = |(i, a): (usize, &usize)| {
+                                        on.1.value(q, i) * smooth[a + k][d]
+                                    };
+                                    at.iter().enumerate().map(of).sum()
+                                });
+                            }
+                        }
+                    }
+                    for (g, mean) in grad.iter().zip(&mean) {
                         for d in 0..3 {
-                            let of = |(i, a): (usize, &usize)| on.1.value(q, i) * smooth[a + k][d];
-                            let mean: f64 = at.iter().enumerate().map(of).sum();
-                            sum += w * s * (mean - g[d]).powi(2);
+                            sum += w * s * (mean[d] - g[d]).powi(2);
                             whole += w * s * g[d].powi(2);
                         }
                     }

@@ -10,7 +10,8 @@
 //! ```
 //!
 //! Physical groups of the highest dimension become cell tags, those one
-//! dimension lower become facet tags; both keep their names. Node numbers
+//! dimension lower become facet tags; both keep their names and their
+//! numbers, so `ds(7)` is over the physical curve 7. Node numbers
 //! stay in Gmsh's order, which the kernel converts (D-017).
 
 // Module errors are ErrorObjects, the wire type (D-096).
@@ -80,38 +81,35 @@ fn dimension(m: &Msh) -> Res<i32> {
     )))
 }
 
-/// Tag of each physical group by (dimension, number), and names by tag.
-type Tags = (BTreeMap<(i32, i32), i32>, serde_json::Map<String, Value>);
+/// Names by tag, of the cells and of the facets. A tag has the number of its
+/// physical group, which repeats between dimensions.
+type Tags = [serde_json::Map<String, Value>; 2];
 
-/// The tags of cells of dimension `dim` and their facets. Physical numbers
-/// repeat between dimensions, tags must not.
+/// The tags of cells of dimension `dim` and of their facets.
 fn tags(m: &Msh, dim: i32) -> Tags {
-    let mut ids: BTreeMap<(i32, i32), i32> = BTreeMap::new();
-    let mut names = serde_json::Map::new();
-    for d in [dim - 1, dim] {
+    [dim, dim - 1].map(|d| {
+        let mut names = serde_json::Map::new();
         let groups = m.groups.iter().filter(|(k, _)| k.0 == d);
         let mut all: Vec<i32> = groups.flat_map(|(_, g)| g.clone()).collect();
         all.sort_unstable();
         all.dedup();
         for g in all {
-            let id = ids.len() as i32 + 1;
-            ids.insert((d, g), id);
             let name = m.names.get(&(d, g)).cloned();
             let name = name.unwrap_or_else(|| match d == dim {
                 true => format!("cells_{g}"),
                 false => format!("facets_{g}"),
             });
-            names.insert(id.to_string(), json!(name));
+            names.insert(g.to_string(), json!(name));
         }
-    }
-    (ids, names)
+        names
+    })
 }
 
 /// `check`: what the mesh will have, from the file without its elements'
 /// nodes.
 fn preview(m: &Msh, dim: i32, unit: &str) -> Value {
     let types = types();
-    let (ids, mut names) = tags(m, dim);
+    let mut names = tags(m, dim);
     let mut on = [serde_json::Map::new(), serde_json::Map::new()];
     let mut cells: Vec<&str> = Vec::new();
     for b in m.blocks.iter().filter(|b| b.count > 0) {
@@ -123,8 +121,8 @@ fn preview(m: &Msh, dim: i32, unit: &str) -> Value {
         let (Some(g), 0..=1) = (first, k) else {
             continue;
         };
-        let id = ids[&(b.dim, *g)].to_string();
-        if let Some(name) = names.remove(&id) {
+        let id = g.to_string();
+        if let Some(name) = names[k as usize].remove(&id) {
             on[k as usize].insert(id, name);
         }
     }
@@ -138,9 +136,17 @@ fn preview(m: &Msh, dim: i32, unit: &str) -> Value {
         }
     }
     let [cell, facet] = on;
+    // Only the name counts of a group that nothing is in.
+    let [mut unused, facets] = names;
+    for (id, name) in facets {
+        match unused.contains_key(&id) {
+            true => unused.insert(format!("facets {id}"), name),
+            false => unused.insert(id, name),
+        };
+    }
     let mut out = json!({
         "dim": dim, "length_unit": unit, "cell_types": cells,
-        "tags": {"cells": cell, "facets": facet, "unused": names},
+        "tags": {"cells": cell, "facets": facet, "unused": unused},
     });
     if !m.nodes.is_empty() {
         out["bounds"] = json!(bounds);
@@ -156,7 +162,7 @@ fn preview(m: &Msh, dim: i32, unit: &str) -> Value {
 fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> Res<Out> {
     let types = types();
     let dim = dimension(m)?;
-    let (ids, names) = tags(m, dim);
+    let names = tags(m, dim);
     let file_index: HashMap<u64, usize> =
         m.nodes.iter().enumerate().map(|(i, n)| (n.0, i)).collect();
     if file_index.len() != m.nodes.len() {
@@ -198,7 +204,7 @@ fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> R
                 all.push((b.dim, b.entity));
             }
         }
-        let tag = groups.first().map_or(0, |g| ids[&(b.dim, *g)]);
+        let tag = groups.first().copied().unwrap_or(0);
         let to = blocks[(dim - b.dim) as usize].entry(b.ty).or_default();
         let mut conn = Vec::with_capacity(b.nodes.len());
         for (i, n) in b.nodes.iter().enumerate() {
@@ -219,7 +225,7 @@ fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> R
     for (groups, entities) in shared {
         let d = entities[0].0;
         let name = |g: &i32| {
-            let name = &names[&ids[&(d, *g)].to_string()];
+            let name = &names[(dim - d) as usize][&g.to_string()];
             format!("{name} (group {g})")
         };
         let all: Vec<String> = groups.iter().map(name).collect();
@@ -241,10 +247,22 @@ fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> R
             .map(|t| json!({"cell_type": types[t].0, "order": types[t].1}))
             .collect()
     };
-    let meta = json!({
+    // Facets whose number cells have too, with another name.
+    let [mut names, mut facet_names] = names;
+    facet_names.retain(|id, name| {
+        let new = !names.contains_key(id);
+        if new {
+            names.insert(id.clone(), name.clone());
+        }
+        !new && names[id] != *name
+    });
+    let mut meta = json!({
         "dim": dim, "gdim": gdim, "node_ordering": "gmsh",
         "cell_blocks": list(&blocks[0]), "facet_blocks": list(&blocks[1]), "tag_names": names,
     });
+    if !facet_names.is_empty() {
+        meta["facet_tag_names"] = json!(facet_names);
+    }
     let mut out = Out::new("Mesh", meta).f64("points", &[points.len() / 3, 3], Some(unit), points);
     let [cells, facets] = blocks;
     for (kind, tags, list) in [("blocks", "cell_tags", cells), ("facets", "tags", facets)] {
@@ -466,14 +484,12 @@ $EndElements
             let meta = m.meta();
             assert_eq!((&meta["dim"], &meta["gdim"]), (&json!(2), &json!(2)));
             assert_eq!(meta["node_ordering"], "gmsh");
-            assert_eq!(
-                meta["tag_names"],
-                json!({"1": "left", "2": "right side", "3": "plate"})
-            );
+            assert_eq!(meta["tag_names"], json!({"1": "plate", "2": "right side"}));
+            assert_eq!(meta["facet_tag_names"], json!({"1": "left"}));
             assert_eq!(m.unit("points"), Some("mm"));
             assert_eq!(m.shape("points").unwrap(), [4, 3]);
             assert_eq!(m.i32("blocks/0/connectivity").unwrap(), [0, 1, 2, 0, 2, 3]);
-            assert_eq!(m.i32("blocks/0/cell_tags").unwrap(), [3, 3]);
+            assert_eq!(m.i32("blocks/0/cell_tags").unwrap(), [1, 1]);
             // The untagged bottom side is left out.
             assert_eq!(m.i32("facets/0/connectivity").unwrap(), [3, 0, 1, 2]);
             assert_eq!(m.i32("facets/0/tags").unwrap(), [1, 2]);
@@ -512,8 +528,26 @@ $EndElements
             let r = read(&std::fs::read(format!("{dir}{file}")).unwrap(), json!({}));
             let r = r.unwrap();
             let names = r.output("mesh").meta()["tag_names"].clone();
-            assert_eq!(names, json!({"1": "c", "2": "a", "3": "all"}), "{file}");
+            assert_eq!(names, json!({"1": "a", "2": "all", "3": "c"}), "{file}");
         }
+    }
+
+    /// `ds(12)` in a problem file is over the physical curve 12.
+    #[test]
+    fn tags_are_the_numbers_of_the_physical_groups() {
+        let t = SQUARE.replace("1 1 \"left\"", "1 12 \"left\"");
+        let t = t.replace("2 1 \"plate\"", "2 40 \"plate\"");
+        let t = t.replace("1 0 0 0 1 1 0 1 1 0\n$End", "1 0 0 0 1 1 0 1 40 0\n$End");
+        let t = t.replace("1 0 0 0 0 1 0 1 1 0", "1 0 0 0 0 1 0 1 12 0");
+        let r = read(t.as_bytes(), json!({})).unwrap();
+        let m = r.output("mesh");
+        let names = json!({"2": "right side", "12": "left", "40": "plate"});
+        assert_eq!(m.meta()["tag_names"], names);
+        assert_eq!(m.meta().get("facet_tag_names"), None);
+        assert_eq!(m.i32("facets/0/tags").unwrap(), [12, 2]);
+        assert_eq!(m.i32("blocks/0/cell_tags").unwrap(), [40, 40]);
+        // The 3-node triangle has the name that the box mesher gives it.
+        assert_eq!(m.meta()["cell_blocks"][0]["cell_type"], "tri");
     }
 
     /// Only one tag fits a cell: the user hears of the group that lost it.
@@ -544,7 +578,7 @@ $EndElements
             assert_eq!(r.json["problems"], json!([]));
             let want = json!({
                 "dim": 2, "gdim": 2, "length_unit": "mm", "cell_types": ["tri"],
-                "tags": {"cells": {"3": "plate"},
+                "tags": {"cells": {"1": "plate"},
                          "facets": {"1": "left", "2": "right side"}, "unused": {}},
                 "bounds": [[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
             });
@@ -553,7 +587,7 @@ $EndElements
         // The second group of the only surface has no cell.
         let two = SQUARE.replace("1 0 0 0 1 1 0 1 1 0\n$End", "1 0 0 0 1 1 0 2 1 7 0\n$End");
         let r = read(two.as_bytes(), json!({"check": true})).unwrap();
-        assert_eq!(r.json["mesh"]["tags"]["unused"], json!({"4": "cells_7"}));
+        assert_eq!(r.json["mesh"]["tags"]["unused"], json!({"7": "cells_7"}));
         let r = read(b"solid part", json!({"check": true})).unwrap();
         let p = &r.json["problems"][0];
         assert_eq!(p["at"], "geometry.files");
