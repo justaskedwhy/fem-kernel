@@ -10,9 +10,12 @@ ev_new = (ev + r eps) / (1 + r) with r = dt / tau.
 Strains are written as three numbers, (xx, yy, 2 xy).
 """
 
+from typing import Any
+
 import numpy as np
 
-from fem_sdk import Module
+from fem_sdk import Module, pxf
+from fem_sdk.typing import Ctx, LocalCall
 
 mod = Module.from_manifest(__file__)
 
@@ -21,7 +24,7 @@ SHEAR = np.diag([2.0, 2, 1])  # 2 mu eps from (xx, yy, 2 xy) is mu * SHEAR
 
 
 @mod.local
-def local(ctx, call):
+def local(ctx: Ctx, call: LocalCall) -> dict[str, Any]:
     b, p = call.inputs.block, call.params
     w = b.weights * b.detj  # (cells, points)
     # The time since the last accepted solution. A problem without [time] has none: then nothing
@@ -47,7 +50,7 @@ def local(ctx, call):
     return {"vectors": np.einsum("cq,cqsi,cqs->ci", w, B, sigma)}
 
 
-def strain_matrix(b, shape):
+def strain_matrix(b: pxf.CellBatch, shape: tuple[int, ...]) -> np.ndarray:
     """The strain of every basis function, (cells, points, 3, functions). The functions go node
     by node: x of node 0, y of node 0, x of node 1, ..."""
     grads = np.einsum("qir,cqrg->cqig", b["basis/u/derivs"], b.jinv)

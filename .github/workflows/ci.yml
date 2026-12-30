@@ -138,7 +138,7 @@ jobs:
         run: pytest
       - name: lint
         working-directory: sdk/python
-        run: ruff check . && ruff format --check . && mypy fem_sdk
+        run: ruff check . && ruff format --check . && mypy fem_sdk && pyright examples
       - name: test the examples
         run: |
           for e in sdk/python/examples/*/; do (cd "$e" && python3 -m pytest -q); done
