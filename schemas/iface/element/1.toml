@@ -33,10 +33,95 @@ Order 2, with the vertices and edges of the reference cells:
 An element with another order of its own gives `to_pxf1` in its spec: the number in pxf-1 of each of its dofs. The kernel then puts the points, the tables and the dofs of `evaluate` in pxf-1, and nothing else ever sees the other order. For a quadrilateral of order 2 that counts vertices, edges, inside:
 
 ```python
+import numpy as np
+
 to_pxf1 = np.array([0, 2, 6, 8, 1, 3, 5, 7, 4], np.int32)
 ```
 
 With the points of the dofs, on a grid of order p, it is `np.rint(p * points) @ [1, p + 1]`.
+
+## Nodal elements
+
+An element is **nodal** when each dof is the value of the function at one point: basis function i is 1 at
+the point of dof i and 0 at the points of all others. Lagrange elements are, also with Gauss-Lobatto points. One with
+derivatives, averages or the coefficients of a hierarchical basis as its dofs is not.
+
+The spec of a nodal element has the points of the dofs, `ref_dof_points`. The kernel reads from them:
+
+| With the points | Without them |
+|---|---|
+| `[[bc]]` sets the dofs on a side to the values at their points | refused: `Dirichlet values need a nodal space` |
+| `[initial]` with `method = "interpolate"` takes the values at the points | the start values are projected, as they are without `method` |
+| `dof_coords` in the [DofMap](../writing/objects.md#dofmap) | absent |
+| the order of several dofs on a face in 3D follows from them | give `face_perms` |
+
+The weak form, the solution at the nodes of the mesh and the probe need only `tabulate`. Give the points only when the
+element is nodal: `fem conform` then tests that every function is 1 at its own.
+
+Without `[[bc]]` a prescribed value goes into the weak form, by Nitsche's method. For `-div(grad(u)) = f` with `u = g` on
+the whole boundary:
+
+```toml
+schema = "fem.problem/1.0"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 4, cell = "tri" }
+
+[fields.u]
+space = { degree = 2 }           # yours: { degree = 2, element = "mylab.my_element@^0.1" }
+
+[coefficients]
+f = { expr = "2*pi^2*sin(pi*x)*sin(pi*y)" }
+g = { expr = "1 + x" }
+
+[equations]
+weak_form = '''
+inner(grad(u), grad(v))*dx - dot(grad(u), n)*v*ds - dot(grad(v), n)*u*ds + 40/h*u*v*ds
+  = f*v*dx - dot(grad(v), n)*g*ds + 40/h*g*v*ds
+'''
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect.exact]
+u = { expr = "1 + x + sin(pi*x)*sin(pi*y)" }
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "mesh.refine"
+levels = 3
+rate = { value = 3.0, tol = 0.2 }
+```
+
+`n` is the outer normal and `h` the size of the cell. The number 40 must be large enough for the matrix to stay
+positive definite: about 10 p<sup>2</sup> for order p. For a body with units multiply it by the stiffness, as in
+`10*p^2*k/h`, with the conductivity `k` or, for a solid, `2*mu + lambda`.
+
+## What the element cannot do
+
+The capabilities `cell_types` and `max_order` tell `fem check` what the element has. For what they cannot say, such as
+order 2 on triangles but not on quadrilaterals, raise an error with this code:
+
+```python
+from fem_sdk import FemError, codes
+
+
+def check(cell_type, order):
+    if (cell_type, order) not in [("tri", 1), ("tri", 2), ("quad", 1)]:
+        raise FemError(codes.element.unsupported_degree, f"no order {order} on {cell_type}")
+```
+
+`fem conform` and `fem test --examples` skip what is refused this way. Any other error is a failure.
+
+[`quadratic`](https://github.com/justaskedwhy/fem-kernel/tree/main/sdk/python/examples/quadratic) is a complete element of
+order 1 and 2 on triangles and quadrilaterals, with an order of its own and `to_pxf1`.
 """
 
 [[operation]]

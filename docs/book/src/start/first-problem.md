@@ -16,7 +16,7 @@ many dimensions, and how many components the unknown has.
 | `--kind` | |
 |---|---|
 | `static` | nothing depends on time: heat flow, elasticity |
-| `transient` | changes in time, such as heating up |
+| `transient` | changes in time: something heats up, or, with `--components` equal to `--dim`, a solid moves |
 | `eigen` | eigenvalues, such as natural frequencies |
 | `nonlinear` | solved by Newton's method |
 | `mixed` | two unknowns: a flow with velocity and pressure |

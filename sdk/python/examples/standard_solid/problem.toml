@@ -1,0 +1,62 @@
+# Stress relaxation: a square is stretched by 1 percent at t = 0 and held. At first the spring
+# of the damper carries load too. As ev follows the strain, the sides move in further.
+# Exact, with lambda = mu = 1, mu1 = 2, tau = 1/2: ev_yy = -0.01/3 (1 - exp(-6 t/7)).
+schema = "fem.problem/1.0"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 2, cell = "quad" }
+
+[fields.u]
+space = { degree = 2, components = 2 }
+units = "1"
+
+[equations]
+use = "example.standard_solid@^0.1"
+params = { lambda = 1.0, mu = 1.0, mu1 = 2.0, tau = 0.5 }
+
+[[bc]]
+field = "u"
+on = "left"
+value = 0
+params = { component = 0 }
+
+[[bc]]
+field = "u"
+on = "bottom"
+value = 0
+params = { component = 1 }
+
+[[bc]]
+field = "u"
+on = "right"
+value = 0.01
+params = { component = 0 }
+
+# No time integrator: the equation has no dt(u). Each step is one static solve, and the time
+# reaches the module as b.meta["dt"].
+[time]
+end = 1
+dt0 = 0.05
+
+[nonlinear]
+atol = 1e-13
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect.exact]
+u = { expr = ["0.01*x", "-0.01/3*(1 - 4/7*exp(-6*t/7))*y"] }
+
+# Backward Euler: half the step, half the error.
+[expect.convergence]
+quantity = "error.l2"
+vary = "time.dt0"
+levels = 4
+rate = { value = 1.0, tol = 0.1 }

@@ -9,6 +9,8 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
+mod support;
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -262,8 +264,11 @@ fn toml_has_only_keys_that_exist() {
         if signers.is_some_and(|s| s.values().all(Value::is_string)) {
             continue;
         }
-        let is_manifest =
-            v.get("module").is_some() || v.get("id").is_some() || b.page.starts_with("writing/");
+        let has = |k: &str| v.get(k).is_some();
+        let is_manifest = ["module", "id", "storage", "conformance"]
+            .into_iter()
+            .any(has)
+            || b.page.starts_with("writing/") && !has("schema");
         let schema = if is_manifest { &manifest } else { &problem };
         for w in unknown(&v, schema, schema, "") {
             wrong.push(format!("{}: {w}", b.at));
@@ -304,6 +309,43 @@ fn examples_of_error_codes_have_only_keys_that_exist() {
         }
     }
     assert!(seen > 20, "only {seen} examples");
+    finish(&wrong);
+}
+
+/// Every complete problem file of the guide runs, without an error or a
+/// warning, and what its `[expect]` says is so. Pages that show the file of
+/// an example leave that to the test of the example.
+#[test]
+fn problem_files_run() {
+    let dir = tempfile::tempdir().unwrap();
+    for e in std::fs::read_dir(root().join("docs/book/code")).unwrap() {
+        let p = e.unwrap().path();
+        std::fs::copy(&p, dir.path().join(p.file_name().unwrap())).unwrap();
+    }
+    let mut runs = Vec::new();
+    for b in &book().blocks {
+        let whole = b.text.contains("schema = \"fem.problem/1.0\"") && b.text.contains("[mesher]");
+        if b.lang != "toml" || !whole || b.page.starts_with("examples/") {
+            continue;
+        }
+        let name = format!("block{}.toml", runs.len());
+        std::fs::write(dir.path().join(&name), &b.text).unwrap();
+        let run = Command::new(env!("CARGO_BIN_EXE_fem"))
+            .args(["run", &name, "--out", &name[..name.len() - 5]])
+            .current_dir(dir.path())
+            .env("FEM_BUILTIN_MODULES", support::modules())
+            .output()
+            .unwrap();
+        runs.push((b.at.clone(), run));
+    }
+    assert!(runs.len() >= 6, "only {} problem files", runs.len());
+    let mut wrong = Vec::new();
+    for (at, o) in runs {
+        let said = String::from_utf8_lossy(&o.stdout) + String::from_utf8_lossy(&o.stderr);
+        if !o.status.success() || !said.contains("errors 0, warnings 0") {
+            wrong.push(format!("{at}:\n{said}"));
+        }
+    }
     finish(&wrong);
 }
 
@@ -472,6 +514,49 @@ fn the_page_on_commands_is_complete() {
                 wrong.push(format!("fem {} {o} is missing", path.join(" ")));
             }
         }
+    }
+    finish(&wrong);
+}
+
+/// The rows of the page on reference cells, from the cells themselves.
+#[test]
+fn reference_cells_are_those_of_the_kernel() {
+    let reg = fem_mesh::RefCellRegistry::builtin();
+    let page = &book().pages["writing/reference-cells.md"];
+    let mut wrong = Vec::new();
+    let mut row = |name: &str, items: Vec<String>| {
+        let line = format!("| `{name}` | {} |", items.join(", "));
+        if !page.lines().any(|l| l == line) {
+            wrong.push(format!("writing/reference-cells.md has no line\n{line}"));
+        }
+    };
+    let digits = |e: &[u8]| e.iter().map(|v| v.to_string()).collect::<String>();
+    for name in ["line", "tri", "quad", "tet", "hex", "wedge", "pyramid"] {
+        let cell = reg.get(reg.resolve(name).unwrap().0);
+        let dim = usize::from(cell.dim);
+        let point = |v: &[f64; 3]| {
+            let x: Vec<String> = v[..dim].iter().map(f64::to_string).collect();
+            format!("({})", x.join(", "))
+        };
+        row(name, cell.vertices.iter().map(point).collect());
+        for d in 1..dim {
+            let of = cell.sub_entities(d as u8).iter();
+            row(name, of.map(|e| digits(e)).collect());
+        }
+    }
+    // Vertices, edges, faces and inside of an element, as numbers in pxf-1.
+    for (name, order) in [
+        ("line", 2),
+        ("line", 3),
+        ("quad", 2),
+        ("quad", 3),
+        ("hex", 2),
+    ] {
+        let cell = reg.get(reg.resolve(name).unwrap().0);
+        let layout = cell.layout(order).unwrap();
+        let of = layout.entity_nodes.iter().flatten().flatten();
+        let line = of.map(u16::to_string).collect();
+        row(&format!("{name}` | `{order}"), line);
     }
     finish(&wrong);
 }

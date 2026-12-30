@@ -15,7 +15,7 @@ plans and runs a problem file, and checks its `[expect]`.
 | Option | |
 |---|---|
 | `--out <NAME>` | name of the run folder under `runs/`; a time stamp otherwise |
-| `--set <KEY=VALUE>` | changes one value of the file; may be given more than once |
+| `--set <KEY=VALUE>` | changes one value of the file; may be given more than once. The value is written as in the file: `--set time.dt0="1 s"`, `--set 'mesher.params={cells=4}'`. It cannot reach one entry of a list of tables, such as the second `[[bc]]`, only replace the whole list: `--set 'writer=[{use="fem.ref.vtkhdf@^1"}]'` |
 | `--resume [<RUN>]` | goes on from the last checkpoint of an earlier run, in a new run folder |
 | `--mem <MEM>` | [memory budget](memory.md) of the whole run: `32G`, `512M` or bytes |
 | `--threads <N>` | worker threads |

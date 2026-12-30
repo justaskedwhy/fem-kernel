@@ -14,6 +14,8 @@
   - [Values and units](problem/values.md)
   - [Equations](problem/equations.md)
   - [Time, eigenvalues and Newton](problem/time.md)
+  - [Solids at large strain](problem/large-strain.md)
+  - [Using Gmsh](problem/gmsh.md)
   - [Checking the answer](problem/expect.md)
   - [All keys](problem/reference.md)
 
@@ -22,6 +24,8 @@
 - [Five rungs](writing/ladder.md)
 - [With Python](writing/python.md)
 - [With C++](writing/cpp.md)
+- [What a module receives](writing/objects.md)
+- [Reference cells](writing/reference-cells.md)
 - [Testing a module](writing/testing.md)
 - [Publishing a module](writing/publishing.md)
 - [The manifest](writing/manifest.md)
@@ -58,6 +62,8 @@
   - [E14: Poisson with discontinuous elements](examples/E14_dg_poisson.md)
   - [E15: adaptive refinement on an L-shaped domain](examples/E15_adaptive_l_shape.md)
   - [E16: the Laplace–Beltrami operator on the unit sphere](examples/E16_sphere.md)
+  - [E18: flux, Robin and free sides](examples/E18_flux_and_robin.md)
+  - [E19: a vibrating cantilever](examples/E19_vibrating_cantilever.md)
 
 # Reference
 

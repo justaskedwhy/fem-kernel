@@ -77,7 +77,9 @@ struct AuxDeclMeta {
 
 /// Basis values and derivatives at reference points. The schema checks the header's meta; x-pxf lists the arrays.
 struct BasisTableMeta {
+    /// A name for the element
     std::string element_id{};
+    /// What the points belong to
     std::optional<std::string> points_ref{};
     /// Fields this version does not know.
     json unknown = json::object();
@@ -99,13 +101,19 @@ struct CellBatchMetaArgumentsItem {
 
 /// A block of cells for a formulation: basis, geometry and coefficients at quadrature points (D-063, D-086). The schema checks the header's meta; x-pxf lists the arrays.
 struct CellBatchMeta {
+    /// The test field, and for a matrix the trial field: { field = "u", role = "test", block_size = 2 }. block_size is the number of components
     std::optional<std::vector<CellBatchMetaArgumentsItem>> arguments{};
+    /// The number of the block of the mesh
     std::int64_t cell_block{};
+    /// Such as tri
     std::optional<std::string> cell_type{};
+    /// The names under coefficients/, without the unknowns
     std::optional<std::vector<std::string>> coefficients{};
+    /// Dimension of the cells
     std::int64_t dim{};
     /// The time from the last accepted solution, whose values qp_state has, to this one: the size of the step, or its part up to a stage. Where time is still that of the accepted solution, the size the integrator was given. Absent in a problem without [time] (D-157)
     std::optional<double> dt{};
+    /// Dimension of the space they lie in
     std::int64_t gdim{};
     /// What the kernel wants of it; matrix and vector when absent. qp_state: once for each accepted solution, the new values of the fields the module declares in [[storage]]
     std::optional<std::string> out{};
@@ -179,8 +187,11 @@ struct ConstraintsMeta {
 
 /// Sparse matrix, compressed rows (D-046, D-076). The schema checks the header's meta; x-pxf lists the arrays.
 struct CsrMatrixMeta {
+    /// [rows, columns]
     std::vector<std::int64_t> shape{};
+    /// It should be positive definite
     std::optional<bool> spd_hint{};
+    /// It is symmetric
     std::optional<bool> symmetric{};
     /// Fields this version does not know.
     json unknown = json::object();
@@ -192,7 +203,9 @@ struct CsrMatrixMeta {
 
 /// Global dof numbers per cell (D-043, D-076, D-083). The schema checks the header's meta; x-pxf lists the arrays.
 struct DofMapMeta {
+    /// Unknowns at one place: the components of the field
     std::int64_t block_size{};
+    /// How many unknowns the field has, all components counted
     std::int64_t num_dofs{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -213,6 +226,7 @@ struct EigenResultMeta {
     json to_json() const;
 };
 
+/// How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0
 struct ElementSpecMetaDofsPerEntity {
     std::int64_t cell{};
     std::int64_t edge{};
@@ -226,12 +240,19 @@ struct ElementSpecMetaDofsPerEntity {
 
 /// A local element (element/1, D-043, D-060). The schema checks the header's meta; x-pxf lists the arrays.
 struct ElementSpecMeta {
+    /// line, tri, quad, tet, hex, wedge, pyramid
     std::string cell_type{};
+    /// What neighbours share. H1: the values. L2: nothing
     std::string continuity{};
+    /// How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0
     ElementSpecMetaDofsPerEntity dofs_per_entity{};
+    /// A name, such as Lagrange
     std::string family{};
+    /// How the functions go from the reference cell to the real one. identity: the values stay
     std::optional<std::string> mapping{};
+    /// Polynomials up to this order are in the element
     std::int64_t order{};
+    /// [] for a scalar element, [2] for one whose functions are vectors in 2D
     std::vector<std::int64_t> value_shape{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -291,8 +312,11 @@ struct FacetBatchMeta {
 
 /// Values at nodes, cells, dofs or quadrature points. The schema checks the header's meta; x-pxf lists the arrays.
 struct FieldMeta {
+    /// node, cell, dof or qp
     std::string location{};
+    /// Its name in the results
     std::string name{};
+    /// The unit of the values
     std::optional<std::string> units{};
     /// Fields this version does not know.
     json unknown = json::object();
@@ -387,16 +411,19 @@ struct MeshMetaFacetBlocksItem {
 
 /// A mesh in pxf-1 node ordering (D-017, D-020, D-021, D-076, D-077, D-078). The schema checks the header's meta; x-pxf lists the arrays.
 struct MeshMeta {
+    /// One entry per block of cells, in the order of blocks/0, blocks/1, ...: { cell_type = "quad", order = 1 }. order is that of the geometry
     std::vector<MeshMetaCellBlocksItem> cell_blocks{};
     /// Topological dimension
     std::int64_t dim{};
+    /// The same for the tagged facets in facets/0, facets/1, ...
     std::optional<std::vector<MeshMetaFacetBlocksItem>> facet_blocks{};
     /// Names of the tags of facets whose number is also that of a tag of cells with another name, as physical groups of Gmsh are numbered. A facet tag that is not here has its name in tag_names.
     std::optional<std::map<std::string, std::string>> facet_tag_names{};
     /// Real coordinates per point; points are padded to 3 (D-077)
     std::int64_t gdim{};
-    /// Non-conforming mesh: fem-mesh marks hanging faces (D-078)
+    /// Cells of different size may meet at an edge or face, so that nodes hang on it (D-078)
     std::optional<bool> hanging_faces{};
+    /// The order of the nodes in a cell. A module always gets pxf-1
     std::string node_ordering{};
     /// Names of the tags of cells and facets, by their number.
     std::optional<std::map<std::string, std::string>> tag_names{};
@@ -474,8 +501,11 @@ struct RefCellMeta {
 
 /// A solution at one time. The schema checks the header's meta; x-pxf lists the arrays.
 struct SolutionMeta {
+    /// The function space of the values
     std::optional<std::string> space_id{};
+    /// The number of the step
     std::optional<std::int64_t> step{};
+    /// The time t
     std::optional<double> time{};
     /// Fields this version does not know.
     json unknown = json::object();
@@ -512,6 +542,7 @@ struct TimeSystemMetaAtomsItem {
     json to_json() const;
 };
 
+/// How many unknowns have a prescribed value, and whether these values change in time
 struct TimeSystemMetaConstraints {
     /// How many dofs are constrained
     std::int64_t constrained{};
@@ -567,6 +598,7 @@ struct TimeSystemMeta {
     std::vector<TimeSystemMetaAtomsItem> atoms{};
     /// Only M, C and K: M u'' + C u' + K u = F(t, u)
     bool classical{};
+    /// How many unknowns have a prescribed value, and whether these values change in time
     std::optional<TimeSystemMetaConstraints> constraints{};
     /// Order ranges with a weight
     std::vector<TimeSystemMetaDensitiesItem> densities{};
@@ -574,6 +606,7 @@ struct TimeSystemMeta {
     std::optional<std::vector<TimeSystemMetaFieldSplitItem>> field_split{};
     /// How many state vectors there are: u, u', ... up to ceil(max_order) - 1 (D-036)
     std::optional<std::int64_t> initial{};
+    /// The highest time derivative in the equation
     double max_order{};
     /// F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none
     std::optional<TimeSystemMetaRhs> rhs{};
@@ -587,8 +620,11 @@ struct TimeSystemMeta {
 
 /// A vector of dof values. The schema checks the header's meta; x-pxf lists the arrays.
 struct VectorMeta {
+    /// The function space of the values
     std::optional<std::string> space_id{};
+    /// The number of the step
     std::optional<std::int64_t> step{};
+    /// The time t
     std::optional<double> time{};
     /// Fields this version does not know.
     json unknown = json::object();

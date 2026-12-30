@@ -14,6 +14,8 @@
   - [Values and units](problem/values.md)
   - [Equations](problem/equations.md)
   - [Time, eigenvalues and Newton](problem/time.md)
+  - [Solids at large strain](problem/large-strain.md)
+  - [Using Gmsh](problem/gmsh.md)
   - [Checking the answer](problem/expect.md)
   - [All keys](problem/reference.md)
 
@@ -22,6 +24,8 @@
 - [Five rungs](writing/ladder.md)
 - [With Python](writing/python.md)
 - [With C++](writing/cpp.md)
+- [What a module receives](writing/objects.md)
+- [Reference cells](writing/reference-cells.md)
 - [Testing a module](writing/testing.md)
 - [Publishing a module](writing/publishing.md)
 - [The manifest](writing/manifest.md)

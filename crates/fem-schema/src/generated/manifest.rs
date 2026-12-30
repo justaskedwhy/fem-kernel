@@ -1684,19 +1684,24 @@ impl<'de> ::serde::Deserialize<'de> for ServiceName {
 )]
 #[serde(deny_unknown_fields)]
 pub struct Storage {
+    #[doc = "Only f64 for now"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub dtype: ::std::option::Option<StorageDtype>,
+    #[doc = "qp_state: numbers at every quadrature point that the kernel keeps for the module, such as a plastic strain; the page Formulation of the guide says how. aux_field: one more field on the mesh"]
     pub kind: StorageKind,
+    #[doc = "The name of the array the module gets, qp_state/<name>, and of the start value [initial.<name>] in a problem file"]
     pub name: ::std::string::String,
+    #[doc = "How many numbers there are at a point: [] for one, [3] for three, [\"gdim\"] for as many as the space has axes"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub shape: ::std::vec::Vec<StorageShapeItem>,
+    #[doc = "Their unit, such as MPa; 1 for a plain number"]
     pub units: ::std::string::String,
 }
-#[doc = "`StorageDtype`"]
+#[doc = "Only f64 for now"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -1759,7 +1764,7 @@ impl ::std::str::FromStr for StorageDtype {
         }
     }
 }
-#[doc = "`StorageKind`"]
+#[doc = "qp_state: numbers at every quadrature point that the kernel keeps for the module, such as a plastic strain; the page Formulation of the guide says how. aux_field: one more field on the mesh"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,

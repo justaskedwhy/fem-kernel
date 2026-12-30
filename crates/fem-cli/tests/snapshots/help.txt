@@ -118,7 +118,7 @@ Options:
 
           Possible values:
           - static:    Nothing depends on time
-          - transient: Changes in time, such as heating up
+          - transient: Changes in time: something heats up, or a solid moves
           - eigen:     Eigenvalues, such as natural frequencies
           - nonlinear: Solved by Newton's method
           - mixed:     Two unknowns: velocity and pressure

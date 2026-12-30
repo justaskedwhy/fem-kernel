@@ -15,22 +15,26 @@
   ],
   "properties": {
     "family": {
-      "type": "string"
+      "type": "string",
+      "description": "A name, such as Lagrange"
     },
     "order": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "description": "Polynomials up to this order are in the element"
     },
     "cell_type": {
       "type": "string",
-      "pattern": "^[a-z][a-z0-9_.]*$"
+      "pattern": "^[a-z][a-z0-9_.]*$",
+      "description": "line, tri, quad, tet, hex, wedge, pyramid"
     },
     "value_shape": {
       "type": "array",
       "items": {
         "type": "integer",
         "minimum": 1
-      }
+      },
+      "description": "[] for a scalar element, [2] for one whose functions are vectors in 2D"
     },
     "dofs_per_entity": {
       "type": "object",
@@ -58,7 +62,8 @@
           "type": "integer",
           "minimum": 0
         }
-      }
+      },
+      "description": "How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0"
     },
     "continuity": {
       "enum": [
@@ -66,7 +71,8 @@
         "Hcurl",
         "Hdiv",
         "L2"
-      ]
+      ],
+      "description": "What neighbours share. H1: the values. L2: nothing"
     },
     "mapping": {
       "enum": [
@@ -76,7 +82,8 @@
         "double_covariant_piola",
         "double_contravariant_piola"
       ],
-      "default": "identity"
+      "default": "identity",
+      "description": "How the functions go from the reference cell to the real one. identity: the values stay"
     }
   },
   "x-pxf": {
@@ -92,7 +99,8 @@
           "dim"
         ],
         "required": false,
-        "unit": "dimensionless"
+        "unit": "dimensionless",
+        "description": "The point of each dof on the reference cell, for an element whose dofs are values at points"
       },
       {
         "path": "to_pxf1",

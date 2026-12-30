@@ -27,7 +27,7 @@ def step(ctx: Ctx, call: StepCall) -> StepResult:
     t, u = call.t, call.state.u
     dt = min(call.dt, call.t_next_output - t)
     # TODO: your scheme. This one solves for the change d, so that constrained values
-    # need no care: (M / dt + K) d = -(K x + f) - M (x - u) / dt.
+    # need no care: (M / dt + K) d = F - K x - M (x - u) / dt.
     x = ctx.core.constraints.apply(u, t + dt)
     with ctx.batch() as b:  # one message for all of these
         lhs = [(1 / dt, "M"), (1.0, "K")]

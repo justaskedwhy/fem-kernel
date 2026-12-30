@@ -1,0 +1,44 @@
+# E18, the same two conditions with units: a wall 0.2 m thick, heated on the left and
+# cooled by air on the right.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E18 wall"
+description = "Steady heat flow through a wall with a given flux and with convection"
+
+[geometry]
+shape = "rectangle"
+size = ["0.2 m", "0.1 m"]
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = [8, 4], cell = "quad" }
+
+[fields.T]
+space = { degree = 1 }
+units = "K"
+
+[coefficients]
+k = "0.8 W*m^-1*K^-1"
+q = "120 W*m^-2"            # into the wall
+h = "10 W*m^-2*K^-1"        # between the wall and the air
+T_air = "293 K"
+
+# In at the left: k dT/dn = q. Out at the right: k dT/dn = -h (T - T_air).
+[equations]
+weak_form = """
+k*inner(grad(T), grad(v))*dx + h*T*v*ds("right")
+  = q*v*ds("left") + h*T_air*v*ds("right")
+"""
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[[postprocessor]]
+use = "fem.ref.probe@^1"
+params = { points = [["0 m", "0.05 m"], ["0.2 m", "0.05 m"]] }
+
+# T_air + q/h on the cool side, and q*L/k more on the hot one.
+[expect]
+"probe.T[0]" = { value = "335 K", rtol = 1e-9 }
+"probe.T[1]" = { value = "305 K", rtol = 1e-9 }

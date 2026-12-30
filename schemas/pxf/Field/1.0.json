@@ -15,13 +15,16 @@
         "cell",
         "dof",
         "qp"
-      ]
+      ],
+      "description": "node, cell, dof or qp"
     },
     "name": {
-      "type": "string"
+      "type": "string",
+      "description": "Its name in the results"
     },
     "units": {
-      "type": "string"
+      "type": "string",
+      "description": "The unit of the values"
     }
   },
   "x-pxf": {
@@ -37,7 +40,8 @@
           "..."
         ],
         "required": true,
-        "unit": "required"
+        "unit": "required",
+        "description": "One row per node, cell, unknown or point. No second axis for a scalar"
       }
     ]
   }

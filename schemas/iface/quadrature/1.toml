@@ -9,6 +9,50 @@ checks = [
   "strict mode: exact on monomials up to the declared degree",
 ]
 
+guide = """
+## Which rules are asked for
+
+The kernel chooses the degree. Before the run it adds up, for every product in the weak form, the order of the test function,
+that of the trial function and that of the coefficients. The highest sum is the degree:
+
+| Term, with elements of order p | Degree |
+|---|---|
+| `inner(grad(u), grad(v))*dx` | 2 p. The derivative is not taken off |
+| `u*v*dx` | 2 p |
+| `f*v*dx` with `f = { expr = "..." }` | 2 p + 1: the expression counts as a polynomial of order p + 1 |
+| `T*inner(grad(u), grad(v))*dx`, where `T` is a field of order q | 2 p + q |
+
+So the module must have rules at least up to degree 2 p. One with a smaller `max_degree` is refused by `fem check`, which names the
+degree that it needs. A higher rule than the one asked for is allowed; only the points cost time.
+
+With curved cells or a material law that is no polynomial, no rule is exact. Then look at what happens
+to the answer with a finer mesh.
+
+`fem conform` tests all rules up to `max_degree`, on all cells of `cell_types`.
+
+## The sides need rules too
+
+An integral over the boundary, `ds`, or between cells, `dS`, is one over the **sides** of the cells. The same module gives those rules:
+
+| Cells | Their sides |
+|---|---|
+| `tri`, `quad` | `line` |
+| `tet` | `tri` |
+| `hex` | `quad` |
+| `wedge`, `pyramid` | `tri` and `quad` |
+
+A module for triangles without `line` in its `cell_types` works until the first traction, flux or Robin term. Then `fem check` says:
+
+```text
+quadrature of degree 3 on line: mylab.my_quadrature@0.1.0 works on tri cells (capability cell_types), the mesh has line
+```
+
+The points of a rule are on the [reference cell](../writing/reference-cells.md). There the weights add up to its size: 1 for `line` and
+`quad`, 1/2 for `tri`. Points and weights are plain numbers; the size of the real cell, with its unit, comes in later.
+
+For a cell type or degree that you do not have, raise `FemError(codes.element.unsupported_degree, ...)`, as the small example does.
+"""
+
 [[operation]]
 name     = "rule"
 required = true

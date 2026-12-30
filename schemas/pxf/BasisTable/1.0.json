@@ -9,10 +9,12 @@
   ],
   "properties": {
     "points_ref": {
-      "type": "string"
+      "type": "string",
+      "description": "What the points belong to"
     },
     "element_id": {
-      "type": "string"
+      "type": "string",
+      "description": "A name for the element"
     }
   },
   "x-pxf": {
@@ -29,7 +31,8 @@
           "..."
         ],
         "required": true,
-        "unit": "dimensionless"
+        "unit": "dimensionless",
+        "description": "Each basis function at each point"
       },
       {
         "path": "derivs",
@@ -41,7 +44,8 @@
           "..."
         ],
         "required": false,
-        "unit": "dimensionless"
+        "unit": "dimensionless",
+        "description": "Their derivatives along the axes of the reference cell"
       }
     ]
   }

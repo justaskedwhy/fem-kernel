@@ -31,7 +31,7 @@ Equations that tie dofs to each other, such as periodic ones.
 - Inputs: `space: DofMap`
 - Outputs: `constraints: Constraints`
 
-A `?` marks what may be missing, `[]` a list, and `|` a choice. Next to these, every module answers `configure` with the params of its slot; the SDKs do that.
+A `?` marks what may be missing, `[]` a list, and `|` a choice. [What a module receives](../writing/objects.md) says what is inside a `Mesh`, a `DofMap` and the others. Next to these operations, every module answers `configure` with the params of its slot; the SDKs do that.
 
 ## Capabilities
 

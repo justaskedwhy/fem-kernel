@@ -14,7 +14,7 @@ and more thorough than the one before:
 
 | Rung | What it finds | How |
 |---|---|---|
-| 1. Tests in your language | mistakes in your maths | `pytest`, `ctest` |
+| 1. Tests in your language | mistakes in your maths | `pytest` (`pip install pytest`), `ctest` |
 | 2. `FakeKernel` | wrong messages, shapes and names | the same; no kernel needed |
 | 3. `fem conform --level basic` | what goes wrong with the real kernel: memory, cancelling, error codes, units | seconds |
 | 4. `fem conform --level strict` | wrong mathematics: orders, symmetry, exactness | seconds to minutes |
@@ -29,6 +29,24 @@ Between the rungs, use it in a problem of your own:
 ```sh
 fem run problem.toml --dev --module-dir <the folder that holds the module's folder>
 ```
+
+or in a standard example, which knows its answer. E1 is the smallest. The commands stand in a folder that has the
+[`examples`](https://github.com/justaskedwhy/fem-kernel/tree/main/examples) of the repository next to that of the module:
+
+| Type | Try it with |
+|---|---|
+| `linalg` | `fem run examples/E01_poisson/problem.toml --dev --module-dir . --set linalg.default.use=mylab.my_solver@^0.1` |
+| `element` | the same with `--set fields.u.space.element=mylab.my_element@^0.1` |
+| `quadrature` | the same with `--set fields.u.space.quadrature=mylab.my_quadrature@^0.1` |
+| `function_space` | the same with `--set fields.u.space.function_space=mylab.my_space@^0.1` |
+| `mesher` | the same with `--set mesher.use=mylab.my_mesher@^0.1 --set 'mesher.params={cells=4}'` |
+| `postprocessor` | the same with `--set 'postprocessor=[{use="mylab.my_probe@^0.1"}]'` |
+| `writer` | the same with `--set 'writer=[{use="mylab.my_writer@^0.1"}]'` |
+| `time_integrator` | `fem run examples/E06_heat/problem.toml --dev --module-dir . --set time_integrator.use=mylab.my_scheme@^0.1 --set 'time_integrator.params={}'` |
+
+The params of the old module stay in the file when only `use` changes, and `fem` refuses those that yours does not
+have; that is why two of the commands replace `params` as well. `--set` cannot reach **one** entry of a list of tables, such as
+the second `[[bc]]` or `[[postprocessor]]`: it replaces the whole list, as above, or you edit a copy of the file.
 
 `--dev` lets a module run that has not passed rung 3. The results are then marked as
 unverified. A relative `--module-dir` counts from the current folder. When a module with the same id

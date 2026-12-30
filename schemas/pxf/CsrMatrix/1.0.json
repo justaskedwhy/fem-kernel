@@ -15,15 +15,18 @@
         "minimum": 0
       },
       "minItems": 2,
-      "maxItems": 2
+      "maxItems": 2,
+      "description": "[rows, columns]"
     },
     "symmetric": {
       "type": "boolean",
-      "default": false
+      "default": false,
+      "description": "It is symmetric"
     },
     "spd_hint": {
       "type": "boolean",
-      "default": false
+      "default": false,
+      "description": "It should be positive definite"
     }
   },
   "x-pxf": {
@@ -42,7 +45,8 @@
         ],
         "required": true,
         "unit": "index",
-        "offsets_into": "indices"
+        "offsets_into": "indices",
+        "description": "The entries of row r are indptr[r]..indptr[r+1]"
       },
       {
         "path": "indices",
@@ -52,7 +56,8 @@
         ],
         "required": true,
         "unit": "index",
-        "index_of": "m"
+        "index_of": "m",
+        "description": "The column of each entry"
       },
       {
         "path": "data",
@@ -61,7 +66,8 @@
           "nnz"
         ],
         "required": true,
-        "unit": "required"
+        "unit": "required",
+        "description": "Its value"
       }
     ]
   }

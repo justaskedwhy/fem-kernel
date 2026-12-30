@@ -510,7 +510,7 @@ struct NewProblemArgs {
 enum KindArg {
     /// Nothing depends on time.
     Static,
-    /// Changes in time, such as heating up.
+    /// Changes in time: something heats up, or a solid moves.
     Transient,
     /// Eigenvalues, such as natural frequencies.
     Eigen,

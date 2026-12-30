@@ -30,20 +30,20 @@ class AuxDeclMeta(Open):
 class BasisTableMeta(Open):
     """Basis values and derivatives at reference points. The schema checks the header's meta; x-pxf lists the arrays."""
 
-    element_id: str
-    points_ref: str | None = None
+    element_id: str = _F(description="A name for the element")
+    points_ref: str | None = _F(default=None, description="What the points belong to")
 
 
 class CellBatchMeta(Open):
     """A block of cells for a formulation: basis, geometry and coefficients at quadrature points (D-063, D-086). The schema checks the header's meta; x-pxf lists the arrays."""
 
-    arguments: list[CellBatchMetaArgumentsItem] | None = None
-    cell_block: Annotated[int, _F(ge=0)]
-    cell_type: str | None = None
-    coefficients: list[str] | None = None
-    dim: Annotated[int, _F(ge=0)]
+    arguments: list[CellBatchMetaArgumentsItem] | None = _F(default=None, description="The test field, and for a matrix the trial field: { field = \"u\", role = \"test\", block_size = 2 }. block_size is the number of components")
+    cell_block: Annotated[int, _F(ge=0)] = _F(description="The number of the block of the mesh")
+    cell_type: str | None = _F(default=None, description="Such as tri")
+    coefficients: list[str] | None = _F(default=None, description="The names under coefficients/, without the unknowns")
+    dim: Annotated[int, _F(ge=0)] = _F(description="Dimension of the cells")
     dt: float | None = _F(default=None, description="The time from the last accepted solution, whose values qp_state has, to this one: the size of the step, or its part up to a stage. Where time is still that of the accepted solution, the size the integrator was given. Absent in a problem without [time] (D-157)")
-    gdim: Annotated[int, _F(ge=0)]
+    gdim: Annotated[int, _F(ge=0)] = _F(description="Dimension of the space they lie in")
     out: Literal["matrix", "vector", "qp_state"] | None = _F(default=None, description="What the kernel wants of it; matrix and vector when absent. qp_state: once for each accepted solution, the new values of the fields the module declares in [[storage]]")
     step: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The number of the step, from 0; a step that is tried again keeps it. Absent in a problem without [time] (D-157)")
     term: Literal["dt2", "dt", "linear", "rest"] | None = _F(default=None, description="Which term of the equation the kernel wants (D-134)")
@@ -90,16 +90,16 @@ class ConstraintsMeta(Open):
 class CsrMatrixMeta(Open):
     """Sparse matrix, compressed rows (D-046, D-076). The schema checks the header's meta; x-pxf lists the arrays."""
 
-    shape: Annotated[list[Annotated[int, _F(ge=0)]], _F(min_length=2, max_length=2)]
-    spd_hint: bool | None = None
-    symmetric: bool | None = None
+    shape: Annotated[list[Annotated[int, _F(ge=0)]], _F(min_length=2, max_length=2)] = _F(description="[rows, columns]")
+    spd_hint: bool | None = _F(default=None, description="It should be positive definite")
+    symmetric: bool | None = _F(default=None, description="It is symmetric")
 
 
 class DofMapMeta(Closed):
     """Global dof numbers per cell (D-043, D-076, D-083). The schema checks the header's meta; x-pxf lists the arrays."""
 
-    block_size: Annotated[int, _F(ge=1, le=255)]
-    num_dofs: Annotated[int, _F(ge=0)]
+    block_size: Annotated[int, _F(ge=1, le=255)] = _F(description="Unknowns at one place: the components of the field")
+    num_dofs: Annotated[int, _F(ge=0)] = _F(description="How many unknowns the field has, all components counted")
 
 
 class EigenResultMeta(Open):
@@ -113,16 +113,18 @@ class EigenResultMeta(Open):
 class ElementSpecMeta(Closed):
     """A local element (element/1, D-043, D-060). The schema checks the header's meta; x-pxf lists the arrays."""
 
-    cell_type: Annotated[str, _F(pattern="^[a-z][a-z0-9_.]*$")]
-    continuity: Literal["H1", "Hcurl", "Hdiv", "L2"]
-    dofs_per_entity: ElementSpecMetaDofsPerEntity
-    family: str
-    mapping: Literal["identity", "covariant_piola", "contravariant_piola", "double_covariant_piola", "double_contravariant_piola"] | None = None
-    order: Annotated[int, _F(ge=0)]
-    value_shape: list[Annotated[int, _F(ge=1)]]
+    cell_type: Annotated[str, _F(pattern="^[a-z][a-z0-9_.]*$")] = _F(description="line, tri, quad, tet, hex, wedge, pyramid")
+    continuity: Literal["H1", "Hcurl", "Hdiv", "L2"] = _F(description="What neighbours share. H1: the values. L2: nothing")
+    dofs_per_entity: ElementSpecMetaDofsPerEntity = _F(description="How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0")
+    family: str = _F(description="A name, such as Lagrange")
+    mapping: Literal["identity", "covariant_piola", "contravariant_piola", "double_covariant_piola", "double_contravariant_piola"] | None = _F(default=None, description="How the functions go from the reference cell to the real one. identity: the values stay")
+    order: Annotated[int, _F(ge=0)] = _F(description="Polynomials up to this order are in the element")
+    value_shape: list[Annotated[int, _F(ge=1)]] = _F(description="[] for a scalar element, [2] for one whose functions are vectors in 2D")
 
 
 class ElementSpecMetaDofsPerEntity(Closed):
+    """How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0"""
+
     cell: Annotated[int, _F(ge=0)]
     edge: Annotated[int, _F(ge=0)]
     face: Annotated[int, _F(ge=0)]
@@ -162,9 +164,9 @@ class FacetBatchMetaArgumentsItem(Closed):
 class FieldMeta(Open):
     """Values at nodes, cells, dofs or quadrature points. The schema checks the header's meta; x-pxf lists the arrays."""
 
-    location: Literal["node", "cell", "dof", "qp"]
-    name: str
-    units: str | None = None
+    location: Literal["node", "cell", "dof", "qp"] = _F(description="node, cell, dof or qp")
+    name: str = _F(description="Its name in the results")
+    units: str | None = _F(default=None, description="The unit of the values")
 
 
 class FieldSplitMeta(Open):
@@ -208,13 +210,13 @@ class LocalVectorsMeta(Open):
 class MeshMeta(Closed):
     """A mesh in pxf-1 node ordering (D-017, D-020, D-021, D-076, D-077, D-078). The schema checks the header's meta; x-pxf lists the arrays."""
 
-    cell_blocks: list[MeshMetaCellBlocksItem]
+    cell_blocks: list[MeshMetaCellBlocksItem] = _F(description="One entry per block of cells, in the order of blocks/0, blocks/1, ...: { cell_type = \"quad\", order = 1 }. order is that of the geometry")
     dim: Annotated[int, _F(ge=0, le=3)] = _F(description="Topological dimension")
-    facet_blocks: list[MeshMetaFacetBlocksItem] | None = None
+    facet_blocks: list[MeshMetaFacetBlocksItem] | None = _F(default=None, description="The same for the tagged facets in facets/0, facets/1, ...")
     facet_tag_names: dict[Annotated[str, _F(pattern="^-?[0-9]+$")], str] | None = _F(default=None, description="Names of the tags of facets whose number is also that of a tag of cells with another name, as physical groups of Gmsh are numbered. A facet tag that is not here has its name in tag_names.")
     gdim: Annotated[int, _F(ge=1, le=3)] = _F(description="Real coordinates per point; points are padded to 3 (D-077)")
-    hanging_faces: bool | None = _F(default=None, description="Non-conforming mesh: fem-mesh marks hanging faces (D-078)")
-    node_ordering: str
+    hanging_faces: bool | None = _F(default=None, description="Cells of different size may meet at an edge or face, so that nodes hang on it (D-078)")
+    node_ordering: str = _F(description="The order of the nodes in a cell. A module always gets pxf-1")
     tag_names: dict[Annotated[str, _F(pattern="^-?[0-9]+$")], str] | None = _F(default=None, description="Names of the tags of cells and facets, by their number.")
 
 
@@ -273,9 +275,9 @@ class RefCellMetaEntities(Closed):
 class SolutionMeta(Open):
     """A solution at one time. The schema checks the header's meta; x-pxf lists the arrays."""
 
-    space_id: str | None = None
-    step: Annotated[int, _F(ge=0)] | None = None
-    time: float | None = None
+    space_id: str | None = _F(default=None, description="The function space of the values")
+    step: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The number of the step")
+    time: float | None = _F(default=None, description="The time t")
 
 
 class SpacePartsMeta(Open):
@@ -293,11 +295,11 @@ class TimeSystemMeta(Open):
 
     atoms: list[TimeSystemMetaAtomsItem] = _F(description="Point orders, highest first; order 0 is the linear stiffness")
     classical: bool = _F(description="Only M, C and K: M u'' + C u' + K u = F(t, u)")
-    constraints: TimeSystemMetaConstraints | None = None
+    constraints: TimeSystemMetaConstraints | None = _F(default=None, description="How many unknowns have a prescribed value, and whether these values change in time")
     densities: list[TimeSystemMetaDensitiesItem] = _F(description="Order ranges with a weight")
     field_split: list[TimeSystemMetaFieldSplitItem] | None = _F(default=None, description="The fields of the state vector (D-025)")
     initial: Annotated[int, _F(ge=0)] | None = _F(default=None, description="How many state vectors there are: u, u', ... up to ceil(max_order) - 1 (D-036)")
-    max_order: Annotated[float, _F(ge=0)]
+    max_order: Annotated[float, _F(ge=0)] = _F(description="The highest time derivative in the equation")
     rhs: TimeSystemMetaRhs | None = _F(default=None, description="F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none")
 
 
@@ -308,6 +310,8 @@ class TimeSystemMetaAtomsItem(Closed):
 
 
 class TimeSystemMetaConstraints(Closed):
+    """How many unknowns have a prescribed value, and whether these values change in time"""
+
     constrained: Annotated[int, _F(ge=0)] = _F(description="How many dofs are constrained")
     time_varying: bool
 
@@ -338,9 +342,9 @@ class TimeSystemMetaRhs(Closed):
 class VectorMeta(Open):
     """A vector of dof values. The schema checks the header's meta; x-pxf lists the arrays."""
 
-    space_id: str | None = None
-    step: Annotated[int, _F(ge=0)] | None = None
-    time: float | None = None
+    space_id: str | None = _F(default=None, description="The function space of the values")
+    step: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The number of the step")
+    time: float | None = _F(default=None, description="The time t")
 
 
 class WeakFormMeta(Open):

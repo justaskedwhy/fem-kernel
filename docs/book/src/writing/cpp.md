@@ -49,9 +49,22 @@ fem_add_module_test(test_diagonal SOURCES test/test_diagonal.cpp MODULE diagonal
 fem_add_conformance_tests()
 ```
 
+### T1 or T2
+
 `TIER T2` makes a library that the kernel loads, `TIER T1` a program that it starts. The
 code is the same. A crash in T2 takes the kernel down, so T1 is a good choice while you
 develop.
+
+### When to build again
+
+- After every change to the code, with `cmake --build build`: the kernel loads the library, not the source. With `--dev`
+  a run that is going on takes the new one over.
+- After an update of the kernel, for T2, when the line `t2 abi` of `fem version` has another number than before. It counts
+  the versions of the interface for libraries. A library for another number is refused with `host.abi_version`: install the
+  SDK of the new kernel, delete `build/` and build again. With the same number the old library goes on working. A T1 module speaks
+  through messages and has no such number.
+
+### The parts of the interface
 
 | | |
 |---|---|
@@ -113,7 +126,10 @@ meshes. `FakeKernel` also takes the folder of a module, and then reads its manif
 library. `#include <fem/replay.hpp>` makes the calls of a
 [failed test](testing.md#a-test-that-fails) again, under a debugger if you like; that header needs
 HDF5. `fem_add_conformance_tests()` adds `fem conform`
-and the standard examples to `ctest` when `fem` is on the PATH, and
+and the standard examples to `ctest`. It needs `fem` on the PATH while `cmake -S . -B build` runs, and says so when there is none;
+then run that command again later. Build in the folder `build` of the module, where the manifest looks for the library.
+[`diffusion`](https://github.com/justaskedwhy/fem-kernel/tree/main/sdk/cpp/examples/diffusion) shows all of this with a formulation.
+In place of that function,
 `fem::testing::conformance(folder, "strict")` does the first inside a test.
 
 The [README of the SDK](https://github.com/justaskedwhy/fem-kernel/tree/main/sdk/cpp) has the

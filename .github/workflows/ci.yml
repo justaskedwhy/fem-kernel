@@ -138,7 +138,7 @@ jobs:
         run: pytest
       - name: lint
         working-directory: sdk/python
-        run: ruff check . && ruff format --check . && mypy fem_sdk
+        run: ruff check . && ruff format --check . && mypy fem_sdk && pyright examples
       - name: test the examples
         run: |
           for e in sdk/python/examples/*/; do (cd "$e" && python3 -m pytest -q); done
@@ -152,7 +152,7 @@ jobs:
           echo "FEM_BUILTIN_MODULES=$PWD/target/modules" >> "$GITHUB_ENV"
       - name: modules of this SDK in the real kernel
         working-directory: sdk/python
-        run: pytest tests/test_kernel.py
+        run: pytest tests/test_kernel.py tests/test_examples.py
       - run: sdk/test-templates.sh python
       - name: conformance of the examples
         run: for e in sdk/python/examples/*/; do fem test --conformance "$e"; done

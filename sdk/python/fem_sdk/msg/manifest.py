@@ -178,11 +178,11 @@ class Service(Closed):
 class Storage(Closed):
     """Module-declared storage (D-041)"""
 
-    dtype: Literal["f64", "f32", "i64", "i32", "u8"] | None = None
-    kind: Literal["aux_field", "qp_state"]
-    name: str
-    shape: list[Union[Annotated[int, _F(ge=0)], str]] | None = None
-    units: str
+    dtype: Literal["f64", "f32", "i64", "i32", "u8"] | None = _F(default=None, description="Only f64 for now")
+    kind: Literal["aux_field", "qp_state"] = _F(description="qp_state: numbers at every quadrature point that the kernel keeps for the module, such as a plastic strain; the page Formulation of the guide says how. aux_field: one more field on the mesh")
+    name: str = _F(description="The name of the array the module gets, qp_state/<name>, and of the start value [initial.<name>] in a problem file")
+    shape: list[Union[Annotated[int, _F(ge=0)], str]] | None = _F(default=None, description="How many numbers there are at a point: [] for one, [3] for three, [\"gdim\"] for as many as the space has axes")
+    units: str = _F(description="Their unit, such as MPa; 1 for a plain number")
 
 
 

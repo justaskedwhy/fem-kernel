@@ -9,7 +9,7 @@ given with `--out`. Nothing in it is changed later. It says what ran and what ca
 | `modules.lock` | the lock of the project, when it has one. `run.json` has the versions and hashes in any case |
 | `plan.json` | the plan: the equations as the kernel read them, the tasks, and an estimate of the memory |
 | `run.json` | how it went: status, settings, module calls, steps, `[expect]`, errors, memory |
-| `log.jsonl` | the log, one JSON object per line: the findings of the plan, and a span for each stage, module call and service call |
+| `log.jsonl` | the log, one JSON object per line: the findings of the plan, what the modules print, and a span for each stage, module call and service call |
 | `protocol.jsonl` | every message between the kernel and the modules, with `--dev` |
 | `results.h5` | the solution at each output time |
 | `output/` | what the writer made, such as `solution_000000.vtkhdf`; `fem view` opens it, and `fem view --warp u` as the [deformed shape](cli.md#fem-view) |
@@ -48,6 +48,55 @@ held together, with their heaps ([Memory](memory.md)).
 
 The checks of `[expect.convergence]` run the problem on several levels. `results.h5` has the
 finest one, and single values such as `max.u` are checked on that level.
+
+## Where to find a number
+
+| You look for | It is in |
+|---|---|
+| The values of a probe, or of any postprocessor, at every output time | `report.json`, `stats.scalars`: a list of `{ t, values }`. Their units are in `stats.scalar_units` |
+| How Newton's method converged | `report.json`, `stats.newton_residuals`: the size of the residual before each iteration and after the last, for the **last** solve of the run. `stats.newton_iterations` is the largest number of iterations that any solve took |
+| The output times | `run.json`, `outputs`: `t`, the number of the `step`, and the `path` of the solution in `results.h5` |
+| The errors and the rate of `[expect.convergence]` | `report.json`, `stats.convergence`: cells, unknowns, `dt` and the errors of each level. The result of the check is in `run.json`, `expect` |
+| The rounds of `[adapt]` | `report.json`, `stats.adapt`: cells, unknowns and the estimated error of each mesh |
+| What a module prints | `log.jsonl`, in the lines with `"target": "module"`; `fem run -v` shows them as they come |
+| How many cells and unknowns there were | `report.json`, `stats.cells` and `stats.dofs`; of the finest level when there are several |
+
+The numbers are in the units of the problem, times and residuals too.
+
+As an example, the deflection of the beam in [E19](../examples/E19_vibrating_cantilever.md) over time, written as a
+table for a spreadsheet:
+
+```python
+import csv
+import json
+import sys
+
+
+def history(folder, name):
+    """The times and values of one number of a postprocessor, and its unit."""
+    with open(f"{folder}/report.json") as f:
+        stats = json.load(f)["stats"]
+    rows = [(s["t"], s["values"][name]) for s in stats["scalars"]]
+    return rows, stats["scalar_units"][name]
+
+
+if __name__ == "__main__":  # python3 history.py runs/first > tip.csv
+    rows, unit = history(sys.argv[1], "probe.u[0][1]")
+    out = csv.writer(sys.stdout)
+    out.writerow(["t in s", f"deflection in {unit}"])
+    out.writerows(rows)
+```
+
+And what a module printed:
+
+```python
+def printed(folder, module):
+    """The lines that a module printed, or logged with ctx.log."""
+    with open(f"{folder}/log.jsonl") as f:
+        lines = [json.loads(line) for line in f]
+    fields = [r["fields"] for r in lines if r["target"] == "module"]
+    return [f["message"] for f in fields if f["module"] == module]
+```
 
 ## results.h5
 

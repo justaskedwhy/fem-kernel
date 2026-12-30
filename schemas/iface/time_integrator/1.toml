@@ -54,6 +54,111 @@ For the Neo-Hookean body that is `M u'' = F_ext(t) - F_int(u)`: the internal for
 
 A coefficient of a time derivative that depends on `t` or on `u` is refused, because the matrix would
 change during the run.
+
+## Equations that the scheme does not fit
+
+`accepts` in `[capabilities]` says what the module takes, and `fem check` refuses the rest:
+
+| Key | |
+|---|---|
+| `max_order` | the **highest** time derivative: 2 for `u''`. It does not say that lower ones work |
+| `nonlinear_rhs` | `F` may depend on `u` |
+| `time_varying_constraints` | prescribed values may change in time |
+| `densities` | terms over a range of orders |
+
+A scheme for `u''` alone has `max_order = 2` and is still asked for `u'`. It refuses in `init`:
+
+```python
+from fem_sdk import FemError, codes
+
+
+def init(ctx, call):
+    if call.inputs.system.meta["max_order"] != 2:
+        raise FemError(codes.plan.time_system, "this scheme needs an equation with dt2(u)")
+```
+
+With `codes.plan.time_system` the conformance tests and the standard examples skip that equation. With any other code
+they fail.
+
+**Only the matrices that the equation has are there.** Without damping there is no `C`, and when all of the stiffness is nonlinear there
+is no `K`; asking for one is an error. The names are in `meta`, a dict here with only what matters:
+
+```python
+meta = {"atoms": [{"order": 2, "matrix": "M"}, {"order": 0, "matrix": "K"}]}  # no damping
+there = {atom["matrix"] for atom in meta["atoms"]}
+factors = {"M": 4e6, "C": 2e3, "K": 1.0}  # 1/s^2, 1/s, 1
+terms = [(f, name) for name, f in factors.items() if name in there]
+assert terms == [(4e6, "M"), (1.0, "K")]
+```
+
+`terms` is what `core.assemble.combination` takes.
+
+## The state, and what is not in it
+
+The kernel keeps `u`, and for `u''` also `v = u'`. It has no acceleration. A scheme that needs one gets the first from the equation,
+by solving `M a = F(t, u) - C v - K u`, and keeps it in `ctx.state`.
+
+What is in `ctx.state` is lost when a run stops. For `fem run --resume` return it from
+[`checkpoint` and take it back in `restore`](../writing/python.md#checkpoints). `init` is called first, then `restore`.
+
+`step` may be called again for the same `t` after it returned `reject`, or with `on_numerical = "retry_smaller_dt"`. So
+change `ctx.state` in the last lines, when the step is good.
+
+## Nonlinear equations
+
+When `meta["rhs"]["nonlinear"]` is true, `F` depends on the unknown and a step needs Newton's method. The kernel has it:
+`core.nonlinear.solve` finds the `x` with
+
+```text
+sum of c_k * matrix_k x  +  b  =  F(t, x)
+```
+
+`terms` is the list of `(c_k, name)`, `b` a known vector and `u` the first guess, which must have the prescribed values of the new time. For
+backward Euler, `M (x - u) / dt + K x = F(t + dt, x)`:
+
+```python
+def step(ctx, call):
+    t1 = call.t + call.dt
+    guess = ctx.core.constraints.apply(call.state.u, t1)
+    b = ctx.core.assemble.combination([(-1 / call.dt, "M")], mode="action", x=call.state.u)
+    terms = [(1 / call.dt, "M"), (1.0, "K")]
+    new = ctx.core.nonlinear.solve(guess, t1, terms=terms, b=b, out=call.out.u_new)
+    return new.info["converged"]
+```
+
+`rtol`, `atol`, `max_iters` and `line_search` are arguments of the call, because `[nonlinear]` of the problem file is not for integrators:
+make params of them. To write the iteration yourself, use `core.assemble.jacobian`, which gives `-dF/du`.
+
+## What the manifest promises
+
+```toml
+[[conformance.cases]]
+params = { beta = 0.25, gamma = 0.5 }
+order = 2
+a_stable = true
+```
+
+`order` is the order in time: half the step, a quarter of the error. The tests measure it on `u' = -u` or `u'' = -9 u` and on the heat
+or the wave equation. Leave it out for a scheme that always chooses its own steps, because then it cannot be measured.
+
+`a_stable` says that the solution of an equation that decays or swings stays bounded with steps of **any** size. It is tested
+with steps of 0.05 on `u' = -1e6 u` and, for `u''`, on `u'' = -1e12 u`. It does not mean that large steps are accurate. An explicit scheme
+does not have it: leave the key out.
+
+A scheme can pass one test equation and be wrong in the next, for example in the sign of the damping, so test it on several.
+`fem_sdk.testing.systems` has some, and `System` makes others from their matrices:
+
+| System | Finds |
+|---|---|
+| `systems.scalar_decay(rate=2.0)` | errors in M and K, `u' = -2 u` |
+| `systems.harmonic_oscillator(omega=3.0)` | errors in the velocity, `u'' = -9 u` |
+| `systems.System({2: [[1.0]], 1: [[2.0]], 0: [[10.0]]})` | a wrong or missing `C` |
+| the same with `rhs = lambda t, u: 6*u**2` and `jacobian` | the sign of F |
+| the same with `constraints = {0: lambda t: ...}` | prescribed values of the wrong time |
+
+[`newmark`](https://github.com/justaskedwhy/fem-kernel/tree/main/sdk/python/examples/newmark) is a complete scheme for `u''` with
+all of this, and [`backward_euler`](https://github.com/justaskedwhy/fem-kernel/tree/main/sdk/python/examples/backward_euler) one for `u'` that
+chooses its step size.
 """
 
 [[operation]]

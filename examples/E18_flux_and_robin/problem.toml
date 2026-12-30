@@ -1,0 +1,58 @@
+# E18: diffusion on a rectangle with a different condition on every side: a given
+# value, a given flux, an exchange with the surroundings (Robin), and no flux.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E18 flux and Robin"
+description = "-laplace(u) = f with Dirichlet, Neumann, Robin and free sides"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "rectangle"
+size = [2, 1]
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = [8, 4], cell = "quad" }
+
+[fields.u]
+space = { degree = 1 }
+units = "1"
+
+# The data that make u = cos(x) cos(y) + x the solution.
+[coefficients]
+f = { expr = "2*cos(x)*cos(y)" }
+g = { expr = "1 - sin(2)*cos(y)" }                       # the flux du/dn into the right side
+alpha = 2                                                # how well the top exchanges
+r = { expr = "-cos(x)*sin(1) + 2*(cos(x)*cos(1) + x)" }  # du/dn + alpha*u at the top
+
+# Right: du/dn = g. Top: du/dn = r - alpha*u; the part with u goes to the left of the
+# = sign, or stands on the right with a minus. Bottom: not named, so du/dn = 0.
+[equations]
+weak_form = """
+inner(grad(u), grad(v))*dx + alpha*u*v*ds("top")
+  = f*v*dx + g*v*ds("right") + r*v*ds("top")
+"""
+
+[[bc]]
+field = "u"
+on = "left"
+value = { expr = "cos(y)" }
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+[expect.exact]
+u = { expr = "cos(x)*cos(y) + x" }
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "mesh.refine"
+levels = 4
+rate = { value = 2.0, tol = 0.1 }
+
+[expect.convergence.h1]
+quantity = "error.h1"
+rate = { value = 1.0, tol = 0.1 }

@@ -12,12 +12,14 @@
   "properties": {
     "num_dofs": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "description": "How many unknowns the field has, all components counted"
     },
     "block_size": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 255
+      "maximum": 255,
+      "description": "Unknowns at one place: the components of the field"
     }
   },
   "x-pxf": {
@@ -36,7 +38,8 @@
         ],
         "required": false,
         "unit": "index",
-        "index_of": "D"
+        "index_of": "D",
+        "description": "The places of each cell, in the order of the element. The unknowns of place p are p * block_size + component"
       },
       {
         "path": "offsets",
@@ -46,7 +49,8 @@
         ],
         "required": false,
         "unit": "index",
-        "offsets_into": "dofs"
+        "offsets_into": "dofs",
+        "description": "In place of cell_dofs when the cells have different numbers of places: those of cell c are dofs[offsets[c]..offsets[c+1]]"
       },
       {
         "path": "dofs",
@@ -56,7 +60,8 @@
         ],
         "required": false,
         "unit": "index",
-        "index_of": "D"
+        "index_of": "D",
+        "description": "See offsets"
       },
       {
         "path": "dof_coords",
@@ -66,7 +71,8 @@
           3
         ],
         "required": false,
-        "unit": "required"
+        "unit": "required",
+        "description": "Where each unknown sits, one row per unknown: with block_size 2 every point is there twice. Absent when the element has no points"
       }
     ]
   }

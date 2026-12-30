@@ -14,7 +14,7 @@ use crate::tools::Res;
 pub enum Kind {
     /// Nothing depends on time.
     Static,
-    /// A first-order equation in time.
+    /// First order in time, or a solid that moves (second order).
     Transient,
     /// Eigenvalues.
     Eigen,
@@ -165,6 +165,14 @@ pub fn problem_text(s: &Start) -> Res<String> {
                   \"sigma = 2*mu*eps + lambda*tr(eps)*Identity(DIM)\"]\n"
         .replace("DIM", &dim.to_string());
     let fv = times("f", "v");
+    let large = match solid {
+        true => {
+            "# This is diffusion, not a solid. For a solid at large strain start from the\n\
+             # standard example E10, a Neo-Hookean material: `fem new problem <folder> --from E10`.\n\
+             # The page \"Solids at large strain\" of the guide goes on from there.\n"
+        }
+        false => "",
+    };
     t += &match s.kind {
         Kind::Static if solid => format!(
             "# TODO: your material and load.\n\
@@ -185,13 +193,30 @@ pub fn problem_text(s: &Start) -> Res<String> {
              [equations]\n\
              weak_form = \"k*inner(grad(u), grad(v))*dx = {fv}*dx\"\n\n"
         ),
+        Kind::Transient if solid => format!(
+            "# TODO: your material and load. In {{ expr = \"...\" }} a load may use t. The\n\
+             # damping is c*rho, with c in 1/time.\n\
+             [coefficients]\n{lame}\
+             rho = 1\n\
+             c = 0.1\n\
+             f = {one}\n\n\
+             # A solid that moves: mass times acceleration, damping and stiffness. Leave the\n\
+             # term with dt(u) out for no damping. The standard example E19 has units and a\n\
+             # load that changes in time: `fem new problem <folder> --from E19`.\n\
+             [equations]\n{stress}\
+             weak_form = \"\"\"\n\
+             rho*dot(dt2(u), v)*dx + c*rho*dot(dt(u), v)*dx + inner(sigma, sym(grad(v)))*dx\n  \
+             = {fv}*dx\n\
+             \"\"\"\n\n"
+        ),
         Kind::Transient => format!(
             "# TODO: your material and load: {load}. An expression may use t.\n\
              [coefficients]\n\
              k = 0.1\n\
              f = {one}\n\n\
              # du/dt - div(k grad(u)) = f in the weak form; v is the test function of u.\n\
-             # For vibrations write dt2(u) and take fem.ref.newmark below.\n\
+             # For the vibrations of a solid: `fem new problem <folder> --kind transient\n\
+             # --dim {dim} --components {dim}`.\n\
              [equations]\n\
              weak_form = \"{}*dx + k*inner(grad(u), grad(v))*dx = {fv}*dx\"\n\n",
             times("dt(u)", "v")
@@ -219,7 +244,7 @@ pub fn problem_text(s: &Start) -> Res<String> {
             times("u", "v")
         ),
         Kind::Nonlinear => format!(
-            "# TODO: your load: {load}.\n\
+            "{large}# TODO: your load: {load}.\n\
              [coefficients]\n\
              f = {one}\n\n\
              # -div((1 + u^2) grad(u)) = f in the weak form. The kernel takes the\n\
@@ -270,20 +295,36 @@ pub fn problem_text(s: &Start) -> Res<String> {
     }
 
     if s.kind == Kind::Transient {
+        let (start, end, dt0, integrator, every) = match solid {
+            true => (
+                format!(
+                    "# TODO: the displacement and the velocity at the start.\n\
+                     [initial.u]\nvalue = {zero}\nrate = {zero}\n\n"
+                ),
+                "10",
+                "0.1  # 20 steps or more for the period of the slowest vibration",
+                "use = \"fem.ref.newmark@^1\"",
+                "1",
+            ),
+            false => (
+                format!("# TODO: the state at the start.\n[initial.u]\nvalue = {zero}\n\n"),
+                "1",
+                "0.05",
+                "use = \"fem.ref.bdf@^1\"\nparams = { order = 2 }",
+                "0.1",
+            ),
+        };
+        t += &start;
         t += &format!(
-            "# TODO: the state at the start.\n\
-             [initial.u]\n\
-             value = {zero}\n\n\
-             # TODO: how long, and the first step.\n\
+            "# TODO: how long, and the first step.\n\
              [time]\n\
-             end = 1\n\
-             dt0 = 0.05\n\n\
+             end = {end}\n\
+             dt0 = {dt0}\n\n\
              [time_integrator]\n\
-             use = \"fem.ref.bdf@^1\"\n\
-             params = {{ order = 2 }}\n\n\
+             {integrator}\n\n\
              # When results are written.\n\
              [output]\n\
-             times = {{ every = 0.1 }}\n\n"
+             times = {{ every = {every} }}\n\n"
         );
     }
     t += "# How the linear systems are solved. fem.ref.cg_amg is faster for large 3D\n\

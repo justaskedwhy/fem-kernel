@@ -1,0 +1,498 @@
+{
+  "fields": [{"components":2,"degree":2,"kind":"unknown","name":"u","units":"m"}],
+  "forms": {
+    "classical": true,
+    "equations": [
+      {
+        "field": "",
+        "time_system": {
+          "atoms": [
+            {"form":"rho*dot(u, v)*dx","order":2.0,"terms":[0]},
+            {"form":"c*rho*dot(u, v)*dx","order":1.0,"terms":[1]},
+            {
+              "form": "inner(2*mu*sym(grad(u)) + lambda*tr(sym(grad(u)))*Identity(2), sym(grad(v)))*dx",
+              "order": 0.0,
+              "terms": [2]
+            }
+          ],
+          "densities": 0,
+          "rhs": "-dot(g, v)*ds(\"right\")"
+        },
+        "weak_form": "rho*dot(dt2(u), v)*dx + c*rho*dot(dt(u), v)*dx + inner(2*mu*sym(grad(u)) + lambda*tr(sym(grad(u)))*Identity(2), sym(grad(v)))*dx + -dot(g, v)*ds(\"right\")"
+      }
+    ],
+    "jacobian": [
+      "rho*dot(dt2(u), v)*dx + c*rho*dot(dt(u), v)*dx + inner(2*mu*sym(grad(u)) + lambda*tr(sym(grad(u)))*Identity(2), sym(grad(v)))*dx"
+    ],
+    "linear": true,
+    "nonlinear": false,
+    "operators": [],
+    "orders": [2.0,1.0,0.0],
+    "weak_form": "rho*dot(dt2(u), v)*dx + c*rho*dot(dt(u), v)*dx + inner(2*mu*sym(grad(u)) + lambda*tr(sym(grad(u)))*Identity(2), sym(grad(v)))*dx + -dot(g, v)*ds(\"right\")"
+  },
+  "grants": {
+    "cores": 4,
+    "io_threads": 2,
+    "scheduler_threads": 1,
+    "stages": [
+      {"cores":4,"id":"0","name":"generate","stage":"mesh"},
+      {"cores":4,"id":"1","name":"relower","stage":"problem"},
+      {"cores":4,"id":"2","name":"topology","stage":"mesh"},
+      {"cores":4,"id":"3","name":"space.u","stage":"function_space"},
+      {"cores":2,"id":"4","name":"constraints","stage":"bc"},
+      {"cores":2,"id":"5","name":"kernels","stage":"local_forms"},
+      {"cores":4,"id":"6","name":"plans","stage":"assemble"},
+      {"cores":4,"id":"7","name":"initial","stage":"solve"},
+      {"cores":4,"id":"8","name":"output","stage":"write"},
+      {"cores":4,"id":"9","name":"run","stage":"postprocess"},
+      {"cores":4,"id":"10","name":"node_fields","stage":"write"},
+      {"cores":4,"id":"11","name":"write","stage":"write"},
+      {"cores":4,"id":"12","name":"init","stage":"solve"},
+      {"cores":4,"id":"13","name":"time_loop","stage":"solve"},
+      {"cores":4,"id":"13.0","name":"step","stage":"solve"},
+      {"cores":4,"id":"13.1","name":"commit_step","stage":"solve"},
+      {"cores":4,"id":"13.2","name":"output","stage":"write"},
+      {"cores":4,"id":"13.3","name":"run","stage":"postprocess"},
+      {"cores":4,"id":"13.4","name":"node_fields","stage":"write"},
+      {"cores":4,"id":"13.5","name":"write","stage":"write"},
+      {"cores":4,"id":"14","name":"measure","stage":"postprocess"},
+      {"cores":4,"id":"15","name":"report","stage":"write"}
+    ]
+  },
+  "graph": {
+    "edges": [
+      ["0","1"],
+      ["0","9"],
+      ["0","10"],
+      ["0","13"],
+      ["1","2"],
+      ["1","5"],
+      ["2","3"],
+      ["3","4"],
+      ["3","5"],
+      ["3","6"],
+      ["4","6"],
+      ["5","6"],
+      ["6","7"],
+      ["6","12"],
+      ["6","13"],
+      ["7","8"],
+      ["7","12"],
+      ["7","13"],
+      ["8","9"],
+      ["8","10"],
+      ["8","13"],
+      ["9","10"],
+      ["9","11"],
+      ["9","13"],
+      ["10","11"],
+      ["10","13"],
+      ["11","13"],
+      ["12","13"],
+      ["13","14"],
+      ["13","15"],
+      ["14","15"]
+    ],
+    "nodes": [
+      {
+        "grant": 4,
+        "id": "0",
+        "kind": "call",
+        "method": "generate",
+        "name": "generate",
+        "reads": ["geometry"],
+        "slot": "mesher",
+        "stage": "mesh",
+        "writes": ["mesh"]
+      },
+      {
+        "grant": 4,
+        "id": "1",
+        "kind": "kernel",
+        "name": "relower",
+        "reads": ["mesh"],
+        "stage": "problem",
+        "writes": ["forms"]
+      },
+      {
+        "grant": 4,
+        "id": "2",
+        "kind": "kernel",
+        "name": "topology",
+        "reads": ["forms"],
+        "stage": "mesh",
+        "writes": ["topology"]
+      },
+      {
+        "grant": 4,
+        "id": "3",
+        "kind": "kernel",
+        "name": "space.u",
+        "reads": ["topology"],
+        "stage": "function_space",
+        "writes": ["space.u"]
+      },
+      {
+        "grant": 2,
+        "id": "4",
+        "kind": "kernel",
+        "name": "constraints",
+        "reads": ["space.u"],
+        "stage": "bc",
+        "writes": ["constraints"]
+      },
+      {
+        "grant": 2,
+        "id": "5",
+        "kind": "kernel",
+        "name": "kernels",
+        "reads": ["space.u","forms"],
+        "stage": "local_forms",
+        "writes": ["kernels"]
+      },
+      {
+        "grant": 4,
+        "id": "6",
+        "kind": "kernel",
+        "name": "plans",
+        "reads": ["space.u","constraints","kernels"],
+        "stage": "assemble",
+        "writes": ["plans","pattern"]
+      },
+      {
+        "grant": 4,
+        "id": "7",
+        "kind": "kernel",
+        "name": "initial",
+        "reads": ["plans","pattern"],
+        "stage": "solve",
+        "writes": ["state","solution"]
+      },
+      {
+        "grant": 4,
+        "id": "8",
+        "kind": "kernel",
+        "name": "output",
+        "reads": ["solution"],
+        "stage": "write",
+        "writes": ["fields","outputs"]
+      },
+      {
+        "grant": 4,
+        "id": "9",
+        "kind": "call",
+        "method": "run",
+        "name": "run",
+        "reads": ["fields","mesh"],
+        "slot": "postprocessor[0]",
+        "stage": "postprocess",
+        "writes": ["derived","outputs"]
+      },
+      {
+        "grant": 4,
+        "id": "10",
+        "kind": "kernel",
+        "name": "node_fields",
+        "reads": ["fields","derived","mesh"],
+        "stage": "write",
+        "writes": ["node_fields","output_mesh","outputs"]
+      },
+      {
+        "grant": 4,
+        "id": "11",
+        "kind": "call",
+        "method": "write",
+        "name": "write",
+        "reads": ["node_fields","derived","output_mesh"],
+        "slot": "writer[0]",
+        "stage": "write",
+        "writes": ["files","output_mesh"]
+      },
+      {
+        "grant": 4,
+        "id": "12",
+        "kind": "call",
+        "method": "init",
+        "name": "init",
+        "reads": ["plans","state"],
+        "slot": "time_integrator",
+        "stage": "solve",
+        "writes": ["integrator"]
+      },
+      {
+        "body": {
+          "edges": [
+            ["13.0","13.1"],
+            ["13.1","13.2"],
+            ["13.2","13.3"],
+            ["13.2","13.4"],
+            ["13.3","13.4"],
+            ["13.3","13.5"],
+            ["13.4","13.5"]
+          ],
+          "nodes": [
+            {
+              "grant": 4,
+              "id": "13.0",
+              "kind": "call",
+              "method": "step",
+              "name": "step",
+              "reads": ["state","dt","integrator","plans","pattern"],
+              "slot": "time_integrator",
+              "stage": "solve",
+              "writes": ["state_new","integrator"]
+            },
+            {
+              "grant": 4,
+              "id": "13.1",
+              "kind": "kernel",
+              "name": "commit_step",
+              "reads": ["state_new","state","dt"],
+              "stage": "solve",
+              "writes": ["state","dt","solution"]
+            },
+            {
+              "grant": 4,
+              "id": "13.2",
+              "kind": "kernel",
+              "name": "output",
+              "reads": ["solution"],
+              "stage": "write",
+              "when": ["output_times"],
+              "writes": ["fields","outputs"]
+            },
+            {
+              "grant": 4,
+              "id": "13.3",
+              "kind": "call",
+              "method": "run",
+              "name": "run",
+              "reads": ["fields","mesh"],
+              "slot": "postprocessor[0]",
+              "stage": "postprocess",
+              "when": ["output_times"],
+              "writes": ["derived","outputs"]
+            },
+            {
+              "grant": 4,
+              "id": "13.4",
+              "kind": "kernel",
+              "name": "node_fields",
+              "reads": ["fields","derived","mesh"],
+              "stage": "write",
+              "when": ["output_times"],
+              "writes": ["node_fields","output_mesh","outputs"]
+            },
+            {
+              "grant": 4,
+              "id": "13.5",
+              "kind": "call",
+              "method": "write",
+              "name": "write",
+              "reads": ["node_fields","derived","output_mesh"],
+              "slot": "writer[0]",
+              "stage": "write",
+              "when": ["output_times"],
+              "writes": ["files","output_mesh"]
+            }
+          ],
+          "uses": {
+            "derived": ["13.4","13.5"],
+            "dt": ["13.0","13.1"],
+            "fields": ["13.3","13.4"],
+            "integrator": ["13.0"],
+            "mesh": ["13.3","13.4"],
+            "node_fields": ["13.5"],
+            "output_mesh": ["13.5"],
+            "pattern": ["13.0"],
+            "plans": ["13.0"],
+            "solution": ["13.2"],
+            "state": ["13.0","13.1"],
+            "state_new": ["13.1"]
+          }
+        },
+        "checkpoint": true,
+        "control": {"module":"time_integrator"},
+        "grant": 4,
+        "id": "13",
+        "kind": "loop",
+        "name": "time_loop",
+        "reads": ["state","dt","integrator","plans","pattern","mesh"],
+        "stage": "solve",
+        "writes": [
+          "derived",
+          "dt",
+          "fields",
+          "files",
+          "integrator",
+          "node_fields",
+          "output_mesh",
+          "outputs",
+          "solution",
+          "state",
+          "state_new"
+        ]
+      },
+      {
+        "grant": 4,
+        "id": "14",
+        "kind": "kernel",
+        "name": "measure",
+        "reads": ["state","derived"],
+        "stage": "postprocess",
+        "writes": ["levels"]
+      },
+      {
+        "grant": 4,
+        "id": "15",
+        "kind": "kernel",
+        "name": "report",
+        "reads": ["outputs","levels"],
+        "stage": "write",
+        "writes": ["results.h5"]
+      }
+    ],
+    "uses": {
+      "constraints": ["6"],
+      "derived": ["10","11","14"],
+      "dt": ["13"],
+      "fields": ["9","10"],
+      "forms": ["2","5"],
+      "geometry": ["0"],
+      "integrator": ["13"],
+      "kernels": ["6"],
+      "levels": ["15"],
+      "mesh": ["1","9","10","13"],
+      "node_fields": ["11"],
+      "output_mesh": ["11"],
+      "outputs": ["15"],
+      "pattern": ["7","13"],
+      "plans": ["7","12","13"],
+      "solution": ["8"],
+      "space.u": ["4","5","6"],
+      "state": ["12","13","14"],
+      "topology": ["3"]
+    }
+  },
+  "memory": {
+    "budget": 4294967296,
+    "budget_bytes": 4294967296,
+    "estimate": {
+      "assembling": 327680,
+      "cells": 80,
+      "dofs": 810,
+      "least": 51840,
+      "matrices": 1064960,
+      "mesh": 4232,
+      "nnz": 20480,
+      "per_kept_step": 6480,
+      "solver": {"bytes":630165,"module":"fem.ref.direct"},
+      "total": 1751197,
+      "vectors": 51840
+    },
+    "shared": []
+  },
+  "modules": [
+    {
+      "module": "fem.ref.box_mesher@1.0.0",
+      "params": {"cell":"quad","cells":[40,2]},
+      "slot": "mesher",
+      "stage": "mesh"
+    },
+    {"module":"fem.ref.newmark@1.0.0","params":{},"slot":"time_integrator","stage":"solve"},
+    {"module":"fem.ref.direct@1.0.0","params":{},"slot":"linalg.default","stage":"solve"},
+    {
+      "module": "fem.ref.probe@1.0.0",
+      "params": {"points":[["1 m","0.025 m"]]},
+      "slot": "postprocessor[0]",
+      "stage": "postprocess"
+    },
+    {"module":"fem.ref.vtkhdf@1.0.0","params":{},"slot":"writer[0]","stage":"write"}
+  ],
+  "plan_version": 2,
+  "problem": {"path":"(a path)"},
+  "stages": [
+    {"by":"kernel (load, check, lower)","stage":"problem"},
+    {"by":"fem.ref.box_mesher@1.0.0","stage":"mesh"},
+    {"by":"none","stage":"mesh_transform"},
+    {"by":"kernel default (fem.ref.lagrange built in)","stage":"function_space"},
+    {"by":"kernel reference evaluator (D-030)","stage":"local_forms"},
+    {"by":"kernel (fem-assembly)","stage":"assemble"},
+    {"by":"kernel default (Dirichlet values)","stage":"bc"},
+    {"by":"fem.ref.newmark@1.0.0; linalg.default=fem.ref.direct@1.0.0","stage":"solve"},
+    {"by":"fem.ref.probe@1.0.0","stage":"postprocess"},
+    {"by":"kernel (results.h5), fem.ref.vtkhdf@1.0.0","stage":"write"}
+  ],
+  "time": {
+    "checkpoint_every": null,
+    "checkpoint_steps": null,
+    "dt0": 0.0002,
+    "end": 0.06,
+    "every_steps": null,
+    "max_rejects": 10,
+    "outputs": [
+      0.0,
+      0.001,
+      0.002,
+      0.003,
+      0.004,
+      0.005,
+      0.006,
+      0.007,
+      0.008,
+      0.009000000000000001,
+      0.01,
+      0.011,
+      0.012,
+      0.013000000000000001,
+      0.014,
+      0.015,
+      0.016,
+      0.017,
+      0.018000000000000002,
+      0.019,
+      0.02,
+      0.021,
+      0.022,
+      0.023,
+      0.024,
+      0.025,
+      0.026000000000000002,
+      0.027,
+      0.028,
+      0.029,
+      0.03,
+      0.031,
+      0.032,
+      0.033,
+      0.034,
+      0.035,
+      0.036000000000000004,
+      0.037,
+      0.038,
+      0.039,
+      0.04,
+      0.041,
+      0.042,
+      0.043000000000000003,
+      0.044,
+      0.045,
+      0.046,
+      0.047,
+      0.048,
+      0.049,
+      0.05,
+      0.051000000000000004,
+      0.052000000000000005,
+      0.053,
+      0.054,
+      0.055,
+      0.056,
+      0.057,
+      0.058,
+      0.059000000000000004,
+      0.06
+    ],
+    "start": 0.0
+  }
+}

@@ -9,6 +9,84 @@ checks = [
   "strict mode compares with the reference evaluator (D-030)",
 ]
 
+guide = """
+## A material with memory
+
+A material that remembers, such as one that creeps or yields, keeps numbers at every quadrature
+point. The kernel stores them. The module says in its manifest what they are:
+
+```toml
+[[storage]]
+name = "ev"           # the viscous strain, as (xx, yy, 2 xy)
+kind = "qp_state"
+shape = [3]           # three numbers at each point; leave it out for one number
+units = "1"           # "MPa" for a stress
+```
+
+`shape` is a list with one number; `["gdim"]` is as many as the space has axes. For a 2 by 2 matrix take `[4]`, or
+`[3]` when it is symmetric. The name must not be that of a field.
+
+| When the kernel calls `local` with | the module |
+|---|---|
+| `block.meta["out"] == "vector"` | computes the residual at the state in `coefficients/`, starting from the old values in `block["qp_state/ev"]` |
+| `block.meta["out"] == "matrix"` | returns the derivative of that residual, also through the new values |
+| `block.meta["out"] == "qp_state"` | returns the new values, `{"qp_state": {"ev": new}}` |
+
+Newton's method asks for the first two many times in a step. The old values stay the same until the solution
+is accepted; only then comes the third call. So never keep new values in `ctx.state`.
+
+`block.meta["dt"]` is the time since the last accepted solution, in the unit of time of the problem. A rate is
+`(new - old) / dt`. In a problem without `[time]`, and in `fem conform`, there is no `dt`: read it with
+`block.meta.get("dt", 0.0)`, and choose formulas that do not divide by it.
+
+This is one point of a Maxwell element, a spring in series with a damper, held at a strain of 1 percent. Backward Euler for
+`ev' = (eps - ev) / tau` gives the new viscous strain without a division by `dt`:
+
+```python
+def new_ev(ev, eps, dt, tau):
+    r = dt / tau
+    return (ev + r * eps) / (1 + r)
+
+
+ev = 0.0  # the start value
+for _ in range(100):  # 100 steps of 0.01 s, with tau = 0.5 s
+    ev = new_ev(ev, eps=0.01, dt=0.01, tau=0.5)
+stress = 2 * 70.0 * (0.01 - ev)  # MPa, with a shear modulus of 70 MPa
+assert abs(stress - 1.4 * 0.1353) < 0.01  # exact: 1.4 MPa * exp(-1 s / 0.5 s)
+assert new_ev(ev, eps=0.01, dt=0.0, tau=0.5) == ev
+```
+
+The values start at 0. A problem file gives others in `[initial]`, under the name in `[[storage]]` and in its unit:
+
+```toml
+[initial.ev]
+value = [0.002, -0.002, 0]
+```
+
+or as expressions of the place, `value = { expr = ["0.01*x", "0", "0"] }`. A checkpoint
+has them, so `--resume` goes on with them. `results.h5` does not: it has the unknowns only.
+
+[`standard_solid`](https://github.com/justaskedwhy/fem-kernel/tree/main/sdk/python/examples/standard_solid) is the
+complete module: a viscoelastic solid in 2D, with a relaxation test whose exact solution is known, and one that starts with a
+viscous strain.
+
+## Its conformance case
+
+`fem conform` compares the module with a weak form of the same equation, which you write into a problem file. In that file the memory is
+a field with `kind = "qp_state"`, and the case says how its new values follow from the old ones:
+
+```toml
+[[conformance.cases]]
+problem = "conformance/problem.toml"
+params = { tau = 0.5 }
+qp_state = { ev = "ev" }
+```
+
+The tests have no time step, so for a material that changes only with time the new values are the old ones. That
+its law in time is right, only a problem of your own shows: one with `[time]`, `[expect.exact]` and
+`[expect.convergence]` with `vary = "time.dt0"`.
+"""
+
 [[operation]]
 name     = "local"
 required = false

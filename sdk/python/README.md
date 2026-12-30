@@ -123,7 +123,8 @@ def step(ctx, call):
 ```
 
 `fem_sdk.helpers` has step-size controllers, error norms and a retry loop.
-`examples/backward_euler` is an adaptive integrator with all of it.
+`examples/backward_euler` is an adaptive integrator with all of it, `examples/newmark` one of
+second order.
 
 ## Tests without the kernel
 

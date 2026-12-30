@@ -1,0 +1,26 @@
+manifest_version = 1
+
+[module]
+id = "example.quadratic"
+version = "0.1.0"
+type = "element"
+license = "Apache-2.0"
+language = "python"
+description = "Lagrange elements of order 1 and 2 on triangles and quadrilaterals, as an example of an element with dofs on edges in Python."
+
+[interface]
+implements = ["element/1"]
+
+[[entry.driver]]
+tier = "T1"
+command = ["python3", "-m", "quadratic"]
+
+[capabilities]
+families = ["Lagrange"]
+cell_types = ["tri", "quad"]
+max_order = 2
+continuity = "H1"
+
+[parameters]
+type = "object"
+additionalProperties = false

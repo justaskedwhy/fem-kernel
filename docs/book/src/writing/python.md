@@ -3,10 +3,13 @@
 Install the SDK as described in [Installing](../start/install.md#the-python-sdk), then:
 
 ```sh
+pip install pytest
 fem new --lang python linalg mylab.dense
 cd mylab.dense
 pytest
 ```
+
+`pytest` runs the tests of the module. It does not come with the SDK.
 
 A module is a `Module` and one function per operation:
 
@@ -201,4 +204,13 @@ has both.
 
 The [README of the SDK](https://github.com/justaskedwhy/fem-kernel/tree/main/sdk/python) has
 the rest: step-size controllers, error norms, files instead of shared memory. Its
-`examples/` hold a complete solver and an adaptive time integrator.
+[`examples/`](https://github.com/justaskedwhy/fem-kernel/tree/main/sdk/python/examples) are complete modules, each with a
+problem file whose answer is known, and tests:
+
+| Example | |
+|---|---|
+| `scipy_direct` | a linear solver |
+| `backward_euler` | a time integrator for `u'` that chooses its step size |
+| `newmark` | a time integrator for `u''`: damping, a nonlinear force, `--resume` |
+| `quadratic` | an element of order 1 and 2 on triangles and quadrilaterals |
+| `standard_solid` | a formulation with memory: a viscoelastic solid |

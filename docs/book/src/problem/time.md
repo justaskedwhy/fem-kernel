@@ -25,10 +25,17 @@ every = 0.1
 ```
 
 `fem.ref.bdf` is for `dt(u)`, with order 1 or 2 and fixed or adaptive steps;
-`fem.ref.newmark` for `dt2(u)`. Both end their steps on the output times; with the param
-`output = "grid"` they keep their own steps.
+`fem.ref.newmark` for `dt2(u)`. Both **shorten a step to end on an output time**. So with `dt0 = "3 ms"`
+and `times = { every = "1 ms" }` every step is 1 ms, and with `dt0 = "0.3 ms"` they go 0.3, 0.3, 0.3, 0.1.
+Choose a `dt0` that divides the output times, or say that the steps stay as they are:
 
-An output time between two steps takes the values of the nearest step, and a warning says so.
+```toml
+[time_integrator]
+use = "fem.ref.newmark@^1"
+params = { output = "grid" }
+```
+
+With `"grid"` an output time between two steps takes the values of the nearest step, and a warning says so.
 With `off_grid = "interpolate"` in `[output]` a module gives the values in between, through the
 [hook](../reference/hooks.md) `output.interpolate`: the time integrator when it answers the
 hook, else `fem.ref.interp`. That one lays a cubic between the steps, with the slopes `u'` that
@@ -53,6 +60,42 @@ they must be times: `fem check` refuses `dt0 = "1 m"`. Other units of time than 
 problem are fine, `end = "2 h"` next to seconds: like [every value](values.md#units) they are
 brought into the units of the problem when the file is loaded.
 
+### The state at the start
+
+An equation with `dt(u)` needs `value` in `[initial.<field>]`. One with `dt2(u)` needs `value` and `rate`, the
+velocity, also when it is zero. `rate` has its own unit, that of the field over a time:
+
+```toml
+[initial.u]
+value = ["0 m", "0 m"]
+rate = ["0 m/s", "-2 m/s"]
+```
+
+The acceleration at the start follows from the equation. A field `ev` that a
+[formulation module](../types/formulation.md) keeps at the quadrature points takes a start value the same way,
+with `value` in `[initial.ev]`; without one it starts at 0.
+
+### Choosing the step
+
+For vibrations count the steps in one period T = 2π/ω of the slowest motion that matters to you. The period of
+`fem.ref.newmark` is too long by about (ω dt)²/12:
+
+| Steps in a period | Period too long by |
+|---|---|
+| 10 | 3 % |
+| 20 | 0.8 % |
+| 50 | 0.13 % |
+| 100 | 0.03 % |
+
+The error adds up: after ten periods with 20 steps each, the motion is late by 8 % of a period. To get
+ω, solve the [eigenvalue problem](#eigenvalues) of the same body first, or take it from a formula. The first
+mode of the steel beam in [E19](../examples/E19_vibrating_cantilever.md) has 42 Hz, so T = 24 ms, and `dt0 = "0.2 ms"`
+gives 120 steps. When in doubt, halve `dt0` and compare: with a method of order 2 the difference must be
+four times smaller each time.
+
+For heat and other equations with `dt(u)` nothing swings, and the step follows from how fast the answer changes. Let
+`fem.ref.bdf` find it, with `params = { order = 2, adaptive = true }`.
+
 A step of `dt(u)` or `dt2(u)` that is too long gives a smooth curve that is wrong. For an equation with
 `dt2(u)` the run looks at how fast the solution swings, and warns with `time.coarse_dt` when a
 period has fewer than 10 steps. The estimate needs an equation that is linear in `u`, and it
@@ -68,6 +111,8 @@ on_numerical = "retry_smaller_dt"
 ```
 
 An integrator that takes a step in several parts asks for smaller steps on its own as well.
+This needs a `[time_integrator]`. In a problem with [load steps](#load-steps), which has none, `retry_smaller_dt`
+is refused.
 
 Ctrl-C finishes the running step, writes a checkpoint and stops. A second one stops right
 away. `fem run problem.toml --resume` goes on from the last checkpoint, in a new run
@@ -124,6 +169,28 @@ in every third iteration: more iterations, each much cheaper with a direct solve
 
 A residual that grows without end stops the run with the error `nonlinear.diverged`.
 
-A load that is too much for one go can grow with `t`: give the problem a `[time]` range,
-and each step starts from the answer of the last. [E10](../examples/E10_neo_hookean.md)
-does that.
+`[nonlinear]` is for problems without a time integrator. An integrator has its own settings for Newton's
+method, among its params, and with one `[nonlinear]` is refused:
+
+```toml
+[time_integrator]
+use = "fem.ref.newmark@^1"
+params = { newton_rtol = 1e-8, max_newton = 20 }
+```
+
+### Load steps
+
+A load that is too much for one go can grow with `t`: give the problem a `[time]` range and **no**
+`[time_integrator]`, and each step starts from the answer of the last:
+
+```toml
+[coefficients]
+g = { expr = ["0", "0", "5*t"], units = "MPa" }
+
+[time]
+end = "1 s"
+dt0 = "0.1 s"
+```
+
+[Solids at large strain](large-strain.md) shows when this helps and when a line search is better, and
+[E10](../examples/E10_neo_hookean.md) is a complete example.

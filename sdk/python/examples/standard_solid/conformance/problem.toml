@@ -1,0 +1,52 @@
+# The equation of this module written as a weak form. `fem conform` runs it as it stands and
+# with the module in place of [equations], and compares the matrices and vectors.
+schema = "fem.problem/1.0"
+
+[units]
+system = "nondimensional"
+
+[geometry]
+shape = "square"
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 4, cell = "tri" }
+
+[fields.u]
+space = { degree = 2, components = 2 }
+units = "1"
+
+[fields.ev]
+kind = "qp_state"
+space = { components = 3 }
+units = "1"
+
+# A form cannot take ev[0]. dot(ev, c0) is its first number, and inner(grad(v), m0) the
+# xx part of the strain of v.
+[coefficients]
+c0 = [1, 0, 0]
+c1 = [0, 1, 0]
+c2 = [0, 0, 1]
+m0 = [[1, 0], [0, 0]]
+m1 = [[0, 0], [0, 1]]
+m2 = [[0, 1], [1, 0]]
+lam = 1
+mu = 1
+mu1 = 2
+
+[equations]
+define = [
+  "eps = sym(grad(u))",
+  "old = 2*dot(ev, c0)*inner(grad(v), m0) + 2*dot(ev, c1)*inner(grad(v), m1) + dot(ev, c2)*inner(grad(v), m2)",
+]
+weak_form = """
+lam*div(u)*div(v)*dx + 2*(mu + mu1)*inner(eps, sym(grad(v)))*dx - mu1*old*dx = 0
+"""
+
+[[bc]]
+field = "u"
+on = ["left", "right", "bottom", "top"]
+value = 0
+
+[linalg.default]
+use = "fem.ref.direct@^1"
