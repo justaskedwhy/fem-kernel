@@ -1,4 +1,4 @@
-"""Backward Euler for ``M u' + K u + f(t) = 0`` with an adaptive step size."""
+"""Backward Euler for ``M u' + K u = F(t)`` with an adaptive step size."""
 
 from typing import Any
 
@@ -35,11 +35,11 @@ def restore(ctx: Ctx, data: dict[str, Any]) -> None:
 
 
 def first_rate(ctx: Ctx, t: float, u: np.ndarray) -> np.ndarray:
-    """u' at the start, from the equation itself: M u' = -(K u + f(t))."""
+    """u' at the start, from the equation itself: M u' = F(t) - K u."""
     with ctx.batch() as b:
         stiff = b.core.assemble.combination([(-1.0, "K")], mode="action", x=u)
-        load = b.core.assemble.load(t)
-        rhs = b.core.vector.combine([(1.0, stiff), (1.0, load)])
+        force = b.core.assemble.force(t)
+        rhs = b.core.vector.combine([(1.0, stiff), (1.0, force)])
         rate = b.core.linalg.solve(b.core.assemble.combination([(1.0, "M")]), rhs)
     return rate.copy()
 
@@ -51,15 +51,15 @@ def step(ctx: Ctx, call: StepCall) -> StepResult:
     t1 = t + dt
 
     # Solve for the change d = u_new - u, so that constrained values need no care:
-    # (M / dt + K) d = -(K x + f(t1)) - M (x - u) / dt, with x = u plus the
+    # (M / dt + K) d = F(t1) - K x - M (x - u) / dt, with x = u plus the
     # constrained values at t1.
     x = ctx.core.constraints.apply(u, t1)
     with ctx.batch() as b:
         lhs = b.core.assemble.combination([(1 / dt, "M"), (1.0, "K")])
         stiff = b.core.assemble.combination([(1 / dt, "M"), (1.0, "K")], mode="action", x=x)
         mass = b.core.assemble.combination([(1 / dt, "M")], mode="action", x=u)
-        load = b.core.assemble.load(t1)
-        rhs = b.core.vector.combine([(-1.0, stiff), (1.0, mass), (1.0, load)])
+        force = b.core.assemble.force(t1)
+        rhs = b.core.vector.combine([(-1.0, stiff), (1.0, mass), (1.0, force)])
         d = b.core.linalg.solve(lhs, rhs)
         b.core.vector.combine([(1.0, x), (1.0, d)], out=new)
 

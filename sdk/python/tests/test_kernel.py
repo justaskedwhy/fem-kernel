@@ -102,20 +102,32 @@ def test_a_run_has_no_warning_about_the_sdk(project):
     assert "schema.newer_minor" not in codes
 
 
-def test_the_load_has_the_sign_of_the_right_side(project):
+def test_the_force_has_the_sign_of_the_right_side(project):
     # B1: core.assemble.rhs gave -f, whatever its name said.
     source = project.module("time_integrator", "steps")
     edit(
         source,
         STEP,
-        STEP + '    ctx.log.info(f"load {ctx.core.assemble.load(t=t, u=u).values.sum():.6f}")\n',
+        STEP + '    ctx.log.info(f"force {ctx.core.assemble.force(t=t, u=u).values.sum():.6f}")\n',
     )
     problem = HEAT.replace("*dx = 0", "*dx = 3*v*dx")
     problem = re.sub(r"\[\[bc\]\]\n(.*\n){3}", "", problem)
-    assert "load 3.000000" in project.run(problem, "a", "-v")
+    edit(
+        source,
+        'the constraints.\n    Forget here what `step` kept in ctx.state from an earlier run.\n    """\n',
+        'the constraints.\n    """\n    ctx.log.info("form " + call.inputs.system.meta["rhs"]["form"])\n',
+    )
+    said = project.run(problem, "a", "-v")
+    assert "force 3.000000" in said and "form 3*v*dx" in said
+    # A Neo-Hookean material, say, has its nonlinear part in it, with a minus.
+    nonlinear = problem.replace("*dx = 3", "*dx + u^2*v*dx = 3")
+    edit(source.parent.parent / "fem-module.toml", "nonlinear_rhs = false", "nonlinear_rhs = true")
+    x = 3 - 1 / 3  # u = x at the start
+    # The step of the template itself is for linear problems: it asks for F without u.
+    assert f"force {x:.6f}" in project.run(nonlinear, "n", "-v", ok=False)
     # The old name is gone, not an alias.
     manifest = source.parent.parent / "fem-module.toml"
-    edit(manifest, '"core.assemble.load"', '"core.assemble.rhs"')
+    edit(manifest, '"core.assemble.force"', '"core.assemble.rhs"')
     assert "core.assemble.rhs" in project.run(problem, "b", ok=False)
 
 

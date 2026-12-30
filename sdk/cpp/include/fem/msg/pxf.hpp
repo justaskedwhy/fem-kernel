@@ -549,8 +549,9 @@ struct TimeSystemMetaFieldSplitItem {
     json to_json() const;
 };
 
-/// Nonlinear, time-dependent and source terms; absent when there are none
+/// F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none
 struct TimeSystemMetaRhs {
+    /// Its terms, as text, with the sign of the right-hand side
     std::optional<std::string> form{};
     /// It depends on the unknowns, so core.assemble.jacobian is not zero
     bool nonlinear{};
@@ -560,11 +561,11 @@ struct TimeSystemMetaRhs {
     json to_json() const;
 };
 
-/// The time structure of the equations: sum of atoms and densities + rhs = 0 (D-033). Matrices and vectors are assembled through core.assemble.*, by operator name. The schema checks the header's meta; x-pxf lists the arrays.
+/// The time structure of the equations: sum of atoms and densities = F(t, u) (D-033). Matrices and vectors are assembled through core.assemble.*, by operator name. The schema checks the header's meta; x-pxf lists the arrays.
 struct TimeSystemMeta {
     /// Point orders, highest first; order 0 is the linear stiffness
     std::vector<TimeSystemMetaAtomsItem> atoms{};
-    /// Only M, C and K: M u'' + C u' + K u + rhs = 0
+    /// Only M, C and K: M u'' + C u' + K u = F(t, u)
     bool classical{};
     std::optional<TimeSystemMetaConstraints> constraints{};
     /// Order ranges with a weight
@@ -574,7 +575,7 @@ struct TimeSystemMeta {
     /// How many state vectors there are: u, u', ... up to ceil(max_order) - 1 (D-036)
     std::optional<std::int64_t> initial{};
     double max_order{};
-    /// Nonlinear, time-dependent and source terms; absent when there are none
+    /// F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none
     std::optional<TimeSystemMetaRhs> rhs{};
     /// Fields this version does not know.
     json unknown = json::object();

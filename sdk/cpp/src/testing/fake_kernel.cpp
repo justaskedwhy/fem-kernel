@@ -526,11 +526,11 @@ struct FakeKernel::Impl {
             for (double& v : y) v *= p.value("scale", 1.0);
             return vector(fold(std::move(y)));
         }
-        if (s == "assemble.load") {
+        if (s == "assemble.force") {
             const std::size_t n = system().size();
             const Values u = p.contains("u") ? arg(p, "u") : Values(n, 0.0);
             Values r = system().rhs ? system().rhs(t, u) : Values(n, 0.0);
-            for (double& v : r) v = -v;  // the load is minus the rest of the left side
+            for (double& v : r) v = -v;  // the force is minus the rest of the left side
             return vector(folded ? fold(std::move(r)) : r);
         }
         if (s == "assemble.jacobian") {

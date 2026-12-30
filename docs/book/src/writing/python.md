@@ -51,7 +51,7 @@ List what you use in the manifest, and call it:
 ```toml
 [requires.services]
 "core.assemble.combination" = "^1"
-"core.assemble.load" = "^1"
+"core.assemble.force" = "^1"
 "core.linalg.solve" = "^1"
 "core.vector.combine" = "^1"
 ```
@@ -60,7 +60,7 @@ List what you use in the manifest, and call it:
 with ctx.batch() as b:
     a = b.core.assemble.combination([(1 / dt, "M"), (1.0, "K")])
     mass = b.core.assemble.combination([(1 / dt, "M")], mode="action", x=u)
-    rhs = b.core.vector.combine([(1.0, mass), (1.0, b.core.assemble.load(t + dt))])
+    rhs = b.core.vector.combine([(1.0, mass), (1.0, b.core.assemble.force(t + dt))])
     b.core.linalg.solve(a, rhs, out=u_new)
 ```
 

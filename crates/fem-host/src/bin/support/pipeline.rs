@@ -93,7 +93,7 @@ pub fn distributed_step(densities: &[Value], c: &Value) -> Res<Value> {
         }
     }
     list.extend([
-        json!({"id": "f", "method": "core.assemble.load",
+        json!({"id": "f", "method": "core.assemble.force",
                "params": {"t": 1.0, "u": "$input:state"}}),
         json!({"id": "b", "method": "core.vector.combine", "params": {"terms": [[1.0, r("f")]]}}),
         json!({"id": "a", "method": "core.assemble.combination", "params": {"terms": sum}}),

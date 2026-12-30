@@ -389,7 +389,7 @@ const STEPS: &str = r#"[requires.services]
 "core.constraints.apply" = "^1"
 "core.assemble.combination" = "^1"
 "core.assemble.action" = "^1"
-"core.assemble.load" = "^1"
+"core.assemble.force" = "^1"
 "core.vector.combine" = "^1"
 "core.linalg.solve" = "^1"
 "#;

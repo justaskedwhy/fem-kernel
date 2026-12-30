@@ -36,17 +36,17 @@
       "returns": "CsrMatrix",
       "from": "D-038"
     },
-    "core.assemble.load": {
+    "core.assemble.force": {
       "version": "1.0",
-      "summary": "The load at (t, u): -f of M u'' + C u' + K u + f(t, u) = 0, so it goes on the right-hand side with a plus sign",
-      "params": "#/$defs/AssembleLoadParams",
+      "summary": "The force F(t, u) of M u'' + C u' + K u = F(t, u), to add to the right-hand side with +1: all terms that are in no matrix. These are the external loads and sources, minus the nonlinear internal forces (of a Neo-Hookean material, say), and every other term with t in it",
+      "params": "#/$defs/AssembleForceParams",
       "result": "#/$defs/Ref",
       "returns": "Vector",
       "from": "Q-015, D-115, D-156"
     },
     "core.assemble.jacobian": {
       "version": "1.0",
-      "summary": "df/du of f in M u'' + C u' + K u + f(t, u) = 0 (left side, so minus the derivative of core.assemble.load): add it to K. A matrix, or its action on v",
+      "summary": "The tangent -dF/du of M u'' + C u' + K u = F(t, u), F being core.assemble.force: the stiffness of the nonlinear terms, so add it to K. A matrix, or its action on v",
       "params": "#/$defs/AssembleJacobianParams",
       "result": "#/$defs/Ref",
       "returns": "CsrMatrix | Vector",
@@ -503,7 +503,7 @@
         "op"
       ]
     },
-    "AssembleLoadParams": {
+    "AssembleForceParams": {
       "type": "object",
       "x-args": ["t", "u"],
       "properties": {
@@ -823,7 +823,7 @@
             "$ref": "#/$defs/Term"
           },
           "minItems": 1,
-          "description": "In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rest that core.assemble.load gives with the other sign"
+          "description": "In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + b = F(t, u), F being core.assemble.force"
         },
         "b": {
           "$ref": "#/$defs/ObjId",

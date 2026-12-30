@@ -113,6 +113,19 @@ impl WeakForm {
         }
     }
 
+    /// The form with the other sign, as when it goes to the right of `=`.
+    pub fn negated(&self) -> Result<WeakForm> {
+        let mut g = (*self.graph).clone();
+        let mut terms = self.terms.clone();
+        for t in &mut terms {
+            t.expr = match &g.node(t.expr).kind {
+                NodeKind::Op(Op::Neg, x) => x[0],
+                _ => g.op(Op::Neg, &[t.expr])?,
+            };
+        }
+        WeakForm::rebuild(&g, terms, self.trial.clone(), self)
+    }
+
     /// Builds a form from terms in `graph`, compacting the graph and
     /// running the term checks again (used after rewrites).
     pub(crate) fn rebuild(

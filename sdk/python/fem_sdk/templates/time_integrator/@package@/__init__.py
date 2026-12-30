@@ -1,4 +1,4 @@
-"""TODO: the scheme. For now: backward Euler for M u' + K u + f(t) = 0."""
+"""TODO: the scheme. For now: backward Euler for M u' + K u = F(t)."""
 
 from fem_sdk import Module, accept
 from fem_sdk.typing import Ctx, InitCall, StepCall, StepResult
@@ -33,8 +33,8 @@ def step(ctx: Ctx, call: StepCall) -> StepResult:
         lhs = [(1 / dt, "M"), (1.0, "K")]
         stiff = b.core.assemble.combination(lhs, mode="action", x=x)
         mass = b.core.assemble.combination([(1 / dt, "M")], mode="action", x=u)
-        load = b.core.assemble.load(t + dt)
-        rhs = b.core.vector.combine([(-1.0, stiff), (1.0, mass), (1.0, load)])
+        force = b.core.assemble.force(t + dt)
+        rhs = b.core.vector.combine([(-1.0, stiff), (1.0, mass), (1.0, force)])
         d = b.core.linalg.solve(b.core.assemble.combination(lhs), rhs)
         b.core.vector.combine([(1.0, x), (1.0, d)], out=call.out.u_new)
     return accept(dt_next=call.dt, dt_taken=dt)

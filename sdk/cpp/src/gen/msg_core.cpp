@@ -368,6 +368,23 @@ ObjId parse_ObjId(const json& j, const std::string& at) {
     return get_union<std::variant<std::string, ObjId2>>(j, at, [](const json& j, const std::string& at) { return get_text(j, at, "^obj:[0-9]+$"); }, [](const json& j, const std::string& at) { return ObjId2::parse(j, at); });
 }
 
+AssembleForceParams AssembleForceParams::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"constraints", "t", "u"}, true);
+    AssembleForceParams o;
+    f.maybe("constraints", o.constraints, [](const json& j, const std::string& at) { return get_choice(j, at, {"fold", "none"}); });
+    f.maybe("t", o.t, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("u", o.u, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
+    return o;
+}
+
+json AssembleForceParams::to_json() const {
+    json o = json::object();
+    put(o, "constraints", constraints);
+    put(o, "t", t);
+    put(o, "u", u);
+    return o;
+}
+
 AssembleJacobianParams AssembleJacobianParams::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"mode", "t", "u", "v"}, true);
     AssembleJacobianParams o;
@@ -384,23 +401,6 @@ json AssembleJacobianParams::to_json() const {
     put(o, "t", t);
     put(o, "u", u);
     put(o, "v", v);
-    return o;
-}
-
-AssembleLoadParams AssembleLoadParams::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"constraints", "t", "u"}, true);
-    AssembleLoadParams o;
-    f.maybe("constraints", o.constraints, [](const json& j, const std::string& at) { return get_choice(j, at, {"fold", "none"}); });
-    f.maybe("t", o.t, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
-    f.maybe("u", o.u, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
-    return o;
-}
-
-json AssembleLoadParams::to_json() const {
-    json o = json::object();
-    put(o, "constraints", constraints);
-    put(o, "t", t);
-    put(o, "u", u);
     return o;
 }
 

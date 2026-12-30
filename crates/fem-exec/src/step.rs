@@ -75,8 +75,8 @@ fn add(a: &mut CsrMatrix, c: f64, b: &CsrMatrix) {
     }
 }
 
-/// An implicit step: `sum c_k op_k u + f(t, u) + b = 0` for the state `u`
-/// at its end, where `f` is what the TimeSystem has besides matrices
+/// An implicit step: `sum c_k op_k u + b = F(t, u)` for the state `u`
+/// at its end, where `F` is `core.assemble.force`
 /// (D-101). `b` holds what the integrator knows already, such as
 /// `-M u_old / dt` for backward Euler.
 #[derive(Debug)]

@@ -432,7 +432,7 @@ fn run(
                 {"id": "r1", "method": "core.assemble.combination",
                  "params": {"terms": [[1.0, "M"], [dt, "K"]], "mode": "action", "x": r("x0")}},
                 {"id": "r2", "method": "core.assemble.action", "params": {"op": "M", "x": "$input:state"}},
-                {"id": "f", "method": "core.assemble.load", "params": {"t": t1, "u": r("x0")}},
+                {"id": "f", "method": "core.assemble.force", "params": {"t": t1, "u": r("x0")}},
                 {"id": "res", "method": "core.vector.combine",
                  "params": {"terms": [[-1.0, r("r1")], [1.0, r("r2")], [dt, r("f")]]}},
                 {"id": "a", "method": "core.assemble.combination", "params": {"terms": [[1.0, "M"], [dt, "K"]]}},

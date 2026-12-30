@@ -10,11 +10,18 @@ What a module can ask of the kernel while one of its operations runs. The manife
 |---|---|---|
 | `core.assemble.action` | `op`, `x`, `scale?` | y = scale * op x without storing op (matrix-free) |
 | `core.assemble.combination` | `terms`, `mode?`, `x?` | sum c_k op_k in one pass over the cells, as a matrix or its action |
-| `core.assemble.jacobian` | `u`, `t?`, `mode?`, `v?` | df/du of f in M u'' + C u' + K u + f(t, u) = 0 (left side, so minus the derivative of core.assemble.load): add it to K. A matrix, or its action on v |
-| `core.assemble.load` | `t?`, `u?`, `constraints?` | The load at (t, u): -f of M u'' + C u' + K u + f(t, u) = 0, so it goes on the right-hand side with a plus sign |
+| `core.assemble.force` | `t?`, `u?`, `constraints?` | The force F(t, u) of M u'' + C u' + K u = F(t, u), to add to the right-hand side with +1: all terms that are in no matrix. These are the external loads and sources, minus the nonlinear internal forces (of a Neo-Hookean material, say), and every other term with t in it |
+| `core.assemble.jacobian` | `u`, `t?`, `mode?`, `v?` | The tangent -dF/du of M u'' + C u' + K u = F(t, u), F being core.assemble.force: the stiffness of the nonlinear terms, so add it to K. A matrix, or its action on v |
 | `core.assemble.lumped` | `op`, `method?` | Diagonal of a lumped matrix, in one pass |
 | `core.assemble.matrix` | `op`, `t?`, `constraints?`, `u?` | Assemble a named matrix of the system (M, K, ...) as CSR |
 | `core.assemble.term` | `term`, `coefficients?`, `out?` | Assemble one weak-form term with coefficient fields the module built |
+
+The names are those of `M u'' + C u' + K u = F(t, u)`. A matrix has the terms that are linear in `u` or in one of its time derivatives, with constant coefficients. The force `F` has all others: the external loads and sources, minus the nonlinear internal forces, and every term with `t` in it.
+
+- Heat, `rho*cp*dt(T)*v*dx + k*inner(grad(T), grad(v))*dx = q*v*dx`: `M` has `rho*cp`, `K` has `k`, and `F` is the source `q`.
+- A Neo-Hookean body, `rho*dot(dt2(u), v)*dx + inner(P, grad(v))*dx = dot(b, v)*dx`: `M` has `rho`, and `F = F_ext(t) - F_int(u)` has the load `b` and the stress `P(u)`.
+
+[Time integrator](../types/time_integrator.md#what-m-c-k-and-f-contain) has the full rule.
 
 ## `core.cache`
 

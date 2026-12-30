@@ -1,5 +1,5 @@
 //! What the reference time integrators share: the kernel services they
-//! build a step from, for `M u'' + C u' + K u + f(t, u) = 0`.
+//! build a step from, for `M u'' + C u' + K u = F(t, u)`.
 
 use fem_module_rt::{Cx, Obj, Out, Reply, Res, codes, fail};
 use serde_json::{Value, json};
@@ -71,7 +71,7 @@ impl System {
             .collect()
     }
 
-    /// `K x0 + C x1 + M x2 + f(t, x0)`, for the given ones.
+    /// `K x0 + C x1 + M x2 - F(t, x0)`, for the given ones.
     pub fn residual(&self, cx: &Cx<'_>, t: f64, x: [Option<&[f64]>; 3]) -> Res<Vec<f64>> {
         let n = x.iter().flatten().map(|v| v.len()).max().unwrap_or(0);
         let mut r = vec![0.0; n];
@@ -87,13 +87,13 @@ impl System {
         }
         if let (Some(u), true) = (x[0], self.rest) {
             let a = json!({"t": t, "u": vector(cx, u)?});
-            let load = cx.read("core.assemble.load", a, "values")?;
-            add(load.iter().map(|v| -v).collect());
+            let force = cx.read("core.assemble.force", a, "values")?;
+            add(force.iter().map(|v| -v).collect());
         }
         Ok(r)
     }
 
-    /// `c0 (K + df/du) + c1 C + c2 M` at `(t, u)`; gives the matrix.
+    /// `c0 (K - dF/du) + c1 C + c2 M` at `(t, u)`; gives the matrix.
     pub fn matrix(&self, cx: &Cx<'_>, c: [f64; 3], t: f64, u: &[f64]) -> Res<String> {
         let mut terms = self.terms(c);
         if self.nonlinear && c[0] != 0.0 {

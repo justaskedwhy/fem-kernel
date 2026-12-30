@@ -783,7 +783,7 @@ fn a_mixed_space_is_the_same_as_two_fields() {
 #[test]
 fn an_integrator_gets_the_distributed_orders() {
     let services = [
-        "assemble.load",
+        "assemble.force",
         "assemble.term",
         "assemble.combination",
         "vector.combine",

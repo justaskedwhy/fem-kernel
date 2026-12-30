@@ -6,7 +6,7 @@ version = "1.0.0"
 type = "time_integrator"
 license = "Apache-2.0"
 language = "rust"
-description = "Backward Euler and BDF2, with fixed or adaptive steps, for M u' + K u + f(t, u) = 0."
+description = "Backward Euler and BDF2, with fixed or adaptive steps, for M u' + K u = F(t, u)."
 
 [interface]
 implements = ["time_integrator/1"]
@@ -21,7 +21,7 @@ library = "libfem_ref_bdf.dylib"
 
 [requires.services]
 "core.assemble.combination" = "^1"
-"core.assemble.load" = "^1"
+"core.assemble.force" = "^1"
 "core.assemble.jacobian" = "^1"
 "core.linalg.solve" = "^1"
 "core.constraints.apply" = "^1"

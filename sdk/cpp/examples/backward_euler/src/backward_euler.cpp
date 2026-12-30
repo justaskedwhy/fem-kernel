@@ -1,4 +1,4 @@
-// Backward Euler for M u' + K u + f(t) = 0 with an adaptive step size.
+// Backward Euler for M u' + K u = F(t) with an adaptive step size.
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -26,7 +26,7 @@ public:
         const auto u_new = out.u_new();
 
         // Solve for the change d = u_new - u, so that constrained values need no care:
-        // (M / dt + K) d = -(K x + f(t1)) - M (x - u) / dt, with x = u plus the
+        // (M / dt + K) d = F(t1) - K x - M (x - u) / dt, with x = u plus the
         // constrained values at t1.
         const fem::Vector x = ctx.core().constraints.apply(u, t1);
         ctx.batch([&](fem::Batch& b) {
@@ -34,8 +34,8 @@ public:
             const auto lhs = core.assemble.combination({{1 / dt, "M"}, {1.0, "K"}});
             const auto stiff = core.assemble.combination_action({{1 / dt, "M"}, {1.0, "K"}}, x);
             const auto mass = core.assemble.combination_action({{1 / dt, "M"}}, u);
-            const auto load = core.assemble.load(t1);
-            const auto rhs = core.vector.combine({{-1.0, stiff}, {1.0, mass}, {1.0, load}});
+            const auto force = core.assemble.force(t1);
+            const auto rhs = core.vector.combine({{-1.0, stiff}, {1.0, mass}, {1.0, force}});
             const auto d = core.linalg.solve(lhs, rhs);
             core.vector.combine({{1.0, x}, {1.0, d}}, u_new);
         });
@@ -64,12 +64,12 @@ public:
     }
 
 private:
-    /// u' at the start, from the equation itself: M u' = -(K u + f(t)).
+    /// u' at the start, from the equation itself: M u' = F(t) - K u.
     static std::vector<double> first_rate(fem::Ctx& ctx, double t, const fem::Vector& u) {
         const auto rate = ctx.batch([&](fem::Batch& b) {
             const auto core = b.core();
             const auto stiff = core.assemble.combination_action({{-1.0, "K"}}, u);
-            const auto rhs = core.vector.combine({{1.0, stiff}, {1.0, core.assemble.load(t)}});
+            const auto rhs = core.vector.combine({{1.0, stiff}, {1.0, core.assemble.force(t)}});
             return core.linalg.solve(core.assemble.combination({{1.0, "M"}}), rhs);
         });
         const fem::Vector v = rate.value();

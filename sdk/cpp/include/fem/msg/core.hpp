@@ -28,8 +28,8 @@ struct MemoryAllocParams;
 struct MemoryAllocResult;
 struct NoResult;
 struct ObjId2;
+struct AssembleForceParams;
 struct AssembleJacobianParams;
-struct AssembleLoadParams;
 struct AssembleTermParams;
 struct CacheGetResult;
 struct CachePutParams;
@@ -296,6 +296,16 @@ struct ObjId2 {
 using ObjId = std::variant<std::string, ObjId2>;
 ObjId parse_ObjId(const json& j, const std::string& at = "ObjId");
 
+struct AssembleForceParams {
+    std::optional<std::string> constraints{};
+    std::optional<double> t{};
+    std::optional<ObjId> u{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static AssembleForceParams parse(const json& j, const std::string& at = "AssembleForceParams");
+    json to_json() const;
+};
+
 struct AssembleJacobianParams {
     /// matrix (default) or matrix-free action
     std::optional<std::string> mode{};
@@ -305,16 +315,6 @@ struct AssembleJacobianParams {
 
     /// Reads and checks it; throws `schema.invalid`.
     static AssembleJacobianParams parse(const json& j, const std::string& at = "AssembleJacobianParams");
-    json to_json() const;
-};
-
-struct AssembleLoadParams {
-    std::optional<std::string> constraints{};
-    std::optional<double> t{};
-    std::optional<ObjId> u{};
-
-    /// Reads and checks it; throws `schema.invalid`.
-    static AssembleLoadParams parse(const json& j, const std::string& at = "AssembleLoadParams");
     json to_json() const;
 };
 
@@ -561,7 +561,7 @@ struct NonlinearSolveParams {
     /// linalg slot name, default "default" (D-103, D-118)
     std::optional<std::string> slot{};
     std::optional<double> t{};
-    /// In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rest that core.assemble.load gives with the other sign
+    /// In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + b = F(t, u), F being core.assemble.force
     std::optional<std::vector<Term>> terms{};
     ObjId u{};
 

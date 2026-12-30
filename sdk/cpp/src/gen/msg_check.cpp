@@ -15,14 +15,14 @@ bool check_service(const std::string& name, const json* params, const json* resu
         if (result != nullptr) core::Ref::parse(*result, "core.assemble.combination");
         return true;
     }
+    if (name == "core.assemble.force") {
+        if (params != nullptr) core::AssembleForceParams::parse(*params, "core.assemble.force");
+        if (result != nullptr) core::Ref::parse(*result, "core.assemble.force");
+        return true;
+    }
     if (name == "core.assemble.jacobian") {
         if (params != nullptr) core::AssembleJacobianParams::parse(*params, "core.assemble.jacobian");
         if (result != nullptr) core::Ref::parse(*result, "core.assemble.jacobian");
-        return true;
-    }
-    if (name == "core.assemble.load") {
-        if (params != nullptr) core::AssembleLoadParams::parse(*params, "core.assemble.load");
-        if (result != nullptr) core::Ref::parse(*result, "core.assemble.load");
         return true;
     }
     if (name == "core.assemble.lumped") {

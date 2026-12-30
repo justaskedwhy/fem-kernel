@@ -34,8 +34,8 @@ class Service(NamedTuple):
 SERVICES: dict[str, Service] = {
     "core.assemble.action": Service(m.AssembleActionParams, m.Ref, "object", "Vector", {"x": "Vector"}),
     "core.assemble.combination": Service(m.AssembleCombinationParams, m.Ref, "object", "CsrMatrix | Vector", {"x": "Vector"}),
+    "core.assemble.force": Service(m.AssembleForceParams, m.Ref, "object", "Vector", {"u": "Vector"}),
     "core.assemble.jacobian": Service(m.AssembleJacobianParams, m.Ref, "object", "CsrMatrix | Vector", {"u": "Vector", "v": "Vector"}),
-    "core.assemble.load": Service(m.AssembleLoadParams, m.Ref, "object", "Vector", {"u": "Vector"}),
     "core.assemble.lumped": Service(m.AssembleLumpedParams, m.Ref, "object", "Vector", {}),
     "core.assemble.matrix": Service(m.AssembleMatrixParams, m.Ref, "object", "CsrMatrix", {"u": "Vector"}),
     "core.assemble.term": Service(m.AssembleTermParams, m.Ref, "object", "CsrMatrix | Vector", {}),
@@ -93,6 +93,10 @@ class AssembleServices(_Group):
         """
         return self._call("core.assemble.combination", {"terms": terms, "mode": mode, "x": x})
 
+    def force(self, t: float | None = None, u: VectorLike | None = None, *, constraints: Literal["fold", "none"] | None = None) -> Vector:
+        """The force F(t, u) of M u'' + C u' + K u = F(t, u), to add to the right-hand side with +1: all terms that are in no matrix. These are the external loads and sources, minus the nonlinear internal forces (of a Neo-Hookean material, say), and every other term with t in it."""
+        return self._call("core.assemble.force", {"t": t, "u": u, "constraints": constraints})
+
     @overload
     def jacobian(self, u: VectorLike, t: float | None = None, *, mode: Literal["matrix"] | None = None, v: VectorLike | None = None) -> CsrMatrix: ...
 
@@ -100,15 +104,11 @@ class AssembleServices(_Group):
     def jacobian(self, u: VectorLike, t: float | None = None, *, mode: Literal["action"], v: VectorLike | None = None) -> Vector: ...
 
     def jacobian(self, u: VectorLike, t: float | None = None, *, mode: Literal["matrix", "action"] | None = None, v: VectorLike | None = None) -> CsrMatrix | Vector:
-        """df/du of f in M u'' + C u' + K u + f(t, u) = 0 (left side, so minus the derivative of core.assemble.load): add it to K. A matrix, or its action on v.
+        """The tangent -dF/du of M u'' + C u' + K u = F(t, u), F being core.assemble.force: the stiffness of the nonlinear terms, so add it to K. A matrix, or its action on v.
 
         mode: matrix (default) or matrix-free action
         """
         return self._call("core.assemble.jacobian", {"u": u, "t": t, "mode": mode, "v": v})
-
-    def load(self, t: float | None = None, u: VectorLike | None = None, *, constraints: Literal["fold", "none"] | None = None) -> Vector:
-        """The load at (t, u): -f of M u'' + C u' + K u + f(t, u) = 0, so it goes on the right-hand side with a plus sign."""
-        return self._call("core.assemble.load", {"t": t, "u": u, "constraints": constraints})
 
     def lumped(self, op: str | CsrMatrix, *, method: Literal["rowsum", "hrz"] | None = None) -> Vector:
         """Diagonal of a lumped matrix, in one pass."""
@@ -284,7 +284,7 @@ class NonlinearServices(_Group):
 
         b: What the step knows already, such as -M u_old / dt; without it zero
         slot: linalg slot name, default "default" (D-103, D-118)
-        terms: In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rest that core.assemble.load gives with the other sign
+        terms: In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + b = F(t, u), F being core.assemble.force
         """
         return self._call("core.nonlinear.solve", {"u": u, "t": t, "atol": atol, "b": b, "jacobian_every": jacobian_every, "line_search": line_search, "max_iters": max_iters, "out": out, "rtol": rtol, "slot": slot, "terms": terms})
 

@@ -250,7 +250,7 @@
      },
      {
       "id": "r3",
-      "method": "core.assemble.load",
+      "method": "core.assemble.force",
       "params": {
        "t": 0.005
       }

@@ -467,6 +467,20 @@ fn codes_page(s: &Schemas) -> String {
     out
 }
 
+/// After the table of `core.assemble`.
+const FORCE: &str = "
+The names are those of `M u'' + C u' + K u = F(t, u)`. A matrix has the terms that are linear in \
+`u` or in one of its time derivatives, with constant coefficients. The force `F` has all others: the \
+external loads and sources, minus the nonlinear internal forces, and every term with `t` in it.
+
+- Heat, `rho*cp*dt(T)*v*dx + k*inner(grad(T), grad(v))*dx = q*v*dx`: `M` has `rho*cp`, `K` has `k`, and \
+`F` is the source `q`.
+- A Neo-Hookean body, `rho*dot(dt2(u), v)*dx + inner(P, grad(v))*dx = dot(b, v)*dx`: `M` has `rho`, and \
+`F = F_ext(t) - F_int(u)` has the load `b` and the stress `P(u)`.
+
+[Time integrator](../types/time_integrator.md#what-m-c-k-and-f-contain) has the full rule.
+";
+
 fn services_page(s: &Schemas) -> String {
     let mut out = format!(
         "{NOTE}# Services\n\nWhat a module can ask of the kernel while one of its operations \
@@ -477,6 +491,9 @@ fn services_page(s: &Schemas) -> String {
     let mut group = "";
     for v in &s.services {
         if v.group != group {
+            if group == "assemble" {
+                out.push_str(FORCE);
+            }
             write!(
                 out,
                 "\n## `core.{}`\n\n| Service | Arguments | |\n|---|---|---|\n",

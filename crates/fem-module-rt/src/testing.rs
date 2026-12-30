@@ -359,7 +359,7 @@ impl<M: Module> Drop for Loaded<M> {
     }
 }
 
-/// A small dense `M u'' + C u' + K u + f(t, u) = 0` that answers the
+/// A small dense `M u'' + C u' + K u + f(t, u) = 0` (its force is `-f`) that answers the
 /// services time integrators call.
 #[derive(Default)]
 pub struct Dense {
@@ -442,7 +442,7 @@ impl Dense {
                 }
                 keep(&mut self.ops, s)
             }
-            "core.assemble.load" => {
+            "core.assemble.force" => {
                 let u = vec(&a["u"]);
                 let f = self.rest.as_ref();
                 Ok(

@@ -1176,7 +1176,10 @@ impl Run {
             "constraints": {"constrained": sys.constrained()?.len(), "time_varying": sys.conditions.vary()},
         });
         let rest = f.eqs.iter().filter_map(|e| e.time.rhs.as_ref());
-        let rest: Vec<String> = rest.map(|r| r.text()).collect();
+        let rest: Vec<String> = rest
+            .map(|r| r.negated().map(|r| r.text()))
+            .collect::<Result<_, _>>()
+            .map_err(crate::system::frm)?;
         if !rest.is_empty() {
             meta["rhs"] = json!({"nonlinear": f.nonlinear, "form": rest.join("; ")});
         }

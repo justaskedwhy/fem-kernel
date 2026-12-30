@@ -289,16 +289,16 @@ class SpacePartsMeta(Open):
 
 
 class TimeSystemMeta(Open):
-    """The time structure of the equations: sum of atoms and densities + rhs = 0 (D-033). Matrices and vectors are assembled through core.assemble.*, by operator name. The schema checks the header's meta; x-pxf lists the arrays."""
+    """The time structure of the equations: sum of atoms and densities = F(t, u) (D-033). Matrices and vectors are assembled through core.assemble.*, by operator name. The schema checks the header's meta; x-pxf lists the arrays."""
 
     atoms: list[TimeSystemMetaAtomsItem] = _F(description="Point orders, highest first; order 0 is the linear stiffness")
-    classical: bool = _F(description="Only M, C and K: M u'' + C u' + K u + rhs = 0")
+    classical: bool = _F(description="Only M, C and K: M u'' + C u' + K u = F(t, u)")
     constraints: TimeSystemMetaConstraints | None = None
     densities: list[TimeSystemMetaDensitiesItem] = _F(description="Order ranges with a weight")
     field_split: list[TimeSystemMetaFieldSplitItem] | None = _F(default=None, description="The fields of the state vector (D-025)")
     initial: Annotated[int, _F(ge=0)] | None = _F(default=None, description="How many state vectors there are: u, u', ... up to ceil(max_order) - 1 (D-036)")
     max_order: Annotated[float, _F(ge=0)]
-    rhs: TimeSystemMetaRhs | None = _F(default=None, description="Nonlinear, time-dependent and source terms; absent when there are none")
+    rhs: TimeSystemMetaRhs | None = _F(default=None, description="F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none")
 
 
 class TimeSystemMetaAtomsItem(Closed):
@@ -329,9 +329,9 @@ class TimeSystemMetaFieldSplitItem(Closed):
 
 
 class TimeSystemMetaRhs(Closed):
-    """Nonlinear, time-dependent and source terms; absent when there are none"""
+    """F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none"""
 
-    form: str | None = None
+    form: str | None = _F(default=None, description="Its terms, as text, with the sign of the right-hand side")
     nonlinear: bool = _F(description="It depends on the unknowns, so core.assemble.jacobian is not zero")
 
 
