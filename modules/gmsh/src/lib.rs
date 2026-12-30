@@ -393,6 +393,8 @@ fem_module_rt::export_module!(Gmsh);
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::*;
     use fem_module_rt::testing::{Answer, Loaded};
 
@@ -483,7 +485,10 @@ $EndElements
     fn read_with(data: &[u8], geometry: Value, cancelled: bool) -> Res<Answer> {
         let dir = std::env::temp_dir().join(format!("fem-gmsh-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join(format!("{:p}-{cancelled}.msh", data));
+        // Tests run side by side, some on the same text.
+        static FILES: AtomicU32 = AtomicU32::new(0);
+        let n = FILES.fetch_add(1, Ordering::Relaxed);
+        let file = dir.join(format!("{n}.msh"));
         std::fs::write(&file, data).unwrap();
         let mut g = geometry;
         g["files"] = json!([file]);
