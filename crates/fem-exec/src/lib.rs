@@ -206,13 +206,27 @@ pub struct Session {
 impl Session {
     /// Phase 1 and the run folder. Fails with the load diagnostics.
     pub fn open(opts: PlanOptions) -> Result<Session, Box<Outcome>> {
+        let runs = opts.runs();
+        Session::open_in(opts, &runs)
+    }
+
+    /// For [`Session::check`]: nothing runs, so its files go to `.fem/check`
+    /// and not among the runs, unless `--out` names a folder.
+    pub fn open_check(opts: PlanOptions) -> Result<Session, Box<Outcome>> {
+        let dir = match opts.out_name {
+            Some(_) => opts.runs(),
+            None => opts.checks(),
+        };
+        let checks = opts.checks();
+        let s = Session::open_in(opts, &dir)?;
+        fem_plan::RunFolder::keep_newest(&checks, exec::CHECKS_KEPT);
+        Ok(s)
+    }
+
+    fn open_in(opts: PlanOptions, runs: &std::path::Path) -> Result<Session, Box<Outcome>> {
         let problem = load::load(&opts).map_err(|d| Box::new(Outcome::failed(d)))?;
-        let runs = opts
-            .runs_dir
-            .clone()
-            .unwrap_or_else(|| opts.project().join("runs"));
         let folder =
-            RunFolder::create(&runs, opts.out_name.as_deref(), &problem.hash).map_err(|e| {
+            RunFolder::create(runs, opts.out_name.as_deref(), &problem.hash).map_err(|e| {
                 let mut d = Diags::new(problem.sources.clone());
                 d.object(&e, "");
                 Box::new(Outcome::failed(d))
@@ -267,6 +281,14 @@ impl Session {
             false,
             Some(last_words),
         )
+    }
+}
+
+/// Keeps what is wrong with a problem that did not get as far as a run
+/// folder, for `fem diagnose`. `dry`: it was only to be checked.
+pub fn keep_failed(opts: &PlanOptions, out: &Outcome, dry: bool) {
+    if out.run_dir.is_none() {
+        exec::keep_failed(opts, &out.diags, dry);
     }
 }
 

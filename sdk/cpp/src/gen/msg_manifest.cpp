@@ -137,7 +137,7 @@ json ManifestInterface::to_json() const {
 ManifestMemory ManifestMemory::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"hint"}, true);
     ManifestMemory o;
-    f.maybe("hint", o.hint, [](const json& j, const std::string& at) { return get_union<std::variant<std::int64_t, std::string>>(j, at, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); }, [](const json& j, const std::string& at) { return get_text(j, at, "^[0-9.]+ ?(B|KiB|MiB|GiB|TiB)$"); }); });
+    f.maybe("hint", o.hint, [](const json& j, const std::string& at) { return get_union<std::variant<std::int64_t, std::string>>(j, at, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); }, [](const json& j, const std::string& at) { return get_text(j, at, "^[0-9.]+ ?(B|[kKMGT](iB|B)?)$"); }); });
     return o;
 }
 

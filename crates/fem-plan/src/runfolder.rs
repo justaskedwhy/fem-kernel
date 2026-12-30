@@ -118,6 +118,21 @@ impl RunFolder {
         }
     }
 
+    /// Removes all folders in `dir` but the newest `n`.
+    pub fn keep_newest(dir: &Path, n: usize) {
+        let mut all: Vec<_> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+            .filter(|(_, p)| p.is_dir())
+            .collect();
+        all.sort();
+        for (_, p) in all.iter().rev().skip(n) {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+
     /// A file in the folder.
     pub fn path(&self, name: &str) -> PathBuf {
         self.root.join(name)

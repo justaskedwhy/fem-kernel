@@ -12,9 +12,9 @@ Every table and key that a problem file can have. A key that is not here is an e
 | `include` | list of text | Files merged into this one; the same key in two files is an error |
 | `meta` | [Meta](#meta) | Name and authors, for the reports |
 | `units` | [Units](#units) | Unit system, and how strictly units are checked |
-| `macros` | table of text | name = expression |
+| `macros` | table of text | Short names for expressions in weak forms: name = expression |
 | `operators` | table of text | Other names for operators in the weak form: name = "&lt;module id>:&lt;operator>" or a built-in one. A name is a word or a single sign such as Δ |
-| `geometry` | table | Free-form, passed to the mesher as JSON params; its keys are those of the mesher in use |
+| `geometry` | table | What the mesher needs to know about the shape; its keys are those of the mesher in use |
 | `mesher` | [Slot](#slot) | The module that makes or reads the mesh |
 | `mesh_transform` | list of [Slot](#slot) | Run in order |
 | `adapt` | [Adapt](#adapt) |  |
@@ -22,7 +22,7 @@ Every table and key that a problem file can have. A key that is not here is an e
 | `mesh` | [Mesh](#mesh) | How the kernel prepares the mesh |
 | `space` | [SpaceSettings](#spacesettings) | How the unknowns are numbered |
 | `fields` | table of [Field](#field) | Fields by name |
-| `coefficients` | table of [Value](#value) or `{ expr, of }` | name = value |
+| `coefficients` | table of [Value](#value) or `{ expr, of }` | The names that the weak form uses besides the fields, such as a conductivity: name = value |
 | `equations` | [Equations](#equations) | The weak form to solve, or a formulation module in its place |
 | `form_transform` | list of [Slot](#slot) | Weak-form rewrites, run in order |
 | `form_compiler` | [Slot](#slot) | The module that compiles the weak form; without one the kernel evaluates it itself |
@@ -33,8 +33,8 @@ Every table and key that a problem file can have. A key that is not here is an e
 | `time_integrator` | [Slot](#slot) | The module that steps through time |
 | `eigen` | [Eigen](#eigen) | An eigenvalue problem, in place of [equations] |
 | `nonlinear` | [Nonlinear](#nonlinear) | When Newton's method stops |
-| `linalg` | table of [Slot](#slot) | Named linalg slots; default is required when any solve happens |
-| `service_provider` | list of [ServiceSlot](#serviceslot) | Modules providing ext.* services |
+| `linalg` | table of [Slot](#slot) | The linear solvers, by name; [linalg.default] is needed when anything is solved |
+| `service_provider` | list of [ServiceSlot](#serviceslot) | Modules that give other modules a service, such as a material law |
 | `hooks` | [Hooks](#hooks) | Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] |
 | `monolithic` | [Span](#span) | One module that does the whole solve |
 | `span` | list of [Span](#span) | Modules that each take over several stages in a row |
@@ -123,7 +123,7 @@ A value: bare number (dimensionless or nondimensional system), quantity, express
 
 ## Slot
 
-A pipeline slot filled by one module.
+The module that does this step.
 
 | Key | Value | |
 |---|---|---|
@@ -159,7 +159,7 @@ Solves again and again, with smaller cells where a postprocessor finds the error
 
 ## SlotOptional
 
-A slot whose module may be left to the kernel default.
+The module that does this step; without one the kernel does it.
 
 | Key | Value | |
 |---|---|---|
@@ -175,7 +175,7 @@ Function space of a field.
 | Key | Value | Default | |
 |---|---|---|---|
 | `element` | [ModuleRef](#moduleref) | | The element module; without one Lagrange, built into the kernel |
-| `degree` | whole number | `1` | Degree of the polynomials; a qp_state field without one takes twice the highest degree of the unknowns |
+| `degree` | whole number | `1` | Degree of the polynomials: 1 to 4 for the built-in Lagrange element, 0 or more for others; a qp_state field without one takes twice the highest degree of the unknowns |
 | `quadrature` | [ModuleRef](#moduleref) | | The module for the integration points; without one the kernel does it |
 | `function_space` | [ModuleRef](#moduleref) | | The module that numbers the unknowns; without one the kernel does it |
 | `components` | whole number or `"vector"`, `"scalar"` | `"scalar"` | Number of components, or "scalar" or "vector" (one per axis) |
@@ -291,7 +291,7 @@ Machine settings: memory.
 
 | Key | Value | Default | |
 |---|---|---|---|
-| `budget` | whole number or text | `"60%"` | "60%" or bytes |
+| `budget` | whole number or text | `"60%"` | How much a run may hold: a share of the RAM such as "60%", or a size such as "8G" or "512 MiB": K, M, G and T are the same as KiB, MiB, GiB and TiB |
 | `huge_pages` | `"off"`, `"transparent"`, `"reserved"` | `"off"` | Large memory pages for large arrays, on Linux |
 | `huge_pages_min` | text | `"32 MiB"` | Smallest array that gets huge pages |
 

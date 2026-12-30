@@ -119,8 +119,8 @@ integrators and does not work with load steps, so choose `dt0` small enough your
 
 ## Reading the residuals
 
-`report.json` in the [run folder](../reference/run-folder.md) has the residual of every iteration under `stats.newton_residuals`. With
-load steps they are those of the last step. For the pull with 1 MPa:
+`report.json` in the [run folder](../reference/run-folder.md) has the residual of every iteration of every load step under `stats.newton`; `fem report` prints them,
+and `fem run -v` shows them while it runs. For the pull with 1 MPa in one step:
 
 ```text
 1.4e3   5.2e2   2.9e1   1.4e-1   2.3e-6   4.9e-12

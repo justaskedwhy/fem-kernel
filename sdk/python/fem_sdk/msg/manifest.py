@@ -91,7 +91,7 @@ class ManifestInterface(Closed):
 class ManifestMemory(Closed):
     """What the module expects to use; nothing is reserved for it (D-066)"""
 
-    hint: Union[Annotated[int, _F(ge=1)], Annotated[str, _F(pattern="^[0-9.]+ ?(B|KiB|MiB|GiB|TiB)$")]] | None = _F(default=None, description="Bytes, or a size such as \"2 GiB\". The run warns when the module holds more than twice as much")
+    hint: Union[Annotated[int, _F(ge=1)], Annotated[str, _F(pattern="^[0-9.]+ ?(B|[kKMGT](iB|B)?)$")]] | None = _F(default=None, description="Bytes, or a size such as \"2 GiB\" or \"2G\". The run warns when the module holds more than twice as much")
 
 
 class ManifestModule(Closed):

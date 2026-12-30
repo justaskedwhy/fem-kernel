@@ -47,6 +47,26 @@ pub struct Elements {
 
 type Res<T> = Result<T, String>;
 
+/// Why elements of Gmsh's type `ty` are refused, and what to do.
+fn not_read(ty: i32) -> String {
+    // Without the nodes inside the cell or its faces.
+    let known = match ty {
+        16 => Some(("quad8", "quad9")),
+        17 => Some(("hex20", "hex27")),
+        18 => Some(("wedge15", "wedge18")),
+        19 => Some(("pyramid13", "pyramid14")),
+        _ => None,
+    };
+    match known {
+        Some((name, full)) => format!(
+            "serendipity cells such as {name} are not read (element type {ty}); set Mesh.SecondOrderIncomplete = 0 in Gmsh, which gives {full}"
+        ),
+        None => format!(
+            "element type {ty} is not read; mesh with lines, triangles, quads, tetrahedra, hexahedra, wedges or pyramids, complete ones up to order 8"
+        ),
+    }
+}
+
 /// Reading stopped because the kernel asked for it.
 const STOPPED: &str = "reading was stopped";
 
@@ -276,7 +296,7 @@ pub fn parse(
                 r.skip(3)?;
                 for _ in 0..blocks {
                     let (dim, entity, ty) = (r.int()?, r.int()?, r.int()?);
-                    let k = nodes_of(ty).ok_or_else(|| format!("element type {ty} is not read"))?;
+                    let k = nodes_of(ty).ok_or_else(|| not_read(ty))?;
                     let n = r.count(2 * (k + 1))?;
                     let read = if need == Need::All { n } else { 0 };
                     if read < n {

@@ -62,10 +62,10 @@ impl std::fmt::Display for ExpectResult {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{} {}: {:.6} (expected {} within {:.2e}",
+            "{} {}: {} (expected {} within {:.2e}",
             if self.passed { "pass" } else { "FAIL" },
             self.name,
-            self.value,
+            number(self.value),
             self.expected,
             self.allowed
         )?;
@@ -73,6 +73,14 @@ impl std::fmt::Display for ExpectResult {
             Some(l) => write!(f, "; {l})"),
             None => write!(f, ")"),
         }
+    }
+}
+
+/// Six decimals, with a power of ten for the very small and the very large.
+fn number(v: f64) -> String {
+    match v.abs() {
+        a if a == 0.0 || (1e-3..1e6).contains(&a) => format!("{v:.6}"),
+        _ => format!("{v:.6e}"),
     }
 }
 

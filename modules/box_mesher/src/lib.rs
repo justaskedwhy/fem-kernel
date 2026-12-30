@@ -330,7 +330,7 @@ fn mesh(
     let total = n.iter().product::<usize>();
     if total > i32::MAX as usize {
         return Err(geometry(format!(
-            "{total} nodes are more than a mesh object can index (D-076)"
+            "{total} nodes are more than a mesh object can index"
         )));
     }
     let id = |p: [usize; 3]| (p[0] + n[0] * (p[1] + n[1] * p[2])) as i32;

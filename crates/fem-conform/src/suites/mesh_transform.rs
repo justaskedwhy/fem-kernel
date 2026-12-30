@@ -61,7 +61,7 @@ const TESTS: &[Test] = &[
         level: Level::Basic,
         needs: always,
         expects: codes::CONFORMANCE_CONTRACT,
-        causes: "A cell is split and its neighbour is not: hanging_faces = true in the header, and makes_hanging in the manifest (D-078).",
+        causes: "A cell is split and its neighbour is not: hanging_faces = true in the header, and makes_hanging in the manifest.",
         run: hanging,
     },
     Test {

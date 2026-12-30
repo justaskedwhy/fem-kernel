@@ -408,7 +408,7 @@ impl Graph {
             TimeOp::Frac(_) | TimeOp::Dist { .. } => {
                 if !ctx.time.is_dimensionless() {
                     return Err(FormError::Units(format!(
-                        "fractional time derivatives need dimensionless time, but time is in {}; set [units] time_scale (D-037)",
+                        "fractional time derivatives need dimensionless time, but time is in {}; set [units] time_scale",
                         ctx.time.canonical()
                     )));
                 }

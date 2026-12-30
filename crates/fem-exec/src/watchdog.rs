@@ -61,6 +61,8 @@ pub(crate) struct Watched {
     pub folder: RunFolder,
     /// The fields of run.json known at the start.
     pub record: Value,
+    /// Bytes the plan expects the run to hold; 0 when not known.
+    pub estimate: u64,
     /// What the plan warned about.
     pub diags: Diags,
     pub last_words: LastWords,
@@ -296,9 +298,15 @@ impl Shared {
             bytes(limit),
             by.join(", ")
         );
+        // It had not got to its end: it wants more than it held.
+        let need = self.run.estimate.max(total + total / 4);
+        let ram = fem_store::share_of_ram(1.0);
         let mut e = ErrorObject::new(code, m)
-            .with_hint("raise --mem or [memory] budget if the machine has more, or take fewer cells or a lower degree; `fem check` says how much a run needs")
-            .with_detail("held", json!(held.by.iter().cloned().collect::<BTreeMap<_, _>>()))
+            .with_hint(fem_plan::estimate::try_budget(need, ram))
+            .with_detail(
+                "held",
+                json!(held.by.iter().cloned().collect::<BTreeMap<_, _>>()),
+            )
             .with_detail("total", total)
             .with_detail("budget", limit);
         if !stage.is_empty() {
@@ -314,7 +322,9 @@ impl Shared {
         let warned = self.run.host.warnings();
         let notes = |l: &[ErrorObject]| l.iter().map(crate::exec::note).collect::<Vec<_>>();
         let planned = self.run.diags.of(fem_schema::Severity::Warning);
-        let mut warnings: Vec<Value> = planned.map(crate::exec::plan_note).collect();
+        let mut warnings: Vec<Value> = planned
+            .map(|x| crate::exec::plan_note(&self.run.diags, x))
+            .collect();
         warnings.extend(notes(&warned));
         let memory = json!({
             "budget": budget.limit(), "peak": budget.peak(), "process_peak": st.peak,

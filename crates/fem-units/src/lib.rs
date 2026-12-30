@@ -344,6 +344,27 @@ impl UnitTable {
         out + rest
     }
 
+    /// A known unit that `name` may be meant to be, for a message about an
+    /// unknown one: `Wat` is `W`, `Nm` is a product.
+    pub fn meant(&self, name: &str) -> Option<String> {
+        let lower = name.to_lowercase();
+        if let Some((_, to)) = table::OTHER.iter().find(|(n, _)| *n == lower) {
+            return Some((*to).into());
+        }
+        // "pa", "mpa", "KG": another case.
+        let known = table::SYMBOLS.keys().copied();
+        let mut same = known.clone().filter(|k| k.to_lowercase() == lower);
+        if let (Some(k), None) = (same.next(), same.next()) {
+            return Some(format!("`{k}`"));
+        }
+        // Two units without a sign between them.
+        name.char_indices().skip(1).find_map(|(i, _)| {
+            let (a, b) = name.split_at(i);
+            let both = table::lookup(a).is_some() && table::lookup(b).is_some();
+            both.then(|| format!("`{a}*{b}`"))
+        })
+    }
+
     /// The aliases in definition order.
     pub fn aliases(&self) -> &[Alias] {
         &self.aliases

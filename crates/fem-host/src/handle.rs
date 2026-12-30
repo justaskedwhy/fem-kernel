@@ -419,7 +419,7 @@ impl ModuleHandle for T1Handle {
         let mut guard = self.proc.try_lock().map_err(|_| {
             ErrorObject::new(
                 codes::HOST_SERVICE_FAILED,
-                format!("module {} is busy: one call at a time (D-087)", self.module),
+                format!("module {} is busy: one call at a time", self.module),
             )
             .with_module(self.module.as_str())
         })?;

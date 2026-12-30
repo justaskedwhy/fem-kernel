@@ -42,7 +42,7 @@ const TESTS: &[Test] = &[
         level: Level::Basic,
         needs: ties,
         expects: codes::CONFORMANCE_CONTRACT,
-        causes: "A corner belongs to two sides and gets a row from each (D-022).",
+        causes: "A corner belongs to two sides and gets a row from each.",
         run: once,
     },
     Test {

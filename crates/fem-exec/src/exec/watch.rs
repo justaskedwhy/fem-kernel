@@ -171,10 +171,14 @@ impl Run {
         };
         let mut times = vec![self.t];
         times.extend(self.time.as_ref().map(|l| l.t + l.dt));
-        let say = match self.coefficient_at(&mesh, &times) {
-            Some(found) => found,
-            None => "every coefficient is finite, so it comes from the state: look for a logarithm, a root, a power or a division in the form that cannot take the values of the unknowns".into(),
-        };
+        if let Some(found) = self.coefficient_at(&mesh, &times) {
+            // A mistake in the problem file, not a failure of the kernel.
+            return ErrorObject::new(codes::PLAN_BAD_VALUE, found)
+                .with_stage("solve")
+                .with_hint("change its `expr` so that it is finite everywhere in the mesh and at all times")
+                .with_cause(e);
+        }
+        let say = "every coefficient is finite, so it comes from the state: look for a logarithm, a root, a power or a division in the form that cannot take the values of the unknowns";
         let was = e.hint.clone().map(|h| format!("\n{h}")).unwrap_or_default();
         e.with_hint(format!("{say}{was}"))
     }

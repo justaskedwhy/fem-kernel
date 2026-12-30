@@ -869,7 +869,7 @@ fn a_run_stops_at_its_memory_budget() {
             "warning[memory.high]: the run will hold about ",
             // ... and in it.
             "error[run.memory_exceeded]: the run was stopped: it held ",
-            "help: raise --mem",
+            "help: try a budget of ",
             "out_of_memory: ",
         ],
     );

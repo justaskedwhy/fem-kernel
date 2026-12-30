@@ -16,7 +16,7 @@ pub const SUITE: Suite = Suite {
 const TESTS: &[Test] = &[
     Test {
         id: "conform.monolithic.001",
-        purpose: "What comes out of the span passes the kernel's checks (D-014)",
+        purpose: "What comes out of the span passes the kernel's checks",
         level: Level::Basic,
         needs: always,
         expects: codes::HOST_PORT_TYPE,

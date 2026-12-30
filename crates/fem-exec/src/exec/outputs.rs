@@ -274,8 +274,12 @@ impl Run {
         if !self.scalars.is_empty() {
             let rows: Vec<Value> = self
                 .scalars
-                .values()
-                .map(|(t, m)| json!({"t": t, "values": m}))
+                .iter()
+                .map(|(n, (t, m))| match self.eigenvalues.is_empty() {
+                    true => json!({"t": t, "values": m}),
+                    // Its eigenvalue is in `t`, as in results.h5.
+                    false => json!({"t": t, "mode": n, "values": m}),
+                })
                 .collect();
             self.stats.insert("scalars", json!(rows));
             if !self.scalar_units.is_empty() {

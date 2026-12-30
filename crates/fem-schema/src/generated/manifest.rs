@@ -655,7 +655,7 @@ impl<'de> ::serde::Deserialize<'de> for ManifestInterfaceImplementsItem {
 )]
 #[serde(deny_unknown_fields)]
 pub struct ManifestMemory {
-    #[doc = "Bytes, or a size such as \"2 GiB\". The run warns when the module holds more than twice as much"]
+    #[doc = "Bytes, or a size such as \"2 GiB\" or \"2G\". The run warns when the module holds more than twice as much"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -663,7 +663,7 @@ pub struct ManifestMemory {
     )]
     pub hint: ::std::option::Option<ManifestMemoryHint>,
 }
-#[doc = "Bytes, or a size such as \"2 GiB\". The run warns when the module holds more than twice as much"]
+#[doc = "Bytes, or a size such as \"2 GiB\" or \"2G\". The run warns when the module holds more than twice as much"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -744,10 +744,10 @@ impl ::std::convert::TryFrom<&str> for ManifestMemoryHintString {
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
             ::std::sync::LazyLock::new(|| {
-                ::regress::Regex::with_flags("^[0-9.]+ ?(B|KiB|MiB|GiB|TiB)$", "u").unwrap()
+                ::regress::Regex::with_flags("^[0-9.]+ ?(B|[kKMGT](iB|B)?)$", "u").unwrap()
             });
         if PATTERN.find(value).is_none() {
-            return Err("doesn't match pattern \"^[0-9.]+ ?(B|KiB|MiB|GiB|TiB)$\"".into());
+            return Err("doesn't match pattern \"^[0-9.]+ ?(B|[kKMGT](iB|B)?)$\"".into());
         }
         Ok(Self(value.to_string()))
     }

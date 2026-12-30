@@ -22,7 +22,7 @@ const TESTS: &[Test] = &[
         level: Level::Basic,
         needs: always,
         expects: codes::CONFORMANCE_CONTRACT,
-        causes: "A term with another unit than the others, or a name in the new form that the problem does not declare and storage does not either (D-028).",
+        causes: "A term with another unit than the others, or a name in the new form that the problem does not declare and storage does not either.",
         run: checks,
     },
     Test {

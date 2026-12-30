@@ -841,3 +841,403 @@ fn a_folder_of_modules_wins_over_the_installed_ones() {
     assert!(!text(&o).contains("id_hidden"), "{}", text(&o));
     has(&text(&o), &["run `fem modules add ", "test.solver`"]);
 }
+
+// ---------------------------------------------------------------------------
+// Messages that said too little, or the wrong thing (cold test 9).
+
+/// Words of `fem check` for a problem with a mistake.
+fn checked(p: &Project, problem: &str) -> String {
+    let o = p.check(problem);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    text(&o)
+}
+
+/// A steel bar with a load on its right end.
+fn heat_with(old: &str, new: &str) -> String {
+    with(WALL, old, new)
+}
+
+/// `--mem 8G` and `budget = "8G"` as the guide writes them (D1).
+#[test]
+fn a_budget_may_be_written_short() {
+    let p = Project::new();
+    for size in ["8G", "8g", "8GiB", "8192M", "8 GB"] {
+        let s = text(&p.check(&format!("{WALL}[memory]\nbudget = \"{size}\"\n")));
+        match size {
+            // A small g is a gram.
+            "8g" => has(&s, &["error[schema.invalid]"]),
+            "8 GB" => has(&s, &["plan ok", " GiB for"]),
+            _ => has(&s, &["plan ok", "of the budget of 8.0 GiB"]),
+        }
+    }
+    let s = text(
+        &p.command(&["check", "checked.toml", "--mem", "512M"])
+            .output()
+            .unwrap(),
+    );
+    has(&s, &["budget of 512.0 MiB"]);
+}
+
+/// The residuals of every load step, not only of the last (D2).
+#[test]
+fn newton_shows_each_load_step() {
+    let p = Project::new();
+    let e = plain("E09_nonlinear_diffusion/problem.toml");
+    let e = format!("{e}\n[time]\nend = 1\ndt0 = 0.5\n");
+    let o = p.fem("steps", &e, &["-v"]);
+    assert!(o.status.success(), "{}", text(&o));
+    has(
+        &text(&o),
+        &["residuals of load step 1", "residuals of load step 2"],
+    );
+    let r = std::fs::read(p.path().join("runs/steps/report.json")).unwrap();
+    let r: Value = serde_json::from_slice(&r).unwrap();
+    let all = r["stats"]["newton"].as_array().unwrap();
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!(all[1]["t"], 1.0);
+    assert_eq!(all[1]["residuals"], r["stats"]["newton_residuals"]);
+    let s = p.cli(&["report", "runs/steps"]);
+    has(
+        &s,
+        &["  load step 1, t = 0.5: ", "  load step 2, t = 1.0: "],
+    );
+}
+
+/// `fem check` leaves the runs alone, and `fem diagnose` speaks of what came
+/// last, also when it never got to run (D3).
+#[test]
+fn diagnose_speaks_of_the_last_attempt() {
+    let p = Project::new();
+    let file = p.path().join("a.toml");
+    let go = |cmd: &str, problem: &str| {
+        std::fs::write(&file, problem).unwrap();
+        // Folder names count seconds.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let o = p.command(&[cmd, "a.toml", "--dev"]).output().unwrap();
+        text(&o)
+    };
+    let runs = || match std::fs::read_dir(p.path().join("runs")) {
+        Ok(d) => d.count(),
+        Err(_) => 0,
+    };
+    let none = p.command(&["diagnose"]).output().unwrap();
+    has(&text(&none), &["error[plan.no_run]"]);
+    assert!(!none.status.success());
+
+    has(&go("check", WALL), &["plan ok"]);
+    assert_eq!(runs(), 0, "a check leaves no run");
+    has(&go("run", WALL), &["run ok"]);
+    has(&p.cli(&["diagnose"]), &["nothing went wrong"]);
+
+    // A mistake that the plan finds, and one that nobody can read past.
+    for (wrong, code) in [
+        (heat_with("\"left\"", "\"lfet\""), "plan.unknown_tag"),
+        (
+            heat_with("value = \"280 K\"", "value = 280 K"),
+            "schema.syntax",
+        ),
+    ] {
+        has(&go("check", &wrong), &[code]);
+        let s = p.cli(&["diagnose"]);
+        has(&s, &[code, "`fem check`", " --> a.toml:", "^^^"]);
+        assert!(!s.contains("nothing went wrong"), "{s}");
+        has(&go("run", &wrong), &[code]);
+        let s = p.cli(&["diagnose"]);
+        has(&s, &[code, "plan_failed"]);
+        assert!(!s.contains("`fem check`,"), "{s}");
+        // The report is of a run that has one.
+        has(&go("run", WALL), &["run ok"]);
+        go("check", &wrong);
+        has(&p.cli(&["report"]), &["status   ok"]);
+    }
+}
+
+/// Only what a module did wrong is worth a replay, and nothing is said twice
+/// (D18).
+#[test]
+fn diagnose_offers_what_helps() {
+    let p = Project::new();
+    let q = "q = { expr = \"900/(x - x)\", units = \"W/m^3\" }";
+    let o = p.fem("inf", &heat_with("q = \"900 W*m^-3\"", q), &[]);
+    // A mistake in the file, not a failure of the kernel.
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    has(
+        &text(&o),
+        &["error[plan.bad_value]", "coefficient q is inf"],
+    );
+    let s = p.cli(&["diagnose", "runs/inf"]);
+    has(&s, &["the coefficient q is inf", "change its `expr`"]);
+    assert!(!s.contains("fem replay"), "{s}");
+    assert_eq!(s.matches("the coefficient q is inf").count(), 1, "{s}");
+}
+
+/// What `fem keys` says of tables without a module (D4, D11).
+#[test]
+fn keys_of_what_the_kernel_does_itself() {
+    let p = Project::new();
+    std::fs::write(p.path().join("problem.toml"), WALL).unwrap();
+    let s = p.cli(&["keys", "bc"]);
+    has(
+        &s,
+        &["  value ", "Without `use` the kernel fixes `value` itself"],
+    );
+    assert!(!s.contains("No bc module is installed"), "{s}");
+    // A correct file is called correct.
+    let s = p.cli(&["keys", "fields"]);
+    has(
+        &s,
+        &["problem.toml, [fields.T]", "= { degree = 1 }", "= \"K\""],
+    );
+    for bad in ["missing, and it is needed", "not a key here"] {
+        assert!(!s.contains(bad), "{s}");
+    }
+    let forms = ["{ expr = ", "\"45 W/(m*K)\"", "{ file = "];
+    has(&p.cli(&["keys", "coefficients"]), &forms);
+    has(&p.cli(&["keys", "bc.value"]), &forms);
+    // A module for no table, or for one that takes none.
+    for args in [
+        &["keys", "--use", "x.y"][..],
+        &["keys", "time", "--use", "x.y"],
+    ] {
+        let o = p.command(args).output().unwrap();
+        assert!(!o.status.success());
+        has(&text(&o), &["--use x.y"]);
+    }
+    let s = p.cli(&["keys", "linalg.default", "--use", "fem.ref.mumps"]);
+    has(&s, &["the installed linalg modules", "fem.ref.direct"]);
+    // A file with a mistake does not hide what does not depend on it.
+    std::fs::write(p.path().join("problem.toml"), "[units\n").unwrap();
+    let o = p.command(&["keys", "units"]).output().unwrap();
+    has(&text(&o), &["time_scale", "error[schema.syntax]"]);
+    std::fs::remove_file(p.path().join("problem.toml")).unwrap();
+    has(
+        &p.cli(&["keys", "geometry"]),
+        &["\n  [geometry]\n  shape = "],
+    );
+}
+
+/// Units: which coefficient, and what is missing (D5, D10).
+#[test]
+fn a_unit_error_names_the_coefficient() {
+    let p = Project::new();
+    let k = "k = \"45 W*m^-1*K^-1\"";
+    let s = checked(&p, &heat_with(k, "k = 45"));
+    has(&s, &["error[form.units]", "`k` has no unit"]);
+    // Only the unit is wrong: the name is known.
+    let s = checked(&p, &heat_with(k, "k = \"45 Wat/m/K\""));
+    has(&s, &["`k`: ", "`Wat`", "did you mean `W`?"]);
+    assert!(!s.contains("unknown name"), "{s}");
+    let s = checked(&p, &heat_with("\"280 K\"", "\"7 degC\""));
+    has(&s, &["kelvin", "293.15 K"]);
+    let s = checked(&p, &heat_with("\"280 K\"", "0"));
+    has(&s, &["has no unit, but K is needed", "0 needs one too"]);
+    let q = "q = \"900 W*m^-3\"";
+    let s = checked(&p, &heat_with(q, "q = \"900*x\""));
+    has(&s, &["{ expr = \"900*x\", units = "]);
+    let s = checked(&p, &heat_with(q, "q = \"900*x W/m^3\""));
+    has(&s, &["{ expr = \"900*x\", units = \"W/m^3\" }"]);
+}
+
+/// Names from other programs, and where the mistake is (D8, D16, D18).
+#[test]
+fn a_form_from_elsewhere_gets_the_words_of_this_one() {
+    let p = Project::new();
+    let define = "\"eps = sym(grad(u))\"";
+    for (new, words) in [
+        ("\"eps = sym(grad(w0))\"", &["w0"][..]),
+        ("\"F = I + grad(u)\", \"eps = sym(F)\"", &["Identity(2)"]),
+        (
+            "\"F = Identity(2) + grad(u)\", \"eps = sym(F^-T)\"",
+            &["inv(F).T"],
+        ),
+        ("\"eps = ln(tr(grad(u)))*Identity(2)\"", &["log"]),
+    ] {
+        let s = checked(&p, &with(BEAM, define, new));
+        has(&s, words);
+        // The line of the define, not the one of the weak form.
+        has(&s, &[" │ define = "]);
+        assert!(!s.contains(" │ weak_form = "), "{s}");
+    }
+    let s = checked(
+        &p,
+        &heat_with("value = \"300 K\"", "kind = \"neumann\"\nvalue = \"300 K\""),
+    );
+    has(&s, &["unknown key `kind`", "ds(\"right\")"]);
+    // The tag in the form, not all of it.
+    let t = heat_with("q*v*dx", "q*v*dx + h*v*ds(\"rigth\")");
+    let s = checked(&p, &with(&t, "q = \"900", "h = \"9 W/m^2\"\nq = \"900"));
+    let marks = s.lines().find(|l| l.contains("^^^")).unwrap();
+    assert_eq!(marks.matches('^').count(), "\"rigth\"".len(), "{s}");
+    has(&s, &["did you mean \"right\"?"]);
+}
+
+/// The words of a schema in those of a problem file (D9).
+#[test]
+fn a_wrong_value_is_told_plainly() {
+    let p = Project::new();
+    let one = "[[bc]]\nfield = \"T\"\non = \"right\"\nvalue = \"300 K\"\n";
+    let single = with(&heat_with(one, ""), "[[bc]]", "[bc]");
+    for (t, words) in [
+        (
+            heat_with("cells = 4", "cells = 0"),
+            &["0 is too small", "the least is 1"][..],
+        ),
+        (single, &["write `[[bc]]`"]),
+        (
+            heat_with("\"280 K\"", "280 K"),
+            &["text needs quotes", "\"280 K\""],
+        ),
+        (
+            heat_with("cells = 4", "cell_count = 4"),
+            &["did you mean `cells`?"],
+        ),
+        (
+            heat_with("direct@^1", "direct@^2"),
+            &["`fem.ref.direct@^1`"],
+        ),
+        (
+            heat_with("ref.direct@", "ref.bdf@"),
+            &["needs a linalg module", "fem.ref.cg_amg, fem.ref.direct"],
+        ),
+    ] {
+        let s = checked(&p, &t);
+        has(&s, words);
+        for raw in ["oneOf", "is not of type", "is not valid under", "nan"] {
+            assert!(!s.contains(raw), "{raw} in\n{s}");
+        }
+        assert!(s.contains("1 error,"), "one mistake, one error:\n{s}");
+    }
+}
+
+/// Time: one error for one mistake, a table to paste, and the key at fault
+/// (D14, D18).
+#[test]
+fn a_time_table_is_told_what_it_lacks() {
+    let p = Project::new();
+    let t = with(WALL, "'k*inner", "'c*dt(T)*v*dx + k*inner");
+    let t = with(&t, "q = \"900", "c = \"3.6e6 J/(m^3*K)\"\nq = \"900");
+    let t = with(&t, "\"300 K\"", "\"280 K\"");
+    let of = |time: &str| format!("{t}[time_integrator]\nuse = \"fem.ref.bdf@^1\"\n[time]\n{time}");
+    let start = "[initial.T]\nvalue = \"280 K\"\n";
+    let s = checked(&p, &of(&format!("end = \"600 K\"\ndt0 = \"6 s\"\n{start}")));
+    has(&s, &["1 error,", "the time is in K"]);
+    let s = checked(&p, &of(&format!("dt0 = \"6 s\"\n{start}")));
+    has(&s, &["1 error,", "needs [time] end", "end = \"1 s\""]);
+    let s = checked(&p, &of("end = \"600 s\"\ndt0 = \"6 s\"\n"));
+    has(&s, &["1 error,", "[initial.T]", "value = \"0 K\""]);
+    // A run that fails in its first step says that its value is the start's.
+    let q = "q = { expr = \"1/(6 - t)\", units = \"W/m^3\" }";
+    let bad = of(&format!("end = \"600 s\"\ndt0 = \"6 s\"\n{start}"));
+    let bad = with(&bad, "q = \"900 W*m^-3\"", q);
+    let o = p.fem("bad", &bad, &[]);
+    has(
+        &text(&o),
+        &["q is inf", "probe.T[0] = 280.000000 K at t = 0\n"],
+    );
+    // The end is off the grid, not the outputs.
+    let out = "[output]\ntimes = { every_steps = 5 }\n";
+    let t = of(&format!("end = \"600 s\"\ndt0 = \"7 s\"\n{start}{out}"));
+    let grid = "fem.ref.bdf@^1\"\nparams = { output = \"grid\" }";
+    let s = p.check(&with(&t, "fem.ref.bdf@^1\"", grid));
+    has(
+        &text(&s),
+        &["plan.output_dt_mismatch", " │ end = \"600 s\""],
+    );
+}
+
+/// The budget to try is enough, and the estimate has what the program itself
+/// holds (D12).
+#[test]
+fn the_budget_that_is_named_is_enough() {
+    let p = Project::new();
+    let o = p.fem("small", WALL, &["--mem", "5M"]);
+    assert_eq!(o.status.code(), Some(4), "{}", text(&o));
+    let s = text(&o);
+    has(&s, &["warning[memory.high]", "try a budget of "]);
+    let first = s.split("--mem ").nth(1).unwrap().split('`').next().unwrap();
+    let o = p.fem("enough", WALL, &["--mem", first]);
+    assert!(o.status.success(), "{first}:\n{}", text(&o));
+    assert!(!s.contains("0 errors"), "{s}");
+}
+
+/// Eigenvalues with their unit, frequencies, and modes that are no times
+/// (D15).
+#[test]
+fn eigenvalues_have_units() {
+    let p = Project::new();
+    let at = BEAM.find("[equations]").unwrap();
+    let rest = BEAM[at..].find("[[bc]]").unwrap();
+    let eigen = "[eigen]\na = \"2*mu*inner(sym(grad(u)), sym(grad(v)))*dx + lambda*div(u)*div(v)*dx\"\n\
+                 b = \"rho*dot(u, v)*dx\"\nnev = 2\n";
+    let t = format!("{}{eigen}{}", &BEAM[..at], &BEAM[at + rest..]);
+    let t = with(&t, "load = [\"0 N/m^3\", \"-76.5e6 N/m^3\"]\n", "");
+    let t = with(&t, "mu = ", "rho = \"7800 kg/m^3\"\nmu = ");
+    let t = format!("{t}[linalg.eigen]\nuse = \"fem.ref.eigen@^1\"\n");
+    let o = p.fem("modes", &t, &[]);
+    let s = text(&o);
+    assert!(o.status.success(), "{s}");
+    let first = s.lines().find(|l| l.starts_with("eigen[0] = ")).unwrap();
+    has(first, &[" s^-2, ", " Hz"]);
+    has(&s, &[" in mode "]);
+    assert!(!s.contains(" at t = "), "{s}");
+    // A bar of 1 m by 0.1 m: near the 83 Hz of a slender beam.
+    let hz = first.rsplit(", ").next().unwrap().trim_end_matches(" Hz");
+    let hz: f64 = hz.parse().unwrap();
+    assert!((70.0..100.0).contains(&hz), "{hz}");
+}
+
+/// What a Gmsh file has that is not read, and parts that only touch (D17).
+#[test]
+fn a_gmsh_file_is_told_what_is_wrong_with_it() {
+    let msh = |physical: &str, points: &str, nodes: &str, cells: &str| {
+        format!(
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n$PhysicalNames\n{physical}\n$EndPhysicalNames\n\
+             $Entities\n{points}\n$EndEntities\n$Nodes\n{nodes}\n$EndNodes\n$Elements\n{cells}\n$EndElements\n"
+        )
+    };
+    let p = Project::new();
+    let geometry = "shape = \"square\"\nsize = \"1 m\"\n";
+    let t = with(WALL, geometry, "files = [\"m.msh\"]\n");
+    let t = with(&t, "box_mesher@^1\"\nparams = { cells = 4 }", "gmsh@^1\"");
+    let put = |text: String| std::fs::write(p.path().join("m.msh"), text).unwrap();
+    let names = "2\n0 1 \"corner\"\n2 1 \"plate\"";
+    let entities = "1 0 1 0\n1 0 0 0 1 1\n1 0 0 0 1 1 0 1 1 0";
+    // One square, as quad8.
+    put(msh(
+        names,
+        entities,
+        "1 4 1 4\n2 1 0 4\n1\n2\n3\n4\n0 0 0\n1 0 0\n1 1 0\n0 1 0",
+        "1 1 1 1\n2 1 16 1\n1 1 2 3 4 1 2 3 4",
+    ));
+    has(
+        &checked(&p, &t),
+        &["quad8", "Mesh.SecondOrderIncomplete = 0"],
+    );
+    // Two squares side by side that share no nodes.
+    put(msh(
+        names,
+        entities,
+        "1 8 1 8\n2 1 0 8\n1\n2\n3\n4\n5\n6\n7\n8\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n1 0 0\n2 0 0\n2 1 0\n1 1 0",
+        "1 2 1 2\n2 1 3 2\n1 1 2 3 4\n2 5 6 7 8",
+    ));
+    // A name on a point is no misspelling.
+    let on = with(&t, "on = \"left\"", "on = \"corner\"");
+    has(
+        &checked(&p, &on),
+        &["\"corner\" is on points of the mesh file"],
+    );
+    // Nothing holds the plate, whose parts are not joined.
+    let free = &t[..t.find("[[bc]]").unwrap()];
+    let rest = "[linalg.default]\nuse = \"fem.ref.direct@^1\"\n";
+    let o = p.fem("apart", &format!("{free}{rest}"), &[]);
+    has(
+        &text(&o),
+        &[
+            "host.module_warning",
+            "2 point(s)",
+            "Coherence",
+            "error[",
+            "share",
+        ],
+    );
+}

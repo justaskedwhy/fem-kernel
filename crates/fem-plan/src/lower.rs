@@ -567,7 +567,7 @@ fn field_def(name: &str, f: &Field, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> F
                 d.error(
                     codes::UNITS_MISSING,
                     &p,
-                    format!("field {name} has no units (D-015)"),
+                    format!("field {name} has no units"),
                 )
                 .help = Some("write units = \"1\" for a dimensionless field".into());
             }
@@ -657,7 +657,7 @@ pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> (Coeffs,
                     out.insert(n.clone(), v);
                 }
                 Err(e) => {
-                    d.error(codes::PLAN_BAD_VALUE, &p, e);
+                    d.error(codes::PLAN_BAD_VALUE, &p, format!("`{n}`: {e}"));
                 }
             },
             // An order weight (D-031) is an expression of the weak form.
@@ -786,6 +786,17 @@ pub fn lower(
         }
         _ => {}
     }
+    // A coefficient that could not be read has its own message already.
+    let unread: Vec<String> = doc
+        .coefficients
+        .iter()
+        .filter(|(n, v)| {
+            matches!(v, ProblemFileCoefficientsValue::Value(_))
+                && !coeffs.contains_key(*n)
+                && !names.tables.contains_key(*n)
+        })
+        .map(|(n, _)| n.clone())
+        .collect();
     let fields = &given.unknowns[..];
     let mut all = given.clone();
     let mut base = Symbols::new(dim, gdim);
@@ -805,9 +816,21 @@ pub fn lower(
         }
     }
     weights.sort();
+    // Where each define is in the file.
+    let mut places: Vec<String> = Vec::new();
     for w in &weights {
         base.define(w);
+        let name = w.split(" = ").next().unwrap_or_default();
+        places.push(format!("coefficients.{name}.expr"));
     }
+    let given_defines = doc.equations.iter().map(|e| e.define.len()).sum();
+    places.extend((0..given_defines).map(|k| format!("equations.define[{k}]")));
+    let reader = Reader {
+        ucx,
+        places,
+        unread,
+        fields,
+    };
     for def in doc.equations.iter().flat_map(|e| &e.define) {
         base.define(def);
     }
@@ -900,7 +923,7 @@ pub fn lower(
             sym.test(t, f);
         }
         added(&all, &mut sym);
-        let Some(form) = read_form(&text, &mut sym, ucx, &at, d) else {
+        let Some(form) = reader.form(&text, &mut sym, &at, d) else {
             continue;
         };
         let Some(form) = names.rewrite(form, &mut sym, &mut all, ucx, &at, d) else {
@@ -919,7 +942,7 @@ pub fn lower(
         let mut read = |key: &str, text: &str| {
             let at = format!("eigen.{key}");
             added(&all, &mut sym);
-            let f = read_form(text, &mut sym, ucx, &at, d)?;
+            let f = reader.form(text, &mut sym, &at, d)?;
             names.rewrite(f, &mut sym, &mut all, ucx, &at, d)
         };
         let forms = (read("a", &e.a), read("b", &e.b));
@@ -1058,33 +1081,86 @@ fn time_operators(eqs: &[Equation], coeffs: &Coeffs, d: &mut Diags) -> Vec<TimeO
     out
 }
 
-/// Parses one form at `at`. When only its units are wrong and `[units] check`
-/// lets that pass, it is read again with every symbol dimensionless, and
-/// `sym` stays so.
-fn read_form(
-    text: &str,
-    sym: &mut Symbols,
-    ucx: &UnitCtx,
-    at: &str,
-    d: &mut Diags,
-) -> Option<WeakForm> {
-    let e = match parse_form(text, sym) {
-        Ok(f) => return Some(f),
-        Err(e) => e,
-    };
-    if matches!(e, FormError::Units(_)) && ucx.check != Check::Error {
-        let plain = sym.without_units();
-        if let Ok(f) = parse_form(text, &plain) {
-            if ucx.check == Check::Warn {
-                d.warn(warnings::UNITS_MISMATCH, at, e.to_string());
-                d.point_into_form();
-            }
-            *sym = plain;
-            return Some(f);
+/// Reads the forms of a problem.
+struct Reader<'a> {
+    ucx: &'a UnitCtx,
+    /// Where each of the symbols' defines is in the file.
+    places: Vec<String>,
+    /// Coefficients whose value could not be read.
+    unread: Vec<String>,
+    fields: &'a [FieldDef],
+}
+
+impl Reader<'_> {
+    /// Parses one form at `at`. When only its units are wrong and
+    /// `[units] check` lets that pass, it is read again with every symbol
+    /// dimensionless, and `sym` stays so.
+    fn form(&self, text: &str, sym: &mut Symbols, at: &str, d: &mut Diags) -> Option<WeakForm> {
+        let e = match parse_form(text, sym) {
+            Ok(f) => return Some(f),
+            Err(e) => e,
+        };
+        let unread = |n: &String| e.message().contains(&format!("unknown name '{n}'"));
+        if matches!(e, FormError::UnknownSymbol(_)) && self.unread.iter().any(unread) {
+            return None;
         }
+        // A mistake in a define is shown there.
+        let (message, at) = match e.message().split_once(fem_form::IN_DEFINE) {
+            Some((m, k)) => {
+                let place = k.parse().ok().and_then(|k: usize| self.places.get(k));
+                (m, place.map_or(at, String::as_str))
+            }
+            None => (e.message(), at),
+        };
+        if matches!(e, FormError::Units(_)) && self.ucx.check != Check::Error {
+            let plain = sym.without_units();
+            if let Ok(f) = parse_form(text, &plain) {
+                if self.ucx.check == Check::Warn {
+                    d.warn(warnings::UNITS_MISMATCH, at, message);
+                    d.point_into_form();
+                }
+                *sym = plain;
+                return Some(f);
+            }
+        }
+        d.error(e.code(), at, message);
+        d.point_into_form();
+        let help = match e {
+            FormError::Units(_) if self.ucx.nondimensional => plain_numbers(sym),
+            FormError::Shape(_) if message.contains("matrix(") => self.components(sym.gdim),
+            _ => None,
+        };
+        if let (Some(h), Some(x)) = (help, d.list.0.last_mut()) {
+            x.help = Some(h);
+        }
+        None
     }
-    d.form(&e, at);
-    None
+
+    /// For a shape that is wrong because a displacement has two components
+    /// in 3D, or three in 2D.
+    fn components(&self, gdim: u8) -> Option<String> {
+        let n = usize::from(gdim);
+        let odd = |f: &&FieldDef| (2..=3).contains(&f.ncomp) && f.ncomp != n;
+        let f = self.fields.iter().find(odd)?;
+        Some(format!(
+            "the mesh is in {n}D and {name} has {} components; for a displacement or a velocity write components = {n} in [fields.{name}] space",
+            f.ncomp,
+            name = f.name
+        ))
+    }
+}
+
+/// For a nondimensional problem: the coefficients that have a unit.
+fn plain_numbers(sym: &Symbols) -> Option<String> {
+    let with = sym.coefficients.iter().filter(|(_, i)| i.unit != Unit::ONE);
+    let with: Vec<String> = with.map(|(n, _)| format!("`{n}`")).collect();
+    (!with.is_empty()).then(|| {
+        format!(
+            "[units] system is \"nondimensional\", but {} {} a unit; write plain numbers, or take that line out and give every value its unit",
+            with.join(", "),
+            if with.len() == 1 { "has" } else { "have" }
+        )
+    })
 }
 
 /// Lets a form name the fields form_transform modules asked for so far.

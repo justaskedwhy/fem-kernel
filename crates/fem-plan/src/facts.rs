@@ -25,6 +25,8 @@ enum On {
     Facets,
     /// It has a name, but no cell and no facet has it.
     Nothing,
+    /// On points, or on curves of a mesh of volumes.
+    Smaller(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -107,6 +109,12 @@ impl Facts {
             let mut all = list("cells", On::Cells);
             all.extend(list("facets", On::Facets));
             all.extend(list("unused", On::Nothing));
+            let smaller = v["tags"]["smaller"].as_object().into_iter().flatten();
+            all.extend(smaller.map(|(name, on)| Tag {
+                id: None,
+                name: Some(name.clone()),
+                on: On::Smaller(if on == "point" { "point" } else { "curve" }),
+            }));
             self.tags = Some(all);
         }
         self.length_unit = v["length_unit"].as_str().and_then(|u| u.parse().ok());
@@ -184,7 +192,8 @@ impl Facts {
             .collect();
         let found = match (named.is_empty(), tag.parse::<i32>()) {
             (true, Ok(n)) => {
-                if known.iter().any(|t| t.id.is_none() && t.on != On::Nothing) {
+                let marks = |t: &Tag| matches!(t.on, On::Cells | On::Facets);
+                if known.iter().any(|t| t.id.is_none() && marks(t)) {
                     // Only the mesh knows its numbers.
                     return;
                 }
@@ -214,6 +223,10 @@ impl Facts {
                     kind(cells)
                 )
             }
+            (Some(On::Smaller(on)), _) => format!(
+                "tag \"{tag}\" is on {on}s of the mesh file, which are not read; {what} {}s",
+                kind(cells)
+            ),
             (Some(_), _) => format!(
                 "tag \"{tag}\" is on {}s, but {what} {}s",
                 kind(!cells),
@@ -234,6 +247,13 @@ impl Facts {
             help += &format!("; {}s have {}", kind(!cells), closest(tag, &other));
         }
         x.help = Some(help);
+        // The name in a form, not the whole form.
+        let written = [
+            format!("\"{tag}\""),
+            format!("\\\"{tag}\\\""),
+            format!("'{tag}'"),
+        ];
+        let _ = written.iter().any(|w| d.point_at(w));
     }
 
     /// The tags of `[[bc]]`, `[[constraint]]` and the integrals.

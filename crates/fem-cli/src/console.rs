@@ -168,7 +168,13 @@ pub fn outcome(con: &Console, out: &Outcome, all: bool) {
     if con.level < 0 {
         diags.list.0.retain(|d| d.severity == Severity::Error);
     }
-    let ran = !matches!(out.status, Status::Planned | Status::PlanFailed);
+    // `errors` are those after the plan: a mistake in the problem file may
+    // show only while it runs.
+    let ran = match out.status {
+        Status::Planned => false,
+        Status::PlanFailed => !out.errors.is_empty(),
+        _ => true,
+    };
     if con.json {
         for l in diags.json_lines() {
             con.diag("", l);
@@ -177,7 +183,8 @@ pub fn outcome(con: &Console, out: &Outcome, all: bool) {
         let most = if all { usize::MAX } else { MOST_ERRORS };
         let mut text = diags.render_first(most);
         if ran {
-            // The end of a run counts them, with those of the run.
+            // The end of a run counts them, with those of the run; after "0
+            // errors" there must not come an error.
             let (e, w) = diags.list.counts();
             let (e, w) = (plural(e, "error"), plural(w, "warning"));
             if let Some(rest) = text.trim_end().strip_suffix(&format!("{e}, {w}.")) {

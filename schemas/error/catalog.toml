@@ -163,6 +163,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 
 # ---------- Planning, runtime and time stepping ----------
 "plan.problem"                = { category = "invalid_params", from = "D-091", meaning = "Problem file fails a plan-time rule" }
+"plan.no_run"                  = { category = "invalid_params", from = "D-141", meaning = "A command about a run got no folder of one" }
 "plan.missing_key"            = { category = "invalid_params", from = "D-141", meaning = "A key or table that this problem needs is not there" }
 "plan.bad_value"              = { category = "invalid_params", from = "D-141", meaning = "A value cannot be read, or is outside of what the key can be" }
 "plan.unused_key"             = { category = "invalid_params", from = "D-141", meaning = "A key that does nothing in this problem" }
@@ -267,7 +268,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 #            "name: what it holds"
 
 [explain."schema.syntax"]
-causes = ["A string without its closing quote", "A `\"` inside a text in double quotes: it ends the text there; write `\\\"`, or put the text in single quotes", "A key given twice in one table", "A list or an inline table that is not closed"]
+causes = ["A text without quotes: write `kind = \"static\"`, and \"1 m\" for a number with a unit", "A string without its closing quote", "A `\"` inside a text in double quotes: it ends the text there; write `\\\"`, or put the text in single quotes", "A key given twice in one table", "A list or an inline table that is not closed"]
 fix = "Look at the marked line and the one before it; an open quote or bracket is often reported a line late."
 before = '''
 [mesher]
@@ -565,8 +566,8 @@ causes = ["A mesher gave an array of the wrong size or type"]
 fix = "In the mesher: compare the arrays with the Mesh type in `fem schema pxf`."
 
 [explain."mesh.inverted_cell"]
-causes = ["The nodes of a cell go round the wrong way", "A curved or strongly stretched cell folds over itself", "Points that lie on each other"]
-fix = "Look at the cell and the place the message names. In Gmsh, optimize the mesh or lower its order; in a mesher module, check the order of the nodes."
+causes = ["The nodes of a cell go round the wrong way; when it is a whole surface, its outline is drawn clockwise", "A curved or strongly stretched cell folds over itself", "Points that lie on each other"]
+fix = "Look at the cell and the place the message names. In Gmsh, turn a Curve Loop that goes round clockwise, or, for single cells, optimize the mesh or lower its order; in a mesher module, check the order of the nodes."
 related = ["mesh.duplicate_vertex"]
 
 [explain."mesh.duplicate_vertex"]
@@ -700,8 +701,24 @@ after = '''
 related = ["form.unknown_symbol"]
 
 [explain."form.units"]
-causes = ["Two terms that are added have different units", "A coefficient with a wrong unit", "A source term without its density or volume"]
-fix = "Compare the units the message gives for each term and correct the coefficient that does not fit."
+causes = ["Two terms that are added have different units", "A coefficient without a unit, or with a wrong one", "A source term without its density or volume"]
+fix = "Compare the units the message gives for each term and correct the coefficient that does not fit. For heat conduction with temperatures in K, k is in W/(m*K) and a source in W/m^3."
+before = '''
+[coefficients]
+k = 45
+f = "100 W"
+
+[equations]
+weak_form = "k*inner(grad(T), grad(v))*dx = f*v*dx"
+'''
+after = '''
+[coefficients]
+k = "45 W/(m*K)"
+f = "100 W/m^3"
+
+[equations]
+weak_form = "k*inner(grad(T), grad(v))*dx = f*v*dx"
+'''
 related = ["units.mismatch"]
 
 [explain."form.shape"]
@@ -796,13 +813,13 @@ related = ["plan.service_missing"]
 
 [explain."host.service_failed"]
 causes = ["Something a module asked the kernel for failed; the error below it says what"]
-fix = "Read the last error of the chain and explain that one."
+fix = "When there are errors below it, the last one is where it began: `fem explain` its code. If not, the message itself says what the kernel refused."
 details = ["service: the service that failed"]
 related = ["host.module_error"]
 
 [explain."host.module_error"]
 causes = ["The module found that it cannot do what it was asked to; the error below it is the module's own"]
-fix = "Read the last error of the chain and explain that one. The output of the module is in the log of the run folder."
+fix = "Change what the message says; `fem modules show <id>` lists what the module takes. When there are errors below it, the last one is where it began: `fem explain` its code. The output of the module is in the log of the run folder."
 related = ["host.service_failed", "module.unhandled_exception"]
 
 [explain."host.nesting_depth"]
@@ -920,6 +937,10 @@ causes = ["Two parts of the problem file do not fit each other, or a value makes
 fix = "Do what the help line says. `fem check` finds all of these without running anything."
 related = ["schema.invalid"]
 
+[explain."plan.no_run"]
+causes = ["Nothing ran here yet: `fem check` runs nothing", "The command was started in another folder than the run", "The name of a problem folder was given in place of a run folder"]
+fix = "Start in the folder of the problem, or name the run folder: `fem run` says it at its end, such as runs/20261230T101500Z_3f2a9c1e."
+
 [explain."plan.unknown_table_key"]
 causes = ["A typo in the name given to `fem keys`", "A key that belongs to a module, such as a param or a geometry key: those are not keys of the problem file itself"]
 fix = "Take the name from the help line, or run `fem keys` alone for every table. The keys of a module are shown by `fem modules show <id>`."
@@ -943,7 +964,7 @@ related = ["plan.bad_value"]
 
 [explain."plan.bad_value"]
 causes = ["A number outside of what makes sense, such as a negative tolerance", "A component that the field does not have", "An expression with a mistake, or with a name it cannot use"]
-fix = "The message says what the value can be; `fem keys <table>` shows it for every key."
+fix = "Change the marked value: the message says what is wrong with it, and `fem keys <table>` shows what every key of a table takes."
 before = '''
 [nonlinear]
 rtol = -1e-8
@@ -977,7 +998,7 @@ field = "u"
 related = ["plan.unknown_tag"]
 
 [explain."plan.unknown_tag"]
-causes = ["A misspelled tag", "The mesher names its sides in another way", "The mesh file has no physical group of this name"]
+causes = ["A misspelled tag", "The mesher names its sides in another way", "The mesh file has no physical group of this name, or has it on points, or on curves of a 3D mesh, which are not read"]
 fix = "Use one of the tags in the message. `fem modules show <mesher>` says how a mesher names them; a mesh from a file has the names of its physical groups."
 related = ["plan.unknown_field"]
 
@@ -1079,7 +1100,7 @@ related = ["plan.time_system", "plan.initial_extra"]
 
 [explain."plan.budget"]
 causes = ["The memory budget is smaller than what the plan needs at least"]
-fix = "Raise --mem or [memory] budget."
+fix = "Raise --mem or [memory] budget: `fem check` says what the run needs, and the message names a budget to try."
 related = ["store.over_budget"]
 
 [explain."plan.json"]
@@ -1150,7 +1171,7 @@ fix = "Set line_search = true in [nonlinear], raise the load in steps with [time
 related = ["nonlinear.not_converged", "assembly.nonfinite"]
 
 [explain."run.memory_exceeded"]
-causes = ["The factorization of a direct solver: it takes many times the memory of the matrix, above all in 3D", "A mesh or a degree too large for this machine", "A budget smaller than what the machine has"]
+causes = ["In the stage solve, the factorization of a direct solver: it takes many times the memory of the matrix, above all in 3D", "In the stage assemble, the matrix itself: the message names the stage", "A mesh or a degree too large for this machine", "A budget smaller than what the machine has"]
 fix = "Compare the budget with what `fem check` says the run needs. Raise --mem if the machine has more memory; take fewer cells or a lower degree if it does not. In 3D an iterative solver such as fem.ref.cg_amg needs much less than a direct one."
 details = ["held: bytes of the largest modules and of the kernel", "total and budget: bytes"]
 related = ["memory.high", "plan.budget", "store.over_budget"]
@@ -1195,8 +1216,8 @@ fix = "Raise max_iterations in the params of the solver, or use a direct solver 
 related = ["linalg.breakdown", "linalg.singular"]
 
 [explain."linalg.singular"]
-causes = ["Too few boundary conditions: the body can still move or turn, or the pressure is only known up to a constant", "A coefficient that is zero", "An unstable pair of spaces in a mixed problem"]
-fix = "Hold the field somewhere with a [[bc]], and check the coefficients for zeros."
+causes = ["Too few boundary conditions: an elastic body can still move or turn (one held point stops no rotation), or the pressure is only known up to a constant", "A region that no term of the weak form covers, such as cells that no dx(\"...\") names: their rows are empty", "Parts that touch but share no nodes: each is a body of its own, and one of them is held by nothing", "A coefficient that is zero", "An unstable pair of spaces in a mixed problem"]
+fix = "Hold every component of the field with a [[bc]], over a side or on two places so that the body cannot turn. Check that the dx terms cover every region, that parts which touch share their nodes (`Coherence;` in Gmsh), and that no coefficient is zero."
 after = '''
 [[bc]]
 field = "u"
@@ -1215,8 +1236,8 @@ causes = ["More eigenvalues asked for than the mesh can show", "Eigenvalues that
 fix = "Ask for fewer in `nev` of [eigen], or raise the iterations of the solver."
 
 [explain."mesher.geometry_invalid"]
-causes = ["A size of zero or less", "A side in `tags` that the shape does not have"]
-fix = "`fem modules show <id>` lists the [geometry] keys of the mesher, with an example."
+causes = ["A size of zero or less, or sizes in different units", "A side in `tags` that the shape does not have", "A Gmsh file without cells: once there is a physical group, Gmsh saves only what is in one, so a plate needs a Physical Surface too", "A Gmsh file with quad8 or hex20 cells (Mesh.SecondOrderIncomplete = 1), which are not read", "A Gmsh file in another format than 4.1 or 4.2, or in binary from another machine"]
+fix = "`fem modules show <id>` lists the [geometry] keys of the mesher, with an example. For a Gmsh file, add physical groups for all cells, set Mesh.SecondOrderIncomplete = 0 and save again."
 
 [explain."element.unsupported_degree"]
 causes = ["A higher `degree` than the element has for these cells"]

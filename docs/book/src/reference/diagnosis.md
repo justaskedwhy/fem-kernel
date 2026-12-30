@@ -47,7 +47,7 @@ holds in place, an initial value that contradicts the boundary, and a memory bud
 small. It also says what the run will hold, when the mesher can tell the number of cells:
 
 ```text
-memory: about 9.8 MiB of the budget of 9.4 GiB for 1024 cells and 12.7 thousand unknowns (mesh 41.5 KiB, matrices 9.0 MiB, vectors 792.2 KiB, solver: about 13.9 MiB)
+memory: about 38.7 MiB of the budget of 9.4 GiB for 1024 cells and 12.7 thousand unknowns (the program itself 15.0 MiB, mesh 41.5 KiB, matrices 9.0 MiB, vectors 792.2 KiB, solver: about 13.9 MiB)
 ```
 
 Most of it is often the linear solver; [Memory](memory.md) says more.

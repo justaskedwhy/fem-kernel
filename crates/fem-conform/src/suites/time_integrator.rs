@@ -23,7 +23,7 @@ const TESTS: &[Test] = &[
         level: Level::Basic,
         needs: always,
         expects: codes::STEP_BAD_STATUS,
-        causes: "status is not one of accepted, rejected and stop, dt_next is zero, or a step went past t_end (D-103).",
+        causes: "status is not one of accepted, rejected and stop, dt_next is zero, or a step went past t_end.",
         run: protocol,
     },
     Test {
@@ -41,7 +41,7 @@ const TESTS: &[Test] = &[
         level: Level::Basic,
         needs: adaptive,
         expects: codes::CONFORMANCE_CONTRACT,
-        causes: "The module keeps values of its own from a step that it then rejects (D-102); the kernel takes back what the step put into histories and at the quadrature points.",
+        causes: "The module keeps values of its own from a step that it then rejects; the kernel takes back what the step put into histories and at the quadrature points.",
         run: rejects,
     },
     Test {

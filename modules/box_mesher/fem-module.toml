@@ -60,6 +60,7 @@ required = ["shape"]
 description = "What to mesh"
 type = "string"
 enum = ["square", "rectangle", "cube", "box"]
+x-other = "any other shape comes from a mesh file, with use = \"fem.ref.gmsh@^1\" in [mesher] and files = [\"part.msh\"] here"
 
 [geometry.properties.size]
 description = "One length for a square or cube (default 1), else one per axis"
@@ -76,7 +77,7 @@ minItems = 2
 maxItems = 3
 
 [geometry.properties.tags]
-description = "Name = side, such as \"x = 0\", or a list of sides"
+description = "Name = side, or a list of sides. A side is where a coordinate has its first or last value, such as \"x = 0 m\" (without the unit in a nondimensional problem). Without this table the names are left (first x), right (last x), bottom (first y), top (last y), and in 3D back (first z) and front (last z)"
 type = "object"
 additionalProperties = { oneOf = [
     { type = "string" },

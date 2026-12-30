@@ -8,6 +8,7 @@ namespace fem::msg::run {
 struct CallRecord;
 struct ExpectResult;
 struct ModuleUse;
+struct NotePlace;
 struct Note;
 struct Output;
 struct RunRecordKernel;
@@ -85,6 +86,20 @@ struct ModuleUse {
     json to_json() const;
 };
 
+/// What it marks in the problem file: the line, and `length` letters from `column` on
+struct NotePlace {
+    std::int64_t column{};
+    std::string file{};
+    std::int64_t length{};
+    std::int64_t line{};
+    /// The whole line
+    std::string text{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static NotePlace parse(const json& j, const std::string& at = "NotePlace");
+    json to_json() const;
+};
+
 struct Note {
     /// The key of the problem file it is about
     std::optional<std::string> at{};
@@ -93,10 +108,12 @@ struct Note {
     std::string code{};
     /// The numbers behind it, by name
     std::optional<std::map<std::string, json>> details{};
-    /// How to fix it
+    /// How to fix it; a blank line between two ways
     std::optional<std::string> hint{};
     std::string message{};
     std::optional<std::string> module{};
+    /// What it marks in the problem file: the line, and `length` letters from `column` on
+    std::optional<NotePlace> place{};
     /// The stage that failed
     std::optional<std::string> stage{};
 

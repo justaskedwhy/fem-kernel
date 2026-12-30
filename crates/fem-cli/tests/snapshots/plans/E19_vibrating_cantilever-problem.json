@@ -386,8 +386,10 @@
       "mesh": 4232,
       "nnz": 20480,
       "per_kept_step": 6480,
+      "points": 0,
+      "program": 15728640,
       "solver": {"bytes":630165,"module":"fem.ref.direct"},
-      "total": 1751197,
+      "total": 17479837,
       "vectors": 51840
     },
     "shared": []
@@ -416,7 +418,7 @@
     {"by":"fem.ref.box_mesher@1.0.0","stage":"mesh"},
     {"by":"none","stage":"mesh_transform"},
     {"by":"kernel default (fem.ref.lagrange built in)","stage":"function_space"},
-    {"by":"kernel reference evaluator (D-030)","stage":"local_forms"},
+    {"by":"kernel reference evaluator","stage":"local_forms"},
     {"by":"kernel (fem-assembly)","stage":"assemble"},
     {"by":"kernel default (Dirichlet values)","stage":"bc"},
     {"by":"fem.ref.newmark@1.0.0; linalg.default=fem.ref.direct@1.0.0","stage":"solve"},

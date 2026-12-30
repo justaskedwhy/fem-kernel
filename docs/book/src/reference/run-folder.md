@@ -1,14 +1,15 @@
 # The run folder
 
 Every run gets a folder of its own, `runs/<time>_<hash>/` in the project folder, or the name
-given with `--out`. Nothing in it is changed later. It says what ran and what came out:
+given with `--out`. Nothing in it is changed later. `fem check` keeps its last five plans in `.fem/check/` of the project
+folder instead, so `runs/` has only what ran or was asked to run. It says what ran and what came out:
 
 | File | |
 |---|---|
 | `problem.toml` | the problem as it ran: `include` and `--set` worked in |
 | `modules.lock` | the lock of the project, when it has one. `run.json` has the versions and hashes in any case |
 | `plan.json` | the plan: the equations as the kernel read them, the tasks, and an estimate of the memory |
-| `run.json` | how it went: status, settings, module calls, steps, `[expect]`, errors, memory |
+| `run.json` | how it went: status, settings, module calls, steps, `[expect]`, errors with their `place` in the problem file, memory |
 | `log.jsonl` | the log, one JSON object per line: the findings of the plan, what the modules print, and a span for each stage, module call and service call |
 | `protocol.jsonl` | every message between the kernel and the modules, with `--dev` |
 | `results.h5` | the solution at each output time |
@@ -54,9 +55,10 @@ finest one, and single values such as `max.u` are checked on that level.
 | You look for | It is in |
 |---|---|
 | The values of a probe, or of any postprocessor, at every output time | `report.json`, `stats.scalars`: a list of `{ t, values }`. Their units are in `stats.scalar_units` |
-| How Newton's method converged | `report.json`, `stats.newton_residuals`: the size of the residual before each iteration and after the last, for the **last** solve of the run. `stats.newton_iterations` is the largest number of iterations that any solve took |
+| How Newton's method converged | `report.json`, `stats.newton`: for each load step its number `step`, its `t` and `residuals`, the size of the residual before each iteration and after the last. `fem report` prints them, and `fem run -v` shows them as they come. A problem without load steps has one entry. `stats.newton_residuals` has those of the last solve. `stats.newton_iterations` is the largest number of iterations that any solve took |
 | The output times | `run.json`, `outputs`: `t`, the number of the `step`, and the `path` of the solution in `results.h5` |
 | The errors and the rate of `[expect.convergence]` | `report.json`, `stats.convergence`: cells, unknowns, `dt` and the errors of each level. The result of the check is in `run.json`, `expect` |
+| The frequencies of an eigenvalue problem | `report.json`, `stats.frequencies_hz`, when the eigenvalues are squares of a frequency; `stats.eigenvalues` has the eigenvalues, `stats.eigenvalue_unit` their unit |
 | The rounds of `[adapt]` | `report.json`, `stats.adapt`: cells, unknowns and the estimated error of each mesh |
 | What a module prints | `log.jsonl`, in the lines with `"target": "module"`; `fem run -v` shows them as they come |
 | How many cells and unknowns there were | `report.json`, `stats.cells` and `stats.dofs`; of the finest level when there are several |

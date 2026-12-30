@@ -68,7 +68,7 @@ A code without a category takes the one of the error that caused it.
 | `form.parse` | `invalid_params` | Weak form does not parse (with location) | Look at the marked place. Every term is a product and ends in *dx, *ds or *ds("tag"). |
 | `form.shape` | `invalid_input` | Term shapes disagree | Every term is a number at the end. Use inner for two tensors of one shape, dot for a product that takes one direction away. |
 | `form.time_term` | `unsupported` | Time term outside the v1 limit | Bring the equation into a form where time derivatives stand alone, times a coefficient that does not change in time. |
-| `form.units` | `invalid_input` | Term units disagree | Compare the units the message gives for each term and correct the coefficient that does not fit. |
+| `form.units` | `invalid_input` | Term units disagree | Compare the units the message gives for each term and correct the coefficient that does not fit. For heat conduction with temperatures in K, k is in W/(m*K) and a source in W/m^3. |
 | `form.unknown_op` | `invalid_params` | Undefined operator (did-you-mean) | Correct the name, define it in [macros], or install the module that has it. |
 | `form.unknown_symbol` | `invalid_params` | Undefined name (did-you-mean) | Add the name to [coefficients], or correct it. With one field the test function is v; a problem with several fields has one weak form each. |
 | `form.unsupported` | `unsupported` | Construct the reference evaluator does not handle yet, named in the message (M2) | Write the term in another way, or compute it in a formulation module. |
@@ -81,14 +81,14 @@ A code without a category takes the one of the error that caused it.
 | `host.input_modified` | `invalid_output` | A module changed a shared input; caught by the hash check where memory seals are not available | In the module: copy the array before changing it. |
 | `host.lock_mismatch` | `invalid_input` | Installed folder hash differs from modules.lock | If the change is wanted, run `fem conform` on the module, or `fem modules lock` to pin it as it is; else install the pinned version again. `fem modules diff` shows what changed between two copies. |
 | `host.manifest` | `invalid_params` | Module manifest invalid | Correct the manifest at the place the message names; the guide has a page on the keys. |
-| `host.module_error` |  | Module replied with an error; category from the module | Read the last error of the chain and explain that one. The output of the module is in the log of the run folder. |
+| `host.module_error` |  | Module replied with an error; category from the module | Change what the message says; `fem modules show <id>` lists what the module takes. When there are errors below it, the last one is where it began: `fem explain` its code. The output of the module is in the log of the run folder. |
 | `host.nesting_depth` | `invalid_params` | Service nesting over the limit, with the call chain | Flatten the calls, or raise max_service_depth in [runtime] if they are meant to be this deep. |
 | `host.no_tier` | `unsupported` | No usable tier | Build the module as its README says, then look again with `fem modules list`. |
 | `host.not_conformant` | `invalid_input` | Module has no passing conformance record in modules.lock; allowed only in dev mode | Run `fem conform <folder or id>`; it records the result in modules.lock. While you write the module, use --dev: the results are then marked as unverified. |
 | `host.port_type` | `invalid_input` | Port connection type mismatch | In the module: compare its outputs with the page of its type in the guide. `fem conform` tests this. |
 | `host.port_units` | `invalid_input` | Port connection units mismatch | In the module: convert the values, or name the unit they are in. |
 | `host.service_cycle` | `invalid_params` | Service calls form a cycle | Compute the inner part in the module, or take it from a third one. |
-| `host.service_failed` |  | A service call failed; category and cause come from the inner error | Read the last error of the chain and explain that one. |
+| `host.service_failed` |  | A service call failed; category and cause come from the inner error | When there are errors below it, the last one is where it began: `fem explain` its code. If not, the message itself says what the kernel refused. |
 | `host.service_missing` | `unsupported` | Module asked for a service no one provides | Add the module that has the service as a [[service_provider]]; in the module, list the services in [requires.services]. |
 
 ## `integrator`
@@ -105,7 +105,7 @@ A code without a category takes the one of the error that caused it.
 | `linalg.eigen_not_converged` | `numerical` | Fewer eigenpairs converged than requested; details give how many | Ask for fewer in `nev` of [eigen], or raise the iterations of the solver. |
 | `linalg.not_converged` | `numerical` | Iterative linear solve hit its limit | Raise max_iterations in the params of the solver, or use a direct solver such as fem.ref.direct. |
 | `linalg.residual` | `invalid_output` | With --validate strict: the solution of a linear solver does not solve the system | Give an iterative solver a smaller rtol, or try fem.ref.direct. As the author of the solver: run `fem conform` on it. |
-| `linalg.singular` | `numerical` | Matrix singular or factorization broke down | Hold the field somewhere with a [[bc]], and check the coefficients for zeros. |
+| `linalg.singular` | `numerical` | Matrix singular or factorization broke down | Hold every component of the field with a [[bc]], over a side or on two places so that the body cannot turn. Check that the dx terms cover every region, that parts which touch share their nodes (`Coherence;` in Gmsh), and that no coefficient is zero. |
 
 ## `mesh`
 
@@ -116,7 +116,7 @@ A code without a category takes the one of the error that caused it.
 | `mesh.check` | `invalid_input` | Mesh fails stage-2 checks | Mend the mesh in the program that made it. In a mesher module, `fem conform` finds this. |
 | `mesh.duplicate_vertex` | `invalid_input` | Duplicate points | Merge the points: in Gmsh, `Coherence;` in the geometry or `Coherence Mesh;` after meshing. |
 | `mesh.facet_not_found` | `invalid_input` | Tagged facet not in the mesh | Mesh volume and boundary in one go, so that they share their nodes. |
-| `mesh.inverted_cell` | `invalid_input` | Cell with non-positive measure, with its id and location | Look at the cell and the place the message names. In Gmsh, optimize the mesh or lower its order; in a mesher module, check the order of the nodes. |
+| `mesh.inverted_cell` | `invalid_input` | Cell with non-positive measure, with its id and location | Look at the cell and the place the message names. In Gmsh, turn a Curve Loop that goes round clockwise, or, for single cells, optimize the mesh or lower its order; in a mesher module, check the order of the nodes. |
 | `mesh.ordering_unknown` | `unsupported` | Node ordering without a converter | Give the mesh in the order pxf-1, vtk or gmsh. |
 | `mesh.refcell_invalid` | `invalid_input` | Bad RefCell descriptor | In the module: correct [[provides.cell_type]] as the message says. |
 | `mesh.units` | `invalid_input` | Coordinates without units | Say it in [geometry]: `fem modules show` of the mesher names the key, such as `unit` of fem.ref.gmsh. |
@@ -126,7 +126,7 @@ A code without a category takes the one of the error that caused it.
 
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
-| `mesher.geometry_invalid` | `invalid_input` | [geometry] cannot be meshed | `fem modules show <id>` lists the [geometry] keys of the mesher, with an example. |
+| `mesher.geometry_invalid` | `invalid_input` | [geometry] cannot be meshed | `fem modules show <id>` lists the [geometry] keys of the mesher, with an example. For a Gmsh file, add physical groups for all cells, set Mesh.SecondOrderIncomplete = 0 and save again. |
 
 ## `module`
 
@@ -147,8 +147,8 @@ A code without a category takes the one of the error that caused it.
 
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
-| `plan.bad_value` | `invalid_params` | A value cannot be read, or is outside of what the key can be | The message says what the value can be; `fem keys <table>` shows it for every key. |
-| `plan.budget` | `invalid_input` | Plan-time buffers do not fit the budget | Raise --mem or [memory] budget. |
+| `plan.bad_value` | `invalid_params` | A value cannot be read, or is outside of what the key can be | Change the marked value: the message says what is wrong with it, and `fem keys <table>` shows what every key of a table takes. |
+| `plan.budget` | `invalid_input` | Plan-time buffers do not fit the budget | Raise --mem or [memory] budget: `fem check` says what the run needs, and the message names a budget to try. |
 | `plan.file` | `invalid_params` | A file named in the problem cannot be used | Check the path and the content of the file that the message names. |
 | `plan.hook_ambiguous` | `invalid_params` | More than one module for a hook that takes the answer of one | Name one module. To go on with a second one when the first fails, use `fallback`. `fem keys hooks` shows the kind of each hook; only those of the kind event take a list. |
 | `plan.hook_missing` | `unsupported` | No module answers a hook that the run needs, or the one chosen for it does not | Name a module that provides the hook: `fem modules list --hook output.interpolate` shows them. As the author of a module, add [[provides.hook]] to its manifest. |
@@ -156,6 +156,7 @@ A code without a category takes the one of the error that caused it.
 | `plan.json` | `internal` | Writing plan.json failed | Check the folder runs/ in the project. |
 | `plan.missing_key` | `invalid_params` | A key or table that this problem needs is not there | Add what the message names. `fem keys <table>` shows what a table can have, `fem new problem` writes a file that has everything. |
 | `plan.module_missing` | `invalid_params` | use does not resolve to an installed module | Name one of the installed modules that the message lists. `fem modules list --type <type>` shows them, `fem modules add <folder>` installs one, --module-dir adds a folder to search. |
+| `plan.no_run` | `invalid_params` | A command about a run got no folder of one | Start in the folder of the problem, or name the run folder: `fem run` says it at its end, such as runs/20261230T101500Z_3f2a9c1e. |
 | `plan.not_supported` | `unsupported` | Something the design has and this kernel does not do yet; docs/deferred.md lists each case | Use the other way that the message names, if there is one. docs/deferred.md in the repository says which release brings the feature. |
 | `plan.operator_ambiguous` | `invalid_params` | A weak form names an operator that more than one module provides | Say in [operators] which one each name means. An entry may be written before there is a second one. |
 | `plan.port_mismatch` | `invalid_input` | Ports cannot be wired | Choose a module that fits: `fem modules show <id>` lists what each one can do. |

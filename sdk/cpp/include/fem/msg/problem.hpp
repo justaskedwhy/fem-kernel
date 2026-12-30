@@ -110,7 +110,7 @@ struct Failure {
 
 /// Machine settings: memory
 struct Memory {
-    /// "60%" or bytes (D-065)
+    /// How much a run may hold: a share of the RAM such as "60%", or a size such as "8G" or "512 MiB": K, M, G and T are the same as KiB, MiB, GiB and TiB (D-065)
     std::optional<std::variant<std::int64_t, std::string>> budget{};
     /// Large memory pages for large arrays, on Linux (D-074)
     std::optional<std::string> huge_pages{};
@@ -393,7 +393,7 @@ struct Runtime {
 struct Space {
     /// Number of components, or "scalar" or "vector" (one per axis)
     std::optional<std::variant<std::int64_t, std::string>> components{};
-    /// Degree of the polynomials; a qp_state field without one takes twice the highest degree of the unknowns
+    /// Degree of the polynomials: 1 to 4 for the built-in Lagrange element, 0 or more for others; a qp_state field without one takes twice the highest degree of the unknowns
     std::optional<std::int64_t> degree{};
     /// The element module; without one Lagrange, built into the kernel
     std::optional<ModuleRef> element{};
@@ -522,7 +522,7 @@ struct ServiceSlot {
     json to_json() const;
 };
 
-/// A pipeline slot filled by one module
+/// The module that does this step
 struct Slot {
     /// The module that takes over when this one fails
     std::optional<ModuleRef> fallback{};
@@ -556,7 +556,7 @@ struct Adapt {
     json to_json() const;
 };
 
-/// A slot whose module may be left to the kernel default
+/// The module that does this step; without one the kernel does it
 struct SlotOptional {
     /// The module that takes over when this one fails
     std::optional<ModuleRef> fallback{};
@@ -724,7 +724,7 @@ struct ProblemFile {
     std::optional<std::vector<Slot>> cell_type{};
     /// When the state is saved, to go on with `fem run --resume`
     std::optional<Checkpoint> checkpoint{};
-    /// name = value (D-031, D-033)
+    /// The names that the weak form uses besides the fields, such as a conductivity: name = value (D-031, D-033)
     std::optional<std::map<std::string, std::variant<Value, ProblemFileCoefficientsValue2>>> coefficients{};
     /// Periodic boundaries
     std::optional<std::vector<Constraint>> constraint{};
@@ -746,7 +746,7 @@ struct ProblemFile {
     std::optional<Slot> form_compiler{};
     /// Weak-form rewrites, run in order (D-028)
     std::optional<std::vector<Slot>> form_transform{};
-    /// Free-form, passed to the mesher as JSON params; its keys are those of the mesher in use
+    /// What the mesher needs to know about the shape; its keys are those of the mesher in use
     std::optional<std::map<std::string, json>> geometry{};
     /// Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)
     std::optional<Hooks> hooks{};
@@ -754,9 +754,9 @@ struct ProblemFile {
     std::optional<std::vector<std::string>> include{};
     /// Initial data per field (D-036)
     std::optional<std::map<std::string, Initial>> initial{};
-    /// Named linalg slots; default is required when any solve happens (D-103, D-118)
+    /// The linear solvers, by name; [linalg.default] is needed when anything is solved (D-103, D-118)
     std::optional<std::map<std::string, Slot>> linalg{};
-    /// name = expression (D-032)
+    /// Short names for expressions in weak forms: name = expression (D-032)
     std::optional<std::map<std::string, std::string>> macros{};
     /// Memory budget
     std::optional<Memory> memory{};
@@ -784,7 +784,7 @@ struct ProblemFile {
     std::optional<Runtime> runtime{};
     /// Which problem schema the file follows: "fem.problem/1.0"
     std::string schema{};
-    /// Modules providing ext.* services (D-029)
+    /// Modules that give other modules a service, such as a material law (D-029)
     std::optional<std::vector<ServiceSlot>> service_provider{};
     /// How the unknowns are numbered
     std::optional<SpaceSettings> space{};

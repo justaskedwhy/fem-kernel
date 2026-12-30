@@ -9,7 +9,11 @@ fem.ref.box_mesher 1.0.0   mesher   Apache-2.0
                                    (required) What to mesh
   size    length or [length, ...]  One length for a square or cube (default 1), else one per axis
   tags    { <name> = "text" or ["text", ...] }
-                                   Name = side, such as "x = 0", or a list of sides
+                                   Name = side, or a list of sides. A side is where a coordinate has its
+                                   first or last value, such as "x = 0 m" (without the unit in a
+                                   nondimensional problem). Without this table the names are left (first
+                                   x), right (last x), bottom (first y), top (last y), and in 3D back
+                                   (first z) and front (last z)
   (as written in the file: [a, b] is a list, { k = v } a table, "..." a text)
 
 params

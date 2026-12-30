@@ -88,6 +88,17 @@ impl PlanOptions {
         }
     }
 
+    /// Where run folders go.
+    pub fn runs(&self) -> PathBuf {
+        let given = self.runs_dir.clone();
+        given.unwrap_or_else(|| self.project().join("runs"))
+    }
+
+    /// Where `fem check` keeps its last results: not among the runs.
+    pub fn checks(&self) -> PathBuf {
+        self.project().join(".fem").join("check")
+    }
+
     /// The project folder.
     /// Always absolute, so run folders and module call folders stay valid
     /// whatever folder a module process runs in.

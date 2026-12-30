@@ -65,7 +65,7 @@ const TESTS: &[Test] = &[
         level: Level::Basic,
         needs: always,
         expects: codes::MESH_REFCELL_INVALID,
-        causes: "Faces that do not close the cell, or a node map that is no permutation (D-042).",
+        causes: "Faces that do not close the cell, or a node map that is no permutation.",
         run: refcells,
     },
     Test {

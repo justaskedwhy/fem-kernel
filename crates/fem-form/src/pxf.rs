@@ -244,7 +244,7 @@ impl Reader<'_> {
                 })?;
                 if !sig.allow_fd {
                     return Err(FormError::NoDerivative(format!(
-                        "WeakForm/1.0: fd of '{of}', which does not set allow_fd (D-086)"
+                        "WeakForm/1.0: fd of '{of}', which does not set allow_fd"
                     )));
                 }
                 let mut ids = Vec::with_capacity(args.len());

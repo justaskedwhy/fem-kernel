@@ -131,7 +131,7 @@ struct ManifestInterface {
 
 /// What the module expects to use; nothing is reserved for it (D-066)
 struct ManifestMemory {
-    /// Bytes, or a size such as "2 GiB". The run warns when the module holds more than twice as much
+    /// Bytes, or a size such as "2 GiB" or "2G". The run warns when the module holds more than twice as much
     std::optional<std::variant<std::int64_t, std::string>> hint{};
 
     /// Reads and checks it; throws `schema.invalid`.

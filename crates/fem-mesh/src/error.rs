@@ -160,5 +160,5 @@ fn inverted(cells: &[InvertedCell], count: usize) -> String {
     if count > cells.len() {
         s += &format!("\n  and {} more", count - cells.len());
     }
-    s + "\nThe kernel does not reorder cells: list the vertices as pxf-1 does (positive Jacobian), or repair the mesh"
+    s + "\nThe kernel does not reorder cells: list the vertices as pxf-1 does (positive Jacobian), or repair the mesh. When it is a whole surface, its outline goes round clockwise: in Gmsh, turn its Curve Loop round (the signs and the order of the curves)"
 }

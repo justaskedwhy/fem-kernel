@@ -57,7 +57,7 @@ pub use interp::{
     BasisView, CellBatch, CoefNeed, CoefSource, CoefView, GeomNeeds, GeomView, Items, KernelNeeds,
     LocalKernel, LocalOut, OpEval, OutKind, QpNeed, QpStateView, RefKernel, SideView,
 };
-pub use lower::{Measure, MeasureKind, Term, WeakForm, lower, parse_form, text};
+pub use lower::{IN_DEFINE, Measure, MeasureKind, Term, WeakForm, lower, parse_form, text};
 pub use ops::{Op, is_operator};
 pub use parse::{Ast, AstKind, BinOp, is_sign, parse};
 pub use pxf::{SCHEMA, from_json, to_json, to_pxf};

@@ -319,7 +319,7 @@ fn slot(
             Ok(rec) => {
                 let rec = Arc::new(rec.clone());
                 if ty != ANY && rec.module_type() != ty {
-                    d.error(
+                    let x = d.error(
                         codes::PLAN_PORT_MISMATCH,
                         &format!("{name}.use"),
                         format!(
@@ -328,6 +328,7 @@ fn slot(
                             rec.module_type()
                         ),
                     );
+                    x.help = Some(installed(host, ty));
                     return None;
                 }
                 if let Err(e) = host.admit(&rec) {
@@ -349,6 +350,12 @@ fn slot(
         }
     }
     let why = host.registry().resolve(all[0].as_str()).err();
+    let there = |r: &str| {
+        host.registry()
+            .get(&fem_ids::ModuleId::new(r.split('@').next().unwrap_or(r)))
+    };
+    let version = why.as_ref().and_then(|e| e.hint.clone());
+    let version = version.filter(|_| tried.len() == 1 && there(&tried[0]).is_some());
     let m = match (&tried[..], why) {
         ([_], Some(e)) => e.message,
         _ => format!("no installed module matches {}", tried.join(" or ")),
@@ -360,6 +367,10 @@ fn slot(
     });
     let x = d.error(codes::PLAN_MODULE_MISSING, &format!("{name}.use"), m);
     x.suggestion = near.map(|s| format!("did you mean {s}?"));
+    if version.is_some() {
+        x.help = version;
+        return None;
+    }
     x.help = Some(
         "name an installed module, or install one with `fem modules add`; `fem modules list` shows all"
             .into(),
@@ -665,7 +676,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
             "local_forms" if formulation.is_some() => who(&formulation).unwrap_or_default(),
             "local_forms" => match who(&form_compiler) {
                 Some(c) => format!("{c}, checked against the kernel's reference evaluator"),
-                None => "kernel reference evaluator (D-030)".into(),
+                None => "kernel reference evaluator".into(),
             },
             "assemble" => "kernel (fem-assembly)".into(),
             "bc" if bcs.is_empty() => "kernel default (Dirichlet values)".into(),
@@ -680,7 +691,7 @@ pub fn resolve(doc: &ProblemFile, host: &Host, d: &mut Diags) -> Pipeline {
                 });
                 match who(&integrator) {
                     Some(i) => format!("{i}; {}{hook}", la.join(", ")),
-                    None => format!("kernel Newton loop (D-101); {}", la.join(", ")),
+                    None => format!("kernel Newton loop; {}", la.join(", ")),
                 }
             }
             "postprocess" if postprocessors.is_empty() => "none".into(),
@@ -1165,11 +1176,27 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
         return None;
     }
     let (Some(end), Some(dt0)) = (end, dt0) else {
-        d.error(
-            codes::PLAN_TIME_SYSTEM,
-            "time",
-            "a problem with time derivatives needs [time] end and dt0",
-        );
+        // What is there and wrong was said above.
+        let absent: Vec<&str> = [
+            ("end", tt.is_none_or(|t| t.end.is_none())),
+            ("dt0", tt.is_none_or(|t| t.dt0.is_none())),
+        ]
+        .into_iter()
+        .filter_map(|(k, no)| no.then_some(k))
+        .collect();
+        if !absent.is_empty() {
+            let m = format!(
+                "a problem with time derivatives needs [time] {}",
+                absent.join(" and ")
+            );
+            let lines = absent.iter().map(|k| match *k {
+                "end" => "end = \"1 s\"    # TODO: when it ends\n",
+                _ => "dt0 = \"0.01 s\"   # TODO: the first step\n",
+            });
+            let lines: String = lines.collect();
+            d.error(codes::PLAN_TIME_SYSTEM, "time", m).help =
+                Some(format!("for example\n[time]\n{}", lines.trim_end()));
+        }
         return None;
     };
     if end <= start || dt0 <= 0.0 {
@@ -1328,7 +1355,7 @@ pub fn check_forms(
         d.error(
             codes::PLAN_TIME_SYSTEM,
             "units.time_scale",
-            "a fractional or distributed-order problem needs [units] time_scale; its time has to be dimensionless (D-037)",
+            "a fractional or distributed-order problem needs [units] time_scale; its time has to be dimensionless",
         );
     }
     // Coefficients that change with t may only appear in the rhs part.
@@ -1347,7 +1374,7 @@ pub fn check_forms(
                     d.error(
                         codes::PLAN_TIME_SYSTEM,
                         &format!("coefficients.{c}"),
-                        format!("{c} depends on t but multiplies the unknown ({what}); such coefficients must be constant in time in v1 (D-031)"),
+                        format!("{c} depends on t but multiplies the unknown ({what}); such coefficients must be constant in time in v1"),
                     );
                 }
             }
@@ -1457,11 +1484,18 @@ pub fn check_forms(
                         })
                         .collect();
                     if !off.is_empty() {
+                        // The key that asks for them. The end is always one.
+                        let wanted = doc.output.as_ref().and_then(|o| o.times.as_ref());
+                        let at = match wanted {
+                            _ if off.iter().all(|o| *o == t.end) => "time.end",
+                            Some(OutputTimes::Every(_)) => "output.times.every",
+                            _ => "output.times",
+                        };
                         d.warn(
                             warnings::PLAN_OUTPUT_DT_MISMATCH,
-                            "output.times",
+                            at,
                             format!(
-                                "output time(s) {off:?} are not multiples of dt0 = {}; {lbl} writes on its own step grid, so they will be {} (D-103)",
+                                "output time(s) {off:?} are not multiples of dt0 = {}; {lbl} writes on its own step grid, so they will be {}",
                                 t.dt0,
                                 if t.interpolate { "interpolated" } else { "snapped to the nearest step" }
                             ),
@@ -1523,15 +1557,31 @@ pub fn check_forms(
         if forms.stepped() && !f.aux {
             let has = |k: &str| given.is_some_and(|g| g.extra.contains_key(k));
             if INITIAL.iter().take(own).any(|k| !has(k)) {
-                d.error(
+                let all = &INITIAL[..own.min(INITIAL.len())];
+                let x = d.error(
                     codes::PLAN_INITIAL_CONDITIONS,
                     &format!("initial.{name}"),
                     format!(
-                        "time derivatives up to order {} need [initial.{name}] {} (D-036)",
+                        "time derivatives up to order {} need [initial.{name}] {}",
                         forms.time_order(name),
-                        INITIAL[..own.min(INITIAL.len())].join(", ")
+                        all.join(", ")
                     ),
                 );
+                // Ready to paste: zeros in the units they need.
+                let mut lines = format!("for example\n[initial.{name}]");
+                for (p, k) in all.iter().enumerate().filter(|(_, k)| !has(k)) {
+                    let u = ucx.rate(f.unit, ucx.time_unit(), p);
+                    let zero = match u.is_dimensionless() {
+                        true => "0".to_string(),
+                        false => format!("\"0 {}\"", ucx.table.name_in(&u.canonical())),
+                    };
+                    let v = match f.ncomp {
+                        1 => zero,
+                        n => format!("[{}]", vec![zero; n].join(", ")),
+                    };
+                    lines += &format!("\n{k} = {v}   # TODO: at the start");
+                }
+                x.help = Some(lines);
             }
         }
         let Some(g) = given else { continue };

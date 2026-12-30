@@ -393,7 +393,7 @@ fn check_contents(m: &Manifest) -> Result<(), (fem_ids::ErrorCode, String)> {
         let short = o.name.strip_prefix(&own).unwrap_or(&o.name);
         if short.starts_with("ext.") || short.contains('.') {
             return no(format!(
-                "the name is one word, or {own}<word> with the id of this module (D-139)"
+                "the name is one word, or {own}<word> with the id of this module"
             ));
         }
         let time = o.class.split('.').next() == Some("time");
@@ -628,7 +628,12 @@ impl Registry {
                     "{module_ref}: installed version {} is outside the range",
                     rec.version
                 ),
-            ));
+            )
+            .with_hint(match rec.version.major {
+                // Before 1.0 the second number is the one that may break.
+                0 => format!("write `{id}@^0.{}`", rec.version.minor),
+                n => format!("write `{id}@^{n}`"),
+            }));
         }
         Ok(rec)
     }
@@ -773,7 +778,7 @@ impl ModulesLock {
     /// Writes the lock as TOML.
     pub fn save(&self, path: &Path) -> Result<(), ErrorObject> {
         let mut s = String::from(
-            "# modules.lock: exact module versions and content hashes (D-016, D-105).\n# Written by `fem modules lock` and the first `fem run`; edit by hand only to remove entries.\nlock_version = 1\n",
+            "# modules.lock: exact module versions and content hashes.\n# Written by `fem modules lock` and the first `fem run`; edit by hand only to remove entries.\nlock_version = 1\n",
         );
         for m in self.entries.values() {
             let v = serde_json::to_value(m).expect("serializes");
@@ -993,7 +998,7 @@ impl TofuIndex {
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d).map_err(|e| io_err(d, e))?;
         }
-        let mut s = String::from("# id@version tree-hash, first seen (D-105)\n");
+        let mut s = String::from("# id@version tree-hash, first seen\n");
         for (k, h) in &self.seen {
             s.push_str(&format!("{k} {h}\n"));
         }

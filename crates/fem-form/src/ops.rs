@@ -446,7 +446,7 @@ pub(crate) fn infer(
                 (Shape::Scalar, Unit::ONE)
             } else {
                 return Err(unit_err(format!(
-                    "non-integer power {c} of a quantity in {}: only dimensionless bases may have non-integer exponents (D-037)",
+                    "non-integer power {c} of a quantity in {}: only dimensionless bases may have non-integer exponents",
                     u(ua)
                 )));
             }

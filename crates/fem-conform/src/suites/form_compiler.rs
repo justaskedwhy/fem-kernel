@@ -31,7 +31,7 @@ const TESTS: &[Test] = &[
         level: Level::Strict,
         needs: always,
         expects: codes::CONFORMANCE_ACCURACY,
-        causes: "Order of the basis or the coefficients: basis<i> and coef<i> follow the params basis and coefficients. The kernel falls back to its own evaluator in such a case (D-030).",
+        causes: "Order of the basis or the coefficients: basis<i> and coef<i> follow the params basis and coefficients. The kernel falls back to its own evaluator in such a case.",
         run: agrees,
     },
     Test {
@@ -49,7 +49,7 @@ const TESTS: &[Test] = &[
         level: Level::Strict,
         needs: always,
         expects: codes::CONFORMANCE_CONTRACT,
-        causes: "The library is left out of the result, so that the kernel cannot keep it (D-039).",
+        causes: "The library is left out of the result, so that the kernel cannot keep it.",
         run: cached,
     },
     super::perf("conform.form_compiler.005"),

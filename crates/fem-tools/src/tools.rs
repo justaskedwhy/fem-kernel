@@ -516,6 +516,7 @@ pub fn report_text(run: &Path) -> Res<String> {
     if let Some(l) = stages["stages"].as_array().filter(|l| !l.is_empty()) {
         s.push_str(&stage_times(l));
     }
+    s.push_str(&newton(&stages["stats"]["newton"]));
     s.push_str(&metrics(&stages));
     for (k, label) in [("errors", "error"), ("warnings", "warning")] {
         if let Some(Value::Array(es)) = r.get(k) {
@@ -529,6 +530,30 @@ pub fn report_text(run: &Path) -> Res<String> {
         }
     }
     Ok(s)
+}
+
+/// The residuals of Newton's method, a line for every solve.
+fn newton(all: &Value) -> String {
+    let all = all.as_array().map_or(&[][..], |l| l);
+    let mut s = String::new();
+    for (i, one) in all.iter().enumerate() {
+        if i == 0 {
+            s += "newton   the residual before each iteration and after the last\n";
+        }
+        let norms = one["residuals"].as_array().into_iter().flatten();
+        let norms: Vec<String> = norms
+            .map(|n| n.as_f64().map_or("nan".into(), |n| format!("{n:.1e}")))
+            .collect();
+        let mut at = String::new();
+        if let Some(k) = one["level"].as_u64() {
+            at += &format!("level {k}: ");
+        }
+        if let Some(k) = one["step"].as_u64() {
+            at += &format!("load step {k}, t = {}: ", one["t"]);
+        }
+        s += &format!("  {at}{}\n", norms.join(" "));
+    }
+    s
 }
 
 /// What report.json says about the modules and the memory of the run.
@@ -612,8 +637,15 @@ pub fn key_results(run: &Path) -> String {
     };
     let last = stats["scalars"].as_array().and_then(|l| l.last());
     if let Some(last) = last {
-        let t = last["t"].as_f64().filter(|t| *t != 0.0);
-        let at = t.map(|t| format!(" at t = {t}")).unwrap_or_default();
+        // A problem in time may have failed at its start.
+        let slots = rec["modules"].as_array().into_iter().flatten();
+        let in_time = slots.into_iter().any(|m| m["slot"] == "time_integrator")
+            || !stats["newton"][0]["step"].is_null();
+        let t = last["t"].as_f64().filter(|t| *t != 0.0 || in_time);
+        let at = match last["mode"].as_u64() {
+            Some(k) => format!(" in mode {k}"),
+            None => t.map(|t| format!(" at t = {t}")).unwrap_or_default(),
+        };
         let all = last["values"].as_object().into_iter().flatten();
         lines(
             all.filter_map(|(k, v)| {
@@ -625,11 +657,19 @@ pub fn key_results(run: &Path) -> String {
         );
     }
     let eigen = stats["eigenvalues"].as_array().into_iter().flatten();
+    let unit = match stats["eigenvalue_unit"].as_str() {
+        None | Some("1") => String::new(),
+        Some(u) => format!(" {u}"),
+    };
+    let hz = |k: usize| {
+        let f = stats["frequencies_hz"][k].as_f64();
+        f.map_or(String::new(), |f| format!(", {} Hz", number(f)))
+    };
     lines(
         eigen
             .enumerate()
             .map(|(k, v)| match v.as_f64() {
-                Some(v) => format!("eigen[{k}] = {}", number(v)),
+                Some(v) => format!("eigen[{k}] = {}{unit}{}", number(v), hz(k)),
                 None => format!("eigen[{k}] = {v}"),
             })
             .collect(),
@@ -663,7 +703,7 @@ pub fn key_results(run: &Path) -> String {
     s
 }
 
-/// Seven digits, with a power of ten for the very small and the very large.
+/// Six decimals, with a power of ten for the very small and the very large.
 fn number(v: f64) -> String {
     match v.abs() {
         0.0 => "0".into(),

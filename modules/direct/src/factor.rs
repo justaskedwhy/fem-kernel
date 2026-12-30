@@ -77,9 +77,11 @@ pub struct Factor {
     numeric: Numeric,
 }
 
+/// What makes a matrix singular, the most likely first.
+pub const SINGULAR: &str = "usually something is free to move: hold every component of the field with a [[bc]], and an elastic body also against turning; a part of the mesh that shares no nodes with the rest needs its own; a region that no term of the weak form covers has empty rows; a pressure may be known only up to a constant";
+
 fn singular(what: &str, e: impl std::fmt::Debug) -> ErrorObject {
-    fail(codes::LINALG_SINGULAR, format!("{what} failed: {e:?}"))
-        .with_hint("a singular matrix often means missing boundary conditions, or a field fixed only up to a constant")
+    fail(codes::LINALG_SINGULAR, format!("{what} failed: {e:?}")).with_hint(SINGULAR)
 }
 
 impl std::fmt::Debug for Factor {

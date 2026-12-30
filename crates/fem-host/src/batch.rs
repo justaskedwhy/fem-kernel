@@ -131,7 +131,7 @@ impl BatchExecutor {
             if e.method == "batch" {
                 return Err(invalid(
                     codes::BATCH_BAD_REF,
-                    format!("entry {}: a batch cannot contain a batch (D-101)", e.id),
+                    format!("entry {}: a batch cannot contain a batch", e.id),
                 ));
             }
             if !allowed.contains(&e.method) && !ALWAYS_ALLOWED.contains(&e.method.as_str()) {

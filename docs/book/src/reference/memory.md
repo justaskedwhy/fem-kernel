@@ -7,6 +7,8 @@ A run has a budget: `--mem 8G`, or
 budget = "8G"
 ```
 
+(K, M, G and T are KiB, MiB, GiB and TiB; `"8GiB"`, `"50%"` and a number of bytes work too)
+
 and 60% of the RAM without either. It counts everything the run holds: the meshes, matrices and
 vectors that the kernel shares with the modules, and the heap of the kernel, of the libraries it
 loads and of every module process. The heap is not booked but measured: ten times a second, and
@@ -17,17 +19,18 @@ after every stage, the kernel asks the system what the processes hold.
 `fem check` says what the run will hold, when the mesher can tell the number of cells:
 
 ```text
-memory: about 870.8 MiB of the budget of 9.4 GiB for 41.0 thousand cells and 330.5 thousand unknowns (mesh 1.6 MiB, matrices 160.0 MiB, vectors 20.2 MiB, solver: about 689.0 MiB)
+memory: about 885.8 MiB of the budget of 9.4 GiB for 41.0 thousand cells and 330.5 thousand unknowns (the program itself 15.0 MiB, mesh 1.6 MiB, matrices 160.0 MiB, vectors 20.2 MiB, solver: about 689.0 MiB)
 ```
 
-`solver` is what the linear solver says it needs, within a factor of two or so. A direct solver
+The program itself holds about 15 MiB before there is any data, so a smaller budget never does. Fields
+of `kind = "qp_state"` have an entry of their own when there are any. `solver` is what the linear solver says it needs, within a factor of two or so. A direct solver
 often takes many times as much as the matrix, above all in 3D; `fem.ref.cg_amg` takes far less for
 large 3D problems. While the kernel assembles a matrix it holds about as much again as the matrix
 takes; that is free when the solver starts, so the line has it only when the solver takes less.
 When the solver module cannot tell, the line ends with "and what the linear
 solver itself takes".
 
-When this is more than the budget, `fem check` warns with `memory.high`. The run starts all the
+When this is more than the budget, `fem check` warns with `memory.high` and names a budget to try. The run starts all the
 same, since the number is an estimate.
 
 ## While it runs
@@ -40,7 +43,7 @@ same, since the number is an estimate.
 
 ```text
 error[run.memory_exceeded]: the run was stopped: it held 772.1 MiB of its memory budget of 700.0 MiB in "solve" (fem.ref.direct 487.8 MiB, the kernel 284.3 MiB)
- = help: raise --mem or [memory] budget if the machine has more, or take fewer cells or a lower degree; `fem check` says how much a run needs
+ = help: try a budget of 1400M, with `--mem 1400M` or `budget = "1400M"` in [memory]; or take fewer cells or a lower degree
  = see: fem explain run.memory_exceeded
 ```
 

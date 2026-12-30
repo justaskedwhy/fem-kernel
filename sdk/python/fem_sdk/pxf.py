@@ -613,7 +613,7 @@ def _convert(path: str, a: ArraySpec, value: Any) -> np.ndarray:
             raise FemError(
                 codes.pxf.index_overflow,
                 f"{path} is {a.dtype}, which cannot hold {hi if hi > info.max else lo}",
-                hint="one object holds at most 2^31 - 1 entries of a kind (D-076)",
+                hint="one object holds at most 2^31 - 1 entries of a kind",
             )
     elif v.dtype.kind not in ("iufcb" if want.kind == "c" else "iufb"):
         raise FemError(codes.pxf.dtype, f"{path} must be {a.dtype}, found {v.dtype}")
@@ -630,7 +630,7 @@ def _unit_of(path: str, a: ArraySpec, units: str | Mapping[str, str] | None) -> 
         return "1"
     if given is None:
         raise FemError(
-            codes.pxf.unit_missing, f'{path} needs a unit; write "1" when it has none (D-015)'
+            codes.pxf.unit_missing, f'{path} needs a unit; write "1" when it has none'
         )
     _units.parse(given)
     return str(given)

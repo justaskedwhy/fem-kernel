@@ -184,7 +184,7 @@ fn term_checks_word_for_word() {
     assert_eq!(e.code(), fem_ids::codes::FORM_UNITS);
     assert_eq!(
         e.to_string(),
-        "1:32: this term is in m^2*K but the first term is in kg*m*s^-3\n  k*inner(grad(u), grad(v))*dx - u*v*dx\n                                 ^^^^^^"
+        "1:32: this term is in m^2*K but the first term is in kg*m*s^-3\n  k*inner(grad(u), grad(v))*dx - u*v*dx\n                                 ^^^^^^\n  = help: a factor of kg*m^-1*s^-3*K^-1 is missing in this one, or its inverse in the other; check `k` in kg*m*s^-3*K^-1"
     );
     let e = err("u*grad(v)*dx", &sym);
     assert_eq!(e.code(), fem_ids::codes::FORM_SHAPE);
@@ -399,7 +399,7 @@ fn time_terms_outside_the_v1_limit_are_refused() {
     assert_eq!(e.code(), fem_ids::codes::FORM_TIME_TERM);
     assert_eq!(
         e.to_string(),
-        "the coefficient of a time derivative depends on t or on the unknowns: r*u*dt(u)*v*dx (v1 limit, D-031: time terms must be linear in the unknowns, with coefficients independent of t and u)"
+        "the coefficient of a time derivative depends on t or on the unknowns: r*u*dt(u)*v*dx (limit of this version: time terms must be linear in the unknowns, with coefficients independent of t and u)"
     );
     let mut s = heat();
     s.coefficient("c", 1, unit("J*m^-3*K^-1"));

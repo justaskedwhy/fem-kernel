@@ -46,6 +46,10 @@ scaled once too; `unit = "mm"` in `[geometry]` says which one `fem.ref.gmsh` rea
 `fem run` prints the value of a probe with its unit. The name of a set may be written in capitals too:
 `system = "SI"` is `"si"`.
 
+A zero needs its unit as well, `"0 K"` or `"0 m"`: without one it is a number, and `fem check` says so. There is
+no `degC` and no `degF`, because their zero is elsewhere and the kernel only multiplies: write
+temperatures in kelvin, 20 °C as `"293.15 K"`. A difference of temperatures is the same in both.
+
 A quantity in `[geometry]` or in the params of a module, such as `radius = "3 cm"`, reaches the
 module in the units of the problem as well.
 

@@ -291,11 +291,29 @@ impl UnitCtx {
         let Some(hint) = fem_units::check(want, have).hint() else {
             return true;
         };
-        let m = format!(
-            "{what} is in {}, but {} is needed here",
-            have.canonical(),
-            want.canonical()
-        );
+        let need = want.canonical();
+        let (m, hint) = if have == Unit::ONE {
+            let m = format!("{what} has no unit, but {need} is needed here");
+            let h = format!(
+                "write it with its unit, such as \"5 {need}\"; 0 needs one too: \"0 {need}\""
+            );
+            (m, h)
+        } else if want == Unit::ONE && self.nondimensional {
+            let m = format!(
+                "{what} is in {}, but this problem has no units",
+                have.canonical()
+            );
+            let h = "write a plain number, or take system = \"nondimensional\" out of [units] and give every value its unit";
+            (m, h.into())
+        } else {
+            (
+                format!(
+                    "{what} is in {}, but {need} is needed here",
+                    have.canonical()
+                ),
+                hint,
+            )
+        };
         match self.check {
             Check::Off => {}
             Check::Error => d.error(codes::UNITS_MISMATCH, path, m).help = Some(hint),
@@ -408,9 +426,27 @@ impl UnitCtx {
 
     /// A unit expression, as it is written.
     pub fn unit(&self, text: &str) -> Result<Unit, String> {
-        self.table
-            .parse(text)
-            .map_err(|e| format!("unit '{text}': {e}"))
+        self.table.parse(text).map_err(|e| self.bad_unit(text, &e))
+    }
+
+    /// Why `text` is not a unit, and what is close to it.
+    fn bad_unit(&self, text: &str, e: &UnitsError) -> String {
+        let hint = match e {
+            UnitsError::UnknownSymbol { symbol, .. } => {
+                let small = symbol.trim_start_matches('°').to_lowercase();
+                match small.as_str() {
+                    "degc" | "celsius" | "degf" | "fahrenheit" => {
+                        "; temperatures are in kelvin here: 20 degC is \"293.15 K\", and a difference of 1 degC is \"1 K\"".into()
+                    }
+                    _ => match self.table.meant(symbol) {
+                        Some(m) => format!("; did you mean {m}?"),
+                        None => "; a unit is made of SI units such as m, kg, s, K, N, Pa, W with * / ^, or a name from [units] aliases".to_string(),
+                    },
+                }
+            }
+            _ => String::new(),
+        };
+        format!("unit '{text}': {e}{hint}")
     }
 
     /// The length unit of the run: that of the system, or 1 for
@@ -446,15 +482,56 @@ impl UnitCtx {
             None => (s, None),
         };
         let v: f64 = num.parse().map_err(|_| {
-            format!(
-                "'{s}' is not a quantity: write a number, a space and a unit, e.g. \"7800 kg*m^-3\""
-            )
+            let e = format!("'{s}' is not a number with a unit");
+            match self.meant_as(s) {
+                Some(m) => format!("{e}; {m}"),
+                None => {
+                    format!("{e}; write a number, a space and a unit, such as \"7800 kg*m^-3\"")
+                }
+            }
         })?;
         let u = match unit {
             Some(u) if !u.is_empty() => self.unit(u)?,
             _ => Unit::ONE,
         };
         self.scaled(v, u)
+    }
+
+    /// What a text that is no quantity seems to be: an expression in x and
+    /// t, or a number with its unit right after it.
+    fn meant_as(&self, s: &str) -> Option<String> {
+        let sign = |c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '+');
+        let ends: Vec<usize> = s
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain([s.len()])
+            .filter(|i| *i > 0 && s[..*i].starts_with(sign))
+            .collect();
+        for i in ends.into_iter().rev() {
+            let (n, u) = s.split_at(i);
+            if n.trim().parse::<f64>().is_ok() && !u.is_empty() && self.unit(u.trim()).is_ok() {
+                return Some(format!(
+                    "put one space between the number and the unit: \"{} {}\"",
+                    n.trim(),
+                    u.trim()
+                ));
+            }
+        }
+        // An expression with its unit behind it, as in "900*x W/m^3".
+        if let Some((e, u)) = s.rsplit_once(' ') {
+            if Expr::parse(e).is_ok() && self.unit(u).is_ok() {
+                return Some(format!(
+                    "an expression is written {{ expr = \"{}\", units = \"{u}\" }}",
+                    e.trim()
+                ));
+            }
+        }
+        if Expr::parse(s).is_ok() {
+            return Some(format!(
+                "an expression in x and t is written {{ expr = \"{s}\", units = \"...\" }}, without units when it has none"
+            ));
+        }
+        None
     }
 
     /// The values of a file, when `v` names one.

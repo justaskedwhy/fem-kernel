@@ -33,7 +33,7 @@
       "additionalProperties": {
         "type": "string"
       },
-      "description": "name = expression (D-032)"
+      "description": "Short names for expressions in weak forms: name = expression (D-032)"
     },
     "operators": {
       "type": "object",
@@ -44,7 +44,7 @@
     },
     "geometry": {
       "type": "object",
-      "description": "Free-form, passed to the mesher as JSON params; its keys are those of the mesher in use",
+      "description": "What the mesher needs to know about the shape; its keys are those of the mesher in use",
       "x-part-of": "mesher"
     },
     "mesher": {
@@ -87,7 +87,7 @@
     },
     "coefficients": {
       "type": "object",
-      "description": "name = value (D-031, D-033)",
+      "description": "The names that the weak form uses besides the fields, such as a conductivity: name = value (D-031, D-033)",
       "additionalProperties": {
         "oneOf": [
           {
@@ -175,14 +175,14 @@
         "$ref": "#/$defs/Slot",
         "x-slot": "linalg"
       },
-      "description": "Named linalg slots; default is required when any solve happens (D-103, D-118)"
+      "description": "The linear solvers, by name; [linalg.default] is needed when anything is solved (D-103, D-118)"
     },
     "service_provider": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/ServiceSlot"
       },
-      "description": "Modules providing ext.* services (D-029)"
+      "description": "Modules that give other modules a service, such as a material law (D-029)"
     },
     "hooks": {
       "$ref": "#/$defs/Hooks",
@@ -483,7 +483,7 @@
     },
     "Slot": {
       "type": "object",
-      "description": "A pipeline slot filled by one module",
+      "description": "The module that does this step",
       "required": [
         "use"
       ],
@@ -574,7 +574,7 @@
     },
     "SlotOptional": {
       "type": "object",
-      "description": "A slot whose module may be left to the kernel default",
+      "description": "The module that does this step; without one the kernel does it",
       "properties": {
         "use": {
           "$ref": "#/$defs/ModuleRef"
@@ -605,7 +605,7 @@
         "degree": {
           "type": "integer",
           "minimum": 0,
-          "description": "Degree of the polynomials; a qp_state field without one takes twice the highest degree of the unknowns",
+          "description": "Degree of the polynomials: 1 to 4 for the built-in Lagrange element, 0 or more for others; a qp_state field without one takes twice the highest degree of the unknowns",
           "default": 1
         },
         "quadrature": {
@@ -742,6 +742,12 @@
         "field",
         "on"
       ],
+      "x-not": {
+        "kind": "a [[bc]] always fixes a value; a flux, a traction or another natural condition is a term of the weak form, such as q*v*ds(\"right\")",
+        "type": "a [[bc]] always fixes a value; a flux, a traction or another natural condition is a term of the weak form, such as q*v*ds(\"right\")",
+        "flux": "a [[bc]] always fixes a value; a flux, a traction or another natural condition is a term of the weak form, such as q*v*ds(\"right\")",
+        "traction": "a [[bc]] always fixes a value; a flux, a traction or another natural condition is a term of the weak form, such as q*v*ds(\"right\")"
+      },
       "properties": {
         "field": {
           "type": "string",
@@ -1049,7 +1055,7 @@
       "description": "Machine settings: memory",
       "properties": {
         "budget": {
-          "description": "\"60%\" or bytes (D-065)",
+          "description": "How much a run may hold: a share of the RAM such as \"60%\", or a size such as \"8G\" or \"512 MiB\": K, M, G and T are the same as KiB, MiB, GiB and TiB (D-065)",
           "oneOf": [
             {
               "type": "integer",
@@ -1057,7 +1063,7 @@
             },
             {
               "type": "string",
-              "pattern": "^[0-9.]+ ?(%|B|KiB|MiB|GiB|TiB)$"
+              "pattern": "^[0-9.]+ ?(%|B|[kKMGT](iB|B)?)$"
             }
           ],
           "default": "60%"

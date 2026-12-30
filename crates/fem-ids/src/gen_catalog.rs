@@ -141,6 +141,8 @@ pub mod codes {
     pub const PLAN_MISSING_KEY: ErrorCode = ErrorCode("plan.missing_key");
     /// use does not resolve to an installed module
     pub const PLAN_MODULE_MISSING: ErrorCode = ErrorCode("plan.module_missing");
+    /// A command about a run got no folder of one
+    pub const PLAN_NO_RUN: ErrorCode = ErrorCode("plan.no_run");
     /// Something the design has and this kernel does not do yet; docs/deferred.md lists each case
     pub const PLAN_NOT_SUPPORTED: ErrorCode = ErrorCode("plan.not_supported");
     /// A weak form names an operator that more than one module provides
@@ -643,12 +645,12 @@ pub const ERRORS: &[CatalogEntry] = &[
         explain: Explain {
             causes: &[
                 "Two terms that are added have different units",
-                "A coefficient with a wrong unit",
+                "A coefficient without a unit, or with a wrong one",
                 "A source term without its density or volume",
             ],
-            fix: "Compare the units the message gives for each term and correct the coefficient that does not fit.",
-            before: "",
-            after: "",
+            fix: "Compare the units the message gives for each term and correct the coefficient that does not fit. For heat conduction with temperatures in K, k is in W/(m*K) and a source in W/m^3.",
+            before: "[coefficients]\nk = 45\nf = \"100 W\"\n\n[equations]\nweak_form = \"k*inner(grad(T), grad(v))*dx = f*v*dx\"",
+            after: "[coefficients]\nk = \"45 W/(m*K)\"\nf = \"100 W/m^3\"\n\n[equations]\nweak_form = \"k*inner(grad(T), grad(v))*dx = f*v*dx\"",
             related: &["units.mismatch"],
             details: &[],
         },
@@ -783,7 +785,7 @@ pub const ERRORS: &[CatalogEntry] = &[
             causes: &[
                 "The module found that it cannot do what it was asked to; the error below it is the module's own",
             ],
-            fix: "Read the last error of the chain and explain that one. The output of the module is in the log of the run folder.",
+            fix: "Change what the message says; `fem modules show <id>` lists what the module takes. When there are errors below it, the last one is where it began: `fem explain` its code. The output of the module is in the log of the run folder.",
             before: "",
             after: "",
             related: &["host.service_failed", "module.unhandled_exception"],
@@ -899,7 +901,7 @@ pub const ERRORS: &[CatalogEntry] = &[
             causes: &[
                 "Something a module asked the kernel for failed; the error below it says what",
             ],
-            fix: "Read the last error of the chain and explain that one.",
+            fix: "When there are errors below it, the last one is where it began: `fem explain` its code. If not, the message itself says what the kernel refused.",
             before: "",
             after: "",
             related: &["host.module_error"],
@@ -1020,11 +1022,13 @@ pub const ERRORS: &[CatalogEntry] = &[
         level: Level::Error,
         explain: Explain {
             causes: &[
-                "Too few boundary conditions: the body can still move or turn, or the pressure is only known up to a constant",
+                "Too few boundary conditions: an elastic body can still move or turn (one held point stops no rotation), or the pressure is only known up to a constant",
+                "A region that no term of the weak form covers, such as cells that no dx(\"...\") names: their rows are empty",
+                "Parts that touch but share no nodes: each is a body of its own, and one of them is held by nothing",
                 "A coefficient that is zero",
                 "An unstable pair of spaces in a mixed problem",
             ],
-            fix: "Hold the field somewhere with a [[bc]], and check the coefficients for zeros.",
+            fix: "Hold every component of the field with a [[bc]], over a side or on two places so that the body cannot turn. Check that the dx terms cover every region, that parts which touch share their nodes (`Coherence;` in Gmsh), and that no coefficient is zero.",
             before: "",
             after: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0",
             related: &["linalg.not_converged"],
@@ -1119,11 +1123,11 @@ pub const ERRORS: &[CatalogEntry] = &[
         level: Level::Error,
         explain: Explain {
             causes: &[
-                "The nodes of a cell go round the wrong way",
+                "The nodes of a cell go round the wrong way; when it is a whole surface, its outline is drawn clockwise",
                 "A curved or strongly stretched cell folds over itself",
                 "Points that lie on each other",
             ],
-            fix: "Look at the cell and the place the message names. In Gmsh, optimize the mesh or lower its order; in a mesher module, check the order of the nodes.",
+            fix: "Look at the cell and the place the message names. In Gmsh, turn a Curve Loop that goes round clockwise, or, for single cells, optimize the mesh or lower its order; in a mesher module, check the order of the nodes.",
             before: "",
             after: "",
             related: &["mesh.duplicate_vertex"],
@@ -1198,10 +1202,13 @@ pub const ERRORS: &[CatalogEntry] = &[
         level: Level::Error,
         explain: Explain {
             causes: &[
-                "A size of zero or less",
+                "A size of zero or less, or sizes in different units",
                 "A side in `tags` that the shape does not have",
+                "A Gmsh file without cells: once there is a physical group, Gmsh saves only what is in one, so a plate needs a Physical Surface too",
+                "A Gmsh file with quad8 or hex20 cells (Mesh.SecondOrderIncomplete = 1), which are not read",
+                "A Gmsh file in another format than 4.1 or 4.2, or in binary from another machine",
             ],
-            fix: "`fem modules show <id>` lists the [geometry] keys of the mesher, with an example.",
+            fix: "`fem modules show <id>` lists the [geometry] keys of the mesher, with an example. For a Gmsh file, add physical groups for all cells, set Mesh.SecondOrderIncomplete = 0 and save again.",
             before: "",
             after: "",
             related: &[],
@@ -1304,7 +1311,7 @@ pub const ERRORS: &[CatalogEntry] = &[
                 "A component that the field does not have",
                 "An expression with a mistake, or with a name it cannot use",
             ],
-            fix: "The message says what the value can be; `fem keys <table>` shows it for every key.",
+            fix: "Change the marked value: the message says what is wrong with it, and `fem keys <table>` shows what every key of a table takes.",
             before: "[nonlinear]\nrtol = -1e-8",
             after: "[nonlinear]\nrtol = 1e-8",
             related: &["schema.invalid", "units.mismatch"],
@@ -1319,7 +1326,7 @@ pub const ERRORS: &[CatalogEntry] = &[
         level: Level::Error,
         explain: Explain {
             causes: &["The memory budget is smaller than what the plan needs at least"],
-            fix: "Raise --mem or [memory] budget.",
+            fix: "Raise --mem or [memory] budget: `fem check` says what the run needs, and the message names a budget to try.",
             before: "",
             after: "",
             related: &["store.over_budget"],
@@ -1447,6 +1454,25 @@ pub const ERRORS: &[CatalogEntry] = &[
             before: "[linalg.default]\nuse = \"fem.ref.dirct@^1\"",
             after: "[linalg.default]\nuse = \"fem.ref.direct@^1\"",
             related: &["host.not_conformant", "plan.port_mismatch"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::PLAN_NO_RUN,
+        category: Some(Category::InvalidParams),
+        meaning: "A command about a run got no folder of one",
+        from: "D-141",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "Nothing ran here yet: `fem check` runs nothing",
+                "The command was started in another folder than the run",
+                "The name of a problem folder was given in place of a run folder",
+            ],
+            fix: "Start in the folder of the problem, or name the run folder: `fem run` says it at its end, such as runs/20261230T101500Z_3f2a9c1e.",
+            before: "",
+            after: "",
+            related: &[],
             details: &[],
         },
     },
@@ -1621,7 +1647,7 @@ pub const ERRORS: &[CatalogEntry] = &[
             causes: &[
                 "A misspelled tag",
                 "The mesher names its sides in another way",
-                "The mesh file has no physical group of this name",
+                "The mesh file has no physical group of this name, or has it on points, or on curves of a 3D mesh, which are not read",
             ],
             fix: "Use one of the tags in the message. `fem modules show <mesher>` says how a mesher names them; a mesh from a file has the names of its physical groups.",
             before: "",
@@ -2020,7 +2046,8 @@ pub const ERRORS: &[CatalogEntry] = &[
         level: Level::Error,
         explain: Explain {
             causes: &[
-                "The factorization of a direct solver: it takes many times the memory of the matrix, above all in 3D",
+                "In the stage solve, the factorization of a direct solver: it takes many times the memory of the matrix, above all in 3D",
+                "In the stage assemble, the matrix itself: the message names the stage",
                 "A mesh or a degree too large for this machine",
                 "A budget smaller than what the machine has",
             ],
@@ -2139,6 +2166,7 @@ pub const ERRORS: &[CatalogEntry] = &[
         level: Level::Error,
         explain: Explain {
             causes: &[
+                "A text without quotes: write `kind = \"static\"`, and \"1 m\" for a number with a unit",
                 "A string without its closing quote",
                 "A `\"` inside a text in double quotes: it ends the text there; write `\\\"`, or put the text in single quotes",
                 "A key given twice in one table",

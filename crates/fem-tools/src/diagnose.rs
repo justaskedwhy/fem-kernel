@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use fem_host::record::{self, CALLS};
-use fem_ids::{CatalogEntry, codes};
+use fem_ids::{CatalogEntry, Category, codes};
 use fem_schema::ErrorObject;
 use serde_json::{Value, json};
 
@@ -34,6 +34,8 @@ pub struct Diagnosis {
     pub log: Vec<String>,
     /// What to do, the most useful first.
     pub next: Vec<String>,
+    /// It was `fem check`: nothing was to run.
+    pub check: bool,
 }
 
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -48,7 +50,7 @@ fn entry(code: &str) -> Option<&'static CatalogEntry> {
 pub fn diagnose(run: &Path) -> Res<Diagnosis> {
     if !run.is_dir() {
         let m = format!("there is no run folder {}", run.display());
-        let e = ErrorObject::new(codes::PLAN_PROBLEM, m);
+        let e = ErrorObject::new(codes::PLAN_NO_RUN, m);
         return Err(e.with_hint("give a run folder (runs/<name>)"));
     }
     let mut d = Diagnosis {
@@ -65,12 +67,35 @@ pub fn diagnose(run: &Path) -> Res<Diagnosis> {
     let none = vec![];
     let list = |k: &str| r[k].as_array().unwrap_or(&none);
     let steps = r["steps"].as_u64().unwrap_or(0);
-    d.summary = format!(
+    d.check = r["dry_run"] == true;
+    let of = match text(&r["problem"], "path") {
+        "" => String::new(),
+        p => format!(" file {p}"),
+    };
+    d.summary = match (d.status.as_str(), d.check) {
+        ("plan_failed", true) => {
+            format!(
+                "plan_failed (exit code {}): this is the last `fem check`{of}, which found mistakes",
+                r["exit_code"]
+            )
+        }
+        ("plan_failed", false) => {
+            format!(
+                "plan_failed (exit code {}): the problem{of} has a mistake",
+                r["exit_code"]
+            )
+        }
+        _ => String::new(),
+    };
+    let ran = format!(
         "{} (exit code {}), {steps} steps, {} outputs",
         d.status,
         r["exit_code"],
         list("outputs").len()
     );
+    if d.summary.is_empty() {
+        d.summary = ran;
+    }
     for w in list("warnings") {
         let new = || (0, text(w, "message").to_string());
         let at = d.warnings.entry(text(w, "code").into()).or_insert_with(new);
@@ -88,6 +113,16 @@ pub fn diagnose(run: &Path) -> Res<Diagnosis> {
             round_off(run, first, last, &mut d);
         }
     }
+    // What was said above needs no second time.
+    d.log.retain(|l| {
+        let said = errors.iter().flat_map(|e| {
+            let causes = e["causes"].as_array().into_iter().flatten();
+            causes.chain([e]).map(|e| text(e, "message"))
+        });
+        let said = said.filter(|m| !m.is_empty());
+        let first = |m: &str| m.lines().next().unwrap_or_default().to_string();
+        !said.into_iter().any(|m| l.contains(&first(m)))
+    });
     expectations(run, list("expect"), &mut d);
     if d.failures.is_empty() && !d.warnings.is_empty() {
         d.next.push("read the warnings: fem explain <code> says more on each; [diagnostics] allow = [\"<code>\"] is for those that are fine".into());
@@ -100,7 +135,7 @@ fn unfinished(run: &Path, d: &mut Diagnosis) -> Res<()> {
     let last = log_lines(run, |_| true);
     if last.is_empty() {
         let m = format!("{} is not the folder of a run", run.display());
-        let e = ErrorObject::new(codes::PLAN_PROBLEM, m);
+        let e = ErrorObject::new(codes::PLAN_NO_RUN, m);
         return Err(e.with_hint("give a run folder (runs/<name>)"));
     }
     d.status = "unfinished".into();
@@ -191,6 +226,16 @@ fn failure(e: &Value) -> Vec<String> {
     if !place.is_empty() {
         out.push(place.join(", "));
     }
+    let mark = &e["place"];
+    if let (Some(line), Some(column)) = (mark["line"].as_u64(), mark["column"].as_u64()) {
+        let number = line.to_string();
+        let gap = " ".repeat(number.len());
+        let long = mark["length"].as_u64().unwrap_or(1) as usize;
+        out.push(format!("{gap} --> {}:{line}:{column}", text(mark, "file")));
+        out.push(format!("{number} | {}", text(mark, "text")));
+        let before = " ".repeat(column as usize - 1);
+        out.push(format!("{gap} | {before}{}", "^".repeat(long)));
+    }
     let mut above = text(e, "message");
     for c in e["causes"].as_array().into_iter().flatten() {
         // A message often quotes its cause already.
@@ -224,14 +269,24 @@ fn after_error(run: &Path, e: &Value, d: &mut Diagnosis) {
     // The hint next to the cause says most.
     let hint = causes.iter().rev().chain([e]).map(|c| text(c, "hint"));
     let mut next: Vec<String> = Vec::new();
+    // A snippet to paste stays in one piece.
     for h in hint {
-        next.extend(h.lines().map(String::from).filter(|l| !l.is_empty()));
+        next.extend(h.split("\n\n").map(String::from).filter(|l| !l.is_empty()));
     }
     let first = causes.last().unwrap_or(e);
     let known = [first, e].into_iter().find_map(|e| entry(text(e, "code")));
     if let Some(x) = known {
         d.causes = x.explain.causes.iter().map(|c| c.to_string()).collect();
-        if next.is_empty() {
+        // The module's own error, whose code only it knows.
+        let own = matches!(x.code.as_str(), "host.module_error" | "host.service_failed");
+        if next.is_empty() && own {
+            let who = [first, e].into_iter().map(|e| text(e, "module"));
+            let who = who.into_iter().find(|m| !m.is_empty()).unwrap_or("<id>");
+            let who = who.split('@').next().unwrap_or(who);
+            next.push(format!(
+                "change what the message names: it is the module's own; fem modules show {who} says what the module takes"
+            ));
+        } else if next.is_empty() {
             next.push(x.explain.fix.replace('\n', " "));
         }
     }
@@ -257,7 +312,21 @@ fn after_error(run: &Path, e: &Value, d: &mut Diagnosis) {
     }
     // A plan error is not in any call.
     let ran = d.status != "plan_failed" && d.status != "interrupted";
-    if ran && !run.join("objects").join(CALLS).exists() && died.is_none() {
+    // The calls tell something where a module may be at fault, not where the
+    // problem asks for what cannot be.
+    let asked = [first, e].iter().any(|e| {
+        let c = entry(text(e, "code")).and_then(|x| x.category);
+        matches!(c, Some(Category::InvalidParams | Category::InvalidInput))
+    });
+    let by_module = [first, e].iter().any(|e| !text(e, "module").is_empty());
+    let memory = d.status == "out_of_memory";
+    if ran
+        && by_module
+        && !asked
+        && !memory
+        && !run.join("objects").join(CALLS).exists()
+        && died.is_none()
+    {
         next.push("to look at every call on the way: run it again with --keep-intermediates, then fem replay".into());
     }
     let mut seen = Vec::new();
@@ -336,7 +405,12 @@ fn log_lines(run: &Path, want: impl Fn(&str) -> bool) -> Vec<String> {
 impl Diagnosis {
     /// For people.
     pub fn text(&self, run: &Path) -> String {
-        let mut o = format!("run      {}\nstatus   {}\n", run.display(), self.summary);
+        let mut o = format!(
+            "{}{}\nstatus   {}\n",
+            if self.check { "check    " } else { "run      " },
+            run.display(),
+            self.summary
+        );
         let mut part = |title: &str, lines: Vec<String>| {
             if !lines.is_empty() {
                 let _ = write!(o, "\n{title}\n");
@@ -363,7 +437,8 @@ impl Diagnosis {
         let next = self.next.iter().enumerate();
         part(
             "what to do next",
-            next.map(|(i, n)| format!("{}. {n}", i + 1)).collect(),
+            next.map(|(i, n)| format!("{}. {}", i + 1, n.replace('\n', "\n   ")))
+                .collect(),
         );
         if self.failures.is_empty() && self.warnings.is_empty() && self.status == "ok" {
             o += "\nnothing went wrong and there are no warnings\n";
