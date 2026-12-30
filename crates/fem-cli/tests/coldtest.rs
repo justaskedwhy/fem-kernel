@@ -865,7 +865,7 @@ fn a_budget_may_be_written_short() {
         let s = text(&p.check(&format!("{WALL}[memory]\nbudget = \"{size}\"\n")));
         match size {
             // A small g is a gram.
-            "8g" => has(&s, &["error[schema.invalid]"]),
+            "8g" => has(&s, &["\"8g\" is not a value", "or a size such as \"8G\""]),
             "8 GB" => has(&s, &["plan ok", " GiB for"]),
             _ => has(&s, &["plan ok", "of the budget of 8.0 GiB"]),
         }

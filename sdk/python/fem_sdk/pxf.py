@@ -629,9 +629,7 @@ def _unit_of(path: str, a: ArraySpec, units: str | Mapping[str, str] | None) -> 
             _units.check("1", given, path)
         return "1"
     if given is None:
-        raise FemError(
-            codes.pxf.unit_missing, f'{path} needs a unit; write "1" when it has none'
-        )
+        raise FemError(codes.pxf.unit_missing, f'{path} needs a unit; write "1" when it has none')
     _units.parse(given)
     return str(given)
 

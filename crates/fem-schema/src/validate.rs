@@ -342,7 +342,14 @@ impl Collector<'_> {
             _ => Problem::invalid(path, err.to_string()),
         };
         p.help = p.help.or_else(|| {
-            let d = description(own, schema)?;
+            // One of several forms of a value is described where they are
+            // listed.
+            let forms = at.rsplit_once('/').map_or("", |(p, _)| p);
+            let forms = ["/oneOf", "/anyOf"]
+                .iter()
+                .find_map(|k| forms.strip_suffix(k))
+                .and_then(|p| schema.pointer(p));
+            let d = description(own, schema).or_else(|| description(forms?, schema))?;
             let key = p.path.rsplit('.').next().filter(|k| !k.is_empty())?;
             Some(format!("`{key}`: {d}"))
         });
