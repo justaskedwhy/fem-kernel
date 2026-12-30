@@ -42,6 +42,7 @@ struct Slot;
 struct Adapt;
 struct SlotOptional;
 struct Span;
+struct UnitChoice;
 struct Units;
 struct Value3;
 struct Value4;
@@ -584,14 +585,44 @@ struct Span {
     json to_json() const;
 };
 
+/// A set of units, by its base units; what is left out is that of SI
+struct UnitChoice {
+    /// Unit of amount of substance
+    std::optional<std::string> amount{};
+    /// Unit of electric current
+    std::optional<std::string> current{};
+    /// Unit of force, such as kN: with those of length and time it says what the unit of mass is
+    std::optional<std::string> force{};
+    /// Unit of length, such as mm
+    std::optional<std::string> length{};
+    /// Unit of luminous intensity
+    std::optional<std::string> luminosity{};
+    /// Unit of mass, such as t
+    std::optional<std::string> mass{};
+    /// Unit of stress, such as MPa: with those of length and time it says what the unit of mass is
+    std::optional<std::string> stress{};
+    /// Unit of temperature
+    std::optional<std::string> temperature{};
+    /// Unit of time, such as ms
+    std::optional<std::string> time{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static UnitChoice parse(const json& j, const std::string& at = "UnitChoice");
+    json to_json() const;
+};
+
+/// A unit system by name
+using UnitsSystemName = std::string;
+UnitsSystemName parse_UnitsSystemName(const json& j, const std::string& at = "UnitsSystemName");
+
 /// Units settings
 struct Units {
     /// name = unit expression (D-067)
     std::optional<std::map<std::string, std::string>> aliases{};
     /// What a wrong or missing unit does (D-015)
     std::optional<std::string> check{};
-    /// si: every value has its unit; nondimensional: plain numbers (D-027)
-    std::optional<std::string> system{};
+    /// The units of the run and of its results. si: metres, kilograms, seconds; nondimensional: plain numbers (D-027); a table such as { length = "mm", stress = "MPa" }: another set. Every value with a unit is brought into it once, when the file is loaded (D-160)
+    std::optional<std::variant<UnitsSystemName, UnitChoice>> system{};
     /// The time that one unit of t stands for
     std::optional<Quantity> time_scale{};
 

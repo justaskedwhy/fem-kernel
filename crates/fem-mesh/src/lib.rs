@@ -27,6 +27,7 @@ mod orient;
 mod poly;
 pub mod polygon;
 mod refcell;
+mod scale;
 mod topology;
 
 pub use error::{InvertedCell, MeshError, Result};
@@ -34,6 +35,7 @@ pub use mesh::{CellBlock, FacetBlock, LocalList, Mesh, PolyFaces, is_mesh};
 pub use ordering::{OrderingTable, Orderings, Rename, rename_cells};
 pub use orient::{Orientations, face_code};
 pub use refcell::{CellTypeId, Like, MAX_ORDER, NodeLayout, OrientRule, RefCell, RefCellRegistry};
+pub use scale::in_unit;
 pub use topology::{Csr, FacetMap, HangingEdge, HangingFace, Topology, TopologyNeeds};
 
 #[cfg(test)]

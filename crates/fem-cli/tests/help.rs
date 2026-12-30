@@ -175,7 +175,7 @@ fn messages_of_a_problem_file() {
 /// `ELSEWHERE` with the test that sees it.
 #[test]
 fn every_warning_has_its_words() {
-    const ELSEWHERE: [(&str, &str); 13] = [
+    const ELSEWHERE: [(&str, &str); 15] = [
         ("form.compiler_fallback", "pipeline.rs"),
         ("form.finite_difference", "correctness.rs"),
         ("host.fallback", "correctness.rs"),
@@ -189,6 +189,8 @@ fn every_warning_has_its_words() {
         ("schema.deprecated", "tooling.rs"),
         ("schema.newer_minor", "tooling.rs"),
         ("store.high_usage", "fem-store tests.rs"),
+        ("time.coarse_dt", "coldtest.rs"),
+        ("units.field_scaled", "coldtest.rs"),
     ];
     let form = "[capabilities]\nterms = [\"dt\", \"linear\"]\n[[storage]]\nname = \"s\"\nkind = \"qp_state\"\nunits = \"1\"\n";
     let p = Project::new().module("test.solver", "linalg", "").module(
@@ -234,6 +236,11 @@ fn every_warning_has_its_words() {
         ("check", with(&e6, "[time]", "rate = 0\n\n[time]")),
         ("check", with(&e6, form, "use = \"test.poisson@^0.1\"")),
         ("check", format!("{POISSON}\n[nonlinear]\nrtol = 1e-6\n")),
+        (
+            "check",
+            with(&e6, "[time]", "[coefficients]\nq = 1\n[time]"),
+        ),
+        ("run", with(POISSON, "\"inner(", "\"-inner(")),
         ("run", off),
         ("run", with(POISSON, "use = \"fem.ref.direct@^1\"", fails)),
         ("run", format!("{POISSON}{adapt}")),

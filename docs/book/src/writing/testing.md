@@ -104,6 +104,19 @@ module says that it cannot do this one: an element without quadratic order, an i
 first-order systems only. Look at the list once, so that nothing is skipped that you thought
 was tested.
 
+It is not a pass when nothing ran, or when E1 was skipped although it has a slot for the module.
+The summary says why, and the exit code is 3. An example that a module cannot do for a good
+reason belongs in `[conformance.not_for]`; then it is not missed.
+
+A param that the example sets for its mesher, such as `cell = "tri"`, says which mesh the example
+is about, so a mesher that does not know it fails there. A solver or a time integrator has
+params of its own: those of the one it replaces are left out, and the line says which.
+
+The numbers of a postprocessor are compared where the example has a reference under the same
+name: E3 knows what `probe.u[0][1]` is, so a module `mylab.my_probe` that returns `u[0][1]` must
+return the same. In the other examples the line says that its numbers were not compared, and a
+pass only means that the module ran.
+
 ## Why the kernel asks for it
 
 `fem run` refuses a module that has not passed at least `basic` with exactly this content,

@@ -41,7 +41,7 @@ What `[capabilities]` in the manifest can say:
 | `adaptive_dt` | `bool` | `false` |  |
 | `deterministic` | `bool` | `true` | Same inputs give bit-identical outputs |
 | `max_cells` | `int` | `0` | Largest block the module accepts; 0 = no limit |
-| `output` | `"exact", "grid"` | `"grid"` |  |
+| `output` | `"exact", "grid"` | `"grid"` | exact: steps end on the output times; grid: the module keeps its own steps. A param `output` with one of these values goes before it |
 
 ## What the kernel checks
 

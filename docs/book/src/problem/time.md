@@ -25,8 +25,8 @@ every = 0.1
 ```
 
 `fem.ref.bdf` is for `dt(u)`, with order 1 or 2 and fixed or adaptive steps;
-`fem.ref.newmark` for `dt2(u)`. `fem.ref.bdf` ends its steps on the output times; with the
-param `output = "grid"` it keeps its own steps. `fem.ref.newmark` always does.
+`fem.ref.newmark` for `dt2(u)`. Both end their steps on the output times; with the param
+`output = "grid"` they keep their own steps.
 
 An output time between two steps takes the values of the nearest step, and a warning says so.
 With `off_grid = "interpolate"` in `[output]` a module gives the values in between, through the
@@ -50,8 +50,13 @@ first one after a restart or on a new mesh, the values lie on the line between t
 
 The times in a problem file carry units when the problem has them (`end = "2 s"`), and
 they must be times: `fem check` refuses `dt0 = "1 m"`. Other units of time than the one of the
-equation are fine here, `end = "2 h"` next to seconds, as long as the factor between them is
-exact. This is the only place where the kernel converts a value.
+problem are fine, `end = "2 h"` next to seconds: like [every value](values.md#units) they are
+brought into the units of the problem when the file is loaded.
+
+A step of `dt(u)` or `dt2(u)` that is too long gives a smooth curve that is wrong. For an equation with
+`dt2(u)` the run looks at how fast the solution swings, and warns with `time.coarse_dt` when a
+period has fewer than 10 steps. The estimate needs an equation that is linear in `u`, and it
+sees the slow swing that carries most of the motion, not every fast one.
 
 When a step fails in the numbers, for example because the linear solver does not converge,
 the run ends with the last accepted step saved. It can try again with half the step

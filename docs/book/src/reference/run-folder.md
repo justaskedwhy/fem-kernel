@@ -46,8 +46,8 @@ held together, with their heaps ([Memory](memory.md)).
 | `service_cache` | for each cached service: answers from the cache, and calls that were made |
 | `leases` | how often modules got hold of shared memory, and what they never gave back |
 
-The checks of `[expect]` that need more than one mesh run their own problems, whose results
-are not kept.
+The checks of `[expect.convergence]` run the problem on several levels. `results.h5` has the
+finest one, and single values such as `max.u` are checked on that level.
 
 ## results.h5
 

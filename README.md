@@ -19,7 +19,7 @@ and testing modules, every module type and the standard examples. Read it on Git
 from [its table of contents](docs/book/src/SUMMARY.md), or build it with
 [mdBook](https://rust-lang.github.io/mdBook/): `mdbook serve docs/book --open`.
 
-Status: the kernel, twelve reference modules, the Python and C++ SDKs and the
+Status: the kernel, 14 reference modules, the Python and C++ SDKs and the
 conformance tests are there (milestones M0 to M6). Nothing is released yet, and
 interfaces may still change. [docs/deferred.md](docs/deferred.md) lists what the kernel
 refuses for now.
@@ -40,7 +40,11 @@ refuses for now.
 
 1. Install Rust with [rustup](https://rustup.rs). This gives you `cargo`,
    Rust's build tool and package manager.
-2. From the repository root:
+2. Install a C compiler and the HDF5 library:
+   `sudo apt-get install build-essential libhdf5-dev` on Debian and Ubuntu,
+   `brew install hdf5` on macOS. On macOS, also tell the build where it is:
+   `export HDF5_DIR=$(brew --prefix hdf5)`.
+3. From the repository root:
 
 ```sh
 cargo build                 # compile every crate in the workspace

@@ -131,6 +131,7 @@ fn cg(
                     codes::LINALG_BREAKDOWN,
                     format!("CG broke down (p.Ap = {pap:.3e}, r.z = {rz:.3e}): the matrix or the preconditioner is not positive definite"),
                 )
+                .with_detail("indefinite", pap < 0.0)
                 .with_hint("use method = \"gmres\" with preconditioner = \"ilu0\", or fem.ref.direct"));
             }
             let alpha = rz / pap;
@@ -382,6 +383,11 @@ impl Module for CgAmg {
                 let goal = (s.rtol * nb).max(s.atol);
                 let (max, auto) = (s.max_iterations, s.method == "auto");
                 let mut fell_back = *fell_back;
+                let negative = |r: usize| {
+                    let mut row = a.indptr[r]..a.indptr[r + 1];
+                    row.any(|k| a.indices[k] == r && a.data[k] < 0.0)
+                };
+                let mut indefinite = auto && a.symmetric && (0..a.n).any(negative);
                 let mut done = None;
                 let mut floor = None;
                 if nb == 0.0 {
@@ -402,7 +408,11 @@ impl Module for CgAmg {
                             format!("no convergence in {n} iterations")
                         }
                         Err(e) if !auto || cancelled(&e) => return Err(e),
-                        Err(e) => e.message,
+                        Err(e) => {
+                            // p.Ap < 0 for one p proves it.
+                            indefinite = e.details.get("indefinite") == Some(&json!(true));
+                            e.message
+                        }
                     };
                     // Every solve tries CG again, so that a resumed run does
                     // the same as one without a break.
@@ -438,6 +448,7 @@ impl Module for CgAmg {
                         "wall_time_s": clock.elapsed().as_secs_f64(),
                         "method": format!("{method}, {name}"),
                         "fell_back": fell_back,
+                        "not_positive_definite": indefinite,
                     }),
                 )
                 .f64(

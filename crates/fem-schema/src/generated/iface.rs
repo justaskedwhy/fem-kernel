@@ -107,6 +107,13 @@ pub struct Interface {
     #[doc = "What the kernel checks for this interface (interfaces doc, kernel checks column)"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub checks: ::std::vec::Vec<::std::string::String>,
+    #[doc = "More for the page of the type in the user guide, as Markdown, before what the kernel checks"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub guide: ::std::option::Option<::std::string::String>,
     #[doc = "<type>/<major>.<minor>, e.g. linalg/1.0"]
     pub interface: InterfaceInterface,
     pub operation: ::std::vec::Vec<Operation>,

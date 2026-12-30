@@ -94,6 +94,49 @@ pub struct Example {
     pub name: String,
     /// How it went.
     pub verdict: Verdict,
+    /// The module has no place in this example by its nature or by its own
+    /// manifest, so nothing is missing when it is skipped.
+    pub no_place: bool,
+    /// What a pass does not show: params left out, numbers not compared.
+    pub notes: Vec<String>,
+}
+
+/// Why the examples do not show that the module works, if they do not: none
+/// ran, or none of E1, the simplest one, which it could have taken part in.
+pub fn missing(all: &[Example]) -> Option<String> {
+    let skipped = |e: &&Example| matches!(e.verdict, Verdict::Skip(_));
+    let why = |e: &Example| match &e.verdict {
+        Verdict::Skip(why) => why.lines().next().unwrap_or_default().to_string(),
+        _ => String::new(),
+    };
+    if all.iter().all(|e| skipped(&e)) {
+        let first = all.first().map(why).unwrap_or_default();
+        return Some(format!("no example ran, so nothing was tested: {first}"));
+    }
+    let first: Vec<&Example> = all.iter().filter(|e| e.name.starts_with("E01_")).collect();
+    let left_out = first.iter().find(|e| !e.no_place)?;
+    first
+        .iter()
+        .all(skipped)
+        .then(|| format!("E1, the simplest example, was skipped: {}", why(left_out)))
+}
+
+/// Why a module is not put into an example.
+pub(crate) enum Unfit {
+    /// The example has no slot of its kind, or its manifest says so.
+    NoPlace(String),
+    /// There is a slot, and the module does not take what stands around it.
+    Refuses(String),
+    /// `fem run` would refuse the file.
+    Wrong(String),
+}
+
+impl Unfit {
+    pub(crate) fn why(self) -> String {
+        match self {
+            Unfit::NoPlace(w) | Unfit::Refuses(w) | Unfit::Wrong(w) => w,
+        }
+    }
 }
 
 /// Puts `b` over `a`, table by table, as `include` does.
@@ -137,6 +180,28 @@ impl<'a> Module<'a> {
             reference: format!("{}@={}", m.id, m.version),
             id: m.id.as_str(),
             m,
+        }
+    }
+
+    /// The params of the slot that it does not know.
+    fn unknown(&self, old: Option<&Value>) -> Vec<String> {
+        let own = self.m.manifest.parameters.get("properties");
+        let own = own.and_then(Json::as_object);
+        let old = old.and_then(|o| o.get("params")).and_then(Value::as_table);
+        let keys = old.into_iter().flat_map(Table::keys);
+        keys.filter(|k| !own.is_some_and(|p| p.contains_key(*k)))
+            .cloned()
+            .collect()
+    }
+
+    /// Says which params of the module that stood there are left out: a
+    /// solver or a time integrator has its own.
+    fn left_out(&self, old: &Value, notes: &mut Vec<String>) {
+        let unknown = self.unknown(Some(old));
+        if !unknown.is_empty() {
+            let whose = old.get("use").and_then(Value::as_str).unwrap_or("another");
+            let whose = whose.split('@').next().unwrap_or(whose);
+            notes.push(format!("without `{}` of {whose}", unknown.join("`, `")));
         }
     }
 
@@ -200,20 +265,31 @@ impl<'a> Module<'a> {
         }
     }
 
-    /// Fills the slots of the problem; the error says why it has none.
-    pub(crate) fn fill(&self, name: &str, p: &mut Table) -> Result<(), String> {
+    /// Fills the slots of the problem and says what a pass will not show; the
+    /// error says why it has none.
+    pub(crate) fn fill(&self, name: &str, p: &mut Table) -> Result<Vec<String>, Unfit> {
+        let mut notes = Vec::new();
         let ty = self.m.module_type();
         let conformance = self.m.manifest.conformance.iter();
         let folder = name.split('/').next().unwrap_or(name);
         for (k, why) in conformance.flat_map(|c| &c.not_for) {
             if k.as_str() == name || k.as_str() == folder {
-                return Err(why.to_string());
+                return Err(Unfit::NoPlace(why.to_string()));
             }
         }
-        let none = |what: &str| Err(format!("it has no {what}"));
+        let none = |what: &str| Err(Unfit::NoPlace(format!("it has no {what}")));
         match ty.as_str() {
             "mesher" => {
-                self.takes(p.get("geometry"))?;
+                self.takes(p.get("geometry")).map_err(Unfit::Refuses)?;
+                // They say which mesh the example is about.
+                let unknown = self.unknown(p.get("mesher"));
+                if !unknown.is_empty() {
+                    let m = format!(
+                        "the example sets `{}` of the mesher, and the module has no such param",
+                        unknown.join("`, `")
+                    );
+                    return Err(Unfit::Wrong(m));
+                }
                 let s = self.slot(p.get("mesher"));
                 p.insert(ty, s.into());
             }
@@ -228,7 +304,8 @@ impl<'a> Module<'a> {
                         "H1"
                     };
                     if ty == "element" && own != has {
-                        return Err(format!("its spaces are {has}, the element is {own}"));
+                        let why = format!("its spaces are {has}, the element is {own}");
+                        return Err(Unfit::NoPlace(why));
                     }
                     s.insert(ty.clone(), self.reference.clone().into());
                 }
@@ -241,6 +318,7 @@ impl<'a> Module<'a> {
                 let Some(old) = all.get(role) else {
                     return none("eigenproblem");
                 };
+                self.left_out(old, &mut notes);
                 let s = self.slot(Some(old));
                 all.insert(role.into(), s.into());
             }
@@ -249,6 +327,7 @@ impl<'a> Module<'a> {
                     return none("time steps");
                 };
                 let own = self.is(old);
+                self.left_out(old, &mut notes);
                 let s = self.slot(Some(old));
                 p.insert(ty, s.into());
                 if !own {
@@ -260,7 +339,7 @@ impl<'a> Module<'a> {
                 if ty == "form_transform"
                     && self.m.capability("preserves").and_then(Json::as_str) != Some("exact")
                 {
-                    return Err("the module changes the equation".into());
+                    return Err(Unfit::NoPlace("the module changes the equation".into()));
                 }
                 if ty == "postprocessor" && !p.contains_key(&ty) {
                     return none("postprocessor");
@@ -281,7 +360,14 @@ impl<'a> Module<'a> {
                             e.extend(s);
                         }
                     }
-                    None => list.push(self.slot(None).into()),
+                    None => {
+                        // The same points, say, as the one that is there.
+                        let beside = list
+                            .first()
+                            .filter(|_| self.m.module_type() == "postprocessor");
+                        let s = self.slot(beside);
+                        list.push(s.into());
+                    }
                 }
             }
             // Outputs that fall between the steps, for it to make.
@@ -298,7 +384,8 @@ impl<'a> Module<'a> {
                 // Without this it steps onto the times of the outputs.
                 let by = p.get("time_integrator").and_then(|t| t.get("use"));
                 let by = by.and_then(Value::as_str);
-                if by.is_some_and(|u| u.starts_with("fem.ref.bdf")) {
+                let own = ["fem.ref.bdf", "fem.ref.newmark"];
+                if by.is_some_and(|u| own.iter().any(|o| u.starts_with(o))) {
                     let params = at(p, &["time_integrator", "params"]);
                     params.insert("output".into(), "grid".into());
                 }
@@ -308,9 +395,54 @@ impl<'a> Module<'a> {
             "form_compiler" => {
                 p.insert(ty, self.slot(None).into());
             }
-            _ => return Err(format!("no standard example has a {ty}")),
+            _ => return Err(Unfit::NoPlace(format!("no standard example has a {ty}"))),
         }
-        Ok(())
+        Ok(notes)
+    }
+
+    /// Looks at the numbers of a postprocessor in the report of the run: those
+    /// that the example has a reference for, under the name of its own
+    /// postprocessor, must agree with it.
+    fn compare(&self, p: &Table, report: &Json) -> Result<Vec<String>, String> {
+        let scalars = report["stats"]["scalars"].as_array();
+        let scalars = scalars.and_then(|l| l.last()).map(|l| &l["values"]);
+        let mine = |k: &str| scalars?.get(format!("{}.{k}", self.short()))?.as_f64();
+        let there = p.get("postprocessor").and_then(Value::as_array);
+        let names = there.into_iter().flatten().filter_map(|e| {
+            let id = e.get("use")?.as_str()?.split('@').next()?;
+            id.rsplit('.').next()
+        });
+        let names: Vec<&str> = names.collect();
+        let expect = p.get("expect").and_then(Value::as_table);
+        let mut compared = 0;
+        for (key, e) in expect.into_iter().flatten() {
+            let Some((whose, k)) = key.split_once('.') else {
+                continue;
+            };
+            let number = |v: Option<&Value>| {
+                v.and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64)))
+            };
+            let (Some(v), Some(x)) = (mine(k), number(e.get("value"))) else {
+                continue;
+            };
+            if !names.contains(&whose) {
+                continue;
+            }
+            compared += 1;
+            let off = number(e.get("rtol")).unwrap_or(0.0) * x.abs();
+            let off = off.max(number(e.get("atol")).unwrap_or(0.0));
+            if (v - x).abs() > off {
+                return Err(format!("{}.{k} = {v}, the reference is {x}", self.short()));
+            }
+        }
+        Ok(match compared {
+            0 => vec!["ran, but its numbers were not compared: no reference for them".into()],
+            _ => vec![],
+        })
+    }
+
+    fn short(&self) -> &str {
+        self.id.rsplit('.').next().unwrap_or(self.id)
     }
 
     /// A measured order in time is that of the scheme, not of the example's
@@ -385,7 +517,13 @@ fn does_not_fit(planned: bool, errors: &[(String, String)]) -> bool {
         })
 }
 
-fn run_one(fem: &Path, dir: &Path, modules: Option<&Path>, file: &str) -> Result<Verdict, String> {
+/// The verdict, and the report of a run that passed.
+fn run_one(
+    fem: &Path,
+    dir: &Path,
+    modules: Option<&Path>,
+    file: &str,
+) -> Result<(Verdict, Json), String> {
     let mut c = Command::new(fem);
     c.current_dir(dir);
     c.args(["run", file, "--dev", "--log", "json"]);
@@ -396,7 +534,7 @@ fn run_one(fem: &Path, dir: &Path, modules: Option<&Path>, file: &str) -> Result
     let errors = errors(&o.stderr);
     let mut said: Vec<String> = errors.iter().map(|(_, m)| m.clone()).collect();
     if !o.status.success() && does_not_fit(o.status.code() != Some(1), &errors) {
-        return Ok(Verdict::Skip(said.swap_remove(0)));
+        return Ok((Verdict::Skip(said.swap_remove(0)), Json::Null));
     }
     let last = String::from_utf8_lossy(&o.stdout);
     let last = last
@@ -406,7 +544,12 @@ fn run_one(fem: &Path, dir: &Path, modules: Option<&Path>, file: &str) -> Result
     let last: Json = last.unwrap_or_default();
     let checks = last["expect"].as_array().map_or(0, Vec::len);
     if o.status.success() && checks > 0 {
-        return Ok(Verdict::Pass);
+        let report = last["run_dir"]
+            .as_str()
+            .map(|d| dir.join(d).join("report.json"));
+        let report = report.and_then(|f| std::fs::read(f).ok());
+        let report = report.and_then(|t| serde_json::from_slice(&t).ok());
+        return Ok((Verdict::Pass, report.unwrap_or_default()));
     }
     if checks == 0 && o.status.success() {
         said.push("the example checked nothing".into());
@@ -423,7 +566,7 @@ fn run_one(fem: &Path, dir: &Path, modules: Option<&Path>, file: &str) -> Result
             String::from_utf8_lossy(&o.stderr)
         ));
     }
-    Ok(Verdict::Fail(said.join("\n")))
+    Ok((Verdict::Fail(said.join("\n")), Json::Null))
 }
 
 /// Runs every standard example that the module in `folder` can take part in,
@@ -448,9 +591,15 @@ pub fn run(
     for (dir, file, _) in FILES.iter().filter(|f| f.1.ends_with(".toml")) {
         let mut p = problem(dir, file);
         let name = format!("{dir}/{}", file.trim_end_matches(".toml"));
+        let (mut no_place, mut notes) = (false, Vec::new());
         let verdict = match module.fill(&name, &mut p) {
-            Err(why) => Verdict::Skip(why),
-            Ok(()) => {
+            Err(Unfit::Wrong(why)) => Verdict::Fail(why),
+            Err(e) => {
+                no_place = matches!(e, Unfit::NoPlace(_));
+                Verdict::Skip(e.why())
+            }
+            Ok(n) => {
+                notes = n;
                 let here = tempfile::tempdir_in(work.path()).map_err(io)?;
                 for (_, name, text) in FILES.iter().filter(|f| f.0 == *dir) {
                     std::fs::write(here.path().join(name), text).map_err(io)?;
@@ -458,11 +607,28 @@ pub fn run(
                 let text = toml::to_string(&p)
                     .map_err(|e| ErrorObject::new(codes::SCHEMA_INVALID, e.to_string()))?;
                 std::fs::write(here.path().join(file), text).map_err(io)?;
-                run_one(fem, here.path(), modules.as_deref(), file)
-                    .map_err(|m| ErrorObject::new(codes::PXF_IO, m))?
+                let (verdict, report) = run_one(fem, here.path(), modules.as_deref(), file)
+                    .map_err(|m| ErrorObject::new(codes::PXF_IO, m))?;
+                match verdict {
+                    Verdict::Pass if m.module_type() == "postprocessor" => {
+                        match module.compare(&p, &report) {
+                            Ok(n) => {
+                                notes.extend(n);
+                                Verdict::Pass
+                            }
+                            Err(why) => Verdict::Fail(why),
+                        }
+                    }
+                    v => v,
+                }
             }
         };
-        let e = Example { name, verdict };
+        let e = Example {
+            name,
+            verdict,
+            no_place,
+            notes,
+        };
         on(&e);
         all.push(e);
     }
@@ -472,6 +638,7 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn every_file_of_the_examples_is_here() {
@@ -496,6 +663,49 @@ mod tests {
             }
         }
         assert_eq!(n, FILES.len());
+    }
+
+    /// The numbers of a postprocessor against those the example knows.
+    #[test]
+    fn numbers_of_a_postprocessor_are_compared() {
+        let probe = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/probe");
+        let mut m = registry::load_module(&probe, Origin::Builtin).unwrap();
+        m.id = fem_ids::ModuleId::new("mylab.my_probe");
+        let module = Module::new(&m);
+        let mut p = problem("E03_cooks_membrane", "problem.toml");
+        assert!(module.fill("E03_cooks_membrane/problem", &mut p).is_ok());
+        // It gets the points of the example's own one.
+        let own = p["postprocessor"][1]["params"].clone();
+        assert_eq!(own, p["postprocessor"][0]["params"]);
+        let of = |name: &str, v: f64| {
+            let values = json!({ name: v });
+            json!({"stats": {"scalars": [{"t": 0.0, "values": values}]}})
+        };
+        let right = of("my_probe.u[0][1]", 23.9);
+        assert_eq!(module.compare(&p, &right), Ok(vec![]));
+        let wrong = module.compare(&p, &of("my_probe.u[0][1]", 12.0));
+        assert!(wrong.unwrap_err().contains("the reference is 23.91"));
+        let other = module.compare(&p, &of("my_probe.energy", 1.0)).unwrap();
+        assert!(other[0].contains("not compared"), "{other:?}");
+    }
+
+    #[test]
+    fn a_skipped_e1_is_missed_when_it_has_a_slot() {
+        let e = |name: &str, verdict: Verdict, no_place: bool| Example {
+            name: name.into(),
+            verdict,
+            no_place,
+            notes: vec![],
+        };
+        let skip = |p| e("E01_poisson/problem", Verdict::Skip("why".into()), p);
+        let ran = || e("E02_poisson_3d/problem", Verdict::Pass, false);
+        assert_eq!(missing(&[skip(true), ran()]), None);
+        assert!(missing(&[skip(false), ran()]).unwrap().contains("why"));
+        assert!(
+            missing(&[skip(true)])
+                .unwrap()
+                .contains("nothing was tested")
+        );
     }
 
     #[test]

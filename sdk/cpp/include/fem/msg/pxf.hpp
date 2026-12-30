@@ -323,6 +323,8 @@ struct LinalgReportMeta {
     std::optional<std::int64_t> iterations{};
     /// The method that gave the solution
     std::optional<std::string> method{};
+    /// True when a symmetric matrix is not positive definite: a method for such matrices failed, or the diagonal has a negative entry
+    std::optional<bool> not_positive_definite{};
     std::optional<double> wall_time_s{};
     /// Fields this version does not know.
     json unknown = json::object();

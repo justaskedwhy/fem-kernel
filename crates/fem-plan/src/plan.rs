@@ -114,7 +114,7 @@ pub fn plan(
         tables,
         rewriter: rewriter.map(Arc::new),
     };
-    checks::mesher(host, &problem.doc, &pipe, d);
+    let facts = checks::mesher(host, &problem.doc, ucx, &pipe, d);
     // Lowered for the mesh's likely dimension now and again on the real mesh:
     // the first dimension in which the forms make sense; if there is none,
     // the messages of the first one.
@@ -159,11 +159,14 @@ pub fn plan(
         d,
     );
     checks::conditions(&problem.doc, ucx, &pipe, &forms, d);
+    facts.regions(&problem.doc, &pipe, &forms, d);
+    facts.points(&pipe, ucx, d);
+    checks::unused_coefficients(&problem.doc, &pipe, &names, d);
     if let Some(t) = &times {
         checks::start(&problem.doc, ucx, &forms, t.start, d);
     }
     checks::free_motion(&problem.doc, &pipe, &forms, d);
-    checks::pairing(&pipe, &forms, d);
+    checks::pairing(&pipe, &forms, &facts.cells, d);
     checks::settings(&problem.doc, &pipe, &forms, d);
     checks::finite_differences(&forms, d);
     checks::operators(host, &pipe, &forms, times.is_some(), d);
@@ -186,7 +189,16 @@ pub fn plan(
         .iter()
         .map(|u| u.short().to_string())
         .collect();
-    let expect = Expectations::read(&problem.doc, ucx, &unknowns, &modules, times.as_ref(), d);
+    let eigen = forms.eigen.then(|| forms.eigen_unit()).flatten();
+    let expect = Expectations::read(
+        &problem.doc,
+        ucx,
+        &unknowns,
+        &modules,
+        times.as_ref(),
+        eigen,
+        d,
+    );
 
     let adapt = Adapt::read(&problem.doc, &pipe, &forms, d);
 
@@ -209,7 +221,15 @@ pub fn plan(
     json["memory"]["shared"] = json!(shared);
     // How far [adapt] gets shows only in the run: the first mesh counts.
     let study = expect.study.as_ref().filter(|_| adapt.is_none());
-    let estimate = estimate(host, &problem.doc.geometry, &pipe, &forms, study, dims[0]);
+    let estimate = estimate(
+        host,
+        &problem.doc.geometry,
+        ucx.length_unit(),
+        &pipe,
+        &forms,
+        study,
+        dims[0],
+    );
     if let Some(e) = &estimate {
         json["memory"]["estimate"] = e.json();
     }

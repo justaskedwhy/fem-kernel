@@ -21,6 +21,8 @@ pub struct ExpectResult {
     pub error: f64,
     /// Largest `error` allowed.
     pub allowed: f64,
+    /// In a study: which of its levels a single value is from.
+    pub level: Option<String>,
 }
 
 impl ExpectResult {
@@ -33,6 +35,7 @@ impl ExpectResult {
             expected,
             error,
             allowed,
+            level: None,
         }
     }
 
@@ -48,6 +51,9 @@ impl ExpectResult {
                 v[k] = json!(x);
             }
         }
+        if let Some(l) = &self.level {
+            v["level"] = json!(l);
+        }
         v
     }
 }
@@ -56,13 +62,17 @@ impl std::fmt::Display for ExpectResult {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{} {}: {:.6} (expected {} within {:.2e})",
+            "{} {}: {:.6} (expected {} within {:.2e}",
             if self.passed { "pass" } else { "FAIL" },
             self.name,
             self.value,
             self.expected,
             self.allowed
-        )
+        )?;
+        match &self.level {
+            Some(l) => write!(f, "; {l})"),
+            None => write!(f, ")"),
+        }
     }
 }
 
@@ -95,12 +105,20 @@ pub fn check(
                 .last()
                 .and_then(|l| l.values.get(&e.quantity).copied()),
         };
-        out.push(ExpectResult::new(
+        let mut r = ExpectResult::new(
             &e.name,
             value.unwrap_or(f64::NAN),
             e.value,
             e.atol + e.rtol * e.value.abs(),
-        ));
+        );
+        r.level = expect.study.as_ref().map(|s| {
+            let n = levels.len();
+            match s.vary {
+                Vary::Dt => format!("level {n} of {n}, the smallest step"),
+                _ => format!("level {n} of {n}, the finest mesh"),
+            }
+        });
+        out.push(r);
     }
     for (name, q, rate, tol) in expect.study.iter().flat_map(|s| &s.checks) {
         let vary = expect.study.as_ref().map(|s| s.vary);

@@ -22,6 +22,7 @@ class Interface(Closed):
 
     capabilities: dict[str, Capability] | None = _F(default=None, description="Capability keys; each has a type and a default, so a manifest that leaves one out still means something definite")
     checks: list[str] | None = _F(default=None, description="What the kernel checks for this interface (interfaces doc, kernel checks column)")
+    guide: str | None = _F(default=None, description="More for the page of the type in the user guide, as Markdown, before what the kernel checks")
     interface: Annotated[str, _F(pattern="^[a-z_]+/1\\.[0-9]+$")] = _F(description="<type>/<major>.<minor>, e.g. linalg/1.0")
     operation: Annotated[list[Operation], _F(min_length=1)]
     stateful: bool | None = _F(default=None, description="May keep state between calls (for example a factorization)")

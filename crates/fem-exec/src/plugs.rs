@@ -210,11 +210,19 @@ impl RuleSource for CellRules {
     }
 }
 
-/// Starts the quadrature module of a field.
-pub fn rules(host: &Arc<Host>, u: &SlotUse) -> Res<Arc<dyn RuleSource>> {
+/// Starts the quadrature module of a field, which must have rules for the
+/// cells of the mesh.
+pub fn rules(host: &Arc<Host>, u: &SlotUse, mesh: Option<&Mesh>) -> Res<Arc<dyn RuleSource>> {
+    let id = start(host, u)?;
+    if let Some(i) = host.instance(id).filter(|_| u.fallback.is_empty()) {
+        let cells = mesh.into_iter().flat_map(Mesh::blocks);
+        for c in cells.filter_map(|b| b.refcell()) {
+            takes_cell(&i, c.shape())?;
+        }
+    }
     Ok(Arc::new(ModuleRules {
         host: host.clone(),
-        now: Mutex::new((start(host, u)?, u.clone())),
+        now: Mutex::new((id, u.clone())),
         known: Mutex::default(),
     }))
 }

@@ -27,10 +27,27 @@ result has the unit in `units`.
 
 ## Units
 
-Every number has a unit. The kernel compares units and never converts a value, except for the
-[times](time.md#time-steps): adding
-`"1 mm"` to `"1 m"` is an error, not 1.001 m. This finds wrong formulas, not only wrong
-numbers, since the weak form is checked too. Here the density is missing in the first term:
+Every number has a unit. When the file is loaded, each value is brought into the units of the
+problem, once and exactly; nothing is converted while the run goes. So `"210 GPa"` next to a
+length of `"50 mm"` is fine, and both may stand beside `"1 m"`. The units of the problem are
+those of SI, unless you choose a set:
+
+```toml
+[units]
+system = { length = "mm", stress = "MPa" }
+```
+
+What is left out is that of SI, here the second and the kelvin. A `stress` or a `force` says what
+the unit of mass is, here the tonne, or give `mass` itself. All results, reports and files of the run are in the units of the
+problem, and so are the plain numbers in an expression: with the set above, `x` is in millimetres
+and `t` in seconds. A mesh file may be in another unit of length than the problem, and is
+scaled once too; `unit = "mm"` in `[geometry]` says which one `fem.ref.gmsh` reads.
+
+A quantity in `[geometry]` or in the params of a module, such as `radius = "3 cm"`, reaches the
+module in the units of the problem as well.
+
+A value of the wrong kind is an error: a length where a time belongs. The weak form is checked too, which finds
+wrong formulas, not only wrong numbers. Here the density is missing in the first term:
 
 ```text
 error[form.units]: 1:17: this term is in kg*m*s^-3 but the first term is in m^4*s^-3

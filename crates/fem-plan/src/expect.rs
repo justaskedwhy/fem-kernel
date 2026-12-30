@@ -140,6 +140,59 @@ impl std::fmt::Display for Quantity {
     }
 }
 
+/// Is `unit` one that `q` can have? A norm is an integral over the mesh: its
+/// unit is that of the field times a power of the length, half a power in 1D
+/// and 3D, which the grammar of units cannot write; so any whole one will do.
+fn has_unit(
+    q: &Quantity,
+    unit: Unit,
+    fields: &[(String, Unit)],
+    eigen: Option<Unit>,
+    ucx: &UnitCtx,
+    p: &str,
+    d: &mut Diags,
+) {
+    let what = "the expected value";
+    let of = |f: &String| fields.iter().find(|n| n.0 == *f).map(|n| n.1);
+    match q {
+        Quantity::Max(f) | Quantity::Min(f) => {
+            if let Some(want) = of(f) {
+                ucx.same(what, unit, want, p, d);
+            }
+        }
+        Quantity::ErrorL2(f) | Quantity::ErrorH1(f) => {
+            let Some(own) = of(f) else { return };
+            let length = ucx.length_unit();
+            let power = |k: i8| length.powi(k).and_then(|l| own.mul(l)).ok();
+            if (-4..=4).any(|k| power(k) == Some(unit)) {
+                return;
+            }
+            // Names both units; where the length is 1 there is no power.
+            if ucx.same(what, unit, own, p, d) || length.is_dimensionless() {
+                return;
+            }
+            if let Some(x) = d.list.0.last_mut() {
+                x.help = Some(format!(
+                    "a norm has the unit of its field times a power of the length, such as {}",
+                    [own, power(1).unwrap_or(own)]
+                        .map(|u| u.canonical())
+                        .join(" or ")
+                ));
+            }
+        }
+        Quantity::EigenValue(_) => {
+            if let Some(want) = eigen {
+                ucx.same(what, unit, want, p, d);
+            }
+        }
+        Quantity::NewtonIterations | Quantity::EnergyDrift | Quantity::ErrorEigen => {
+            ucx.same(what, unit, Unit::ONE, p, d);
+        }
+        // Only the module knows.
+        Quantity::Scalar(_) => {}
+    }
+}
+
 /// One expected value.
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -283,13 +336,14 @@ pub struct Expectations {
 impl Expectations {
     /// Reads and checks the table; `fields` are the unknowns with their
     /// units and component counts, `modules` the names of the
-    /// postprocessors.
+    /// postprocessors, `eigen` the unit of the eigenvalues.
     pub fn read(
         doc: &ProblemFile,
         ucx: &UnitCtx,
         fields: &[(String, Unit, usize)],
         modules: &[String],
         times: Option<&Times>,
+        eigen: Option<Unit>,
         d: &mut Diags,
     ) -> Expectations {
         let mut out = Expectations::default();
@@ -408,23 +462,25 @@ impl Expectations {
                     continue;
                 }
             };
-            let atol = match e.atol.as_ref().map(|a| ucx.quantity(a)).transpose() {
-                Ok(a) => a.map(|(a, u)| {
-                    ucx.same("atol", u, unit, &p, d);
-                    a
-                }),
+            let near = match e.atol.as_ref().map(|a| ucx.quantity(a)).transpose() {
+                Ok(a) => a,
                 Err(m) => {
                     d.error(codes::PLAN_BAD_VALUE, &p, m);
                     continue;
                 }
             };
-            // Norms of a dimensional field have units with half powers of
-            // the length, which the grammar cannot write: only point values
-            // are compared.
-            if let Quantity::Max(f) | Quantity::Min(f) = &q {
-                if let Some((_, want)) = names.iter().find(|n| n.0 == *f) {
-                    ucx.same("the expected value", unit, *want, &p, d);
-                }
+            // 0 is the same in every unit: atol then says which one.
+            let bare = value == 0.0 && unit == Unit::ONE;
+            let unit = match (bare, near) {
+                (true, Some((_, u))) => u,
+                _ => unit,
+            };
+            let atol = near.map(|(a, u)| {
+                ucx.same("atol", u, unit, &p, d);
+                a
+            });
+            if !bare || near.is_some() {
+                has_unit(&q, unit, &names, eigen, ucx, &p, d);
             }
             if e.rtol.is_none() && atol.is_none() {
                 d.error(

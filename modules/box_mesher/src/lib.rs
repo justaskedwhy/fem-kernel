@@ -103,9 +103,18 @@ impl Shape {
         };
         let mut units: Vec<Unit> = Vec::new();
         let mut read = |v: &Value, what: &str, zero_ok: bool| -> Res<f64> {
-            let (x, u) = length(v, what)?;
+            let (mut x, u) = length(v, what)?;
             match u {
-                Some(u) => units.push(u),
+                // All lengths in the unit of the first one.
+                Some(u) => match units.first().filter(|f| **f != u && f.dim == u.dim) {
+                    Some(f) => {
+                        let by = u.scale.div(f.scale);
+                        x = by
+                            .map_err(|e| geometry(format!("[geometry] {what}: {e}")))?
+                            .apply(x);
+                    }
+                    None => units.push(u),
+                },
                 None if x == 0.0 && zero_ok => {}
                 None => units.push(Unit::ONE),
             }
@@ -214,7 +223,7 @@ impl Shape {
         let unit = units.first().copied().unwrap_or(Unit::ONE);
         if let Some(u) = units.iter().find(|u| **u != unit) {
             return Err(geometry(format!(
-                "[geometry] mixes the units {} and {}; the kernel converts no values (D-015)",
+                "[geometry] mixes the units {} and {}",
                 unit.canonical(),
                 u.canonical()
             )));
@@ -225,6 +234,35 @@ impl Shape {
             size,
             unit,
             sides,
+        })
+    }
+}
+
+impl Shape {
+    /// The names of the sides; the tag of the first is 1.
+    fn names(&self) -> Vec<&String> {
+        let mut names: Vec<&String> = self.sides.iter().flatten().flatten().collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// What `check` says of the mesh.
+    fn preview(&self, cell: CellTypeId) -> Value {
+        let tags = self.names().into_iter().enumerate();
+        let tags: Map<String, Value> = tags.map(|(k, n)| ((k + 1).to_string(), json!(n))).collect();
+        let end = |d: usize| {
+            if d < self.dim {
+                self.origin[d] + self.size[d]
+            } else {
+                0.0
+            }
+        };
+        json!({
+            "dim": self.dim, "gdim": self.dim, "length_unit": self.unit.canonical(),
+            "cell_types": [RefCellRegistry::builtin().get(cell).name],
+            "tags": {"cells": {}, "facets": tags, "unused": {}},
+            "bounds": [self.origin, [end(0), end(1), end(2)]],
         })
     }
 }
@@ -357,9 +395,7 @@ fn mesh(
         _ => CellTypeId::QUAD,
     };
     let fl = reg.get(facet_type).layout(order as u8).expect("built in");
-    let mut names: Vec<&String> = shape.sides.iter().flatten().flatten().collect();
-    names.sort();
-    names.dedup();
+    let names = shape.names();
     let (mut fconn, mut ftags) = (Vec::new(), Vec::new());
     for d in 0..dim {
         for (side, name) in shape.sides[d].iter().enumerate() {
@@ -517,7 +553,16 @@ impl Module for BoxMesher {
                 Ok(Reply::new().output("mesh", mesh))
             }
             "check" => {
-                let found = self.read(g).err().map(|e| {
+                let e = match self.read(g) {
+                    Ok((shape, _, cell, _)) => {
+                        let mesh = shape.preview(cell);
+                        return Ok(Reply::new()
+                            .value("problems", json!([]))
+                            .value("mesh", mesh));
+                    }
+                    Err(e) => e,
+                };
+                let found = {
                     // The message names the place first: "params.cell: ...".
                     let m = e.message.as_str();
                     let (at, m) = match m.strip_prefix("params.").and_then(|r| r.split_once(": ")) {
@@ -525,8 +570,8 @@ impl Module for BoxMesher {
                         None => ("geometry".into(), m),
                     };
                     json!({"at": at, "message": m, "hint": e.hint})
-                });
-                Ok(Reply::new().value("problems", json!(Vec::from_iter(found))))
+                };
+                Ok(Reply::new().value("problems", json!([found])))
             }
             _ => Err(fem_module_rt::no_operation(operation)),
         }
@@ -662,7 +707,7 @@ mod tests {
         e(json!({"shape": "square", "sizes": 1}), "unknown key");
         e(json!({"shape": "rectangle"}), "needs a size");
         e(
-            json!({"shape": "rectangle", "size": ["1 m", "1 mm"]}),
+            json!({"shape": "rectangle", "size": ["1 m", "1 s"]}),
             "mixes the units",
         );
         e(json!({"shape": "square", "size": "-1 m"}), "positive");

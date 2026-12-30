@@ -393,12 +393,13 @@ json FieldSplitMeta::to_json() const {
 }
 
 LinalgReportMeta LinalgReportMeta::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"converged", "fell_back", "iterations", "method", "wall_time_s"}, false);
+    const Fields f(j, at, {"converged", "fell_back", "iterations", "method", "not_positive_definite", "wall_time_s"}, false);
     LinalgReportMeta o;
     f.need("converged", o.converged, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("fell_back", o.fell_back, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("iterations", o.iterations, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("method", o.method, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("not_positive_definite", o.not_positive_definite, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("wall_time_s", o.wall_time_s, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     o.unknown = f.rest();
     return o;
@@ -410,6 +411,7 @@ json LinalgReportMeta::to_json() const {
     put(o, "fell_back", fell_back);
     put(o, "iterations", iterations);
     put(o, "method", method);
+    put(o, "not_positive_definite", not_positive_definite);
     put(o, "wall_time_s", wall_time_s);
     return o;
 }

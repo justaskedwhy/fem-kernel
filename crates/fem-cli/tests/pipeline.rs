@@ -1295,11 +1295,11 @@ p = { expr = "2e-3*(1 - x)", units = "Pa" }
 [expect.u]
 quantity = "error.l2.u"
 value = 0
-atol = 1e-12
+atol = "1e-12 m^2/s"
 [expect.p]
 quantity = "error.l2.p"
 value = 0
-atol = 1e-12
+atol = "1e-12 Pa*m"
 "#;
 
 #[test]

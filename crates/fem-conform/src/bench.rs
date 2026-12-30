@@ -301,8 +301,8 @@ pub fn bench(
         let found = files.iter().find_map(|(dir, file)| {
             let (name, base) = (label(dir, file), problem(dir, file));
             let mut p = base.clone();
-            let fits = module.fill(&name, &mut p);
-            match fits.and_then(|()| probe.run(&name, &p, 0, Some(r)).map(|_| ())) {
+            let fits = module.fill(&name, &mut p).map_err(|e| e.why());
+            match fits.and_then(|_| probe.run(&name, &p, 0, Some(r)).map(|_| ())) {
                 Ok(()) => Some((name, base, p)),
                 Err(e) => {
                     why = format!("{name}: {e}");

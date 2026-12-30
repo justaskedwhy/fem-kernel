@@ -216,3 +216,46 @@ fn fem_test_runs_what_the_ci_of_a_module_does() {
     code(&o, 3);
     assert!(text(&o).contains("expect.failed"), "{}", text(&o));
 }
+
+/// "0 passed, 32 skipped" and a mesh of other cells than the example is about
+/// were exit code 0 (cold test, A1).
+#[test]
+fn examples_that_show_nothing_are_no_pass() {
+    let project = tempfile::tempdir().unwrap();
+    let test = |change: &dyn Fn(&str) -> String| {
+        let there = tempfile::tempdir().unwrap();
+        let dir = third_party(there.path(), "box_mesher", "");
+        let path = dir.join(fem_host::MANIFEST_FILE);
+        let old = std::fs::read_to_string(&path).unwrap();
+        let new = change(&old);
+        assert_ne!(old, new);
+        std::fs::write(&path, new).unwrap();
+        let args = ["test", "--examples", dir.to_str().unwrap()];
+        fem(project.path(), &args)
+    };
+    // It makes none of the shapes.
+    let none = test(&|t| {
+        t.replace(
+            "[geometry.properties.size]",
+            "[geometry.properties.radius]\ntype = \"number\"\n[geometry.properties.size]",
+        )
+        .replace(
+            "required = [\"shape\"]",
+            "required = [\"shape\", \"radius\"]",
+        )
+    });
+    let s = text(&none);
+    code(&none, 3);
+    assert!(s.contains("0 passed, 0 failed, 32 skipped"), "{s}");
+    assert!(s.contains("no example ran, so nothing was tested"), "{s}");
+    // It has no param `cell`, so its mesh is not the one of the example.
+    let other = test(&|t| {
+        t.replace(
+            "[parameters.properties.cell]",
+            "[parameters.properties.kind]",
+        )
+    });
+    let s = text(&other);
+    code(&other, 3);
+    assert!(s.contains("the example sets `cell` of the mesher"), "{s}");
+}

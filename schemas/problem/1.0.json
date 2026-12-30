@@ -1150,18 +1150,73 @@
       },
       "additionalProperties": false
     },
+    "UnitsSystemName": {
+      "type": "string",
+      "description": "A unit system by name",
+      "enum": [
+        "si",
+        "nondimensional"
+      ]
+    },
+    "UnitChoice": {
+      "type": "object",
+      "description": "A set of units, by its base units; what is left out is that of SI",
+      "properties": {
+        "length": {
+          "type": "string",
+          "description": "Unit of length, such as mm"
+        },
+        "mass": {
+          "type": "string",
+          "description": "Unit of mass, such as t"
+        },
+        "time": {
+          "type": "string",
+          "description": "Unit of time, such as ms"
+        },
+        "current": {
+          "type": "string",
+          "description": "Unit of electric current"
+        },
+        "temperature": {
+          "type": "string",
+          "description": "Unit of temperature"
+        },
+        "amount": {
+          "type": "string",
+          "description": "Unit of amount of substance"
+        },
+        "luminosity": {
+          "type": "string",
+          "description": "Unit of luminous intensity"
+        },
+        "force": {
+          "type": "string",
+          "description": "Unit of force, such as kN: with those of length and time it says what the unit of mass is"
+        },
+        "stress": {
+          "type": "string",
+          "description": "Unit of stress, such as MPa: with those of length and time it says what the unit of mass is"
+        }
+      },
+      "minProperties": 1,
+      "additionalProperties": false
+    },
     "Units": {
       "type": "object",
       "description": "Units settings",
       "properties": {
         "system": {
-          "type": "string",
-          "enum": [
-            "si",
-            "nondimensional"
-          ],
-          "description": "si: every value has its unit; nondimensional: plain numbers (D-027)",
-          "default": "si"
+          "description": "The units of the run and of its results. si: metres, kilograms, seconds; nondimensional: plain numbers (D-027); a table such as { length = \"mm\", stress = \"MPa\" }: another set. Every value with a unit is brought into it once, when the file is loaded (D-160)",
+          "default": "si",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/UnitsSystemName"
+            },
+            {
+              "$ref": "#/$defs/UnitChoice"
+            }
+          ]
         },
         "check": {
           "type": "string",

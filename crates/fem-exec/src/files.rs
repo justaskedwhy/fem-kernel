@@ -69,6 +69,10 @@ fn numbers(ctx: &TaskCtx, store: &Mutex<Store>, f: &FileValues) -> Res<Numbers> 
     if v.iter().any(|v| !v.is_finite()) {
         return Err(bad("not all of its numbers are finite".into()));
     }
+    let mut v = v;
+    if f.scale != fem_units::Scale::ONE {
+        v.iter_mut().for_each(|x| *x = f.scale.apply(*x));
+    }
     Ok(Numbers { v, _room: room })
 }
 

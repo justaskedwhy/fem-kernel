@@ -16,7 +16,7 @@ units = "1"
 
 ### `describe`
 
-Which dofs the element has, and on which vertex, edge, face or cell each sits; vertices first, then edges, faces and the inside.
+Which dofs the element has, and how many sit on each vertex, edge, face and inside. Their order is pxf-1, or the one that to_pxf1 of the spec says.
 
 - Params: `cell_type: string`, `order: int`
 - Inputs: nothing
@@ -57,10 +57,38 @@ What `[capabilities]` in the manifest can say:
 | `polytopes` | `bool` | `false` | Takes polygons. cell_type is then polygon&lt;n>, such as polygon5: the regular one with n sides, 3 to 32, its vertices on the unit circle counter-clockwise from (1, 0) |
 | `value_shapes` | `string[]` | `["scalar"]` |  |
 
+## The order of the dofs
+
+The kernel has one order for the dofs of a cell, pxf-1: that of the mesh nodes and of the kernel's own Lagrange elements. Solutions, dof maps and everything a postprocessor gets are in it. In pxf-1
+
+- the dofs of a triangle or a tetrahedron are those of the vertices first, then of the edges, the faces and the inside;
+- those of a line, a quadrilateral or a hexahedron run along the grid of points, x fastest, then y, then z: with order p the point (i/p, j/p, k/p) has the number i + (p + 1) j + (p + 1)<sup>2</sup> k. The corners do not come first;
+- several dofs on an edge count from its first vertex to its second;
+- an element that has not as many dofs on each vertex, edge and face as the Lagrange element of some order has them entity by entity: vertices, edges, faces, inside.
+
+Order 2, with the vertices and edges of the reference cells:
+
+| Cell | Points of the dofs 0, 1, 2, ... |
+|---|---|
+| `line` | 0, 1/2, 1 |
+| `tri` | (0, 0), (1, 0), (0, 1), then the edges (1/2, 0), (0, 1/2), (1/2, 1/2) |
+| `quad` | (0, 0), (1/2, 0), (1, 0), (0, 1/2), (1/2, 1/2), (1, 1/2), (0, 1), (1/2, 1), (1, 1) |
+| `tet` | (0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), then the edges (1/2, 0, 0), (0, 1/2, 0), (0, 0, 1/2), (1/2, 1/2, 0), (1/2, 0, 1/2), (0, 1/2, 1/2) |
+| `hex` | the nine of `quad` with z = 0, then with z = 1/2, then with z = 1 |
+
+An element with another order of its own gives `to_pxf1` in its spec: the number in pxf-1 of each of its dofs. The kernel then puts the points, the tables and the dofs of `evaluate` in pxf-1, and nothing else ever sees the other order. For a quadrilateral of order 2 that counts vertices, edges, inside:
+
+```python
+to_pxf1 = np.array([0, 2, 6, 8, 1, 3, 5, 7, 4], np.int32)
+```
+
+With the points of the dofs, on a grid of order p, it is `np.rint(p * points) @ [1, p + 1]`.
+
 ## What the kernel checks
 
 - Entity permutations cover every orientation code.
 - The basis is unisolvent on its own dof points.
+- To_pxf1 has every dof once, and the dof of a corner has its point there.
 
 `fem conform --explain conform.element.001` and `fem conform --list` say what the [conformance tests](../writing/testing.md) of this type look at.
 
@@ -88,7 +116,7 @@ def describe(ctx, call):
     """Says how many dofs sit where.
 
     call.cell_type, call.order: the element that is asked for.
-    Returns spec. The local dofs are numbered vertices first, then edges, faces, cell.
+    Returns spec. The dofs are in the order pxf-1 (guide, page Element), or give to_pxf1.
     """
     check(call)
     # TODO: your element. Nodal elements give the point of each dof.
@@ -134,8 +162,8 @@ The same in C++, from `fem new --lang cpp element mylab.my_element`:
 
 class MyElement : public fem::Element {
 public:
-    // Says how many dofs sit where, for in.cell_type() and in.order(). The local dofs are
-    // numbered vertices first, then edges, faces, cell.
+    // Says how many dofs sit where, for in.cell_type() and in.order(). The dofs are in the
+    // order pxf-1 (guide, page Element), or give to_pxf1.
     // Set out.spec.
     void describe(fem::Ctx&, const fem::element::DescribeIn& in, fem::element::DescribeOut& out) override {
         check(in.cell_type(), in.order());

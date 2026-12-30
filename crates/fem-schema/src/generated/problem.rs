@@ -2783,6 +2783,85 @@ impl ::std::str::FromStr for Timeout {
         Ok(Self(value.to_string()))
     }
 }
+#[doc = "A set of units, by its base units; what is left out is that of SI"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct UnitChoice {
+    #[doc = "Unit of amount of substance"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub amount: ::std::option::Option<::std::string::String>,
+    #[doc = "Unit of electric current"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub current: ::std::option::Option<::std::string::String>,
+    #[doc = "Unit of force, such as kN: with those of length and time it says what the unit of mass is"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub force: ::std::option::Option<::std::string::String>,
+    #[doc = "Unit of length, such as mm"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub length: ::std::option::Option<::std::string::String>,
+    #[doc = "Unit of luminous intensity"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub luminosity: ::std::option::Option<::std::string::String>,
+    #[doc = "Unit of mass, such as t"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub mass: ::std::option::Option<::std::string::String>,
+    #[doc = "Unit of stress, such as MPa: with those of length and time it says what the unit of mass is"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub stress: ::std::option::Option<::std::string::String>,
+    #[doc = "Unit of temperature"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub temperature: ::std::option::Option<::std::string::String>,
+    #[doc = "Unit of time, such as ms"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub time: ::std::option::Option<::std::string::String>,
+}
 #[doc = "Units settings"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -2797,7 +2876,7 @@ pub struct Units {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub check: ::std::option::Option<UnitsCheck>,
-    #[doc = "si: every value has its unit; nondimensional: plain numbers (D-027)"]
+    #[doc = "The units of the run and of its results. si: metres, kilograms, seconds; nondimensional: plain numbers (D-027); a table such as { length = \"mm\", stress = \"MPa\" }: another set. Every value with a unit is brought into it once, when the file is loaded (D-160)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -2867,7 +2946,34 @@ impl ::std::str::FromStr for UnitsCheck {
         }
     }
 }
-#[doc = "si: every value has its unit; nondimensional: plain numbers (D-027)"]
+#[doc = "The units of the run and of its results. si: metres, kilograms, seconds; nondimensional: plain numbers (D-027); a table such as { length = \"mm\", stress = \"MPa\" }: another set. Every value with a unit is brought into it once, when the file is loaded (D-160)"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(untagged)]
+pub enum UnitsSystem {
+    UnitsSystemName(UnitsSystemName),
+    UnitChoice(UnitChoice),
+}
+impl ::std::convert::From<UnitsSystemName> for UnitsSystem {
+    fn from(value: UnitsSystemName) -> Self {
+        Self::UnitsSystemName(value)
+    }
+}
+impl ::std::convert::From<UnitChoice> for UnitsSystem {
+    fn from(value: UnitChoice) -> Self {
+        Self::UnitChoice(value)
+    }
+}
+#[doc = "A unit system by name"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -2880,19 +2986,19 @@ impl ::std::str::FromStr for UnitsCheck {
     PartialEq,
     PartialOrd,
 )]
-pub enum UnitsSystem {
+pub enum UnitsSystemName {
     #[serde(rename = "si")]
     Si,
     #[serde(rename = "nondimensional")]
     Nondimensional,
 }
-impl ::std::convert::TryFrom<&str> for UnitsSystem {
+impl ::std::convert::TryFrom<&str> for UnitsSystemName {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
 }
-impl ::std::convert::TryFrom<::std::string::String> for UnitsSystem {
+impl ::std::convert::TryFrom<::std::string::String> for UnitsSystemName {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -2900,7 +3006,7 @@ impl ::std::convert::TryFrom<::std::string::String> for UnitsSystem {
         value.parse()
     }
 }
-impl ::std::fmt::Display for UnitsSystem {
+impl ::std::fmt::Display for UnitsSystemName {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Si => f.write_str("si"),
@@ -2908,7 +3014,7 @@ impl ::std::fmt::Display for UnitsSystem {
         }
     }
 }
-impl ::std::str::FromStr for UnitsSystem {
+impl ::std::str::FromStr for UnitsSystemName {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {

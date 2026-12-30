@@ -88,16 +88,25 @@ pub struct StepEquation {
 }
 
 impl StepEquation {
-    /// The left side at `u`.
-    pub(crate) fn residual(&self, s: &System, ctx: &TaskCtx, t: f64, u: &[f64]) -> Res<Vec<f64>> {
+    /// The left side at `u`, and `f` as it is assembled: with what the held
+    /// dofs carry.
+    pub(crate) fn residual(
+        &self,
+        s: &System,
+        ctx: &TaskCtx,
+        t: f64,
+        u: &[f64],
+    ) -> Res<(Vec<f64>, Vec<f64>)> {
         let mut r = self.sum.action(s, ctx, u, t)?;
         let known = fold_vector(&s.constraints(t, 0)?, &self.b).map_err(asm)?;
         r.iter_mut().zip(known).for_each(|(r, b)| *r += b);
         if let Some(f) = &s.rhs {
-            let f = s.vector(ctx, f, At::state(t, u))?;
+            let raw = s.raw_vector(ctx, f, At::state(t, u))?;
+            let f = fold_vector(&s.constraints(t, 0)?, &raw).map_err(asm)?;
             r.iter_mut().zip(f).for_each(|(r, f)| *r += f);
+            return Ok((r, raw));
         }
-        Ok(r)
+        Ok((r, vec![]))
     }
 
     /// Its derivative with respect to `u`.

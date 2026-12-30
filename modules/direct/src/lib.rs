@@ -138,6 +138,7 @@ impl Module for Direct {
                         "wall_time_s": clock.elapsed().as_secs_f64(),
                         "method": f.method(),
                         "fell_back": f.fell_back,
+                        "not_positive_definite": f.indefinite,
                     }),
                 )
                 .f64("residual_history", &[history.len()], Some("1"), history);

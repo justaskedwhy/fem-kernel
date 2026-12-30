@@ -86,6 +86,9 @@ pub enum AssemblyError {
     /// Operator, spaces and plan disagree.
     #[error("{0}")]
     SpaceMismatch(String),
+    /// No quadrature rule for a cell.
+    #[error("{0}")]
+    Rule(String),
     /// From fem-space.
     #[error(transparent)]
     Space(#[from] fem_space::SpaceError),
@@ -106,6 +109,7 @@ impl AssemblyError {
             AssemblyError::NonFinite { .. } => codes::ASSEMBLY_NONFINITE,
             AssemblyError::Inverted { .. } => codes::MESH_INVERTED_CELL,
             AssemblyError::SpaceMismatch(_) => codes::ASSEMBLY_SPACE_MISMATCH,
+            AssemblyError::Rule(_) => codes::PLAN_PORT_MISMATCH,
             AssemblyError::Space(e) => e.code(),
             AssemblyError::Mesh(e) => e.code(),
             AssemblyError::Pxf(e) => e.code(),
@@ -197,9 +201,9 @@ impl Integral<'_> {
 
 fn named_rule(rules: Option<&dyn RuleSource>, cell: &str, degree: u8) -> Result<quadrature::Rule> {
     match rules {
-        Some(r) => r.rule(cell, degree).map_err(AssemblyError::SpaceMismatch),
+        Some(r) => r.rule(cell, degree).map_err(AssemblyError::Rule),
         None => quadrature::rule(cell, degree).ok_or_else(|| {
-            AssemblyError::SpaceMismatch(format!("no quadrature of degree {degree} on {cell}"))
+            AssemblyError::Rule(format!("no quadrature of degree {degree} on {cell}"))
         }),
     }
 }

@@ -12,7 +12,7 @@ mod system;
 
 use fem_module_rt::{Cx, Module, Out, Reply, Res, bad_param, codes, fail};
 use serde_json::{Value, json};
-use system::{Newton, Past, Step, System, axpy, constrain, norm, solve};
+use system::{Newton, Past, Step, System, axpy, constrain, near, norm, solve};
 
 /// The module.
 #[derive(Debug)]
@@ -26,6 +26,7 @@ pub struct Newmark {
     system: System,
     /// Lumped mass, once it was needed.
     mass: Option<Vec<f64>>,
+    near: f64,
 }
 
 impl Default for Newmark {
@@ -39,6 +40,7 @@ impl Default for Newmark {
             newton: Newton::read(&Value::Null),
             system: System::default(),
             mass: None,
+            near: 0.0,
         }
     }
 }
@@ -75,7 +77,7 @@ impl Newmark {
     }
 
     fn step(&mut self, cx: &Cx<'_>) -> Res<Reply> {
-        let s = Step::read(cx, self.exact)?;
+        let s = Step::read(cx, self.exact, self.near)?;
         let (dt, t1) = (s.dt, s.t + s.dt);
         let u = cx.input("state")?.f64("values")?;
         let v = cx.input("state[1]")?.f64("values")?;
@@ -171,6 +173,7 @@ impl Module for Newmark {
             "init" => {
                 self.system = System::read(cx.input("system")?)?;
                 self.mass = None;
+                self.near = near(cx);
                 if self.system.ops[2].is_none() {
                     return Err(fail(
                         codes::PLAN_TIME_SYSTEM,

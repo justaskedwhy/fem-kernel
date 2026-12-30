@@ -1,5 +1,6 @@
-//! The `.msh` 4.1 file format, text and binary:
-//! <https://gmsh.info/doc/texinfo/gmsh.html#MSH-file-format>.
+//! The `.msh` 4.1 and 4.2 file formats, text and binary:
+//! <https://gmsh.info/doc/texinfo/gmsh.html#MSH-file-format>. In 4.2 every
+//! curve, surface and volume also lists the entities embedded in it.
 
 use std::collections::BTreeMap;
 
@@ -16,6 +17,19 @@ pub struct Msh {
     pub num_nodes: usize,
     /// Elements, block by block.
     pub blocks: Vec<Elements>,
+    /// The highest dimension the model has entities of.
+    pub top: i32,
+}
+
+/// How much of a file is needed.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// How many nodes and elements there are.
+    Counts,
+    /// The nodes too, without the elements'.
+    Nodes,
+    /// Everything.
+    All,
 }
 
 /// Elements of one type on one entity.
@@ -140,12 +154,12 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Reads a file, or only how many nodes and elements it has. `nodes_of`
+/// Reads as much of a file as `need` says. `nodes_of`
 /// gives the nodes per element of a type; `stop` is asked every few
 /// thousand nodes or elements whether to give up.
 pub fn parse(
     data: &[u8],
-    counts: bool,
+    need: Need,
     nodes_of: &dyn Fn(i32) -> Option<usize>,
     stop: &dyn Fn() -> bool,
 ) -> Res<Msh> {
@@ -173,9 +187,9 @@ pub fn parse(
         match section {
             "MeshFormat" => {
                 let (v, kind, size): (String, i32, i32) = (r.parse()?, r.parse()?, r.parse()?);
-                if v != "4.1" {
+                if !["4.1", "4.2"].contains(&v.as_str()) {
                     return Err(format!(
-                        "the format is {v}, only 4.1 is read; save with gmsh -format msh41"
+                        "the format is {v}, only 4.1 and 4.2 are read; save with gmsh -format msh41"
                     ));
                 }
                 binary = kind == 1;
@@ -207,6 +221,7 @@ pub fn parse(
                 for c in &mut counts {
                     *c = r.count(4)?;
                 }
+                out.top = (0..4).rev().find(|d| counts[*d] > 0).unwrap_or(0) as i32;
                 for (dim, n) in counts.into_iter().enumerate() {
                     for _ in 0..n {
                         let tag = r.int()?;
@@ -216,6 +231,11 @@ pub fn parse(
                         let groups = r.ints()?;
                         if dim > 0 {
                             r.ints()?;
+                        }
+                        // Pairs of a dimension and a number.
+                        if dim > 0 && version.as_deref() == Some("4.2") {
+                            let n = r.count(2)?;
+                            (0..2 * n).try_for_each(|_| r.int().map(drop))?;
                         }
                         if !groups.is_empty() {
                             out.groups.insert((dim as i32, tag), groups);
@@ -228,7 +248,7 @@ pub fn parse(
                 let total = r.count(4)?;
                 r.skip(2)?;
                 out.num_nodes = total;
-                if !counts {
+                if need != Need::Counts {
                     out.nodes.reserve(total);
                 }
                 for _ in 0..blocks {
@@ -236,7 +256,7 @@ pub fn parse(
                     r.int()?;
                     let extra = if r.int()? != 0 { dim } else { 0 };
                     let n = r.count(4)?;
-                    if counts {
+                    if need == Need::Counts {
                         r.pass(2 * n, 8 * n * (4 + extra as usize))?;
                         continue;
                     }
@@ -258,8 +278,8 @@ pub fn parse(
                     let (dim, entity, ty) = (r.int()?, r.int()?, r.int()?);
                     let k = nodes_of(ty).ok_or_else(|| format!("element type {ty} is not read"))?;
                     let n = r.count(2 * (k + 1))?;
-                    let read = if counts { 0 } else { n };
-                    if counts {
+                    let read = if need == Need::All { n } else { 0 };
+                    if read < n {
                         r.pass(n, 8 * n * (k + 1))?;
                     }
                     let mut nodes = Vec::with_capacity(read * k);

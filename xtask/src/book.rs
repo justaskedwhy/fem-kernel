@@ -362,6 +362,9 @@ fn type_page(root: &Path, s: &Schemas, ty: &str, title: &str) -> Result<String, 
         let t = code(&t).replace('|', "\\|");
         writeln!(out, "| `{k}` | {t} | {default} | {doc} |").unwrap();
     }
+    if let Some(g) = raw.get("guide").and_then(toml::Value::as_str) {
+        write!(out, "\n{}\n", g.trim()).unwrap();
+    }
     out.push_str("\n## What the kernel checks\n\n");
     for c in raw["checks"].as_array().into_iter().flatten() {
         let c = plain(c.as_str().unwrap_or_default());

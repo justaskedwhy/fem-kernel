@@ -32,7 +32,7 @@ use = "fem.ref.direct@^1"       # today a sparse LU,
 One machine, Linux or macOS, from one core to all of them. Meshes of segments, triangles,
 quadrilaterals, tetrahedra, hexahedra, wedges and pyramids, with Lagrange elements up to
 order 4. Stationary, time-dependent, nonlinear and eigenvalue problems. Units are part of
-every number and are checked, never converted.
+every number: they are checked, and brought into one system when the file is loaded.
 
 There is no support for Windows, several machines or graphics cards yet. What the kernel
 knows about but refuses to run is listed in

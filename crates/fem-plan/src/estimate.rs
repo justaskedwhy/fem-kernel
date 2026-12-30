@@ -261,6 +261,7 @@ fn space(pipe: &Pipeline, f: &crate::lower::FieldDef) -> Option<Space> {
 pub fn estimate(
     host: &Host,
     geometry: &Map<String, Value>,
+    length: fem_units::Unit,
     pipe: &Pipeline,
     forms: &Forms,
     study: Option<&Study>,
@@ -276,7 +277,7 @@ pub fn estimate(
         .collect::<Option<_>>()?;
     let mut e = match grid(pipe, study, dim) {
         Some(g) => of_grid(&g, &spaces, forms),
-        None => Counted::ask(host, geometry, pipe, study)?.estimate(&spaces, forms),
+        None => Counted::ask(host, geometry, length, pipe, study)?.estimate(&spaces, forms),
     }?;
     e.vectors = e
         .vectors
@@ -396,6 +397,7 @@ impl Counted {
     fn ask(
         host: &Host,
         geometry: &Map<String, Value>,
+        length: fem_units::Unit,
         pipe: &Pipeline,
         study: Option<&Study>,
     ) -> Option<Counted> {
@@ -404,7 +406,9 @@ impl Counted {
             return None;
         }
         let id = host.start(&m.module_ref, &m.slot, Value::Object(m.params.clone()));
-        let spec = CallSpec::run("count").param("geometry", Value::Object(geometry.clone()));
+        let spec = CallSpec::run("count")
+            .param("geometry", Value::Object(geometry.clone()))
+            .param("length_unit", length.canonical().into());
         let out = host.call(id.ok()?, spec).ok()?;
         let count = &out.result["count"];
         let cells = count["cells"].as_object()?.iter();
@@ -433,8 +437,8 @@ impl Counted {
             order = order.max(u64::from(p));
             own.push((Shape::of(c.shape())?, n));
             // Every facet lies between two cells.
-            for f in 0..c.count(dim as u8 - 1) {
-                match c.sub_entities(dim as u8 - 1)[f].len() {
+            for f in c.sub_entities((dim as u8).saturating_sub(1)) {
+                match f.len() {
                     3 => tris += n,
                     4 => quads += n,
                     _ => {}

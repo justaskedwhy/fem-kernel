@@ -23,6 +23,13 @@ exit code 5 when something is off, so an example is also a test.
 With one field its name can be left out. A value passes when it is within `rtol` times the
 expected one, or within `atol`.
 
+Both `value` and `atol` have the unit of the quantity, and another kind of unit is an error in
+the plan. `max.T` is in the unit of `T`. An error is an integral over the mesh, so its unit is that of the
+field times a power of length: in 2D `error.l2.T` is in `K*m`, and `error.h1.T` in `K`.
+
+In a study such as those below, single values are those of the finest mesh, or of the smallest step. The result says so:
+`level 4 of 4, the finest mesh`.
+
 ## Rates
 
 An error alone says little; how fast it falls says that the method works. This runs the

@@ -35,6 +35,10 @@
       "description": "Capability keys; each has a type and a default, so a manifest that leaves one out still means something definite",
       "additionalProperties": { "$ref": "#/$defs/Capability" }
     },
+    "guide": {
+      "type": "string",
+      "description": "More for the page of the type in the user guide, as Markdown, before what the kernel checks"
+    },
     "checks": {
       "type": "array",
       "description": "What the kernel checks for this interface (interfaces doc, kernel checks column)",

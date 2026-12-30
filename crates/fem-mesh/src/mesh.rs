@@ -1,7 +1,7 @@
 //! The mesh as the kernel holds it, built from a `Mesh` PXF object.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock};
 
 use fem_pxf::{PxfArray, PxfObject, PxfType, types};
 use fem_units::{Dim, Unit};
@@ -182,6 +182,7 @@ pub struct Mesh {
     blocks: Vec<CellBlock>,
     facets: Vec<FacetBlock>,
     tag_names: BTreeMap<i32, String>,
+    used: OnceLock<[BTreeSet<i32>; 2]>,
     partition: Option<PxfArray>,
     length_unit: Unit,
     hanging_faces: bool,
@@ -394,6 +395,7 @@ impl Mesh {
             blocks,
             facets,
             tag_names,
+            used: OnceLock::new(),
             length_unit,
             hanging_faces: meta.hanging_faces,
             source: obj,
@@ -456,6 +458,31 @@ impl Mesh {
     /// Tag id to name.
     pub fn tag_names(&self) -> &BTreeMap<i32, String> {
         &self.tag_names
+    }
+
+    /// The tags that a cell has, and those that a tagged facet has.
+    pub fn used_tags(&self) -> &[BTreeSet<i32>; 2] {
+        self.used.get_or_init(|| {
+            let all = |a: Option<&PxfArray>| a.and_then(|a| a.to_vec::<i32>().ok());
+            let mut out = [BTreeSet::new(), BTreeSet::new()];
+            for b in &self.blocks {
+                out[0].extend(all(b.tags()).into_iter().flatten());
+            }
+            for f in &self.facets {
+                out[1].extend(all(f.tags.as_ref()).into_iter().flatten());
+            }
+            out
+        })
+    }
+
+    /// The id of a tag of cells or of facets, by its name or its number.
+    /// The same name may stand for cells and for facets.
+    pub fn tag_of(&self, name: &str, cells: bool) -> Option<i32> {
+        let used = &self.used_tags()[usize::from(!cells)];
+        let ids = self.tag_names.iter().filter(|(_, n)| *n == name);
+        let ids: Vec<i32> = ids.map(|(i, _)| *i).collect();
+        let right = ids.iter().find(|i| used.contains(i));
+        right.or(ids.first()).copied().or_else(|| name.parse().ok())
     }
 
     /// The id of a named tag.

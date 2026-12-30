@@ -82,9 +82,10 @@ impl Scale {
     }
 
     /// `v` times this scale. Tens in the denominator are divided by, so that
-    /// 9 ms are 0.009 s and not 0.009000000000000001 s. Only related units
-    /// of time in a problem file are brought together this way, once, when
-    /// the file is loaded (D-137); nothing else is rescaled (D-015).
+    /// 9 ms are 0.009 s and not 0.009000000000000001 s. Values of a
+    /// problem file and the points of a mesh are brought into the problem's
+    /// units this way, once, when they are loaded (D-159, D-160); nothing is
+    /// rescaled during the run (D-015).
     pub fn apply(self, v: f64) -> f64 {
         let v = v * std::f64::consts::PI.powi(self.pi_pow.into());
         let tens = 10f64.powi(self.pow10.unsigned_abs().into());

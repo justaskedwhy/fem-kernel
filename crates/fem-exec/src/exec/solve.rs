@@ -38,6 +38,11 @@ pub(super) struct TimeLoop {
     /// The energy at the start and its largest relative change, when asked
     /// for.
     energy: Option<(f64, f64)>,
+    /// When and with how many steps the loop began.
+    began: (f64, u64),
+    /// Of the state with the largest `u^T M u` so far: that, and the square
+    /// of its frequency.
+    swing: (f64, f64),
     pub trend: watch::Trend,
     /// The last accepted states for the hook `output.interpolate`, the
     /// newest first; empty when nothing asks for them. A run that goes on
@@ -55,12 +60,17 @@ struct Past {
 /// Their ports.
 const PAST: [&str; 3] = ["values", "rates", "d2"];
 
+/// Fewer steps to a period get a warning.
+const STEPS_PER_PERIOD: f64 = 10.0;
+
 /// The load loop.
 #[derive(Default)]
 pub(super) struct Loads {
     k: u64,
     n: u64,
     next_out: usize,
+    /// The largest first residual of the steps so far.
+    first: f64,
 }
 
 /// Where a time loop starts: at the initial data, or at a checkpoint.
@@ -247,6 +257,9 @@ impl Run {
             let first = Newton::new(sys, &plain, self.t, set)?.residual();
             n.from = self.eng.par("first residual", first)?.norm;
         }
+        // A load step may start at its solution, such as one that holds the
+        // load: what is left then is round-off (D-152).
+        n.from = n.from.max(self.loads.first);
         self.newton = Some(n);
         Ok(())
     }
@@ -333,6 +346,9 @@ impl Run {
         let most = most.unwrap_or(0).max(u64::from(n.iterations()));
         self.stats.insert("newton_iterations", json!(most));
         self.stats.insert("newton_residuals", json!(n.norms));
+        if self.forms.stepped() && n.first().is_finite() {
+            self.loads.first = self.loads.first.max(n.first());
+        }
         if n.halvings > 0 {
             let all = self.stats.get("newton_halvings").and_then(Value::as_u64);
             let all = all.unwrap_or(0) + u64::from(n.halvings);
@@ -358,6 +374,7 @@ impl Run {
             k: 0,
             n: n.max(1.0) as u64,
             next_out: 1,
+            first: 0.0,
         };
         Ok(Flow::Next)
     }
@@ -583,10 +600,13 @@ impl Run {
             step: None,
             stopped: false,
             energy,
+            began: (s.t, self.steps),
+            swing: (0.0, 0.0),
             trend: watch::Trend::default(),
             past: VecDeque::new(),
         });
         self.keep_past()?;
+        self.track_swing(&sys)?;
         Ok(Flow::Next)
     }
 
@@ -611,6 +631,7 @@ impl Run {
         let l = self.time.as_ref().ok_or_else(no_loop)?;
         let end = self.times.as_ref().expect("transient").end;
         if l.stopped || l.t >= end - l.tol {
+            self.coarse_dt()?;
             return Ok(Flow::EndLoop);
         }
         match self.cancelled() {
@@ -836,6 +857,7 @@ impl Run {
             self.due.push(Due::now(ue, te, self.steps));
         }
         self.track_energy(&sys)?;
+        self.track_swing(&sys)?;
         self.outputs_reached(m, t)
     }
 
@@ -852,9 +874,68 @@ impl Run {
         Ok(())
     }
 
+    /// How fast the body swings, by Rayleigh's quotient `u^T K u / u^T M u`
+    /// of the displacements themselves: with its largest displacement a
+    /// body is near the shape of the slowest mode in its motion. (The
+    /// quotient of the velocities counts the fast modes that a sudden load
+    /// starts.) A few products with stored matrices; not in every step.
+    fn track_swing(&mut self, sys: &Arc<System>) -> Res<()> {
+        let k = self.steps;
+        let (mass, stiff) = (sys.forms.op_name(2.0), sys.forms.op_name(0.0));
+        let known = sys.named.contains_key(&mass) && sys.named.contains_key(&stiff);
+        if sys.forms.max_order != 2.0 || !known || (k > 16 && k % 32 != 0) {
+            return Ok(());
+        }
+        let l = self.time.as_ref().ok_or_else(no_loop)?;
+        let u = Engine::read_slot(&l.state.committed()[0])?;
+        let s = sys.clone();
+        let (m, a) = self.eng.par("swing", move |ctx| {
+            let by = |name: &str| -> Res<f64> {
+                let y = s.named_action(ctx, &[(1.0, name)], &u, 0.0)?;
+                Ok(u.iter().zip(&y).map(|(a, b)| a * b).sum())
+            };
+            Ok((by(&mass)?, by(&stiff)?))
+        })?;
+        let l = self.time.as_mut().ok_or_else(no_loop)?;
+        if m > l.swing.0 && a.is_finite() {
+            l.swing = (m, a / m);
+        }
+        Ok(())
+    }
+
+    /// Warns when the steps were too few for the motion there was.
+    fn coarse_dt(&mut self) -> Res<()> {
+        let l = self.time.as_ref().ok_or_else(no_loop)?;
+        let ((t0, before), (_, w2)) = (l.began, l.swing);
+        let steps = self.steps.saturating_sub(before);
+        if w2 <= 0.0 || steps == 0 {
+            return Ok(());
+        }
+        let period = std::f64::consts::TAU / w2.sqrt();
+        let dt = (l.t - t0) / steps as f64;
+        if period >= STEPS_PER_PERIOD * dt {
+            return Ok(());
+        }
+        let unit = self.times.as_ref().expect("transient").unit;
+        let unit = match unit.is_dimensionless() {
+            true => String::new(),
+            false => format!(" {}", unit.canonical()),
+        };
+        let m = format!(
+            "the motion has a period of about {period:.2e}{unit}, and the steps of {dt:.2e}{unit} are {:.1} to a period; with fewer than {STEPS_PER_PERIOD} it comes out too slow, and damped by some integrators",
+            period / dt
+        );
+        let w = ErrorObject::new(warnings::TIME_COARSE_DT, m).with_stage("solve");
+        self.host.warn(w.with_hint(format!(
+            "take [time] dt0 = {:.1e}{unit} or less; the period is an estimate from the largest displacement",
+            period / (2.0 * STEPS_PER_PERIOD)
+        )));
+        Ok(())
+    }
+
     /// Outputs after `t`, up to the end of the step (D-103).
     fn outputs_reached(&mut self, m: &SlotUse, t: f64) -> Res<()> {
-        let exact = m.record.capability("output").and_then(Value::as_str) == Some("exact");
+        let exact = m.exact_output();
         let times = self.times.as_ref().expect("transient");
         let l = self.time.as_mut().ok_or_else(no_loop)?;
         let (t_new, tol) = (l.t, l.tol);

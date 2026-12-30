@@ -3,8 +3,8 @@
 
 class @class@ : public fem::Element {
 public:
-    // Says how many dofs sit where, for in.cell_type() and in.order(). The local dofs are
-    // numbered vertices first, then edges, faces, cell.
+    // Says how many dofs sit where, for in.cell_type() and in.order(). The dofs are in the
+    // order pxf-1 (guide, page Element), or give to_pxf1.
     // Set out.spec.
     void describe(fem::Ctx&, const fem::element::DescribeIn& in, fem::element::DescribeOut& out) override {
         check(in.cell_type(), in.order());

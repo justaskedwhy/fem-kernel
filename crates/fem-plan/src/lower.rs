@@ -526,10 +526,27 @@ fn field_def(name: &str, f: &Field, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> F
         );
     }
     let unit = match &f.units {
-        Some(u) => ucx.unit(u).unwrap_or_else(|e| {
-            d.error(codes::UNITS_SYNTAX, &format!("{p}.units"), e);
-            Unit::ONE
-        }),
+        Some(u) => {
+            let at = format!("{p}.units");
+            match ucx.unit(u).and_then(|given| Ok((given, ucx.own_unit(u)?))) {
+                Ok((given, own)) => {
+                    if given != own {
+                        let own = own.canonical();
+                        let m = format!(
+                            "the results have {name} in {own}, the unit of this problem, not in {u}"
+                        );
+                        d.warn(warnings::UNITS_FIELD_SCALED, &at, m).help = Some(format!(
+                            "write units = \"{own}\", or choose the units of the whole problem in [units] system"
+                        ));
+                    }
+                    own
+                }
+                Err(e) => {
+                    d.error(codes::UNITS_SYNTAX, &at, e);
+                    Unit::ONE
+                }
+            }
+        }
         None => {
             if ucx.check != crate::units::Check::Off && !ucx.nondimensional {
                 d.error(
@@ -758,9 +775,7 @@ pub fn lower(
     let mut all = given.clone();
     let mut base = Symbols::new(dim, gdim);
     base.length_unit = ucx.length_unit();
-    if ucx.time_scale.is_some() || ucx.nondimensional {
-        base.dimensionless_time();
-    }
+    base.time_unit = ucx.time_unit();
     given.declare(&mut base);
     for (n, (shape, v)) in coeffs {
         base.coefficient_shape(n, *shape, v[0].unit());
