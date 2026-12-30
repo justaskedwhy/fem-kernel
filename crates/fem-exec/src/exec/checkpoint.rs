@@ -76,8 +76,9 @@ impl Run {
             let _ = std::fs::remove_dir_all(dir.join(&folder));
             let mut rec = json!({"slot": slot, "module": i.record.label()});
             match self.host.save_state(i.id, &dir.join(&folder)) {
-                Ok(false) => continue,
-                Ok(true) => rec["folder"] = json!(folder),
+                Ok(s) if s.kept => rec["folder"] = json!(folder),
+                Ok(s) if s.unsaved.is_empty() => continue,
+                Ok(s) => rec["unsaved"] = json!(s.unsaved),
                 // After a crash, say. The kernel's part is still good.
                 Err(e) => {
                     let m = format!(
@@ -111,6 +112,18 @@ impl Run {
             };
             let now = self.host.instances().into_iter().find(|i| i.id == id);
             let now = now.map(|i| i.record.label()).unwrap_or_default();
+            let unsaved = m["unsaved"].as_array().into_iter().flatten();
+            let unsaved: Vec<&str> = unsaved.filter_map(Value::as_str).collect();
+            if !unsaved.is_empty() {
+                let list = unsaved.iter().map(|k| format!("ctx.state[\"{k}\"]"));
+                let m = format!(
+                    "{slot}: {was} kept {} from step to step, which is not in the checkpoint: it has no `checkpoint` function",
+                    list.collect::<Vec<_>>().join(", ")
+                );
+                let w = ErrorObject::new(warnings::STORE_STATE_NOT_SAVED, m);
+                self.host.warn(w.with_hint("give the module `@mod.checkpoint` and `@mod.restore`; until then the results may differ from those of a run without a stop"));
+                continue;
+            }
             let why = match m["folder"].as_str() {
                 _ if now != was => format!("it belongs to {was}, and {now} runs now"),
                 None => format!("{was} could not give it"),

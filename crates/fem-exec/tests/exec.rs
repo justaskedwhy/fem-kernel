@@ -11,7 +11,7 @@ const BE_SERVICES: &[&str] = &[
     "core.constraints.apply",
     "core.assemble.combination",
     "core.assemble.action",
-    "core.assemble.rhs",
+    "core.assemble.force",
     "core.vector.combine",
     "core.linalg.solve",
     "core.assemble.term",

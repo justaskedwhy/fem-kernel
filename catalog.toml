@@ -38,17 +38,17 @@ returns = "CsrMatrix"
 from    = "D-038"
 summary = "Assemble a named matrix of the system (M, K, ...) as CSR"
 
-[services."core.assemble.rhs"]
+[services."core.assemble.force"]
 version = "1.0"
 returns = "Vector"
-from    = "Q-015, D-115"
-summary = "Assemble the right-hand side F(t, u)"
+from    = "Q-015, D-115, D-156"
+summary = "The force F(t, u) of M u'' + C u' + K u = F(t, u), to add to the right-hand side with +1: all terms that are in no matrix. These are the external loads and sources, minus the nonlinear internal forces (of a Neo-Hookean material, say), and every other term with t in it"
 
 [services."core.assemble.jacobian"]
 version = "1.0"
 returns = "CsrMatrix | Vector"
 from    = "D-038, D-115"
-summary = "dF/du at (t, u), as a matrix or its action on v (D-030, D-038, D-115)"
+summary = "The tangent -dF/du of M u'' + C u' + K u = F(t, u), F being core.assemble.force: the stiffness of the nonlinear terms, so add it to K. A matrix, or its action on v"
 
 [services."core.assemble.term"]
 version = "1.0"

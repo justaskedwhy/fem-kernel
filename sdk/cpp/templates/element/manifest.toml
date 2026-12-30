@@ -1,6 +1,6 @@
 [capabilities]
 families = ["Lagrange"]
-cell_types = ["tri"]
+cell_types = ["tri", "quad"]
 max_order = 1
 continuity = "H1"
 

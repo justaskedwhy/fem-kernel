@@ -100,6 +100,8 @@ struct Run {
     eigenvalues: Vec<f64>,
     /// Time and scalars of the postprocessors, by output number.
     scalars: BTreeMap<usize, (f64, BTreeMap<String, f64>)>,
+    /// Units of them that the modules told, by name.
+    scalar_units: BTreeMap<String, String>,
     /// Running postprocessors and writers, by slot name.
     started_slots: BTreeMap<String, fem_host::InstanceId>,
     /// How the run stands; the report takes it over.
@@ -527,6 +529,17 @@ fn begin(
     for w in host.warnings() {
         d.warned(&w);
     }
+    for u in pipe.uses() {
+        if let Some(other) = host.registry().hidden(&u.record.id) {
+            let m = format!(
+                "{} comes from {}, not from {}: the folders of --module-dir and [modules] search_path go first",
+                u.record.label(),
+                u.record.root.display(),
+                other.display()
+            );
+            d.note(warnings::REGISTRY_ID_HIDDEN, &u.slot, m);
+        }
+    }
     let runs = folder.root.parent().unwrap_or(&folder.root);
     let changed = crate::since::changed(runs, &folder.root, &problem.path, &pipe.uses());
     let mut run = Run {
@@ -548,6 +561,7 @@ fn begin(
         names,
         eigenvalues: vec![],
         scalars: BTreeMap::new(),
+        scalar_units: BTreeMap::new(),
         started_slots: BTreeMap::new(),
         status: Status::Ok,
         level: 0,

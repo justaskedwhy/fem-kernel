@@ -11,6 +11,11 @@
 
 namespace fem {
 
+/// The rare arguments of `assemble.force`.
+struct AssembleForceOptions {
+    std::optional<std::string> constraints{};
+};
+
 /// The rare arguments of `assemble.lumped`.
 struct AssembleLumpedOptions {
     std::optional<std::string> method{};
@@ -21,11 +26,6 @@ struct AssembleMatrixOptions {
     /// fold (default): constrained rows become identity rows (D-090)
     std::optional<std::string> constraints{};
     Arg u{};
-};
-
-/// The rare arguments of `assemble.rhs`.
-struct AssembleRhsOptions {
-    std::optional<std::string> constraints{};
 };
 
 /// The rare arguments of `assemble.term`.
@@ -128,7 +128,7 @@ struct NonlinearSolveOptions {
     std::optional<double> rtol{};
     /// linalg slot name, default "default" (D-103, D-118)
     std::optional<std::string> slot{};
-    /// In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + f(t, u) + b = 0, f being the rhs of the TimeSystem
+    /// In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + b = F(t, u), F being core.assemble.force
     std::vector<Term> terms{};
 };
 
@@ -173,7 +173,15 @@ public:
         return c_->template call<Vector>(r);
     }
 
-    /// dF/du at (t, u), as a matrix or its action on v (D-030, D-038, D-115), as a matrix.
+    /// The force F(t, u) of M u'' + C u' + K u = F(t, u), to add to the right-hand side with +1: all terms that are in no matrix. These are the external loads and sources, minus the nonlinear internal forces (of a Neo-Hookean material, say), and every other term with t in it.
+    typename C::template result<Vector> force(std::optional<double> t = {}, const Arg& u = {}, const AssembleForceOptions& o = {}) const {
+        const detail::Uncounted sdk;
+        Request r("core.assemble.force");
+        r.add("t", t).add("u", u).add("constraints", o.constraints);
+        return c_->template call<Vector>(r);
+    }
+
+    /// The tangent -dF/du of M u'' + C u' + K u = F(t, u), F being core.assemble.force: the stiffness of the nonlinear terms, so add it to K. A matrix, or its action on v, as a matrix.
     typename C::template result<CsrMatrix> jacobian(const Arg& u, std::optional<double> t = {}) const {
         const detail::Uncounted sdk;
         Request r("core.assemble.jacobian");
@@ -181,7 +189,7 @@ public:
         return c_->template call<CsrMatrix>(r);
     }
 
-    /// dF/du at (t, u), as a matrix or its action on v (D-030, D-038, D-115), as a vector.
+    /// The tangent -dF/du of M u'' + C u' + K u = F(t, u), F being core.assemble.force: the stiffness of the nonlinear terms, so add it to K. A matrix, or its action on v, as a vector.
     typename C::template result<Vector> jacobian_action(const Arg& u, const Arg& v, std::optional<double> t = {}) const {
         const detail::Uncounted sdk;
         Request r("core.assemble.jacobian");
@@ -203,14 +211,6 @@ public:
         Request r("core.assemble.matrix");
         r.add("op", op).add("t", t).add("constraints", o.constraints).add("u", o.u);
         return c_->template call<CsrMatrix>(r);
-    }
-
-    /// Assemble the right-hand side F(t, u).
-    typename C::template result<Vector> rhs(std::optional<double> t = {}, const Arg& u = {}, const AssembleRhsOptions& o = {}) const {
-        const detail::Uncounted sdk;
-        Request r("core.assemble.rhs");
-        r.add("t", t).add("u", u).add("constraints", o.constraints);
-        return c_->template call<Vector>(r);
     }
 
     /// Assemble one weak-form term with coefficient fields the module built, as a matrix.

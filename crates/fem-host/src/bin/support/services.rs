@@ -77,7 +77,7 @@ pub fn check(env: &mut dyn Env, params: &Value, n: usize) -> Res<()> {
             &json!(small),
             &json!(zero),
         )?;
-        c.ask("core.assemble.rhs", json!({"constraints": constraints}))?;
+        c.ask("core.assemble.force", json!({"constraints": constraints}))?;
     }
 
     // Several variables; a list of one value counts for every point.

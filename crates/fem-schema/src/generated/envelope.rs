@@ -185,12 +185,22 @@ pub struct InitializeResult {
     pub interface: ::std::option::Option<::std::string::String>,
     pub kernel_api: ::std::string::String,
     pub module: ::std::string::String,
+    #[doc = "What the module has a function for: operations of its interface, services and hooks"]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub operations: ::std::vec::Vec<::std::string::String>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub pxf: ::std::option::Option<::std::string::String>,
+    #[doc = "Name and version of the SDK the module was written with, such as fem-sdk-python/0.1.0"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub sdk: ::std::option::Option<::std::string::String>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",

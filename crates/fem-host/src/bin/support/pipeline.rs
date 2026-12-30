@@ -93,9 +93,9 @@ pub fn distributed_step(densities: &[Value], c: &Value) -> Res<Value> {
         }
     }
     list.extend([
-        json!({"id": "f", "method": "core.assemble.rhs",
+        json!({"id": "f", "method": "core.assemble.force",
                "params": {"t": 1.0, "u": "$input:state"}}),
-        json!({"id": "b", "method": "core.vector.combine", "params": {"terms": [[-1.0, r("f")]]}}),
+        json!({"id": "b", "method": "core.vector.combine", "params": {"terms": [[1.0, r("f")]]}}),
         json!({"id": "a", "method": "core.assemble.combination", "params": {"terms": sum}}),
         json!({"id": "d", "method": "core.linalg.solve", "params": {"a": r("a"), "b": r("b")}}),
         json!({"id": "u1", "method": "core.vector.combine",
@@ -476,7 +476,14 @@ fn nodal_spec(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
     let order = by_entity(&*el);
     // As it was before D-158: `test.nodal_mixed` does not tell its order.
     if c.module != "test.nodal_mixed" {
-        let to: Vec<i32> = order.iter().map(|&i| i as i32).collect();
+        let mut to: Vec<i32> = order.iter().map(|&i| i as i32).collect();
+        // The two dofs of edge 1 the wrong way round.
+        if c.module == "test.nodal_twisted" && per[1] == 2 {
+            to.swap(
+                per[0] * el.refcell().vertices.len() + 2,
+                per[0] * el.refcell().vertices.len() + 3,
+            );
+        }
         o = o.i32("to_pxf1", &[to.len()], &to);
     }
     if c.module == "test.nodal_perms" {

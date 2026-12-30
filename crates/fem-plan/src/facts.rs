@@ -142,10 +142,10 @@ impl Facts {
     /// Of the mesh itself.
     pub fn of_mesh(mesh: &Mesh) -> Facts {
         let [cells, facets] = mesh.used_tags();
-        let names = mesh.tag_names();
+        let names = mesh.tag_names(true);
         let tag = |id: &i32, on: On| Tag {
             id: Some(*id),
-            name: names.get(id).cloned(),
+            name: mesh.tag_names(on == On::Cells).get(id).cloned(),
             on,
         };
         let mut tags: Vec<Tag> = cells.iter().map(|t| tag(t, On::Cells)).collect();
@@ -184,7 +184,7 @@ impl Facts {
             .collect();
         let found = match (named.is_empty(), tag.parse::<i32>()) {
             (true, Ok(n)) => {
-                if known.iter().any(|t| t.id.is_none()) {
+                if known.iter().any(|t| t.id.is_none() && t.on != On::Nothing) {
                     // Only the mesh knows its numbers.
                     return;
                 }
@@ -242,14 +242,10 @@ impl Facts {
             return;
         }
         for (k, bc) in doc.bc.iter().enumerate() {
-            let on = match &bc.on {
-                BcOn::String(s) => std::slice::from_ref(s),
-                BcOn::Array(a) => &a[..],
-            };
-            for (i, t) in on.iter().enumerate() {
+            for (i, t) in bc.on.tags().iter().enumerate() {
                 let at = match &bc.on {
-                    BcOn::String(_) => format!("bc[{k}].on"),
                     BcOn::Array(_) => format!("bc[{k}].on[{i}]"),
+                    _ => format!("bc[{k}].on"),
                 };
                 self.tag(t, "a [[bc]] is on boundary", false, &at, d);
             }
@@ -258,7 +254,13 @@ impl Facts {
             for (n, pair) in c.pairs.iter().enumerate() {
                 for t in pair.iter() {
                     let at = format!("constraint[{k}].pairs[{n}]");
-                    self.tag(t, "a [[constraint]] is on boundary", false, &at, d);
+                    self.tag(
+                        &t.to_string(),
+                        "a [[constraint]] is on boundary",
+                        false,
+                        &at,
+                        d,
+                    );
                 }
             }
         }

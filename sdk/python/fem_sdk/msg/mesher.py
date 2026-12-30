@@ -31,6 +31,7 @@ class MesherGenerateParams(Open):
     call: int | None = None
     stage: str | None = None
     cores: int | None = None
+    length_unit: str | None = None
     files: dict[str, Any] | None = None
     geometry: dict[str, Any]
     inputs: MesherGenerateInputs | None = None
@@ -61,6 +62,7 @@ class MesherCountParams(Open):
     call: int | None = None
     stage: str | None = None
     cores: int | None = None
+    length_unit: str | None = None
     files: dict[str, Any] | None = None
     geometry: dict[str, Any]
     inputs: MesherCountInputs | None = None
@@ -92,6 +94,7 @@ class MesherCheckParams(Open):
     call: int | None = None
     stage: str | None = None
     cores: int | None = None
+    length_unit: str | None = None
     files: dict[str, Any] | None = None
     geometry: dict[str, Any]
     inputs: MesherCheckInputs | None = None

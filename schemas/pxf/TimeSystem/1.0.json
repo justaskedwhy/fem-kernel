@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "fem://pxf/TimeSystem/1.0",
   "title": "TimeSystemMeta",
-  "description": "The time structure of the equations: sum of atoms and densities + rhs = 0 (D-033). Matrices and vectors are assembled through core.assemble.*, by operator name. The schema checks the header's meta; x-pxf lists the arrays.",
+  "description": "The time structure of the equations: sum of atoms and densities = F(t, u) (D-033). Matrices and vectors are assembled through core.assemble.*, by operator name. The schema checks the header's meta; x-pxf lists the arrays.",
   "type": "object",
   "required": [
     "atoms",
@@ -79,7 +79,7 @@
     },
     "rhs": {
       "type": "object",
-      "description": "Nonlinear, time-dependent and source terms; absent when there are none",
+      "description": "F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none",
       "required": [
         "nonlinear"
       ],
@@ -89,14 +89,15 @@
           "description": "It depends on the unknowns, so core.assemble.jacobian is not zero"
         },
         "form": {
-          "type": "string"
+          "type": "string",
+          "description": "Its terms, as text, with the sign of the right-hand side"
         }
       },
       "additionalProperties": false
     },
     "classical": {
       "type": "boolean",
-      "description": "Only M, C and K: M u'' + C u' + K u + rhs = 0"
+      "description": "Only M, C and K: M u'' + C u' + K u = F(t, u)"
     },
     "max_order": {
       "type": "number",

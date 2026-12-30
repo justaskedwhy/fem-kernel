@@ -478,7 +478,7 @@ pub fn module(
         let b = Boundary::new(ctx, &f.space, &tags)?;
         let alloc = &host.allocator_for(id);
         let names: BTreeMap<String, i32> = mesh
-            .tag_names()
+            .tag_names(false)
             .iter()
             .map(|(k, v)| (v.clone(), *k))
             .collect();
@@ -566,11 +566,7 @@ fn field_of(fields: &[FieldSpace], bc: &Bc, p: &str, d: &mut Diags) -> Option<us
 }
 
 fn tags_of(mesh: &Mesh, on: &BcOn, p: &str, d: &mut Diags) -> Option<Vec<i32>> {
-    let names: Vec<String> = match on {
-        BcOn::String(s) => vec![s.clone()],
-        BcOn::Array(a) => a.clone(),
-    };
-    match tag_ids(mesh, &names, false) {
+    match tag_ids(mesh, &on.tags(), false) {
         Ok(t) => Some(t),
         Err(e) => {
             d.error(codes::PLAN_UNKNOWN_TAG, &format!("{p}.on"), e);
@@ -661,7 +657,7 @@ pub fn tables(
         }
         for (n, pair) in c.pairs.iter().enumerate() {
             let at = format!("constraint[{k}].pairs[{n}]");
-            let on = |side: &String| tag_ids(mesh, std::slice::from_ref(side), false);
+            let on = |side: &dyn ToString| tag_ids(mesh, &[side.to_string()], false);
             let (first, second) = match (on(&pair[0]), on(&pair[1])) {
                 (Ok(a), Ok(b)) => (a, b),
                 (Err(e), _) | (_, Err(e)) => {

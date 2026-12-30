@@ -43,6 +43,9 @@ problem, and so are the plain numbers in an expression: with the set above, `x` 
 and `t` in seconds. A mesh file may be in another unit of length than the problem, and is
 scaled once too; `unit = "mm"` in `[geometry]` says which one `fem.ref.gmsh` reads.
 
+`fem run` prints the value of a probe with its unit. The name of a set may be written in capitals too:
+`system = "SI"` is `"si"`.
+
 A quantity in `[geometry]` or in the params of a module, such as `radius = "3 cm"`, reaches the
 module in the units of the problem as well.
 

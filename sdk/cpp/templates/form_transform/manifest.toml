@@ -1,6 +1,9 @@
 [capabilities]
 accepts = []                    # the kinds of forms it takes
 produces = []
+# "exact": the new form gives the same matrices and vectors as the old one, which
+# `fem conform` and the standard examples check. Take it out when yours changes the equation.
+preserves = "exact"
 
 [parameters]
 type = "object"

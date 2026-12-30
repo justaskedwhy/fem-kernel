@@ -303,7 +303,7 @@ pub(crate) fn sqrt_unit(a: Unit) -> Option<Unit> {
     })
 }
 
-fn square(op: &str, s: Shape) -> Result<u8> {
+fn square(op: &str, s: Shape) -> Result<u32> {
     match s {
         Shape::Matrix(r, c) if r == c => Ok(r),
         _ => Err(shape_err(format!("{op} needs a square matrix, found {s}"))),
@@ -381,7 +381,7 @@ pub(crate) fn infer(
             args.len()
         )));
     }
-    let g = ctx.gdim;
+    let g = u32::from(ctx.gdim);
     let len = ctx.length;
     Ok(match op {
         Op::Add | Op::Min | Op::Max => {
@@ -519,7 +519,7 @@ pub(crate) fn infer(
             Shape::Matrix(r, c) => (Shape::Matrix(c, r), args[0].1),
             s => return Err(shape_err(format!("transpose needs a matrix, found {s}"))),
         },
-        Op::Identity(d) => (Shape::Matrix(*d, *d), Unit::ONE),
+        Op::Identity(d) => (Shape::Matrix((*d).into(), (*d).into()), Unit::ONE),
         Op::Grad => {
             let s = match args[0].0 {
                 Shape::Scalar => Shape::Vector(g),

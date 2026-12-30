@@ -22,7 +22,7 @@ output = "exact"
 
 [requires.services]
 "core.assemble.combination" = "^1"
-"core.assemble.rhs" = "^1"
+"core.assemble.force" = "^1"
 "core.constraints.apply" = "^1"
 "core.linalg.solve" = "^1"
 "core.vector.combine" = "^1"

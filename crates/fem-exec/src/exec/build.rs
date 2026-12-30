@@ -79,12 +79,12 @@ fn check_transform(
     }
     let is = |k: &str| m.record.capability(k) == Some(&Value::Bool(true));
     let tags = |o: &PxfObject| -> Vec<String> {
-        let names = o.meta()["tag_names"]
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        let names = names.values().filter_map(Value::as_str);
-        names.map(str::to_string).collect()
+        let names = ["tag_names", "facet_tag_names"].map(|k| o.meta()[k].as_object().cloned());
+        let names = names.iter().flatten().flat_map(|n| n.values());
+        names
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect()
     };
     let hangs = |o: &PxfObject| o.meta()["hanging_faces"] == true;
     if hangs(new) && !hangs(old) && !is("makes_hanging") {

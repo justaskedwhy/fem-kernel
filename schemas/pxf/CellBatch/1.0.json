@@ -26,7 +26,17 @@
       "minimum": 0
     },
     "time": {
-      "type": "number"
+      "type": "number",
+      "description": "The time t of the solution and the coefficients in the block"
+    },
+    "dt": {
+      "type": "number",
+      "description": "The time from the last accepted solution, whose values qp_state has, to this one: the size of the step, or its part up to a stage. Where time is still that of the accepted solution, the size the integrator was given. Absent in a problem without [time] (D-157)"
+    },
+    "step": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The number of the step, from 0; a step that is tried again keeps it. Absent in a problem without [time] (D-157)"
     },
     "arguments": {
       "type": "array",

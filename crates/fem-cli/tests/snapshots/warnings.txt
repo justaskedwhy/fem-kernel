@@ -22,7 +22,7 @@ warning[plan.unchecked_params]: the params of test.solver@0.1.0 cannot be checke
 
 warning[registry.unpinned]: dev mode: running test.solver@0.1.0 anyway
  = note: test.solver@0.1.0 is not in modules.lock
- = help: run `fem conform` on it before you rely on the results
+ = help: run `fem modules add <project>/modules/test.solver`, which tests it and pins it in modules.lock, before you rely on the results
  = see: fem explain registry.unpinned
 
 0 errors, 2 warnings.
@@ -74,7 +74,7 @@ warning[plan.state_kept]: s stays as it starts
 
 warning[registry.unpinned]: dev mode: running test.poisson@0.1.0 anyway
  = note: test.poisson@0.1.0 is not in modules.lock
- = help: run `fem conform` on it before you rely on the results
+ = help: run `fem modules add <project>/modules/test.poisson`, which tests it and pins it in modules.lock, before you rely on the results
  = see: fem explain registry.unpinned
 
 0 errors, 2 warnings.
@@ -115,8 +115,6 @@ warning[plan.output_dt_mismatch]: output time(s) [0.0126] are not multiples of d
    = note: fem.ref.bdf@1.0.0 writes on its own step grid, so they will be snapped to the nearest step (D-103)
    = help: Choose dt0 so that it divides the output times, or set off_grid = "interpolate" in [output].
    = see: fem explain plan.output_dt_mismatch
-
-0 errors, 1 warning.
 warning[output.snapped]: output at t = 0.0126 written from the step at t = 0.015
  = note: off_grid = "snap" takes the nearest step (D-103)
  = help: Usually nothing. For values at the exact times, set off_grid = "interpolate" in [output].
@@ -134,10 +132,8 @@ warning[plan.unchecked_params]: the params of test.solver@0.1.0 cannot be checke
 
 warning[registry.unpinned]: dev mode: running test.solver@0.1.0 anyway
  = note: test.solver@0.1.0 is not in modules.lock
- = help: run `fem conform` on it before you rely on the results
+ = help: run `fem modules add <project>/modules/test.solver`, which tests it and pins it in modules.lock, before you rely on the results
  = see: fem explain registry.unpinned
-
-0 errors, 2 warnings.
 warning[linalg.fallback]: linalg.default: test.solver@^0.1 failed
  = note: going on with its fallback fem.ref.direct@^1
  = caused by [linalg.singular]: linalg.default gave NaN for unknown 12; the matrix has no usable inverse

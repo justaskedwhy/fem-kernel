@@ -1,12 +1,15 @@
 """TODO: what this compiler can do. For now: it refuses every form."""
 
+from typing import Any
+
 from fem_sdk import FemError, Module, codes
+from fem_sdk.typing import CompileCall, Ctx
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.compile
-def compile_(ctx, call):
+def compile_(ctx: Ctx, call: CompileCall) -> dict[str, Any]:
     """Turns a weak form into a shared library of tier T2.
 
     call.inputs.form: the form, as a tree in its meta.

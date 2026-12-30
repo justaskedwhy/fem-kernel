@@ -616,8 +616,12 @@ pub fn key_results(run: &Path) -> String {
         let at = t.map(|t| format!(" at t = {t}")).unwrap_or_default();
         let all = last["values"].as_object().into_iter().flatten();
         lines(
-            all.filter_map(|(k, v)| Some(format!("{k} = {}{at}", number(v.as_f64()?))))
-                .collect(),
+            all.filter_map(|(k, v)| {
+                let unit = stats["scalar_units"][k].as_str();
+                let unit = unit.map(|u| format!(" {u}")).unwrap_or_default();
+                Some(format!("{k} = {}{unit}{at}", number(v.as_f64()?)))
+            })
+            .collect(),
         );
     }
     let eigen = stats["eigenvalues"].as_array().into_iter().flatten();

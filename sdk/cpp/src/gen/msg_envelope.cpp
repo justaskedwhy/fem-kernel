@@ -130,13 +130,15 @@ json InitializeParams::to_json() const {
 }
 
 InitializeResult InitializeResult::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"capabilities", "interface", "kernel_api", "module", "pxf", "transport", "version"}, false);
+    const Fields f(j, at, {"capabilities", "interface", "kernel_api", "module", "operations", "pxf", "sdk", "transport", "version"}, false);
     InitializeResult o;
     f.maybe("capabilities", o.capabilities, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
     f.maybe("interface", o.interface, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("kernel_api", o.kernel_api, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("module", o.module, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("operations", o.operations, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.maybe("pxf", o.pxf, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("sdk", o.sdk, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("transport", o.transport, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("version", o.version, [](const json& j, const std::string& at) { return get_text(j, at); });
     o.unknown = f.rest();
@@ -149,7 +151,9 @@ json InitializeResult::to_json() const {
     put(o, "interface", interface);
     put(o, "kernel_api", kernel_api);
     put(o, "module", module);
+    put(o, "operations", operations);
     put(o, "pxf", pxf);
+    put(o, "sdk", sdk);
     put(o, "transport", transport);
     put(o, "version", version);
     return o;

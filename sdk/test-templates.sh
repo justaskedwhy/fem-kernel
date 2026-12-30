@@ -1,7 +1,7 @@
 #!/bin/bash
 # Makes a module of every type with `fem new` and runs the tests that come with it, `fem
-# conform` at both levels included, and the standard examples with those that
-# run in them as they are.
+# conform` at both levels included, and the standard examples with all that have a
+# place in one: a template is a module that works. Python ones pass pyright too.
 #
 #   sdk/test-templates.sh python|cpp [<cmake option>...]
 #
@@ -17,9 +17,9 @@ work=$(mktemp -d)
 echo "in $work"
 cd "$work"
 
-ruff_if_there() {
-  ! python3 -m ruff --version > /dev/null 2>&1 ||
-    python3 -m ruff check -q .
+lint_if_there() {
+  ! python3 -m ruff --version > /dev/null 2>&1 || python3 -m ruff check -q .
+  ! command -v pyright > /dev/null || pyright .
 }
 
 for type in $types; do
@@ -32,7 +32,7 @@ for type in $types; do
   dir=mylab.my-$type
   case $lang in
     python)
-      (cd "$dir" && python3 -m pytest -q -rs && ruff_if_there) || failed+=" $type"
+      (cd "$dir" && python3 -m pytest -q -rs && lint_if_there) || failed+=" $type"
       ;;
     cpp)
       { cmake -S "$dir" -B "$dir/build" "$@" > /dev/null && cmake --build "$dir/build" &&
@@ -41,10 +41,19 @@ for type in $types; do
   esac
 done
 
-# The templates that take part in the examples as they are.
-for type in time_integrator quadrature mesh_transform provider; do
-  echo "== $lang standard examples: $type"
-  fem test --examples "mylab.my-$type" || failed+=" examples-$type"
+# No standard example has a bc, formulation or monolithic module. Two at a time:
+# every run has threads of its own.
+examples() {
+  local log=$1.examples.log
+  fem test --examples "mylab.my-$1" > "$log" 2>&1 || touch "$1.failed"
+  echo "== standard examples: $1"
+  tail -n 40 "$log"
+}
+export -f examples
+# shellcheck disable=SC2086
+printf '%s\n' $types | grep -vxE 'bc|formulation|monolithic' | xargs -P 2 -I{} bash -c 'examples {}'
+for type in $types; do
+  [ ! -e "$type.failed" ] || failed+=" examples-$type"
 done
 
 if [ -n "$failed" ]; then

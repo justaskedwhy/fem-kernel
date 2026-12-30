@@ -212,6 +212,17 @@
         "capabilities": {
           "type": "object",
           "description": "May narrow the manifest, never widen it"
+        },
+        "sdk": {
+          "type": "string",
+          "description": "Name and version of the SDK the module was written with, such as fem-sdk-python/0.1.0"
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the module has a function for: operations of its interface, services and hooks"
         }
       }
     },

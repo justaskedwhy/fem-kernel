@@ -13,7 +13,7 @@ public:
         // TODO: factorize, or set up a preconditioner. A dense matrix is for small systems only.
         const fem::CsrMatrix a(in.matrix());
         n_ = a.rows();
-        if (n_ > 2000)
+        if (n_ > 5000)
             throw fem::Error(fem::codes::module::not_implemented,
                              std::to_string(n_) + " unknowns are too many for this solver");
         a_.assign(n_ * n_, 0.0);

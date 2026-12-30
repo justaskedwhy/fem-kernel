@@ -3,12 +3,14 @@
 //! [`crate::Host`] starts it again.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use fem_pxf::PxfObject;
 use serde_json::{Map, Value, json};
+
+use crate::registry::ModuleRecord;
 
 /// The trace of an instance, in its folder of the run folder.
 pub const TRACE_FILE: &str = "protocol.jsonl";
@@ -74,27 +76,66 @@ type Seen = (u64, u64, Option<SystemTime>);
 /// Tells when the files of a module are not those it was started from.
 #[derive(Debug)]
 pub(crate) struct Stamp {
+    root: PathBuf,
+    /// What its manifest starts or loads from a folder that is skipped: a
+    /// C++ module is built into `build/`.
+    built: Vec<PathBuf>,
     state: Mutex<(Seen, Instant)>,
 }
 
 impl Stamp {
-    pub(crate) fn of(root: &Path) -> Stamp {
+    pub(crate) fn of(rec: &ModuleRecord) -> Stamp {
+        let drivers = rec.drivers().iter();
+        let files = drivers.flat_map(|d| d.library.iter().chain(d.command.first()));
+        let skipped = |f: &&String| {
+            let mut parts = Path::new(f.as_str()).components();
+            parts.any(|c| is_made(&c.as_os_str().to_string_lossy()))
+        };
+        let built: Vec<_> = files.filter(skipped).map(|f| rec.root.join(f)).collect();
         Stamp {
-            state: Mutex::new((seen(root), Instant::now())),
+            state: Mutex::new((look(&rec.root, &built), Instant::now())),
+            root: rec.root.clone(),
+            built,
         }
     }
 
     /// Whether they changed since the last time this said so.
-    pub(crate) fn changed(&self, root: &Path) -> bool {
+    pub(crate) fn changed(&self) -> bool {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if s.1.elapsed() < LOOK {
             return false;
         }
-        let now = seen(root);
+        let now = look(&self.root, &self.built);
         let changed = now != s.0;
         *s = (now, Instant::now());
         changed
     }
+}
+
+/// Folders that tools fill, not the author: a run of `pytest` next to
+/// `fem run --dev` is no change of the module.
+fn is_made(name: &str) -> bool {
+    const MADE: [&str; 7] = [
+        ".git",
+        ".fem",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        "build",
+    ];
+    MADE.contains(&name) || name.ends_with(".egg-info")
+}
+
+fn look(root: &Path, built: &[PathBuf]) -> Seen {
+    built.iter().fold(seen(root), |all, f| match f.metadata() {
+        Ok(m) => add(all, (1, m.len(), m.modified().ok())),
+        Err(_) => all,
+    })
+}
+
+fn add(a: Seen, b: Seen) -> Seen {
+    (a.0 + b.0, a.1 + b.1, a.2.max(b.2))
 }
 
 fn seen(root: &Path) -> Seen {
@@ -104,15 +145,16 @@ fn seen(root: &Path) -> Seen {
     };
     for e in dir.flatten() {
         let name = e.file_name();
-        if [".git", "__pycache__", ".fem"].iter().any(|n| name == *n) {
+        let Ok(meta) = e.metadata() else { continue };
+        // A file called `build` may be a script of the author's.
+        if meta.is_dir() && is_made(&name.to_string_lossy()) {
             continue;
         }
-        let Ok(meta) = e.metadata() else { continue };
         let one = match meta.is_dir() {
             true => seen(&e.path()),
             false => (1, meta.len(), meta.modified().ok()),
         };
-        all = (all.0 + one.0, all.1 + one.1, all.2.max(one.2));
+        all = add(all, one);
     }
     all
 }

@@ -139,6 +139,15 @@ impl Unfit {
     }
 }
 
+/// One name for a cell with several: `quad` for `quad4`.
+fn shape(cell: &str) -> String {
+    let known = fem_mesh::RefCellRegistry::builtin();
+    match known.resolve(cell) {
+        Ok((id, ..)) => known.get(id).shape().to_string(),
+        Err(_) => cell.to_string(),
+    }
+}
+
 /// Puts `b` over `a`, table by table, as `include` does.
 fn merge(a: &mut Table, b: Table) {
     for (k, v) in b {
@@ -235,6 +244,13 @@ impl<'a> Module<'a> {
         Some(&c.cases.iter().find(|c| c.problem.is_none())?.params)
     }
 
+    /// The capability `cell_types`; empty when the manifest does not say.
+    fn cell_types(&self) -> Vec<String> {
+        let own = self.m.capability("cell_types").and_then(Json::as_array);
+        let own = own.into_iter().flatten().filter_map(Json::as_str);
+        own.map(shape).collect()
+    }
+
     fn can(&self, capability: &str) -> bool {
         self.m.capability(capability).and_then(Json::as_bool) == Some(true)
     }
@@ -282,7 +298,22 @@ impl<'a> Module<'a> {
             "mesher" => {
                 self.takes(p.get("geometry")).map_err(Unfit::Refuses)?;
                 // They say which mesh the example is about.
-                let unknown = self.unknown(p.get("mesher"));
+                let mut unknown = self.unknown(p.get("mesher"));
+                let params = p.get("mesher").and_then(|m| m.get("params"));
+                let cell = params.and_then(|q| q.get("cell"));
+                if let Some(cell) = cell.and_then(Value::as_str) {
+                    let own = self.cell_types();
+                    if !own.is_empty() && !own.contains(&shape(cell)) {
+                        return Err(Unfit::Refuses(format!(
+                            "the example needs {cell} cells, the module makes {} (capability cell_types)",
+                            own.join(", ")
+                        )));
+                    }
+                    // With one kind of cells there is nothing to choose.
+                    if own.len() == 1 {
+                        unknown.retain(|k| k != "cell");
+                    }
+                }
                 if !unknown.is_empty() {
                     let m = format!(
                         "the example sets `{}` of the mesher, and the module has no such param",
@@ -687,6 +718,34 @@ mod tests {
         assert!(wrong.unwrap_err().contains("the reference is 23.91"));
         let other = module.compare(&p, &of("my_probe.energy", 1.0)).unwrap();
         assert!(other[0].contains("not compared"), "{other:?}");
+    }
+
+    /// A mesher that only makes quadrilaterals has no place in an example on
+    /// triangles, whether or not it has a param `cell`.
+    #[test]
+    fn cell_types_of_a_mesher_decide_which_examples_it_takes() {
+        let mesher = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/box_mesher");
+        let mut m = registry::load_module(&mesher, Origin::Builtin).unwrap();
+        m.id = fem_ids::ModuleId::new("mylab.quads");
+        m.manifest
+            .capabilities
+            .insert("cell_types".into(), json!(["quad4"]));
+        let mut without = m.clone();
+        let params = without.manifest.parameters.get_mut("properties");
+        params.unwrap().as_object_mut().unwrap().remove("cell");
+        for m in [&m, &without] {
+            let module = Module::new(m);
+            for (file, takes) in [("p1_quad.toml", true), ("p2_tri.toml", false)] {
+                let mut p = problem("E01_poisson", file);
+                match module.fill("E01_poisson/x", &mut p) {
+                    Ok(_) => assert!(takes, "{file}"),
+                    Err(Unfit::Refuses(why)) => {
+                        assert!(!takes && why.contains("cell_types"), "{file}: {why}");
+                    }
+                    Err(e) => panic!("{file}: {}", e.why()),
+                }
+            }
+        }
     }
 
     #[test]

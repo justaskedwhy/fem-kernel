@@ -51,7 +51,7 @@ List what you use in the manifest, and call it:
 ```toml
 [requires.services]
 "core.assemble.combination" = "^1"
-"core.assemble.rhs" = "^1"
+"core.assemble.force" = "^1"
 "core.linalg.solve" = "^1"
 "core.vector.combine" = "^1"
 ```
@@ -60,12 +60,49 @@ List what you use in the manifest, and call it:
 with ctx.batch() as b:
     a = b.core.assemble.combination([(1 / dt, "M"), (1.0, "K")])
     mass = b.core.assemble.combination([(1 / dt, "M")], mode="action", x=u)
-    rhs = b.core.vector.combine([(1.0, mass), (-1.0, b.core.assemble.rhs(t + dt))])
+    rhs = b.core.vector.combine([(1.0, mass), (1.0, b.core.assemble.force(t + dt))])
     b.core.linalg.solve(a, rhs, out=u_new)
 ```
 
 Inside a batch, a result can go into the next call before it is there. The whole batch is
 one message, which matters when steps are short.
+
+## Checkpoints
+
+`ctx.state` lives in the memory of the module. A run that goes on from a
+[checkpoint](../problem/time.md) with `--resume` starts the module again, so give back what it needs:
+
+```python
+@mod.checkpoint
+def checkpoint(ctx):
+    return {"rate": ctx.state["rate"]}
+
+
+@mod.restore
+def restore(ctx, data):
+    ctx.state["rate"] = data["rate"]
+```
+
+`checkpoint` returns numbers, texts, bytes, NumPy arrays, and lists, tuples and dicts of them;
+`restore` gets the same after `init`. Anything else, such as a function, cannot be saved: a warning
+names it and its type. Without the two functions, a run with `--resume` warns and names the keys of
+`ctx.state` that are lost. A solver needs neither, because it is set up again.
+
+## Types
+
+`fem new` writes the types of `ctx` and `call`, so an editor knows every input, param and service.
+`fem_sdk.typing` has a class for the call of each operation:
+
+```python
+from fem_sdk.typing import Ctx, SolveCall
+
+
+@mod.solve
+def solve(ctx: Ctx, call: SolveCall) -> dict[str, object]: ...
+```
+
+They are for [pyright](https://microsoft.github.io/pyright) or your editor. Nothing checks them at
+run time.
 
 ## Operators for weak forms
 

@@ -406,7 +406,7 @@ public:
     std::span<const double> constraints_rhs() const { return at("constraints/rhs").span<double>(); }
 };
 
-/// The time structure of the equations: sum of atoms and densities + rhs = 0 (D-033). Matrices and vectors are assembled through core.assemble.*, by operator name.
+/// The time structure of the equations: sum of atoms and densities = F(t, u) (D-033). Matrices and vectors are assembled through core.assemble.*, by operator name.
 class TimeSystem : public Object {
 public:
     TimeSystem() : Object("TimeSystem") {}

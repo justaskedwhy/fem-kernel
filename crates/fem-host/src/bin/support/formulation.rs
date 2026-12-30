@@ -158,6 +158,15 @@ pub fn run(a: &Allocator, c: &Call<'_>) -> Res<(serde_json::Value, Outs)> {
     if meta["out"] == "qp_state" && c.module == "test.counter" {
         return counted(a, &b);
     }
+    if c.module == "test.long" {
+        let new = long(&b)?;
+        if meta["out"] == "qp_state" {
+            let o = Make::new::<types::Field>(a, json!({"location": "qp", "name": "m"}));
+            let shape = [b.nc, b.nq, new.len() / b.nc / b.nq];
+            let o = o.f64("values", &shape, Unit::ONE, &new).done();
+            return Ok((json!({}), vec![("qp_state".into(), o)]));
+        }
+    }
     let matrix = meta["out"] == "matrix";
     let name = |k: usize| meta["arguments"][k]["field"].as_str().unwrap_or_default();
     let mut values = match (c.module, c.op) {
@@ -171,6 +180,7 @@ pub fn run(a: &Allocator, c: &Call<'_>) -> Res<(serde_json::Value, Outs)> {
         }
         ("test.dg", op) => Some(dg(&b, matrix, op == "local_facets")?),
         ("test.counter", _) => Some(counter(&b, matrix, meta["term"] == "dt")?),
+        ("test.long", _) => Some(heat(&b, matrix, false)?),
         (m, _) if m.starts_with("test.heat") => Some(heat(&b, matrix, meta["term"] == "dt")?),
         _ => None,
     };
@@ -273,6 +283,31 @@ fn heat(b: &Block<'_>, matrix: bool, dt: bool) -> Res<Vec<f64>> {
     }
     let g = b.coefficient("u", "grads")?;
     Ok(b.vector(|p, v| k[p] * dot([g[p * 2], g[p * 2 + 1]], v.g)))
+}
+
+/// The new values of `m`: number `k` of a point grows by `k dt` in a step.
+/// The old ones must then be `k t` at the time of the last solution.
+fn long(b: &Block<'_>) -> Res<Vec<f64>> {
+    let block = b.c.input("block")?;
+    let meta = block.meta();
+    let number = |k: &str| {
+        meta[k]
+            .as_f64()
+            .ok_or_else(|| fail(format!("no {k}: {meta}")))
+    };
+    let (t, dt, step) = (number("time")?, number("dt")?, number("step")?);
+    let mut m = b.c.numbers("block", "qp_state/m")?;
+    let n = m.len() / b.nc / b.nq;
+    for (i, m) in m.iter_mut().enumerate() {
+        let k = (i % n) as f64;
+        if (*m - k * (t - dt)).abs() > 1e-9 * (1.0 + k) || (step * dt - (t - dt)).abs() > 1e-9 {
+            return Err(fail(format!(
+                "m[{k}] = {m} at t = {t}, dt = {dt}, step {step}"
+            )));
+        }
+        *m += k * dt;
+    }
+    Ok(m)
 }
 
 /// dt(u) = 1 + n, where `n` counts the accepted steps at every quadrature

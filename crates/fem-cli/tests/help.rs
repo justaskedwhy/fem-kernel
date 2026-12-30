@@ -175,13 +175,14 @@ fn messages_of_a_problem_file() {
 /// `ELSEWHERE` with the test that sees it.
 #[test]
 fn every_warning_has_its_words() {
-    const ELSEWHERE: [(&str, &str); 15] = [
+    const ELSEWHERE: [(&str, &str); 17] = [
         ("form.compiler_fallback", "pipeline.rs"),
         ("form.finite_difference", "correctness.rs"),
         ("host.fallback", "correctness.rs"),
         ("host.lease_leak", "fem-host host.rs"),
         ("host.module_warning", "correctness.rs"),
         ("host.nesting_deep", "fem-host host.rs"),
+        ("host.reload_lost", "sdk/python test_kernel.py"),
         ("memory.high", "behaviour.rs"),
         ("nonlinear.round_off", "behaviour.rs"),
         ("registry.hash_changed", "tooling.rs"),
@@ -189,6 +190,7 @@ fn every_warning_has_its_words() {
         ("schema.deprecated", "tooling.rs"),
         ("schema.newer_minor", "tooling.rs"),
         ("store.high_usage", "fem-store tests.rs"),
+        ("store.state_not_saved", "sdk/python test_kernel.py"),
         ("time.coarse_dt", "coldtest.rs"),
         ("units.field_scaled", "coldtest.rs"),
     ];
@@ -260,6 +262,9 @@ fn every_warning_has_its_words() {
     std::fs::remove_file(p.path().join("runs/kept/results.h5")).unwrap();
     let o = fem(p.path(), &["run", "p.toml", "--resume", "kept"]);
     all += &String::from_utf8(o.stderr).unwrap();
+    for dir in [p.path().canonicalize().unwrap(), p.path().into()] {
+        all = all.replace(dir.to_str().unwrap(), "<project>");
+    }
     snapshot("warnings.txt", &all);
     for w in all.split("warning[").skip(1) {
         let own = w.split("\n\n").next().unwrap();

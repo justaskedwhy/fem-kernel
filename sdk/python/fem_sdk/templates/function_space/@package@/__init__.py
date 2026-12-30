@@ -1,12 +1,20 @@
-"""TODO: what this space does. For now: one dof per mesh node, as for linear elements."""
+"""TODO: what this space does. For now: one dof per mesh node, as for linear elements.
+
+It takes cells of any shape. For more than one dof per vertex, or dofs on edges, faces and
+in cells, number them by the `dofs_per_entity` of the elements and take [capabilities] and
+the check at the top of `build` along.
+"""
+
+from typing import Any
 
 from fem_sdk import FemError, Module, codes, pxf
+from fem_sdk.typing import BuildCall, Ctx
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.build
-def build(ctx, call):
+def build(ctx: Ctx, call: BuildCall) -> dict[str, Any]:
     """Numbers the global dofs.
 
     call.inputs.mesh: the mesh.

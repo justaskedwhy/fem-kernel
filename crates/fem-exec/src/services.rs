@@ -23,7 +23,7 @@ use fem_plan::units::Val;
 /// The names registered here.
 pub const NAMES: &[&str] = &[
     "core.assemble.matrix",
-    "core.assemble.rhs",
+    "core.assemble.force",
     "core.assemble.jacobian",
     "core.assemble.term",
     "core.assemble.action",
@@ -404,7 +404,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         }),
     )?;
     add(
-        "core.assemble.rhs",
+        "core.assemble.force",
         Box::new(|e, cx, a| {
             let sys = e.system()?;
             let u = opt_values(cx, &a["u"])?;
@@ -412,11 +412,13 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             e.time_operators(cx.host, &sys, t)?;
             let s = sys.clone();
             let raw = a["constraints"] == "none";
-            let y = e.par("assemble.rhs", move |ctx| match &s.rhs {
+            // The system keeps the rest f of its left side; the force is -f.
+            let mut y = e.par("assemble.force", move |ctx| match &s.rhs {
                 Some(op) if raw => s.raw_vector(ctx, op, At::new(t, u.as_deref())),
                 Some(op) => s.vector(ctx, op, At::new(t, u.as_deref())),
                 None => Ok(vec![0.0; s.n()]),
             })?;
+            y.iter_mut().for_each(|v| *v = 0.0 - *v);
             e.reply_vec(cx, &y, sys.forms.unit())
         }),
     )?;
@@ -639,7 +641,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
                 (true, false) => {
                     return Err(bad(
                         codes::BATCH_TYPE_MISMATCH,
-                        "with time derivatives core.nonlinear.solve needs terms, the matrices of the step with their factors, and b, what the step knows already: it solves sum c_k op_k u + f(t, u) + b = 0",
+                        "with time derivatives core.nonlinear.solve needs terms, the matrices of the step with their factors, and b, what the step knows already: it solves sum c_k op_k u + b = F(t, u), F being core.assemble.force",
                     ));
                 }
                 (false, true) => {

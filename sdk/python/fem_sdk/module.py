@@ -15,7 +15,7 @@ from typing import Any, TypeVar
 
 from pydantic import ValidationError
 
-from . import codes, logs, pxf
+from . import _state, codes, logs, pxf
 from ._params import check_params
 from ._version import KERNEL_API, SDK_VERSION
 from .ctx import Call, Ctx, Link, Params
@@ -121,11 +121,12 @@ class Module:
         return self._on("shutdown", fn)
 
     def checkpoint(self, fn: F) -> F:
-        """``fn(ctx)`` returns the module's private state as bytes or a dict (D-035)."""
+        """``fn(ctx)`` returns what ``fem run --resume`` needs of ``ctx.state``: numbers,
+        text, numpy arrays, bytes, or lists, tuples and dicts of them (D-035)."""
         return self._on("checkpoint", fn)
 
     def restore(self, fn: F) -> F:
-        """``fn(ctx, data)`` gets back what ``checkpoint`` returned."""
+        """``fn(ctx, data)`` gets back what ``checkpoint`` returned, after ``init``."""
         return self._on("restore", fn)
 
     def service(self, name: str) -> Callable[[F], F]:
@@ -183,7 +184,7 @@ class Module:
         out += [f"@mod.service({n!r})" for n in self._provided if n not in self._services]
         return out + [f"@mod.hook({n!r})" for n in self._hooked if n not in self._hooks]
 
-    def check(self) -> None:
+    def self_check(self) -> None:
         """Raises ``module.not_implemented`` when a required operation is missing."""
         if missing := self.missing():
             raise FemError(
@@ -194,7 +195,7 @@ class Module:
     def serve(self) -> None:
         """Answers the kernel until it says ``shutdown``. Started as T0 (with files
         instead of a socket) it answers the one call and returns."""
-        self.check()
+        self.self_check()
         from . import transport
 
         sock = transport.kernel_socket()
@@ -226,6 +227,9 @@ class Session:
         self.transport = transport
         threads = int(os.environ.get("FEM_THREADS") or 1)
         self.ctx = Ctx(link, module.id, threads)
+        # What ctx.state was like when `configure` and `init` were over: a run that
+        # goes on from a checkpoint calls both again.
+        self._made: dict[str, Any] = {}
 
     def handle(self, method: str, params: dict[str, Any]) -> Any:
         """Answers one request."""
@@ -267,6 +271,7 @@ class Session:
         fn = self.module._lifecycle.get("configure")
         if fn is not None:
             fn(self.ctx, self.ctx.params)
+        self._made = _state.prints(self.ctx.state)
         return {}
 
     def _shutdown(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -277,20 +282,32 @@ class Session:
         return {}
 
     def _checkpoint(self, params: dict[str, Any]) -> dict[str, Any]:
+        """``reload`` names the folder for ``ctx.state`` when this process is about to
+        be replaced by one with new code (development mode)."""
         fn = self.module._lifecycle.get("checkpoint")
+        answer: dict[str, Any] = {"data": None}
         data = fn(self.ctx) if fn is not None else None
         if isinstance(data, (bytes, bytearray)):
-            return {"base64": base64.b64encode(data).decode()}
-        return {"data": data}
+            answer = {"base64": base64.b64encode(data).decode()}
+        elif data is not None:
+            answer = {"data": _state.encode(data, "what it returns")}
+        if folder := params.get("reload"):
+            answer["state"] = _state.leave(self.ctx.state, self._made, Path(folder))
+        elif fn is None and (lost := _state.changed(self.ctx.state, self._made)):
+            answer["unsaved"] = lost
+        return answer
 
     def _restore(self, params: dict[str, Any]) -> dict[str, Any]:
         fn = self.module._lifecycle.get("restore")
-        data = params.get("data")
+        answer = {}
+        if folder := params.get("reload"):
+            answer["lost"] = _state.take_over(self.ctx.state, Path(folder))
+        data = _state.decode(params.get("data"))
         if "base64" in params:
             data = base64.b64decode(params["base64"])
         if fn is not None and data is not None:
             fn(self.ctx, data)
-        return {}
+        return answer
 
     # ----------------------------------------------------------- run
 
@@ -323,6 +340,8 @@ class Session:
             result = self._result(op, call, fn(self.ctx, call))
         finally:
             logs.current_call = None
+        if name == "init":
+            self._made = _state.prints(self.ctx.state)
         if self.ctx.wire.dev:
             self._warn_kept(call)
         return result

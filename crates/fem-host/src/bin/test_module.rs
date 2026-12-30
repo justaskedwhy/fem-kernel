@@ -432,9 +432,9 @@ fn run(
                 {"id": "r1", "method": "core.assemble.combination",
                  "params": {"terms": [[1.0, "M"], [dt, "K"]], "mode": "action", "x": r("x0")}},
                 {"id": "r2", "method": "core.assemble.action", "params": {"op": "M", "x": "$input:state"}},
-                {"id": "f", "method": "core.assemble.rhs", "params": {"t": t1, "u": r("x0")}},
+                {"id": "f", "method": "core.assemble.force", "params": {"t": t1, "u": r("x0")}},
                 {"id": "res", "method": "core.vector.combine",
-                 "params": {"terms": [[-1.0, r("r1")], [1.0, r("r2")], [-dt, r("f")]]}},
+                 "params": {"terms": [[-1.0, r("r1")], [1.0, r("r2")], [dt, r("f")]]}},
                 {"id": "a", "method": "core.assemble.combination", "params": {"terms": [[1.0, "M"], [dt, "K"]]}},
                 {"id": "d", "method": "core.linalg.solve", "params": {"a": r("a"), "b": r("res")}},
                 {"id": "x", "method": "core.vector.combine", "params": {"terms": [[1.0, r("x0")], [1.0, r("d")]]}},
@@ -447,6 +447,8 @@ fn run(
                     "params": {"op": "M", "x": r("x0")}});
                 l[3] = json!({"id": "f", "method": "core.assemble.jacobian",
                     "params": {"mode": "action", "t": t1, "u": r("x0"), "v": r("x0")}});
+                // On the left side, unlike the load.
+                l[4]["params"]["terms"][2] = json!([-dt, r("f")]);
                 l[5]["params"]["terms"] = json!([[1.0, "M"], [dt, r("j")]]);
                 l.insert(
                     5,

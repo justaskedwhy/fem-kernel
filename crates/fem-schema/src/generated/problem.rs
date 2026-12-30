@@ -54,7 +54,7 @@ pub struct Adapt {
 pub struct Bc {
     #[doc = "The unknown it is for"]
     pub field: ::std::string::String,
-    #[doc = "Names of boundary parts, as the mesh calls them"]
+    #[doc = "Boundary parts, by the name or the number that the mesh gives them"]
     pub on: BcOn,
     #[doc = "Parameters of the bc module"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
@@ -81,7 +81,7 @@ pub struct Bc {
     )]
     pub value: ::std::option::Option<Value>,
 }
-#[doc = "Names of boundary parts, as the mesh calls them"]
+#[doc = "Boundary parts, by the name or the number that the mesh gives them"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -96,11 +96,47 @@ pub struct Bc {
 #[serde(untagged)]
 pub enum BcOn {
     String(::std::string::String),
-    Array(::std::vec::Vec<::std::string::String>),
+    Integer(i64),
+    Array(::std::vec::Vec<BcOnArrayItem>),
 }
-impl ::std::convert::From<::std::vec::Vec<::std::string::String>> for BcOn {
-    fn from(value: ::std::vec::Vec<::std::string::String>) -> Self {
+impl ::std::convert::From<i64> for BcOn {
+    fn from(value: i64) -> Self {
+        Self::Integer(value)
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<BcOnArrayItem>> for BcOn {
+    fn from(value: ::std::vec::Vec<BcOnArrayItem>) -> Self {
         Self::Array(value)
+    }
+}
+#[doc = "`BcOnArrayItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(untagged)]
+pub enum BcOnArrayItem {
+    Integer(i64),
+    String(::std::string::String),
+}
+impl ::std::convert::From<i64> for BcOnArrayItem {
+    fn from(value: i64) -> Self {
+        Self::Integer(value)
+    }
+}
+impl ::std::fmt::Display for BcOnArrayItem {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match self {
+            Self::Integer(x) => x.fmt(f),
+            Self::String(x) => x.fmt(f),
+        }
     }
 }
 #[doc = "Checkpoints (D-035)"]
@@ -154,7 +190,7 @@ pub struct Constraint {
     pub kind: ConstraintKind,
     #[doc = "periodic: pairs of boundary tags; the unknowns on the second equal those on the first"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
-    pub pairs: ::std::vec::Vec<[::std::string::String; 2usize]>,
+    pub pairs: ::std::vec::Vec<[ConstraintPairsItemItem; 2usize]>,
 }
 #[doc = "Only periodic so far"]
 #[derive(
@@ -208,6 +244,36 @@ impl ::std::str::FromStr for ConstraintKind {
             "multipoint" => Ok(Self::Multipoint),
             "linear" => Ok(Self::Linear),
             _ => Err("invalid value".into()),
+        }
+    }
+}
+#[doc = "`ConstraintPairsItemItem`"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(untagged)]
+pub enum ConstraintPairsItemItem {
+    Integer(i64),
+    String(::std::string::String),
+}
+impl ::std::convert::From<i64> for ConstraintPairsItemItem {
+    fn from(value: i64) -> Self {
+        Self::Integer(value)
+    }
+}
+impl ::std::fmt::Display for ConstraintPairsItemItem {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match self {
+            Self::Integer(x) => x.fmt(f),
+            Self::String(x) => x.fmt(f),
         }
     }
 }

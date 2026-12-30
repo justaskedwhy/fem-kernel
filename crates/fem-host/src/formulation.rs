@@ -249,6 +249,10 @@ impl ModuleKernel {
             "arguments": args.into_iter().flatten().collect::<Vec<Value>>(),
             "coefficients": names.filter(mine).collect::<Vec<_>>(),
         });
+        if let Some(s) = self.host.step() {
+            meta["dt"] = json!(s.since(b.time));
+            meta["step"] = json!(s.step);
+        }
         let alloc = &self.host.allocator_for(self.id);
         let b0 = if facets {
             meta["interior"] = json!(b.minus.is_some());

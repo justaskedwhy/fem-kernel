@@ -173,6 +173,31 @@ FEM_TEST(meshes_of_the_fixture_pack) {
     }
 }
 
+// One number has no axis of its own in what the kernel sends, and it says which term it
+// wants, at which time.
+FEM_TEST(a_batch_has_the_shapes_of_the_kernel) {
+    using namespace fem::testing;
+    fixtures::BatchOptions o;
+    o.coefficients["k"] = [](std::array<double, 3>) { return std::vector<double>{2.0}; };
+    o.coefficients["f"] = [](std::array<double, 3> x) { return std::vector<double>{x[0], x[1], 1.0}; };
+    o.state["a"] = {1.5};
+    o.state["m"] = {1, 2, 3, 4, 5, 6};
+    const auto plain = fixtures::cell_batch("square_quad", 1, o);
+    FEM_CHECK(plain.term() == "rest" && !plain.dt() && !plain.step());
+    o.term = "dt";
+    o.time = 0.4;
+    o.dt = 0.1;
+    o.step = 3;
+    const auto b = fixtures::cell_batch("square_quad", 1, o);
+    FEM_CHECK(b.term() == "dt" && b.time() == 0.4 && b.dt() == 0.1 && b.step() == 3);
+    const auto rank = [&](const char* name) { return b.arrays().at(name).shape().size(); };
+    FEM_CHECK(rank("coefficients/k/values") == 2 && rank("coefficients/k/grads") == 3);
+    FEM_CHECK(rank("coefficients/f/values") == 3 && rank("coefficients/f/grads") == 4);
+    FEM_CHECK(rank("qp_state/a") == 2 && rank("qp_state/m") == 3);
+    near(b.qp_state("a")(0, 1, 0), 1.5, 0.0);
+    near(b.qp_state("m")(0, 1, 5), 6.0, 0.0);
+}
+
 FEM_TEST(near_finds_the_worst_entry) {
     using fem::testing::near;
     near({1.0, 2.0}, {1.0, 2.0 + 1e-9}, 1e-8);

@@ -1,4 +1,4 @@
-//! `fem.ref.bdf`: backward Euler and BDF2 for `M u' + K u + f(t, u) = 0`.
+//! `fem.ref.bdf`: backward Euler and BDF2 for `M u' + K u = F(t, u)`.
 //!
 //! BDF2 takes steps of any size. Its first step is a backward Euler step,
 //! which does not lower the order. Adaptive steps compare the solution
@@ -124,7 +124,7 @@ impl Bdf {
             }
         };
 
-        // M (a0 x + base) / dt + K x + f(t1, x) = 0.
+        // M (a0 x + base) / dt + K x - F(t1, x) = 0.
         let mut x = constrain(cx, &guess, t1, 0)?;
         let mut done = false;
         for _ in 0..self.newton.max {

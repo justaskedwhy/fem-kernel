@@ -343,8 +343,9 @@ fn continuous(cx: &mut Ctx) -> R {
         }
         let u = conforming(&m.space, numbers(m.space.num_dofs()));
         seen += 1;
-        within(jump(&m.space, &u, Trace::Full)?, tol, || {
-            format!("{}: the jump between neighbours", m.name)
+        let jump = jump(&m.space, &u, Trace::Full)?;
+        within(jump.off, tol, || {
+            format!("{}: a jump between two cells: {}", m.name, jump.at)
         })?;
     }
     done(cx, all);

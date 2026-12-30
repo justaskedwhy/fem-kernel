@@ -1,5 +1,6 @@
 //! Python: pydantic v2 models, `ctx.core.*`, codes and decorators.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use serde_json::Value;
@@ -402,6 +403,20 @@ fn service_method(o: &mut String, s: &Service) {
             false => format!("{}: {h} | None = None", safe(&a.field.name)),
         });
     }
+    // The type of the answer follows from `mode`.
+    if let Some(at) = sig.iter().position(|a| a.starts_with("mode: "))
+        && answer_hint(&s.answer) == "CsrMatrix | Vector"
+    {
+        for (mode, answer) in [
+            ("Literal[\"matrix\"] | None = None", "CsrMatrix"),
+            ("Literal[\"action\"]", "Vector"),
+        ] {
+            let mut sig = sig.clone();
+            sig[at] = format!("mode: {mode}");
+            let (verb, sig) = (safe(&s.verb), sig.join(", "));
+            writeln!(o, "\n    @overload\n    def {verb}({sig}) -> {answer}: ...").unwrap();
+        }
+    }
     writeln!(
         o,
         "\n    def {}({}) -> {}:",
@@ -440,7 +455,7 @@ fn services(s: &Schemas) -> String {
         "msg/services/core/1.0.json",
         "The kernel's core services, typed: `ctx.core.<object>.<verb>(...)`.\n\nIn a batch (`with ctx.batch() as b`) `b.core` has the same methods, and each\nreturns a placeholder until the block ends (D-100).\n",
     );
-    o.push_str("from __future__ import annotations\n\nfrom collections.abc import Callable, Mapping, Sequence\nfrom typing import Any, Literal, NamedTuple, Union\n\nimport numpy as np\n\nfrom .msg import core as m\nfrom .pxf import CsrMatrix, EigenResult, PxfObject, Vector\n\n#: A kernel vector, an array inside kernel memory, or any other array (copied once).\nVectorLike = Union[Vector, np.ndarray]\n\n\nclass Service(NamedTuple):\n    \"\"\"How to check one service's params and read its answer.\"\"\"\n\n    params: Any\n    result: Any\n    #: nothing, object, maybe_object, scalar, numbers, handle or struct\n    answer: str\n    returns: str | None\n    #: argument = type of kernel object it takes\n    objects: Mapping[str, str]\n\n\nSERVICES: dict[str, Service] = {\n");
+    o.push_str("from __future__ import annotations\n\nfrom collections.abc import Callable, Mapping, Sequence\nfrom typing import Any, Literal, NamedTuple, Union, overload\n\nimport numpy as np\n\nfrom .msg import core as m\nfrom .pxf import CsrMatrix, EigenResult, PxfObject, Vector\n\n#: A kernel vector, an array inside kernel memory, or any other array (copied once).\nVectorLike = Union[Vector, np.ndarray]\n\n\nclass Service(NamedTuple):\n    \"\"\"How to check one service's params and read its answer.\"\"\"\n\n    params: Any\n    result: Any\n    #: nothing, object, maybe_object, scalar, numbers, handle or struct\n    answer: str\n    returns: str | None\n    #: argument = type of kernel object it takes\n    objects: Mapping[str, str]\n\n\nSERVICES: dict[str, Service] = {\n");
     for v in &s.services {
         let (kind, returns) = match &v.answer {
             Answer::Nothing => ("nothing", None),
@@ -727,6 +742,141 @@ fn hooks(s: &Schemas) -> String {
     o
 }
 
+/// `fem_sdk.typing`: a class for the call of every operation, for editors and
+/// type checkers. Nothing is made of them when a module runs.
+fn typing(s: &Schemas) -> String {
+    let mut o = header(
+        "iface/*/1.toml and hook/*/1.toml",
+        "Types for editors and type checkers.\n\n>>> from fem_sdk.typing import Ctx, StepCall, StepResult\n>>> def step(ctx: Ctx, call: StepCall) -> StepResult: ...\n\nEvery operation has a class for its ``call``, with the types of its params, inputs and\noutputs. They only say what is there: at run time every call is a :class:`fem_sdk.Call`.",
+    );
+    o.push_str("from __future__ import annotations\n\nfrom typing import Any\n\nimport numpy as np\n\nfrom . import pxf\nfrom .ctx import Call, Ctx, Inputs, Outputs, Params, State\nfrom .msg._base import StepResult\nfrom .pxf import CsrMatrix, PxfObject, Vector\nfrom .services import VectorLike\n");
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for op in s.interfaces.iter().flat_map(|i| &i.operations) {
+        *count.entry(&op.name).or_default() += 1;
+    }
+    let mut all: Vec<String> = [
+        "Call",
+        "CsrMatrix",
+        "Ctx",
+        "Inputs",
+        "Outputs",
+        "Params",
+        "PxfObject",
+        "State",
+        "StepResult",
+        "Vector",
+        "VectorLike",
+    ]
+    .map(String::from)
+    .to_vec();
+    let mut one = |name: String, of: &str, op: &Operation| {
+        call_class(&mut o, &name, of, op);
+        all.push(format!("{name}Call"));
+    };
+    for i in &s.interfaces {
+        for op in &i.operations {
+            // `run` alone does not say of what.
+            let name = match count[op.name.as_str()] {
+                1 => camel(&op.name),
+                _ => camel(&format!("{}_{}", i.ty, op.name)),
+            };
+            one(name, &format!("``{}`` of a {} module", op.name, i.ty), op);
+        }
+    }
+    for h in &s.hooks {
+        let id = h.id.split('/').next().unwrap_or(&h.id);
+        one(camel(id), &format!("the hook ``{id}``"), &h.operation);
+    }
+    all.sort();
+    o.push_str("\n\n__all__ = [\n");
+    for n in all {
+        writeln!(o, "    {},", quoted(&n)).unwrap();
+    }
+    o.push_str("]\n");
+    o
+}
+
+fn call_class(o: &mut String, name: &str, of: &str, op: &Operation) {
+    let port = |p: &Port, output: bool| {
+        let one = |t: &String| match t.as_str() {
+            "Params" | "Scalars" => "dict[str, Any]".to_string(),
+            "FileList" => "list[str]".into(),
+            "StepResult" => "StepResult".into(),
+            "ObjRef" => "PxfObject".into(),
+            "Vector" if output => "np.ndarray".into(),
+            t => format!("pxf.{t}"),
+        };
+        let mut t = p.types.iter().map(one).collect::<Vec<_>>().join(" | ");
+        if p.list {
+            t = format!("list[{t}]");
+        }
+        // An optional output is there once the module has set it.
+        match p.optional && !output {
+            true => format!("{t} | None"),
+            false => t,
+        }
+    };
+    let ports = |o: &mut String, base: &str, list: &[Port]| {
+        let output = base == "Outputs";
+        writeln!(
+            o,
+            "\n\nclass {name}{base}({base}):\n    \"\"\"The {} of {of}.\"\"\"\n",
+            base.to_lowercase()
+        )
+        .unwrap();
+        for p in list {
+            writeln!(o, "    {}: {}", safe(&p.name), port(p, output)).unwrap();
+            if output && p.name == "state_new" {
+                o.push_str("    u_new: np.ndarray\n    v_new: np.ndarray\n    a_new: np.ndarray\n");
+            }
+        }
+    };
+    if !op.inputs.is_empty() {
+        ports(o, "Inputs", &op.inputs);
+    }
+    if !op.outputs.is_empty() {
+        ports(o, "Outputs", &op.outputs);
+    }
+    writeln!(
+        o,
+        "\n\nclass {name}Call(Call):\n    \"\"\"The call of {of}.\"\"\"\n"
+    )
+    .unwrap();
+    for (n, t) in &op.params {
+        // `call.out` is the outputs.
+        if n == "out" {
+            continue;
+        }
+        let (t, optional) = match t.strip_suffix('?') {
+            Some(t) => (t, " | None"),
+            None => (t.as_str(), ""),
+        };
+        let (t, list) = match t.strip_suffix("[]") {
+            Some(t) => (t, true),
+            None => (t, false),
+        };
+        let t = match t {
+            "number" => "float",
+            "int" => "int",
+            "string" => "str",
+            "bool" => "bool",
+            "object" => "dict[str, Any]",
+            _ => "Any",
+        };
+        match list {
+            true => writeln!(o, "    {}: list[{t}]{optional}", safe(n)),
+            false => writeln!(o, "    {}: {t}{optional}", safe(n)),
+        }
+        .unwrap();
+    }
+    if !op.inputs.is_empty() {
+        writeln!(o, "    inputs: {name}Inputs").unwrap();
+    }
+    if !op.outputs.is_empty() {
+        writeln!(o, "    out: {name}Outputs").unwrap();
+    }
+}
+
 fn decorators(i: &Interface) -> String {
     let mut o = header(
         &format!("iface/{}/1.toml", i.ty),
@@ -819,6 +969,7 @@ pub fn files(s: &Schemas) -> Result<Vec<(String, String)>, String> {
         ("codes.py".to_string(), codes(s)),
         ("services.py".into(), services(s)),
         ("hooks.py".into(), hooks(s)),
+        ("typing.py".into(), typing(s)),
         ("_pxf_types.py".into(), pxf_specs(&s.pxf)),
     ];
     for m in &s.modules {

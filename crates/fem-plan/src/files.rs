@@ -133,8 +133,9 @@ impl FileSource {
         if len == 0 || matches!(meta.dtype, DType::C64 | DType::C128) {
             return Err(format!("{label} must hold real numbers"));
         }
-        let side =
-            |n: usize| u8::try_from(n).map_err(|_| format!("{label}: {n} columns; at most 255"));
+        let side = |n: usize| {
+            u32::try_from(n).map_err(|_| format!("{label}: {n} columns; at most {}", u32::MAX))
+        };
         let shape = match (&meta.shape[..], place) {
             (_, Place::Dofs) | ([_], _) => Shape::Scalar,
             (&[_, c], _) => {

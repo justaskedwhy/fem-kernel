@@ -753,13 +753,19 @@
               "type": "string"
             },
             {
+              "type": "integer"
+            },
+            {
               "type": "array",
               "items": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "integer"
+                ]
               }
             }
           ],
-          "description": "Names of boundary parts, as the mesh calls them"
+          "description": "Boundary parts, by the name or the number that the mesh gives them"
         },
         "value": {
           "$ref": "#/$defs/Value",
@@ -801,7 +807,10 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": [
+                "string",
+                "integer"
+              ]
             },
             "minItems": 2,
             "maxItems": 2

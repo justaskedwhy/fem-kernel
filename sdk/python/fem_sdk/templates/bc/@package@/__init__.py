@@ -1,13 +1,16 @@
 """TODO: the boundary condition. For now: u = rate * t."""
 
+from typing import Any
+
 import numpy as np
 from fem_sdk import Module
+from fem_sdk.typing import Ctx, ValuesCall
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.values
-def values(ctx, call):
+def values(ctx: Ctx, call: ValuesCall) -> dict[str, Any]:
     """The prescribed values.
 
     call.t: the time.

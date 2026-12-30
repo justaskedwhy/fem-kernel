@@ -15,10 +15,10 @@ use = "mylab.my_postprocessor@^0.1"
 
 ### `run`
 
-Called for every field at every output time. scalars go to run.json and to [expect]; indicator is an error per cell, for refinement.
+Called for every field at every output time. scalars go to run.json and to [expect], and scalar_units may give the unit of each by its name, for people; indicator is an error per cell, for refinement.
 
 - Inputs: `mesh: Mesh`, `solution: Solution`, `space: DofMap?`
-- Outputs: `fields: Field[]`, `indicator: ErrorIndicator?`, `scalars: Scalars`
+- Outputs: `fields: Field[]`, `indicator: ErrorIndicator?`, `scalar_units: Params?`, `scalars: Scalars`
 
 A `?` marks what may be missing, `[]` a list, and `|` a choice. Next to these, every module answers `configure` with the params of its slot; the SDKs do that.
 
@@ -48,14 +48,17 @@ What `fem new --lang python postprocessor mylab.my_postprocessor` starts with. I
 ```python
 """TODO: what is computed from the solution. For now: its extremes, and cell numbers."""
 
+from typing import Any
+
 import numpy as np
 from fem_sdk import Module, pxf
+from fem_sdk.typing import Ctx, PostprocessorRunCall
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.run
-def run(ctx, call):
+def run(ctx: Ctx, call: PostprocessorRunCall) -> dict[str, Any]:
     """Called for every field at every output time.
 
     call.inputs.solution: the dofs. call.inputs.mesh: the mesh.
@@ -64,7 +67,9 @@ def run(ctx, call):
     an error per cell, for modules that drive refinement.
     """
     u = np.asarray(call.inputs.solution)
-    cells = sum(len(b.connectivity) for b in call.inputs.mesh.blocks)
+    # Polygons have no table of this kind, but arrays of their own in the mesh.
+    tables = [b.connectivity for b in call.inputs.mesh.blocks]
+    cells = sum(len(t) for t in tables if t is not None)
     # TODO: your quantities.
     number = pxf.Field(np.arange(cells, dtype=float), {"name": "number", "location": "cell"}, "1")
     return {"fields": [number], "scalars": {"min": float(u.min()), "max": float(u.max())}}

@@ -10,9 +10,9 @@ const InterfaceSpec& spec() {
         "mesher",
         "mesher/1.0",
         {
-            {"generate", true, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"mesh", "Mesh", false, false, true}, {"refcells", "RefCell", true, true, true}}, {}},
-            {"count", false, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"count", "Params", false, false, false}}, {}},
-            {"check", false, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"mesh", "Params", false, true, false}, {"problems", "Params", false, false, false}}, {}},
+            {"generate", true, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"mesh", "Mesh", false, false, true}, {"refcells", "RefCell", true, true, true}}, {{"length_unit", "string"}}},
+            {"count", false, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"count", "Params", false, false, false}}, {{"length_unit", "string"}}},
+            {"check", false, {{"files", "Params", false, true, false}, {"geometry", "Params", false, false, false}}, {{"mesh", "Params", false, true, false}, {"problems", "Params", false, false, false}}, {{"length_unit", "string"}}},
         }};
     return s;
 }

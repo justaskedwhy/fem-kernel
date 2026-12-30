@@ -3047,6 +3047,8 @@ pub mod warnings {
     pub const HOST_MODULE_WARNING: ErrorCode = ErrorCode("host.module_warning");
     /// Service nesting reached three quarters of the limit
     pub const HOST_NESTING_DEEP: ErrorCode = ErrorCode("host.nesting_deep");
+    /// A module was started again in development mode and something could not be brought over
+    pub const HOST_RELOAD_LOST: ErrorCode = ErrorCode("host.reload_lost");
     /// A linalg module failed and its fallback took over
     pub const LINALG_FALLBACK: ErrorCode = ErrorCode("linalg.fallback");
     /// A symmetric matrix is not positive definite, so the solver took a method for general matrices
@@ -3075,6 +3077,8 @@ pub mod warnings {
     pub const PLAN_UNCHECKED_PARAMS: ErrorCode = ErrorCode("plan.unchecked_params");
     /// A module's content hash changed since the last run of this problem
     pub const REGISTRY_HASH_CHANGED: ErrorCode = ErrorCode("registry.hash_changed");
+    /// A module of --module-dir is used in place of the installed one with the same id
+    pub const REGISTRY_ID_HIDDEN: ErrorCode = ErrorCode("registry.id_hidden");
     /// The conformance record is from an older major version of the suites
     pub const REGISTRY_SUITE_OUTDATED: ErrorCode = ErrorCode("registry.suite_outdated");
     /// Dev-mode module run without a lock entry
@@ -3089,6 +3093,8 @@ pub mod warnings {
     pub const STORE_RESUME_OUTPUTS: ErrorCode = ErrorCode("store.resume_outputs");
     /// Objects are being spilled to disk
     pub const STORE_SPILLING: ErrorCode = ErrorCode("store.spilling");
+    /// A module kept something between calls that is not in the checkpoint the run goes on from
+    pub const STORE_STATE_NOT_SAVED: ErrorCode = ErrorCode("store.state_not_saved");
     /// Fewer than ten steps to a period of the motion
     pub const TIME_COARSE_DT: ErrorCode = ErrorCode("time.coarse_dt");
     /// A field is declared in another unit than the problem's own, in which its values and results are
@@ -3223,6 +3229,25 @@ pub const WARNINGS: &[CatalogEntry] = &[
             after: "",
             related: &["host.nesting_depth"],
             details: &["chain: the calls, the first one first"],
+        },
+    },
+    CatalogEntry {
+        code: warnings::HOST_RELOAD_LOST,
+        category: None,
+        meaning: "A module was started again in development mode and something could not be brought over",
+        from: "D-023",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "The new code lacks an operation or a param the running problem uses",
+                "Something in ctx.state cannot be written to a file, an open file or the factors of a solver say",
+                "A class of an object in ctx.state is no longer in the code",
+            ],
+            fix: "Put back what the message names, or start the run again. Make in init what cannot be written to a file.",
+            before: "",
+            after: "",
+            related: &["host.module_warning"],
+            details: &[],
         },
     },
     CatalogEntry {
@@ -3467,6 +3492,23 @@ pub const WARNINGS: &[CatalogEntry] = &[
         },
     },
     CatalogEntry {
+        code: warnings::REGISTRY_ID_HIDDEN,
+        category: None,
+        meaning: "A module of --module-dir is used in place of the installed one with the same id",
+        from: "D-105",
+        level: Level::Info,
+        explain: Explain {
+            causes: &[
+                "You go on working on a module in its own folder after `fem modules add` copied it into the project",
+            ],
+            fix: "Nothing to do. Leave out --module-dir to run the installed one.",
+            before: "",
+            after: "",
+            related: &["registry.id_duplicate"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
         code: warnings::REGISTRY_SUITE_OUTDATED,
         category: None,
         meaning: "The conformance record is from an older major version of the suites",
@@ -3571,6 +3613,23 @@ pub const WARNINGS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &["store.high_usage"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::STORE_STATE_NOT_SAVED,
+        category: None,
+        meaning: "A module kept something between calls that is not in the checkpoint the run goes on from",
+        from: "D-102",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "A module keeps something from step to step, in ctx.state say, and has no checkpoint and restore functions",
+            ],
+            fix: "Give the module both: checkpoint returns what the next step needs, and restore, which is called after init, puts it back. Until then the resumed run may differ a little from one without a stop.",
+            before: "",
+            after: "",
+            related: &["store.checkpoint"],
             details: &[],
         },
     },

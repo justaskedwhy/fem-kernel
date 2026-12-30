@@ -250,7 +250,7 @@ fn tags(cx: &mut Ctx) -> R {
                 used.extend(t.to_vec::<i32>()?);
             }
         }
-        for (id, name) in mesh.tag_names() {
+        for (id, name) in mesh.tag_names(true).iter().chain(mesh.tag_names(false)) {
             ensure(used.contains(id), || {
                 format!("the tag {name} ({id}) is on no cell and no facet")
             })?;

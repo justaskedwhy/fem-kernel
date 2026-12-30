@@ -241,8 +241,10 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "store.high_usage"            = { from = "D-066", meaning = "Memory use above the warning threshold, or growing like a leak" }
 "store.spilling"              = { level = "info", from = "D-079", meaning = "Objects are being spilled to disk" }
 "store.resume_outputs"        = { from = "D-102", meaning = "The run resumed from has no results.h5; its earlier outputs are missing in the new run" }
+"store.state_not_saved"       = { from = "D-102", meaning = "A module kept something between calls that is not in the checkpoint the run goes on from" }
 "host.lease_leak"             = { from = "D-107", meaning = "Leases still held at call end were ended by the kernel" }
 "host.module_warning"         = { from = "D-096", meaning = "A warning a module gave with its result" }
+"host.reload_lost"            = { from = "D-023", meaning = "A module was started again in development mode and something could not be brought over" }
 "host.fallback"               = { from = "D-104", meaning = "A module failed and the fallback of its slot took over" }
 "form.compiler_fallback"      = { from = "D-030", meaning = "Compiled kernel rejected; reference evaluator used" }
 "form.unused_coefficient"     = { from = "D-141", meaning = "An entry of [coefficients] that no equation uses" }
@@ -250,6 +252,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "form.finite_difference"      = { from = "D-086", meaning = "An opaque operator's derivative uses finite differences" }
 "mesh.topology_jit"           = { level = "info", from = "D-077", meaning = "Topology not declared, built during the run" }
 "registry.unpinned"           = { from = "D-105", meaning = "Dev-mode module run without a lock entry" }
+"registry.id_hidden"          = { level = "info", from = "D-105", meaning = "A module of --module-dir is used in place of the installed one with the same id" }
 "registry.hash_changed"       = { from = "D-105", meaning = "A module's content hash changed since the last run of this problem" }
 "registry.suite_outdated"     = { from = "D-116", meaning = "The conformance record is from an older major version of the suites" }
 "host.nesting_deep"           = { from = "D-098", meaning = "Service nesting reached three quarters of the limit" }
@@ -1334,6 +1337,21 @@ after = '''
 E = "210 GPa"
 '''
 related = ["linalg.breakdown", "linalg.singular"]
+
+[explain."registry.id_hidden"]
+causes = ["You go on working on a module in its own folder after `fem modules add` copied it into the project"]
+fix = "Nothing to do. Leave out --module-dir to run the installed one."
+related = ["registry.id_duplicate"]
+
+[explain."store.state_not_saved"]
+causes = ["A module keeps something from step to step, in ctx.state say, and has no checkpoint and restore functions"]
+fix = "Give the module both: checkpoint returns what the next step needs, and restore, which is called after init, puts it back. Until then the resumed run may differ a little from one without a stop."
+related = ["store.checkpoint"]
+
+[explain."host.reload_lost"]
+causes = ["The new code lacks an operation or a param the running problem uses", "Something in ctx.state cannot be written to a file, an open file or the factors of a solver say", "A class of an object in ctx.state is no longer in the code"]
+fix = "Put back what the message names, or start the run again. Make in init what cannot be written to a file."
+related = ["host.module_warning"]
 
 [explain."form.unused_coefficient"]
 causes = ["A term was forgotten in the weak form, or taken out of it", "The form uses another name for the same thing"]

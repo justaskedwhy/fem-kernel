@@ -122,7 +122,7 @@ error[plan.module_missing]: no mesher chosen
    [mesher]
    use = "fem.ref.box_mesher@^1"
    params = { cells = 1 }   # TODO: values of your own
- = fem.ref.box_mesher also takes cell: tri | quad | tet | hex
+ = fem.ref.box_mesher also takes cell: tri | quad | tet | hex | tri3 | quad4 | tet4 | hex8
  = takes the keys of your [geometry] (shape): fem.ref.box_mesher
  = installed mesher modules: fem.ref.box_mesher, fem.ref.gmsh
  = see: fem explain plan.module_missing

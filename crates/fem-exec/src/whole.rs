@@ -165,6 +165,11 @@ impl Whole {
             .param("out", json!(port))
             .param("fields", self.fields.clone())
             .output(port, ty);
+        if let Some(s) = self.host.step() {
+            spec = spec
+                .param("dt", json!(s.since(at.t)))
+                .param("step", json!(s.step));
+        }
         spec.inputs.clone_from(&self.inputs);
         if let Some(u) = at.u {
             let u = fem_host::plugs::vector(self.host.allocator(), u)?;

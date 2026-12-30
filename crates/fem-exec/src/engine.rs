@@ -512,13 +512,16 @@ impl Engine {
         let Some(s) = g.get_mut(slot) else {
             return;
         };
-        // A mixed problem may have such a diagonal by its nature.
+        // The matrix of several fields, such as velocity and pressure, may be
+        // indefinite by its nature: that the solver tried a method for others
+        // first is then its own affair, unless the user asked for the method.
         let mixed = || {
             let sys = self.sys.read().unwrap_or_else(|e| e.into_inner());
             sys.as_ref().is_some_and(|s| s.fields.len() > 1)
         };
-        let tried = report["fell_back"] == true;
-        if report["not_positive_definite"] == true && (tried || !mixed()) {
+        let method = s.params.get("method").and_then(Value::as_str);
+        let asked = matches!(method, Some("cholesky" | "cg"));
+        if report["not_positive_definite"] == true && (asked || !mixed()) {
             s.indefinite += 1;
             // Once for a run: report.json counts the others.
             if s.indefinite == 1 {

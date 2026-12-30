@@ -209,7 +209,8 @@ impl Module for Probe {
         }
         let mesh = cx.input("mesh")?;
         let space = cx.input("space")?;
-        let u = cx.input("solution")?.f64("values")?;
+        let solution = cx.input("solution")?;
+        let u = solution.f64("values")?;
         let field = cx.param("field").as_str().unwrap_or("u");
         let number = |m: &Value| m.as_u64().unwrap_or(1) as usize;
         let (dim, gdim) = (number(&mesh.meta()["dim"]), number(&mesh.meta()["gdim"]));
@@ -232,6 +233,8 @@ impl Module for Probe {
         let blocks = blocks(mesh)?;
         let dofs = CellDofs::read(space)?;
         let mut scalars = Map::new();
+        let mut units = Map::new();
+        let unit = solution.unit("values").filter(|u| *u != "1");
         for (k, p) in self.points.iter().enumerate() {
             if p.len() != gdim {
                 return Err(bad_param(
@@ -260,10 +263,15 @@ impl Module for Probe {
                     1 => format!("{field}[{k}]"),
                     _ => format!("{field}[{k}][{s}]"),
                 };
+                if let Some(u) = unit {
+                    units.insert(name.clone(), json!(u));
+                }
                 scalars.insert(name, json!(v));
             }
         }
-        Ok(Reply::new().value("scalars", Value::Object(scalars)))
+        Ok(Reply::new()
+            .value("scalars", Value::Object(scalars))
+            .value("scalar_units", Value::Object(units)))
     }
 }
 

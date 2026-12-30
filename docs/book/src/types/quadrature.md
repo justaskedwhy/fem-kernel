@@ -50,8 +50,11 @@ What `fem new --lang python quadrature mylab.my_quadrature` starts with. It work
 ```python
 """TODO: what these rules are. For now: Gauss points, squeezed for triangles and tets."""
 
+from typing import Any
+
 import numpy as np
 from fem_sdk import FemError, Module, codes, pxf
+from fem_sdk.typing import Ctx, RuleCall
 
 mod = Module.from_manifest(__file__)
 
@@ -65,14 +68,14 @@ CELLS = {
 }
 
 
-def gauss(n):
+def gauss(n: int) -> tuple[np.ndarray, np.ndarray]:
     """n points and weights on [0, 1], exact up to degree 2n - 1."""
     x, w = np.polynomial.legendre.leggauss(n)
     return (x + 1) / 2, w / 2
 
 
 @mod.rule
-def rule(ctx, call):
+def rule(ctx: Ctx, call: RuleCall) -> dict[str, Any]:
     """A quadrature rule on the reference cell.
 
     call.cell_type: such as "tri", with the corners (0,0) (1,0) (0,1).

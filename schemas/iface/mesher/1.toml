@@ -14,6 +14,7 @@ checks = [
 name     = "generate"
 required = true
 summary  = "geometry is the [geometry] table as JSON; file paths are absolute and checked at plan time (D-097). length_unit, a parameter of every operation, is the problem's unit of length: a mesh may be in any other, the kernel scales it (D-159)"
+params   = { length_unit = "string?" }
 inputs   = { geometry = "Params", files = "Params?" }
 outputs  = { mesh = "Mesh", refcells = "RefCell[]?" }
 services = ["core.memory.alloc"]
@@ -22,6 +23,7 @@ services = ["core.memory.alloc"]
 name     = "count"
 required = false
 summary  = "The size of the mesh without making it, for the memory estimate of fem check: { cells = { tri6 = 1200 }, nodes = 2500 }. Asked for while planning, with the capability counts"
+params   = { length_unit = "string?" }
 inputs   = { geometry = "Params", files = "Params?" }
 outputs  = { count = "Params" }
 
@@ -29,6 +31,7 @@ outputs  = { count = "Params" }
 name     = "check"
 required = false
 summary  = "Whether the params fit each other and the geometry, without making a mesh: a list of { at = \"params.cell\", message = \"...\", hint = \"...\" }, empty when all is well; at begins with params or geometry. Asked for by fem check, with the capability checks. mesh tells what the mesh will have, as far as the mesher knows it, so that the problem is checked against it: { dim = 2, gdim = 2, length_unit = \"m\", cell_types = [\"tri\"], tags = { cells = { 1 = \"steel\" }, facets = { 2 = \"left\" }, unused = {} }, bounds = [[0, 0, 0], [1, 1, 0]] }, tags by their number in the mesh, those that nothing has under unused, bounds in length_unit"
+params   = { length_unit = "string?" }
 inputs   = { geometry = "Params", files = "Params?" }
 outputs  = { problems = "Params", mesh = "Params?" }
 

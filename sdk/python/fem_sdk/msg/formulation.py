@@ -130,8 +130,10 @@ class FormulationAssembleParams(Open):
     call: int | None = None
     stage: str | None = None
     cores: int | None = None
+    dt: float | None = None
     fields: Any | None = None
     out: str | None = None
+    step: int | None = None
     t: float | None = None
     term: str | None = None
     inputs: FormulationAssembleInputs

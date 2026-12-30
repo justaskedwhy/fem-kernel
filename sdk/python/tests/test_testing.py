@@ -31,13 +31,43 @@ def test_meshes(name):
             np.testing.assert_allclose(basis.sum(axis=1), 1.0)
         size += float((b["detj"] @ b["weights"]).sum())
         if m.meta["cell_blocks"][block].get("order") == 1:
-            np.testing.assert_allclose(b["coefficients/c/values"][..., 0], 1 + 2 * b["x"][..., 0])
+            np.testing.assert_allclose(b["coefficients/c/values"], 1 + 2 * b["x"][..., 0])
         if m.meta["dim"] == m.meta["gdim"]:
             slope = np.zeros(m.meta["gdim"])
             slope[0] = 2.0
             np.testing.assert_allclose(b["coefficients/c/grads"][..., 0, :] - slope, 0, atol=1e-10)
     expected = {"annulus_p2": 0.75 * np.pi, "shell_quad": np.pi / 2, "wire_line": 6.3622651}
     assert size == pytest.approx(expected.get(name, 1.0), rel=2e-2)
+
+
+def test_a_batch_has_the_shapes_of_the_kernel():
+    # B12: one number has no axis of its own, and the kernel says which term it wants.
+    n = fixtures.cell_batch("square_quad")["x"].shape[:2]
+    b = fixtures.cell_batch(
+        "square_quad",
+        coefficients={"k": 2.0, "f": lambda x: np.stack([x[:, 0]] * 3, axis=1)},
+        state={"a": 1.0, "s": np.ones((*n, 1)), "m": np.ones((*n, 6))},
+        out="vector",
+        term="dt",
+        time=0.4,
+        dt=0.1,
+        step=3,
+    )
+    assert b["coefficients/k/values"].shape == n
+    assert b["coefficients/k/grads"].shape == (*n, 2)
+    assert b["coefficients/f/values"].shape == (*n, 3)
+    assert b["coefficients/f/grads"].shape[:3] == (*n, 3)
+    assert b["qp_state/a"].shape == b["qp_state/s"].shape == n
+    assert b["qp_state/m"].shape == (*n, 6)
+    assert [b.meta[k] for k in ("out", "term", "time", "dt", "step")] == [
+        "vector",
+        "dt",
+        0.4,
+        0.1,
+        3,
+    ]
+    alone = fixtures.cell_batch("square_quad").meta
+    assert alone["term"] == "rest" and "dt" not in alone and "step" not in alone
 
 
 def test_a_formulation_on_a_mesh(module):
@@ -47,7 +77,7 @@ def test_a_formulation_on_a_mesh(module):
     def local(ctx, call):
         b = call.inputs.block
         g = np.einsum("qlr,cqrg->cqlg", b["basis/u/derivs"], b["jinv"])
-        w = b["weights"] * b["detj"] * b["coefficients/k/values"][..., 0]
+        w = b["weights"] * b["detj"] * b["coefficients/k/values"]
         return {"matrices": np.einsum("cq,cqig,cqjg->cij", w, g, g)}
 
     k = FakeKernel(mod)

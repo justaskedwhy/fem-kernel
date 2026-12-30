@@ -133,6 +133,12 @@ function(fem_add_conformance_tests)
     add_test(NAME conformance_${level}
              COMMAND "${FEM_PROGRAM}" test --conformance "${arg_FOLDER}" --level ${level})
   endforeach()
+  # No standard example has a place for modules of these types.
+  file(STRINGS "${arg_FOLDER}/fem-module.toml" type
+       REGEX "^type *= *\"(bc|formulation|monolithic)\"" LIMIT_COUNT 1)
+  if(type)
+    return()
+  endif()
   add_test(NAME examples COMMAND "${FEM_PROGRAM}" test --examples "${arg_FOLDER}")
   set_tests_properties(examples PROPERTIES LABELS examples)
 endfunction()

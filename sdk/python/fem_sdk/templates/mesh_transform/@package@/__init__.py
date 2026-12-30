@@ -1,12 +1,15 @@
 """TODO: what this mesh transform does. For now: it stretches the mesh along x."""
 
+from typing import Any
+
 from fem_sdk import Module, pxf
+from fem_sdk.typing import ApplyCall, Ctx
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.apply
-def apply(ctx, call):
+def apply(ctx: Ctx, call: ApplyCall) -> dict[str, Any]:
     """Makes a new mesh from the one it gets.
 
     call.inputs.mesh: the mesh, read-only.

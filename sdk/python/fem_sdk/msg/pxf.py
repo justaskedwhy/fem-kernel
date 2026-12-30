@@ -42,10 +42,12 @@ class CellBatchMeta(Open):
     cell_type: str | None = None
     coefficients: list[str] | None = None
     dim: Annotated[int, _F(ge=0)]
+    dt: float | None = _F(default=None, description="The time from the last accepted solution, whose values qp_state has, to this one: the size of the step, or its part up to a stage. Where time is still that of the accepted solution, the size the integrator was given. Absent in a problem without [time] (D-157)")
     gdim: Annotated[int, _F(ge=0)]
     out: Literal["matrix", "vector", "qp_state"] | None = _F(default=None, description="What the kernel wants of it; matrix and vector when absent. qp_state: once for each accepted solution, the new values of the fields the module declares in [[storage]]")
+    step: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The number of the step, from 0; a step that is tried again keeps it. Absent in a problem without [time] (D-157)")
     term: Literal["dt2", "dt", "linear", "rest"] | None = _F(default=None, description="Which term of the equation the kernel wants (D-134)")
-    time: float | None = None
+    time: float | None = _F(default=None, description="The time t of the solution and the coefficients in the block")
 
 
 class CellBatchMetaArgumentsItem(Closed):
@@ -142,11 +144,13 @@ class FacetBatchMeta(Open):
     cell_type: str | None = None
     coefficients: list[str] | None = None
     dim: Annotated[int, _F(ge=0)]
+    dt: float | None = _F(default=None, description="The time from the last accepted solution, whose values qp_state has, to this one: the size of the step, or its part up to a stage. Where time is still that of the accepted solution, the size the integrator was given. Absent in a problem without [time] (D-157)")
     gdim: Annotated[int, _F(ge=0)]
     interior: bool
     out: Literal["matrix", "vector"] | None = _F(default=None, description="What the kernel wants of it; both when absent")
+    step: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The number of the step, from 0; a step that is tried again keeps it. Absent in a problem without [time] (D-157)")
     term: Literal["dt2", "dt", "linear", "rest"] | None = _F(default=None, description="Which term of the equation the kernel wants (D-134)")
-    time: float | None = None
+    time: float | None = _F(default=None, description="The time t of the solution and the coefficients in the block")
 
 
 class FacetBatchMetaArgumentsItem(Closed):
@@ -207,10 +211,11 @@ class MeshMeta(Closed):
     cell_blocks: list[MeshMetaCellBlocksItem]
     dim: Annotated[int, _F(ge=0, le=3)] = _F(description="Topological dimension")
     facet_blocks: list[MeshMetaFacetBlocksItem] | None = None
+    facet_tag_names: dict[Annotated[str, _F(pattern="^-?[0-9]+$")], str] | None = _F(default=None, description="Names of the tags of facets whose number is also that of a tag of cells with another name, as physical groups of Gmsh are numbered. A facet tag that is not here has its name in tag_names.")
     gdim: Annotated[int, _F(ge=1, le=3)] = _F(description="Real coordinates per point; points are padded to 3 (D-077)")
     hanging_faces: bool | None = _F(default=None, description="Non-conforming mesh: fem-mesh marks hanging faces (D-078)")
     node_ordering: str
-    tag_names: dict[Annotated[str, _F(pattern="^-?[0-9]+$")], str] | None = None
+    tag_names: dict[Annotated[str, _F(pattern="^-?[0-9]+$")], str] | None = _F(default=None, description="Names of the tags of cells and facets, by their number.")
 
 
 class MeshMetaCellBlocksItem(Closed):
@@ -284,16 +289,16 @@ class SpacePartsMeta(Open):
 
 
 class TimeSystemMeta(Open):
-    """The time structure of the equations: sum of atoms and densities + rhs = 0 (D-033). Matrices and vectors are assembled through core.assemble.*, by operator name. The schema checks the header's meta; x-pxf lists the arrays."""
+    """The time structure of the equations: sum of atoms and densities = F(t, u) (D-033). Matrices and vectors are assembled through core.assemble.*, by operator name. The schema checks the header's meta; x-pxf lists the arrays."""
 
     atoms: list[TimeSystemMetaAtomsItem] = _F(description="Point orders, highest first; order 0 is the linear stiffness")
-    classical: bool = _F(description="Only M, C and K: M u'' + C u' + K u + rhs = 0")
+    classical: bool = _F(description="Only M, C and K: M u'' + C u' + K u = F(t, u)")
     constraints: TimeSystemMetaConstraints | None = None
     densities: list[TimeSystemMetaDensitiesItem] = _F(description="Order ranges with a weight")
     field_split: list[TimeSystemMetaFieldSplitItem] | None = _F(default=None, description="The fields of the state vector (D-025)")
     initial: Annotated[int, _F(ge=0)] | None = _F(default=None, description="How many state vectors there are: u, u', ... up to ceil(max_order) - 1 (D-036)")
     max_order: Annotated[float, _F(ge=0)]
-    rhs: TimeSystemMetaRhs | None = _F(default=None, description="Nonlinear, time-dependent and source terms; absent when there are none")
+    rhs: TimeSystemMetaRhs | None = _F(default=None, description="F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none")
 
 
 class TimeSystemMetaAtomsItem(Closed):
@@ -324,9 +329,9 @@ class TimeSystemMetaFieldSplitItem(Closed):
 
 
 class TimeSystemMetaRhs(Closed):
-    """Nonlinear, time-dependent and source terms; absent when there are none"""
+    """F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none"""
 
-    form: str | None = None
+    form: str | None = _F(default=None, description="Its terms, as text, with the sign of the right-hand side")
     nonlinear: bool = _F(description="It depends on the unknowns, so core.assemble.jacobian is not zero")
 
 

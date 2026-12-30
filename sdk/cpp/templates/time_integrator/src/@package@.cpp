@@ -1,4 +1,4 @@
-// TODO: the scheme. For now: backward Euler for M u' + K u + f(t) = 0.
+// TODO: the scheme. For now: backward Euler for M u' + K u = F(t).
 #include <algorithm>
 
 #include <fem/sdk.hpp>
@@ -29,8 +29,8 @@ public:
             const auto lhs = core.assemble.combination({{1 / dt, "M"}, {1.0, "K"}});
             const auto stiff = core.assemble.combination_action({{1 / dt, "M"}, {1.0, "K"}}, x);
             const auto mass = core.assemble.combination_action({{1 / dt, "M"}}, u);
-            const auto load = core.assemble.rhs(t + dt);
-            const auto rhs = core.vector.combine({{-1.0, stiff}, {1.0, mass}, {-1.0, load}});
+            const auto force = core.assemble.force(t + dt);
+            const auto rhs = core.vector.combine({{-1.0, stiff}, {1.0, mass}, {1.0, force}});
             const auto d = core.linalg.solve(lhs, rhs);
             core.vector.combine({{1.0, x}, {1.0, d}}, out.u_new());
         });

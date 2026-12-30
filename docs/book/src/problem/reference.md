@@ -212,7 +212,7 @@ Boundary data; no use = the kernel's default bc module.
 | Key | Value | |
 |---|---|---|
 | `field` (required) | text | The unknown it is for |
-| `on` (required) | text or list of text | Names of boundary parts, as the mesh calls them |
+| `on` (required) | text or whole number or list of anything | Boundary parts, by the name or the number that the mesh gives them |
 | `value` | [Value](#value) | The prescribed value: a number, "1 mm", or { expr = "..." } |
 | `use` | [ModuleRef](#moduleref) | The module that gives the values; without one the kernel does it, for `value` |
 | `timeout` | [Timeout](#timeout) |  |
@@ -225,7 +225,7 @@ Periodic, multipoint or general linear constraint.
 | Key | Value | |
 |---|---|---|
 | `kind` (required) | `"periodic"`, `"multipoint"`, `"linear"` | Only periodic so far |
-| `pairs` | list of list of text | periodic: pairs of boundary tags; the unknowns on the second equal those on the first |
+| `pairs` | list of list of anything | periodic: pairs of boundary tags; the unknowns on the second equal those on the first |
 
 ## Initial
 

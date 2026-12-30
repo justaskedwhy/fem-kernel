@@ -369,6 +369,11 @@ class State:
     """The state vectors of a time step as read-only arrays: ``u``, ``v``, ``a`` by
     order, or by number (``call.state[1]``)."""
 
+    # Those the equation has; the others are an AttributeError.
+    u: np.ndarray
+    v: np.ndarray
+    a: np.ndarray
+
     def __init__(self, vectors: Sequence[pxf.PxfObject]) -> None:
         self._vectors = [pxf.plain(v) for v in vectors]
 

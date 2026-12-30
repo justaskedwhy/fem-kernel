@@ -25,7 +25,7 @@ class Bc(Closed):
     """Boundary data; no use = the kernel's default bc module (D-097, D-104)"""
 
     field: str = _F(description="The unknown it is for")
-    on: Union[str, list[str]] = _F(description="Names of boundary parts, as the mesh calls them")
+    on: Union[str, int, list[Union[str, int]]] = _F(description="Boundary parts, by the name or the number that the mesh gives them")
     params: dict[str, Any] | None = _F(default=None, description="Parameters of the bc module")
     timeout: Timeout | None = None
     use: ModuleRef | None = _F(default=None, description="The module that gives the values; without one the kernel does it, for `value`")
@@ -47,7 +47,7 @@ class Constraint(Closed):
     """Periodic, multipoint or general linear constraint (D-022)"""
 
     kind: Literal["periodic", "multipoint", "linear"] = _F(description="Only periodic so far")
-    pairs: list[Annotated[list[str], _F(min_length=2, max_length=2)]] | None = _F(default=None, description="periodic: pairs of boundary tags; the unknowns on the second equal those on the first")
+    pairs: list[Annotated[list[Union[str, int]], _F(min_length=2, max_length=2)]] | None = _F(default=None, description="periodic: pairs of boundary tags; the unknowns on the second equal those on the first")
 
 
 class Convergence(Open):

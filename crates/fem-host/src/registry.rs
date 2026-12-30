@@ -507,6 +507,9 @@ pub fn check_module_id(id: &ModuleId) -> Result<(), ErrorObject> {
 #[derive(Clone, Debug, Default)]
 pub struct Registry {
     modules: BTreeMap<ModuleId, ModuleRecord>,
+    /// Modules left aside because `--module-dir` has the same id, with their
+    /// folders.
+    hidden: Vec<(ModuleId, PathBuf)>,
 }
 
 impl Registry {
@@ -524,6 +527,7 @@ impl Registry {
     pub fn scan_all(path: &SearchPath) -> (Registry, Vec<ErrorObject>) {
         let mut modules: BTreeMap<ModuleId, ModuleRecord> = BTreeMap::new();
         let mut errors = Vec::new();
+        let mut hidden = Vec::new();
         for (dir, origin) in &path.dirs {
             let Ok(rd) = std::fs::read_dir(dir) else {
                 continue;
@@ -540,6 +544,16 @@ impl Registry {
                 match load_module(&sub, *origin) {
                     Ok(rec) => {
                         if let Some(prev) = modules.get(&rec.id) {
+                            // `--module-dir` is searched first and wins, so
+                            // that work on an installed module can go on in
+                            // its own folder.
+                            if prev.origin == Origin::Extra && rec.origin != Origin::Extra {
+                                let real = |p: &Path| p.canonicalize().ok();
+                                if real(&prev.root) != real(&rec.root) {
+                                    hidden.push((rec.id, rec.root));
+                                }
+                                continue;
+                            }
                             errors.push(
                                 ErrorObject::new(
                                     codes::REGISTRY_ID_DUPLICATE,
@@ -560,7 +574,7 @@ impl Registry {
                 }
             }
         }
-        (Registry { modules }, errors)
+        (Registry { modules, hidden }, errors)
     }
 
     /// Adds a module, or puts it in the place of the one with its id.
@@ -572,12 +586,20 @@ impl Registry {
     pub fn from_records(records: impl IntoIterator<Item = ModuleRecord>) -> Registry {
         Registry {
             modules: records.into_iter().map(|r| (r.id.clone(), r)).collect(),
+            hidden: Vec::new(),
         }
     }
 
     /// Every module, by id.
     pub fn modules(&self) -> impl Iterator<Item = &ModuleRecord> {
         self.modules.values()
+    }
+
+    /// The folder that is not used because `--module-dir` or
+    /// `[modules] search_path` has a module with the same id.
+    pub fn hidden(&self, id: &ModuleId) -> Option<&Path> {
+        let found = self.hidden.iter().find(|(h, _)| h == id);
+        found.map(|(_, other)| other.as_path())
     }
 
     /// One module.

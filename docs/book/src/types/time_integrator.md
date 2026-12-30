@@ -43,6 +43,49 @@ What `[capabilities]` in the manifest can say:
 | `max_cells` | `int` | `0` | Largest block the module accepts; 0 = no limit |
 | `output` | `"exact", "grid"` | `"grid"` | exact: steps end on the output times; grid: the module keeps its own steps. A param `output` with one of these values goes before it |
 
+## What M, C, K and F contain
+
+The kernel sorts the terms of the weak form by the time derivative in them and gives the integrator
+
+```text
+M u'' + C u' + K u = F(t, u)
+```
+
+A **matrix** collects the terms that are linear in one time derivative of the unknowns, or in the
+unknowns themselves, with a coefficient that depends neither on `t` nor on the unknowns:
+
+| Name | Holds the terms with |
+|---|---|
+| `M` | the highest time derivative: `u''`, or `u'` when there is no `u''` |
+| `C` | `u'`, when there is a `u''` as well |
+| `K` | `u` without a time derivative |
+
+With a **fractional** order such as `dt_frac(u, 0.5)`, or a range of them, these names do not fit. All matrices are then
+`atom0`, `atom1`, ... from the highest order down. An integrator for any order reads
+`atoms` in the meta of its input `system`: a list of `{ order, matrix }` with every matrix, also when
+the names are M, C and K. A term that spans a range of orders is in `densities` there.
+
+**F(t, u)** is every term that is in no matrix, brought to the right of `=`. `core.assemble.force`
+gives all of it as one vector:
+
+- plus the external loads and sources, constant or not: body forces, tractions, heat sources
+- minus the internal forces that are nonlinear in `u`, such as those of a Neo-Hookean material
+- minus every other term of the left side whose coefficient depends on `t`, also when it is linear in `u`
+
+Add F with +1. `core.assemble.jacobian` gives `-dF/du`, the tangent stiffness of the nonlinear
+terms, so it is added to `K`. The meta of `system` has `rhs` when there is an F, and `rhs.nonlinear` says whether it
+depends on `u`; if not, `u` can be left out of the call.
+
+| Problem | Weak form | M | C | K | F |
+|---|---|---|---|---|---|
+| Heat with a source `q` | `rho*cp*dt(T)*v*dx + k*inner(grad(T), grad(v))*dx = q*v*dx` | `rho*cp*T*v` | none | `k*inner(grad(T), grad(v))` | `+ q*v` |
+| Neo-Hookean body with a load `b` | `rho*dot(dt2(u), v)*dx + inner(P, grad(v))*dx = dot(b, v)*dx`, where `P` is the stress as a function of `u` | `rho*dot(u, v)` | none | none | `+ dot(b, v) - inner(P, grad(v))` |
+
+For the Neo-Hookean body that is `M u'' = F_ext(t) - F_int(u)`: the internal force is in F, and there is no K.
+
+A coefficient of a time derivative that depends on `t` or on `u` is refused, because the matrix would
+change during the run.
+
 ## What the kernel checks
 
 - Accepts covers the TimeSystem at plan time.
@@ -56,15 +99,16 @@ What `[capabilities]` in the manifest can say:
 What `fem new --lang python time_integrator mylab.my_time_integrator` starts with. It works as it is.
 
 ```python
-"""TODO: the scheme. For now: backward Euler for M u' + K u + f(t) = 0."""
+"""TODO: the scheme. For now: backward Euler for M u' + K u = F(t)."""
 
 from fem_sdk import Module, accept
+from fem_sdk.typing import Ctx, InitCall, StepCall, StepResult
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.init
-def init(ctx, call):
+def init(ctx: Ctx, call: InitCall) -> None:
     """Called once, before the first step.
 
     call.t0, call.t_end; call.inputs.system.meta says what the equation has: the orders
@@ -74,7 +118,7 @@ def init(ctx, call):
 
 
 @mod.step
-def step(ctx, call):
+def step(ctx: Ctx, call: StepCall) -> StepResult:
     """One step from call.t, of size call.dt or less.
 
     call.state.u is the solution, and call.state.v its rate for equations of second
@@ -90,8 +134,8 @@ def step(ctx, call):
         lhs = [(1 / dt, "M"), (1.0, "K")]
         stiff = b.core.assemble.combination(lhs, mode="action", x=x)
         mass = b.core.assemble.combination([(1 / dt, "M")], mode="action", x=u)
-        load = b.core.assemble.rhs(t + dt)
-        rhs = b.core.vector.combine([(-1.0, stiff), (1.0, mass), (-1.0, load)])
+        force = b.core.assemble.force(t + dt)
+        rhs = b.core.vector.combine([(-1.0, stiff), (1.0, mass), (1.0, force)])
         d = b.core.linalg.solve(b.core.assemble.combination(lhs), rhs)
         b.core.vector.combine([(1.0, x), (1.0, d)], out=call.out.u_new)
     return accept(dt_next=call.dt, dt_taken=dt)
@@ -100,7 +144,7 @@ def step(ctx, call):
 The same in C++, from `fem new --lang cpp time_integrator mylab.my_time_integrator`:
 
 ```cpp
-// TODO: the scheme. For now: backward Euler for M u' + K u + f(t) = 0.
+// TODO: the scheme. For now: backward Euler for M u' + K u = F(t).
 #include <algorithm>
 
 #include <fem/sdk.hpp>
@@ -131,8 +175,8 @@ public:
             const auto lhs = core.assemble.combination({{1 / dt, "M"}, {1.0, "K"}});
             const auto stiff = core.assemble.combination_action({{1 / dt, "M"}, {1.0, "K"}}, x);
             const auto mass = core.assemble.combination_action({{1 / dt, "M"}}, u);
-            const auto load = core.assemble.rhs(t + dt);
-            const auto rhs = core.vector.combine({{-1.0, stiff}, {1.0, mass}, {-1.0, load}});
+            const auto force = core.assemble.force(t + dt);
+            const auto rhs = core.vector.combine({{-1.0, stiff}, {1.0, mass}, {1.0, force}});
             const auto d = core.linalg.solve(lhs, rhs);
             core.vector.combine({{1.0, x}, {1.0, d}}, out.u_new());
         });

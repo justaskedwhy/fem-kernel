@@ -1,5 +1,5 @@
 //! `fem.ref.newmark`: Newmark's method and explicit central differences
-//! for `M u'' + C u' + K u + f(t, u) = 0`. The states are `u` and `u'`.
+//! for `M u'' + C u' + K u = F(t, u)`. The states are `u` and `u'`.
 //!
 //! The acceleration at the start comes from the equation. Later ones are
 //! kept in the kernel's history, so a resumed run goes on unchanged.
@@ -62,7 +62,7 @@ impl Newmark {
         Ok(self.mass.as_deref().expect("just made"))
     }
 
-    /// `M a = -(C v + K u + f(t, u))`, with the constrained accelerations.
+    /// `M a = F(t, u) - C v - K u`, with the constrained accelerations.
     fn acceleration(&mut self, cx: &Cx<'_>, t: f64, u: &[f64], v: &[f64]) -> Res<Vec<f64>> {
         if self.explicit {
             let r = self.system.residual(cx, t, [Some(u), Some(v), None])?;

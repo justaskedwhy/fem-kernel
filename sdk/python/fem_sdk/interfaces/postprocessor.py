@@ -30,15 +30,15 @@ class Postprocessor(Interface):
             required=True,
             params=[],
             inputs=(Port("mesh", ("Mesh",), False, False, True), Port("solution", ("Solution",), False, False, True), Port("space", ("DofMap",), False, True, True),),
-            outputs=(Port("fields", ("Field",), True, False, True), Port("indicator", ("ErrorIndicator",), False, True, True), Port("scalars", ("Scalars",), False, False, False),),
+            outputs=(Port("fields", ("Field",), True, False, True), Port("indicator", ("ErrorIndicator",), False, True, True), Port("scalar_units", ("Params",), False, True, False), Port("scalars", ("Scalars",), False, False, False),),
         ),
     }
 
     def run(self, fn: F) -> F:
-        """Called for every field at every output time. scalars go to run.json and to [expect]; indicator is an error per cell, for refinement.
+        """Called for every field at every output time. scalars go to run.json and to [expect], and scalar_units may give the unit of each by its name, for people; indicator is an error per cell, for refinement.
 
         Required.
         Inputs: mesh (Mesh), solution (Solution), space (DofMap?).
-        Outputs: fields (Field[]), indicator (ErrorIndicator?), scalars (Scalars).
+        Outputs: fields (Field[]), indicator (ErrorIndicator?), scalar_units (Params?), scalars (Scalars).
         """
         return self._operation("run", fn)

@@ -550,7 +550,8 @@ impl UnitCtx {
             ));
         }
         let side = |n: usize| {
-            u8::try_from(n).map_err(|_| format!("{n} entries in one direction; at most 255"))
+            u32::try_from(n)
+                .map_err(|_| format!("{n} entries in one direction; at most {}", u32::MAX))
         };
         let shape = match v {
             Value::Variant6(_)

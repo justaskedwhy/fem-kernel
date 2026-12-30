@@ -178,8 +178,23 @@ pub struct Instance {
     seeds: Map<String, Value>,
     /// The capabilities it took back in the handshake.
     narrowed: OnceLock<Map<String, Value>>,
+    /// What it said it has functions for.
+    operations: OnceLock<BTreeSet<String>>,
     /// Dev mode: every message, and what its files looked like.
     dev: Option<(Option<Trace>, Stamp)>,
+    /// Dev mode: its last `init` call, for the process that takes over.
+    begun: Mutex<Option<CallSpec>>,
+    /// Being started in the place of another one.
+    settling: AtomicBool,
+}
+
+/// What [`Host::save_state`] found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Saved {
+    /// There is something in the folder.
+    pub kept: bool,
+    /// What the module keeps between calls and does not save, by name.
+    pub unsaved: Vec<String>,
 }
 
 impl Instance {
@@ -268,6 +283,20 @@ impl CallSpec {
     pub fn output(mut self, port: &str, ty: &str) -> CallSpec {
         self.outputs.push((port.into(), ty.into()));
         self
+    }
+
+    /// The same call once more.
+    fn again(&self) -> CallSpec {
+        CallSpec {
+            method: self.method.clone(),
+            operation: self.operation.clone(),
+            params: self.params.clone(),
+            inputs: self.inputs.clone(),
+            outputs: self.outputs.clone(),
+            stage: self.stage.clone(),
+            deadline: self.deadline,
+            cores: self.cores,
+        }
     }
 
     /// Adds a param.
@@ -364,6 +393,32 @@ pub struct Host {
     /// finite.
     watch: Mutex<Option<Option<String>>>,
     activity: Activity,
+    /// The time step that is being computed.
+    step: Mutex<Option<TimeStep>>,
+}
+
+/// The time step that is being computed, for formulation modules (D-157).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct TimeStep {
+    /// The time of the last accepted solution.
+    pub t: f64,
+    /// The size the integrator was given.
+    pub dt: f64,
+    /// Its number, from 0.
+    pub step: u64,
+}
+
+impl TimeStep {
+    /// The time since the last accepted solution: `dt` itself when `time` is
+    /// that solution's own, or the end of the whole step but for round-off.
+    pub fn since(&self, time: f64) -> f64 {
+        let d = time - self.t;
+        let round_off = 8.0 * f64::EPSILON * (time.abs() + self.t.abs());
+        match d <= round_off || (d - self.dt).abs() <= round_off {
+            true => self.dt,
+            false => d,
+        }
+    }
 }
 
 impl std::fmt::Debug for Host {
@@ -378,6 +433,50 @@ impl std::fmt::Debug for Host {
 
 /// The answer of a T1 or T2 module to `checkpoint`.
 const STATE_FILE: &str = "state.json";
+
+/// What the old process of a module left for the new one.
+enum LeftState {
+    /// T0: a folder, if it keeps anything.
+    Files(Option<PathBuf>),
+    /// The params of `restore`; empty when it keeps nothing.
+    Answer(Map<String, Value>),
+}
+
+/// The strings of a list.
+fn texts(v: &Value) -> Vec<String> {
+    let l = v.as_array().into_iter().flatten();
+    l.filter_map(Value::as_str).map(str::to_string).collect()
+}
+
+/// The module has no function for what it was asked.
+fn not_implemented(e: &ErrorObject) -> bool {
+    let none = codes::MODULE_NOT_IMPLEMENTED.as_str();
+    e.code.as_str() == none || e.cause.as_ref().is_some_and(|c| c.code.as_str() == none)
+}
+
+/// The params that the manifest of `rec` still knows, and what to call the
+/// others.
+fn known_params(rec: &ModuleRecord, config: &Map<String, Value>) -> (Value, Vec<String>) {
+    let schema = &rec.manifest.parameters;
+    let closed = schema.get("additionalProperties") == Some(&json!(false));
+    let names = schema.get("properties");
+    let known = |k: &String| !closed || names.is_some_and(|n| n.get(k).is_some());
+    let mut keep = config.clone();
+    keep.retain(|k, _| known(k));
+    let gone = config.keys().filter(|k| !known(k));
+    (
+        Value::Object(keep),
+        gone.map(|k| format!("the param {k}")).collect(),
+    )
+}
+
+/// How to get a module admitted: `fem modules add` tests, pins and records
+/// it in one step, wherever its folder is, while `fem conform <folder>` only
+/// tests it.
+fn admit_hint(rec: &ModuleRecord, when: &str) -> String {
+    let dir = rec.root.display();
+    format!("run `fem modules add {dir}`, which tests it and pins it in modules.lock{when}")
+}
 
 fn cap_secs(rec: &ModuleRecord, key: &str) -> Option<Duration> {
     rec.capability(key)
@@ -503,6 +602,7 @@ impl Host {
             kept,
             watch: Mutex::default(),
             activity: Activity::default(),
+            step: Mutex::new(None),
         }
     }
 
@@ -620,6 +720,16 @@ impl Host {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// Says which time step is being computed from now on.
+    pub fn set_step(&self, step: Option<TimeStep>) {
+        *self.step.lock().unwrap_or_else(|e| e.into_inner()) = step;
+    }
+
+    /// The time step that is being computed, if the problem has any.
+    pub fn step(&self) -> Option<TimeStep> {
+        *self.step.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The processes and libraries of the modules at work.
@@ -745,7 +855,7 @@ impl Host {
                 codes::HOST_NOT_CONFORMANT,
                 format!("{} is not in modules.lock", rec.label()),
             )
-            .with_hint("run `fem conform` on it (or use --dev while developing it)"),
+            .with_hint(admit_hint(rec, ", or use --dev while developing it")),
             Ok(LockState::NotConformant) => ErrorObject::new(
                 codes::HOST_NOT_CONFORMANT,
                 format!(
@@ -753,7 +863,7 @@ impl Host {
                     rec.label()
                 ),
             )
-            .with_hint("run `fem conform` on it (or use --dev while developing it)"),
+            .with_hint(admit_hint(rec, ", or use --dev while developing it")),
             Err(e) => e,
         };
         let problem = problem.with_module(rec.id.as_str());
@@ -767,7 +877,7 @@ impl Host {
                 ),
             )
             .with_module(rec.id.as_str())
-            .with_hint("run `fem conform` on it before you rely on the results");
+            .with_hint(admit_hint(rec, ", before you rely on the results"));
             w.cause = Some(Box::new(problem));
             self.warn(w);
             let mut g = self.unverified.lock().unwrap_or_else(|e| e.into_inner());
@@ -856,7 +966,7 @@ impl Host {
             let trace = Trace::open(&dir).map_err(|e| {
                 tracing::warn!(target: "host", "no protocol trace of {name}: {e}");
             });
-            (trace.ok(), Stamp::of(&rec.root))
+            (trace.ok(), Stamp::of(&rec))
         });
         Instance {
             id,
@@ -870,7 +980,10 @@ impl Host {
             config: config.as_object().cloned().unwrap_or_default(),
             seeds: config.as_object().map(seeds).unwrap_or_default(),
             narrowed: OnceLock::new(),
+            operations: OnceLock::new(),
             dev,
+            begun: Mutex::default(),
+            settling: AtomicBool::new(false),
         }
     }
 
@@ -893,6 +1006,9 @@ impl Host {
         let _ = inst
             .narrowed
             .set(crate::negotiate::accept(rec, &answer.result)?);
+        let ops = answer.result["operations"].as_array().into_iter().flatten();
+        let ops = ops.filter_map(Value::as_str).map(str::to_string);
+        let _ = inst.operations.set(ops.collect());
         let root = <fem_schema::Message as fem_schema::Schema>::schema_value();
         let part = (root, "InitializeResult");
         let what = "the answer to initialize";
@@ -908,45 +1024,68 @@ impl Host {
     }
 
     /// Dev mode: a module whose files changed is started again before its
-    /// next call and gets its state back (D-023). One that does not start
-    /// leaves the old one at work, with a warning.
+    /// next call and gets back what it kept (D-023): the new process is
+    /// configured, has `init` again if the old one had it, and then takes
+    /// over the state. What could not be brought over is a warning. One
+    /// that does not start leaves the old one at work, with a warning.
     fn reload(&self, inst: &Arc<Instance>) -> Result<(), ErrorObject> {
         let rec = &inst.record;
         let stamp = inst.dev.as_ref().map(|(_, s)| s);
-        if rec.origin == Origin::Builtin || !stamp.is_some_and(|s| s.changed(&rec.root)) {
+        if rec.origin == Origin::Builtin || !stamp.is_some_and(|s| s.changed()) {
             return Ok(());
         }
         let put = |i: Arc<Instance>| {
             let mut all = self.instances.write().unwrap_or_else(|e| e.into_inner());
             all[inst.id.0 as usize] = i;
         };
-        let kept = self.cfg.run_dir.join("modules").join(sanitize(&inst.name));
-        let kept = kept.join("reload");
-        let stateful = self.save_state(inst.id, &kept)?;
-        let renew = || -> Result<Arc<Instance>, ErrorObject> {
+        let renew = || -> Result<(Arc<Instance>, Vec<String>), ErrorObject> {
             let new = crate::registry::load_module(&rec.root, rec.origin)?;
             if new.id != rec.id {
                 let m = format!("{} is now {}", rec.label(), new.label());
                 return Err(ErrorObject::new(codes::HOST_MANIFEST, m));
             }
+            let (config, mut lost) = known_params(&new, &inst.config);
             let handle = self.open_handle(&new, &inst.name, Some(inst.tier()))?;
-            let config = Value::Object(inst.config.clone());
             let new = self.instance_of(inst.id, Arc::new(new), &inst.name, config, handle);
             let new = Arc::new(new);
+            new.settling.store(true, Ordering::Release);
+            // Only once the new process is there: what the old one does with
+            // the call does not matter if it goes on.
+            let state = self.leave_state(inst)?;
             put(new.clone());
             self.greet(&new)?;
-            if stateful {
-                self.load_state(inst.id, &kept)?;
+            let begun = inst.begun.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(init) = begun.as_ref() {
+                self.call(new.id, init.again())?;
             }
-            Ok(new)
+            drop(begun);
+            let keys = self.take_state(&new, state)?;
+            lost.extend(keys.iter().map(|k| format!("ctx.state[\"{k}\"]")));
+            let ops = |i: &Instance| i.operations.get().cloned().unwrap_or_default();
+            let gone: Vec<_> = ops(inst).difference(&ops(&new)).cloned().collect();
+            lost.extend(gone.iter().map(|o| format!("the operation {o}")));
+            new.settling.store(false, Ordering::Release);
+            Ok((new, lost))
         };
         match renew() {
-            Ok(new) => {
+            Ok((new, lost)) => {
                 inst.handle.shutdown(self.shutdown_grace(rec));
                 let now = format!("{} {}", new.record.label(), new.record.hash.to_hex());
                 tracing::info!(target: "host", slot = %inst.name, "reloaded {now}");
                 let mut all = self.reloaded.lock().unwrap_or_else(|e| e.into_inner());
                 all.push((inst.name.clone(), now));
+                drop(all);
+                if !lost.is_empty() {
+                    let m = format!(
+                        "{}: {} was started again because its files changed, without {}",
+                        inst.name,
+                        rec.label(),
+                        lost.join(", ")
+                    );
+                    let w = ErrorObject::new(warnings::HOST_RELOAD_LOST, m);
+                    let w = w.with_module(rec.id.as_str()).with_detail("lost", lost);
+                    self.warn(w.with_hint("the results may differ from here on: run it again"));
+                }
             }
             Err(e) => {
                 put(inst.clone());
@@ -960,6 +1099,55 @@ impl Host {
             }
         }
         Ok(())
+    }
+
+    /// Asks a module for all it keeps, for the process that takes over.
+    fn leave_state(&self, inst: &Instance) -> Result<LeftState, ErrorObject> {
+        let dir = self.cfg.run_dir.join("modules").join(sanitize(&inst.name));
+        let dir = std::path::absolute(dir.join("reload")).unwrap_or(dir);
+        if inst.tier() == Tier::T0 {
+            let kept = self.save_state(inst.id, &dir)?.kept;
+            return Ok(LeftState::Files(kept.then_some(dir)));
+        }
+        let mut ask = CallSpec {
+            method: "checkpoint".into(),
+            ..CallSpec::default()
+        };
+        // A solver has its setup again after this, which makes the factors.
+        if inst.record.module_type() != "linalg" {
+            ask = ask.param("reload", json!(dir));
+        }
+        match self.call(inst.id, ask) {
+            Ok(out) => {
+                let mut state = out.result.as_object().cloned().unwrap_or_default();
+                state.retain(|_, v| !v.is_null());
+                if state.remove("state").is_some() {
+                    state.insert("reload".into(), json!(dir));
+                }
+                Ok(LeftState::Answer(state))
+            }
+            Err(e) if not_implemented(&e) => Ok(LeftState::Answer(Map::new())),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Gives it to the new process; returns the names of what is lost.
+    fn take_state(&self, new: &Instance, state: LeftState) -> Result<Vec<String>, ErrorObject> {
+        let params = match state {
+            LeftState::Files(None) => return Ok(Vec::new()),
+            LeftState::Files(Some(dir)) => {
+                return self.load_state(new.id, &dir).map(|()| Vec::new());
+            }
+            LeftState::Answer(p) if p.is_empty() => return Ok(Vec::new()),
+            LeftState::Answer(p) => p,
+        };
+        let give = CallSpec {
+            method: "restore".into(),
+            params,
+            ..CallSpec::default()
+        };
+        let out = self.call(new.id, give)?;
+        Ok(texts(&out.result["lost"]))
     }
 
     fn open_handle(
@@ -1114,38 +1302,42 @@ impl Host {
     }
 
     /// Puts what an instance keeps between calls into `dir` (D-035, D-102).
-    /// `false` when it keeps nothing.
-    pub fn save_state(&self, id: InstanceId, dir: &Path) -> Result<bool, ErrorObject> {
+    pub fn save_state(&self, id: InstanceId, dir: &Path) -> Result<Saved, ErrorObject> {
         let io = |e: std::io::Error| {
             let m = format!("{}: {e}", dir.display());
             ErrorObject::new(codes::STORE_CHECKPOINT, m)
         };
+        let all = |kept| Saved {
+            kept,
+            ..Saved::default()
+        };
         let inst = self.known(id)?;
         if let Some(t0) = inst.handle.as_any().downcast_ref::<T0Handle>() {
-            return t0.copy_state(dir, false).map_err(io);
+            return t0.copy_state(dir, false).map(all).map_err(io);
         }
         let ask = CallSpec {
             method: "checkpoint".into(),
             ..CallSpec::default()
         };
-        let state = match self.call(id, ask) {
+        let mut state = match self.call(id, ask) {
             Ok(out) => out.result,
-            Err(e) => {
-                let none = codes::MODULE_NOT_IMPLEMENTED.as_str();
-                let inner = e.cause.as_ref().map(|c| c.code.as_str());
-                return match e.code.as_str() == none || inner == Some(none) {
-                    true => Ok(false),
-                    false => Err(e),
-                };
-            }
+            Err(e) if not_implemented(&e) => return Ok(all(false)),
+            Err(e) => return Err(e),
         };
-        let kept = |k: &str| state.get(k).is_some_and(|v| !v.is_null());
-        if !kept("data") && !kept("base64") {
-            return Ok(false);
+        let mut unsaved = Vec::new();
+        if let Some(l) = state.as_object_mut().and_then(|s| s.remove("unsaved")) {
+            // A run that goes on has a solver set up again.
+            if inst.record.module_type() != "linalg" {
+                unsaved = texts(&l);
+            }
         }
-        std::fs::create_dir_all(dir).map_err(io)?;
-        std::fs::write(dir.join(STATE_FILE), state.to_string()).map_err(io)?;
-        Ok(true)
+        let has = |k: &str| state.get(k).is_some_and(|v| !v.is_null());
+        let kept = has("data") || has("base64");
+        if kept {
+            std::fs::create_dir_all(dir).map_err(io)?;
+            std::fs::write(dir.join(STATE_FILE), state.to_string()).map_err(io)?;
+        }
+        Ok(Saved { kept, unsaved })
     }
 
     /// Gives an instance back what [`save_state`](Host::save_state) kept.
@@ -1315,7 +1507,8 @@ impl Host {
         // A solve needs what the module kept of its setup: `refresh` comes
         // before that.
         let solves = spec.operation.as_deref() == Some("solve");
-        if spec.method == "run" && !solves {
+        let settling = self.known(id)?.settling.load(Ordering::Acquire);
+        if spec.method == "run" && !solves && !settling {
             self.refresh(id)?;
         }
         let inst = self.known(id)?;
@@ -1351,6 +1544,10 @@ impl Host {
             .and_then(|op| crate::usage::operation(&inst.record, op))
         {
             self.warn_once(w);
+        }
+        if inst.dev.is_some() && spec.operation.as_deref() == Some("init") {
+            let mut begun = inst.begun.lock().unwrap_or_else(|e| e.into_inner());
+            *begun = Some(spec.again());
         }
         if spec.method == "run" {
             self.check_ports(&inst, &spec)?;

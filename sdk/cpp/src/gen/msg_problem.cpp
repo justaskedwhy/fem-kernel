@@ -22,7 +22,7 @@ Constraint Constraint::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"kind", "pairs"}, true);
     Constraint o;
     f.need("kind", o.kind, [](const json& j, const std::string& at) { return get_choice(j, at, {"periodic", "multipoint", "linear"}); });
-    f.maybe("pairs", o.pairs, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_list(j, at, 2, 2, [](const json& j, const std::string& at) { return get_text(j, at); }); }); });
+    f.maybe("pairs", o.pairs, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_list(j, at, 2, 2, [](const json& j, const std::string& at) { return get_union<std::variant<std::string, std::int64_t>>(j, at, [](const json& j, const std::string& at) { return get_text(j, at); }, [](const json& j, const std::string& at) { return get_int(j, at, {}, {}); }); }); }); });
     return o;
 }
 
@@ -776,7 +776,7 @@ Bc Bc::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"field", "on", "params", "timeout", "use", "value"}, true);
     Bc o;
     f.need("field", o.field, [](const json& j, const std::string& at) { return get_text(j, at); });
-    f.need("on", o.on, [](const json& j, const std::string& at) { return get_union<std::variant<std::string, std::vector<std::string>>>(j, at, [](const json& j, const std::string& at) { return get_text(j, at); }, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); }); });
+    f.need("on", o.on, [](const json& j, const std::string& at) { return get_union<std::variant<std::string, std::int64_t, std::vector<std::variant<std::string, std::int64_t>>>>(j, at, [](const json& j, const std::string& at) { return get_text(j, at); }, [](const json& j, const std::string& at) { return get_int(j, at, {}, {}); }, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_union<std::variant<std::string, std::int64_t>>(j, at, [](const json& j, const std::string& at) { return get_text(j, at); }, [](const json& j, const std::string& at) { return get_int(j, at, {}, {}); }); }); }); });
     f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
     f.maybe("timeout", o.timeout, [](const json& j, const std::string& at) { return parse_Timeout(j, at); });
     f.maybe("use", o.use, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });

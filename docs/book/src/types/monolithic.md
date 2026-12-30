@@ -46,14 +46,17 @@ What `fem new --lang python monolithic mylab.my_monolithic` starts with. It work
 ```python
 """TODO: what this module solves. For now: -u'' = 1 on (0, 1), u = 0 at both ends."""
 
+from typing import Any
+
 import numpy as np
 from fem_sdk import Module, pxf
+from fem_sdk.typing import Ctx, MonolithicRunCall
 
 mod = Module.from_manifest(__file__)
 
 
 @mod.run
-def run(ctx, call):
+def run(ctx: Ctx, call: MonolithicRunCall) -> dict[str, Any]:
     """Does all the stages of its span by itself.
 
     call.inputs.params: a dict, what the problem says about these stages.

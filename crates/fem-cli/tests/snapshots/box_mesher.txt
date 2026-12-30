@@ -14,8 +14,9 @@ fem.ref.box_mesher 1.0.0   mesher   Apache-2.0
 
 params
   key    value         default
-  cell   "tri" | "quad" | "tet" | "hex"
-                                Cell type; default quad in 2D and hex in 3D
+  cell   "tri" | "quad" | "tet" | "hex" | "tri3" | "quad4" | "tet4" | "hex8"
+                                Cell type; default quad in 2D and hex in 3D. tri3, quad4, tet4 and hex8
+                                are other names of the same cells
   cells  integer >= 1 or [integer >= 1, ...]
                                 (required) Cells per axis: one count for all axes, or one per axis
   order  integer 1..2  1        Order of the geometry (nodes per cell)

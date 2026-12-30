@@ -77,15 +77,17 @@ json CellBatchMetaArgumentsItem::to_json() const {
 }
 
 CellBatchMeta CellBatchMeta::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"arguments", "cell_block", "cell_type", "coefficients", "dim", "gdim", "out", "term", "time"}, false);
+    const Fields f(j, at, {"arguments", "cell_block", "cell_type", "coefficients", "dim", "dt", "gdim", "out", "step", "term", "time"}, false);
     CellBatchMeta o;
     f.maybe("arguments", o.arguments, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return CellBatchMetaArgumentsItem::parse(j, at); }); });
     f.need("cell_block", o.cell_block, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("cell_type", o.cell_type, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("coefficients", o.coefficients, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.need("dim", o.dim, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.maybe("dt", o.dt, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     f.need("gdim", o.gdim, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("out", o.out, [](const json& j, const std::string& at) { return get_choice(j, at, {"matrix", "vector", "qp_state"}); });
+    f.maybe("step", o.step, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("term", o.term, [](const json& j, const std::string& at) { return get_choice(j, at, {"dt2", "dt", "linear", "rest"}); });
     f.maybe("time", o.time, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     o.unknown = f.rest();
@@ -99,8 +101,10 @@ json CellBatchMeta::to_json() const {
     put(o, "cell_type", cell_type);
     put(o, "coefficients", coefficients);
     put(o, "dim", dim);
+    put(o, "dt", dt);
     put(o, "gdim", gdim);
     put(o, "out", out);
+    put(o, "step", step);
     put(o, "term", term);
     put(o, "time", time);
     return o;
@@ -308,16 +312,18 @@ json FacetBatchMetaArgumentsItem::to_json() const {
 }
 
 FacetBatchMeta FacetBatchMeta::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"arguments", "cell_block", "cell_type", "coefficients", "dim", "gdim", "interior", "out", "term", "time"}, false);
+    const Fields f(j, at, {"arguments", "cell_block", "cell_type", "coefficients", "dim", "dt", "gdim", "interior", "out", "step", "term", "time"}, false);
     FacetBatchMeta o;
     f.maybe("arguments", o.arguments, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return FacetBatchMetaArgumentsItem::parse(j, at); }); });
     f.need("cell_block", o.cell_block, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("cell_type", o.cell_type, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("coefficients", o.coefficients, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.need("dim", o.dim, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.maybe("dt", o.dt, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     f.need("gdim", o.gdim, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.need("interior", o.interior, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("out", o.out, [](const json& j, const std::string& at) { return get_choice(j, at, {"matrix", "vector"}); });
+    f.maybe("step", o.step, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("term", o.term, [](const json& j, const std::string& at) { return get_choice(j, at, {"dt2", "dt", "linear", "rest"}); });
     f.maybe("time", o.time, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     o.unknown = f.rest();
@@ -331,9 +337,11 @@ json FacetBatchMeta::to_json() const {
     put(o, "cell_type", cell_type);
     put(o, "coefficients", coefficients);
     put(o, "dim", dim);
+    put(o, "dt", dt);
     put(o, "gdim", gdim);
     put(o, "interior", interior);
     put(o, "out", out);
+    put(o, "step", step);
     put(o, "term", term);
     put(o, "time", time);
     return o;
@@ -477,11 +485,12 @@ json MeshMetaFacetBlocksItem::to_json() const {
 }
 
 MeshMeta MeshMeta::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"cell_blocks", "dim", "facet_blocks", "gdim", "hanging_faces", "node_ordering", "tag_names"}, true);
+    const Fields f(j, at, {"cell_blocks", "dim", "facet_blocks", "facet_tag_names", "gdim", "hanging_faces", "node_ordering", "tag_names"}, true);
     MeshMeta o;
     f.need("cell_blocks", o.cell_blocks, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return MeshMetaCellBlocksItem::parse(j, at); }); });
     f.need("dim", o.dim, [](const json& j, const std::string& at) { return get_int(j, at, 0, 3); });
     f.maybe("facet_blocks", o.facet_blocks, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return MeshMetaFacetBlocksItem::parse(j, at); }); });
+    f.maybe("facet_tag_names", o.facet_tag_names, [](const json& j, const std::string& at) { return get_map(j, at, "^-?[0-9]+$", [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.need("gdim", o.gdim, [](const json& j, const std::string& at) { return get_int(j, at, 1, 3); });
     f.maybe("hanging_faces", o.hanging_faces, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.need("node_ordering", o.node_ordering, [](const json& j, const std::string& at) { return get_text(j, at); });
@@ -494,6 +503,7 @@ json MeshMeta::to_json() const {
     put(o, "cell_blocks", cell_blocks);
     put(o, "dim", dim);
     put(o, "facet_blocks", facet_blocks);
+    put(o, "facet_tag_names", facet_tag_names);
     put(o, "gdim", gdim);
     put(o, "hanging_faces", hanging_faces);
     put(o, "node_ordering", node_ordering);

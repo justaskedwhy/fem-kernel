@@ -14,6 +14,7 @@ const InterfaceSpec& spec();
 /// The inputs of `generate`.
 struct GenerateIn : In {
     using In::In;
+    std::string length_unit() const { return param<std::string>("length_unit", {}); }
     /// `files`: Params?.
     fem::Params files() const { return fem::Params(In::value("files")); }
     /// `geometry`: Params.
@@ -32,6 +33,7 @@ struct GenerateOut : Out {
 /// The inputs of `count`.
 struct CountIn : In {
     using In::In;
+    std::string length_unit() const { return param<std::string>("length_unit", {}); }
     /// `files`: Params?.
     fem::Params files() const { return fem::Params(In::value("files")); }
     /// `geometry`: Params.
@@ -48,6 +50,7 @@ struct CountOut : Out {
 /// The inputs of `check`.
 struct CheckIn : In {
     using In::In;
+    std::string length_unit() const { return param<std::string>("length_unit", {}); }
     /// `files`: Params?.
     fem::Params files() const { return fem::Params(In::value("files")); }
     /// `geometry`: Params.

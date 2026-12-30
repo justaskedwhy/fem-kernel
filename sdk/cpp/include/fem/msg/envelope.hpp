@@ -129,7 +129,11 @@ struct InitializeResult {
     std::optional<std::string> interface{};
     std::string kernel_api{};
     std::string module{};
+    /// What the module has a function for: operations of its interface, services and hooks
+    std::optional<std::vector<std::string>> operations{};
     std::optional<std::string> pxf{};
+    /// Name and version of the SDK the module was written with, such as fem-sdk-python/0.1.0
+    std::optional<std::string> sdk{};
     std::optional<std::string> transport{};
     std::string version{};
     /// Fields this version does not know.
