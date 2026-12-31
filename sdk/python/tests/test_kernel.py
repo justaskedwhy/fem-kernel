@@ -555,7 +555,7 @@ def test_a_load_that_grows_in_time_fails(project):
     assert "t = 0.37" in said
 
 
-MODES = '''
+MODES = """
 
 @mod.eigen
 def eigen(ctx, call):
@@ -570,7 +570,7 @@ def eigen(ctx, call):
         {"values": values, "vectors": x}, {"nev": n, "converged": done}, "1"
     )
     return {"result": result, "report": {"converged": done == n, "iterations": 1}}
-'''
+"""
 
 
 @pytest.mark.parametrize(
@@ -587,11 +587,15 @@ def test_the_modes_of_a_solver_are_checked(project, line, strict, words):
     # The kernel never looked (review 09, item 3).
     pytest.importorskip("scipy")
     source = project.module("linalg", "modes")
-    source.write_text(source.read_text() + "\nfrom fem_sdk import pxf\n" + MODES.replace("HERE", line))
+    source.write_text(
+        source.read_text() + "\nfrom fem_sdk import pxf\n" + MODES.replace("HERE", line)
+    )
     manifest = source.parents[1] / "fem-module.toml"
     edit(manifest, 'ops = ["solve"]', 'eigen_which = ["smallest"]\nops = ["solve", "eigen"]')
     head = HEAT[: HEAT.index("[equations]")]
-    problem = head + """[eigen]
+    problem = (
+        head
+        + """[eigen]
 a = "inner(grad(u), grad(v))*dx"
 b = "u*v*dx"
 nev = 3
@@ -604,6 +608,7 @@ use = "fem.ref.direct@^1"
 [linalg.eigen]
 use = "lab.modes@^0.1"
 """
+    )
     more = ("--validate", "strict") if strict else ()
     said = project.run(problem, "modes", *more, ok=words is None)
     assert words is None or words in said, said
