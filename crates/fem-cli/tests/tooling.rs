@@ -396,8 +396,8 @@ fn an_installed_module_is_shown_and_updated() {
     };
     p.cli(&["modules", "update", id, "--dry-run"]);
     assert_eq!(version(), "1.0.0");
-    let said = p.cli(&["modules", "update", id, "--to", "patch"]);
-    has(&said, &["1.0.1", "2.0.0"]);
+    let said = p.cli(&["modules", "update", id, "--allow", "patch"]);
+    has(&said, &["1.0.1", "2.0.0 needs --allow major"]);
     assert_eq!(version(), "1.0.1");
     // Minor versions when nothing is said.
     p.cli(&["modules", "update"]);
@@ -405,12 +405,12 @@ fn an_installed_module_is_shown_and_updated() {
     // Changes made here are not undone.
     let f = p.path().join("modules").join(id).join("notes.txt");
     std::fs::write(&f, "mine").unwrap();
-    let o = p.command(&["modules", "update", "--to", "major"]).output();
+    let o = p.command(&["modules", "update", "--allow", "major"]).output();
     let o = o.unwrap();
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     has(&text(&o), &["were changed since they were installed"]);
     std::fs::remove_file(f).unwrap();
-    p.cli(&["modules", "update", "--to", "major"]);
+    p.cli(&["modules", "update", "--allow", "major"]);
     assert_eq!(version(), "2.0.0");
 }
 

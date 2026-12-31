@@ -1,6 +1,7 @@
 //! Outputs: into the store, to the postprocessors and to the writers.
 //! `results.rs` writes results.h5 from the store.
 
+use fem_schema::words::number;
 use super::*;
 use crate::sched::Flow;
 
@@ -446,9 +447,10 @@ impl Run {
                     self.files.push(p);
                 } else if !series {
                     let m = format!(
-                        "{} wrote {} again at t = {t}; what it held for an earlier output is lost",
+                        "{} wrote {} again at t = {}; what it held for an earlier output is lost",
                         m.record.label(),
-                        p.display()
+                        p.display(),
+                        number(t)
                     );
                     let w = ErrorObject::new(warnings::HOST_MODULE_WARNING, m);
                     let w = w.with_hint(

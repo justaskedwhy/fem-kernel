@@ -131,6 +131,14 @@ impl Unit {
     pub fn canonical(self) -> String {
         parse::canonical(self)
     }
+
+    /// The text of this unit for people: `Pa`, `MPa` or `N/m^3` where a unit
+    /// with a name says it, else [`canonical`](Unit::canonical). It parses
+    /// back to `self` too; files and messages between programs have the
+    /// canonical text.
+    pub fn readable(self) -> String {
+        table::readable(self).unwrap_or_else(|| self.canonical())
+    }
 }
 
 impl fmt::Display for Unit {
@@ -191,15 +199,15 @@ impl UnitCheck {
                 let factor = found.scale.div(expected.scale).ok()?.to_f64();
                 Some(format!(
                     "expected {}, found {}: values differ by a factor of {}",
-                    expected.canonical(),
-                    found.canonical(),
+                    expected.readable(),
+                    found.readable(),
                     format_factor(factor)
                 ))
             }
             UnitCheck::DimMismatch { expected, found } => Some(format!(
                 "expected {}, found {}: different dimensions",
-                expected.canonical(),
-                found.canonical()
+                expected.readable(),
+                found.readable()
             )),
         }
     }
@@ -318,18 +326,20 @@ impl UnitTable {
         self.aliases.iter().find(|a| &*a.name == name)
     }
 
-    /// A message with the aliases of the units in it: `kg*m^-1*s^-2` becomes
-    /// `load (kg*m^-1*s^-2)` where `load` is an alias of `Pa`. The first
-    /// alias of a unit is the one named.
+    /// A message with the names of the units in it: `kg*m^-1*s^-2` becomes
+    /// `Pa`, and `load (Pa)` where `load` is an alias of it. The first alias
+    /// of a unit is the one named.
     pub fn name_in(&self, message: &str) -> String {
-        if self.aliases.is_empty() {
-            return message.into();
-        }
         let part = |c: char| c.is_alphanumeric() || "*^-/_".contains(c);
         let named = |word: &str| {
             let mut known = self.aliases.iter().filter(|a| a.unit != Unit::ONE);
-            let a = known.find(|a| a.unit.canonical() == word)?;
-            Some(format!("{} ({word})", a.name))
+            let alias = known.find(|a| a.unit.canonical() == word);
+            let known = || Unit::parse(word).ok().filter(|u| u.canonical() == word);
+            let name = known().map_or_else(|| word.to_string(), Unit::readable);
+            match alias {
+                Some(a) => Some(format!("{} ({name})", a.name)),
+                None => (name != word).then_some(name),
+            }
         };
         let mut out = String::with_capacity(message.len());
         let mut rest = message;
@@ -357,6 +367,29 @@ impl UnitTable {
         if let (Some(k), None) = (same.next(), same.next()) {
             return Some(format!("`{k}`"));
         }
+        // "Gpascal", "megapascal", "KPa": a prefix before a name, or in
+        // another case.
+        let long = table::PREFIX_NAMES
+            .iter()
+            .filter_map(|(n, p)| Some((*p, lower.strip_prefix(n)?)));
+        let short = table::PREFIXES
+            .iter()
+            .filter_map(|(p, _)| Some((*p, name.strip_prefix(p)?)));
+        for (prefix, rest) in long.chain(short) {
+            let rest = rest.to_lowercase();
+            let symbol = table::OTHER.iter().find(|(n, _)| *n == rest);
+            let symbol = symbol.map(|(_, to)| to.trim_matches('`'));
+            let whole = symbol.map(|s| format!("{prefix}{s}"));
+            if let Some(w) = whole.filter(|w| table::lookup(w).is_some()) {
+                return Some(format!("`{w}`"));
+            }
+        }
+        if let Some(rest) = name.strip_prefix('K') {
+            let w = format!("k{rest}");
+            if table::lookup(&w).is_some() {
+                return Some(format!("`{w}`"));
+            }
+        }
         // Two units without a sign between them.
         name.char_indices().skip(1).find_map(|(i, _)| {
             let (a, b) = name.split_at(i);
@@ -371,12 +404,20 @@ impl UnitTable {
     }
 }
 
+/// A place in the text of a unit, counted as people count.
+fn place(pos: usize) -> String {
+    match pos {
+        0 => "the start".into(),
+        n => format!("character {}", n + 1),
+    }
+}
+
 /// Errors from parsing and combining units.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum UnitsError {
     /// An unknown unit or alias, e.g. `"Pas"`.
-    #[error("unknown unit `{symbol}` at position {pos}")]
+    #[error("unknown unit `{symbol}`")]
     UnknownSymbol {
         /// The symbol as written.
         symbol: String,
@@ -385,13 +426,13 @@ pub enum UnitsError {
     },
     /// A real exponent such as `"s^0.5"`; only integers are allowed (D-037:
     /// use `time_scale` for fractional problems).
-    #[error("non-integer exponent at position {pos}; only integer exponents are allowed")]
+    #[error("non-integer exponent; only integer exponents are allowed")]
     NonIntegerExponent {
         /// Byte offset in the text.
         pos: usize,
     },
     /// The text does not follow the grammar, e.g. `"m*/s"`.
-    #[error("expected {expected} at position {pos}")]
+    #[error("expected {expected} at {}", place(*pos))]
     Syntax {
         /// Byte offset in the text.
         pos: usize,

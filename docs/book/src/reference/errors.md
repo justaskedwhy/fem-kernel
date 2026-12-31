@@ -106,7 +106,7 @@ A code without a category takes the one of the error that caused it.
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
 | `linalg.breakdown` | `numerical` | Krylov breakdown | Use a solver for general matrices, such as fem.ref.direct. |
-| `linalg.eigen_not_converged` | `numerical` | Fewer eigenpairs converged than requested; details give how many | Ask for fewer in `nev` of [eigen], or raise the iterations of the solver. |
+| `linalg.eigen_not_converged` | `numerical` | Fewer eigenpairs converged than requested; details give how many | Ask for fewer in `nev` of [eigen], or raise `max_subspace` in the params of fem.ref.eigen. |
 | `linalg.not_converged` | `numerical` | Iterative linear solve hit its limit | Raise max_iterations in the params of the solver, or use a direct solver such as fem.ref.direct. |
 | `linalg.residual` | `invalid_output` | With --validate strict: the solution of a linear solver does not solve the system, or a mode not its eigenvalue problem | Give an iterative solver a smaller rtol, or try fem.ref.direct. As the author of the solver: run `fem conform` on it. |
 | `linalg.singular` | `numerical` | Matrix singular or factorization broke down | Hold every component of the field with a [[bc]], over a side or on two places so that the body cannot turn. Check that the dx terms cover every region, that parts which touch share their nodes (`Coherence;` in Gmsh), and that no coefficient is zero. |
@@ -116,7 +116,7 @@ A code without a category takes the one of the error that caused it.
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
 | `mesh.array` | `invalid_input` | Mesh array invalid | In the mesher: compare the arrays with the Mesh type in `fem schema pxf`. |
-| `mesh.cellmap_missing` | `invalid_output` | Refining or coarsening transform returned no CellMap | In the module: return the output cell_map. |
+| `mesh.cellmap_missing` | `invalid_output` | Refining or coarsening transform returned no CellMap | In the module: return the output `parent`, a CellMap. |
 | `mesh.check` | `invalid_input` | Mesh fails stage-2 checks | Mend the mesh in the program that made it. In a mesher module, `fem conform` finds this. |
 | `mesh.facet_not_found` | `invalid_input` | Tagged facet not in the mesh | Mesh volume and boundary in one go, so that they share their nodes. |
 | `mesh.inverted_cell` | `invalid_input` | Cell with non-positive measure, with its id and location | Look at the cell and the place the message names. In Gmsh, turn a Curve Loop that goes round clockwise, or, for single cells, optimize the mesh or lower its order; in a mesher module, check the order of the nodes. |
@@ -361,6 +361,7 @@ A code without a category takes the one of the error that caused it.
 | `plan.output_dt_mismatch` | Fixed dt of a grid integrator does not divide the output interval | Choose dt0 so that it divides the output times, or set off_grid = "interpolate" in [output]. |
 | `plan.state_kept` | A formulation module has qp_state fields that nothing updates | As the author of the module: give it the term `rest`. Otherwise nothing, if the values are meant to stay. |
 | `plan.unchecked_params` | A module's manifest says nothing of the params it was given | Compare the params with the module's own text. As its author: list them in [parameters], then a misspelled one is found here. |
+| `plan.unused_table` | A table or key that does nothing in this kind of problem | Take the table out, or correct its name. If the problem should go in steps, add [time]. |
 | `registry.hash_changed` | A module's content hash changed since the last run of this problem | Expect other results, or install the version of the last run: modules.lock in its run folder names it. |
 | `registry.id_hidden` | A module of --module-dir is used in place of the installed one with the same id | Nothing to do. Leave out --module-dir to run the installed one. |
 | `registry.suite_outdated` | The conformance record is from an older major version of the suites | Run `fem conform` on it again. |

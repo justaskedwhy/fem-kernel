@@ -291,7 +291,7 @@ impl UnitCtx {
         let Some(hint) = fem_units::check(want, have).hint() else {
             return true;
         };
-        let need = want.canonical();
+        let need = want.readable();
         let (m, hint) = if have == Unit::ONE {
             let m = format!("{what} has no unit, but {need} is needed here");
             let h = format!(
@@ -301,7 +301,7 @@ impl UnitCtx {
         } else if want == Unit::ONE && self.nondimensional {
             let m = format!(
                 "{what} is in {}, but this problem has no units",
-                have.canonical()
+                have.readable()
             );
             let h = "write a plain number, or take system = \"nondimensional\" out of [units] and give every value its unit";
             (m, h.into())
@@ -309,7 +309,7 @@ impl UnitCtx {
             (
                 format!(
                     "{what} is in {}, but {need} is needed here",
-                    have.canonical()
+                    have.readable()
                 ),
                 hint,
             )
@@ -345,7 +345,7 @@ impl UnitCtx {
         to.map(|(to, by)| (by, to)).map_err(|_| {
             format!(
                 "{NO_FACTOR} between {} and the units of the problem; write the value in another unit",
-                u.canonical()
+                u.readable()
             )
         })
     }
@@ -662,8 +662,8 @@ impl UnitCtx {
             };
             return Err(format!(
                 "{at} is in {}, the first one in {}; all entries need the same unit",
-                vals[k].unit().canonical(),
-                unit.canonical()
+                vals[k].unit().readable(),
+                unit.readable()
             ));
         }
         Ok((shape, vals))
@@ -732,8 +732,8 @@ impl UnitCtx {
             Err(_) => {
                 let m = format!(
                     "the time is in {}, the run in {}, and no exact factor between them fits",
-                    have.canonical(),
-                    want.canonical()
+                    have.readable(),
+                    want.readable()
                 );
                 d.error(codes::PROBLEM_SCALE_UNRELATED, path, m).help =
                     Some("write both times in the same unit".into());

@@ -955,7 +955,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Fields to write; without it all"
+          "description": "Fields that the [[writer]] modules get, such as files for ParaView; without it all. results.h5 always has every field"
         }
       },
       "additionalProperties": false

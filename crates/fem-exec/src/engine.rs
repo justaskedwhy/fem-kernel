@@ -510,11 +510,7 @@ impl Engine {
             .unwrap_or(Value::Null);
         self.check_definite(host, slot, &report);
         if report.get("converged") == Some(&Value::Bool(false)) {
-            return Err(ErrorObject::new(
-                codes::LINALG_NOT_CONVERGED,
-                format!("linalg.{slot} did not converge: {report}"),
-            )
-            .with_stage("solve"));
+            return Err(self.not_converged(slot, out.output("report"), report));
         }
         self.check_solution(slot, a, &b, &x)?;
         let mut g = self.linalg.lock().unwrap_or_else(|e| e.into_inner());
@@ -527,6 +523,31 @@ impl Engine {
             s.fell_back += u64::from(report["fell_back"] == true);
         }
         Ok((x, report))
+    }
+
+    /// The error of an iterative solver that gave up, in plain words.
+    fn not_converged(&self, slot: &str, o: Option<&Arc<PxfObject>>, report: Value) -> ErrorObject {
+        // "GMRES(30), Jacobi": the settings are in the details.
+        let method = report["method"].as_str().unwrap_or("the solver");
+        let method = method.split(['(', ',']).next().unwrap_or(method).trim();
+        let mut m = match report["iterations"].as_u64() {
+            Some(n) => format!("linalg.{slot}: {method} stopped after {n} iteration{}", if n == 1 { "" } else { "s" }),
+            None => format!("linalg.{slot}: {method} did not converge"),
+        };
+        let history = o.and_then(|o| o.array("residual_history").ok()?.to_vec::<f64>().ok());
+        if let Some(r) = history.and_then(|h| h.last().copied()) {
+            m += &format!(" with a relative residual of {r:.1e}");
+        }
+        let g = self.linalg.lock().unwrap_or_else(|e| e.into_inner());
+        let direct = |s: &LinalgSlot| s.module_ref.starts_with("fem.ref.direct");
+        let hint = match g.get(slot).is_some_and(direct) {
+            true => "check the signs of the coefficients",
+            false => "check the signs of the coefficients, or try fem.ref.direct",
+        };
+        ErrorObject::new(codes::LINALG_NOT_CONVERGED, m)
+            .with_stage("solve")
+            .with_hint(hint)
+            .with_detail("report", report)
     }
 
     /// Warns once in a run that a symmetric matrix is not positive definite,
@@ -570,6 +591,12 @@ impl Engine {
         let bad = |e: fem_assembly::AssemblyError| ErrorObject::new(e.code(), e.to_string());
         let x = fem_assembly::vector_from_pxf(x).map_err(bad)?;
         if let Some(k) = x.iter().position(|v| !v.is_finite()) {
+            // As the SDKs hand an output out.
+            if x.iter().all(|v| v.is_nan()) {
+                let m = format!("linalg.{slot} gave NaN for every unknown");
+                let e = ErrorObject::new(codes::LINALG_SINGULAR, m).with_stage("solve");
+                return Err(e.with_hint("the matrix has no usable inverse, or the module never filled its output `solution`"));
+            }
             let m = format!(
                 "linalg.{slot} gave {} for unknown {k}; the matrix has no usable inverse",
                 x[k]

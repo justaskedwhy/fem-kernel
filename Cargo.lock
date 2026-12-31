@@ -1413,6 +1413,7 @@ dependencies = [
  "fem-runtime",
  "fem-schema",
  "fem-shm",
+ "fem-units",
  "gix",
  "hdf5-metno",
  "ring",

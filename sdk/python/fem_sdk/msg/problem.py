@@ -206,7 +206,7 @@ class Output(Closed):
     """Output settings"""
 
     compression: Annotated[int, _F(ge=0, le=9)] | None = _F(default=None, description="Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small")
-    fields: list[str] | None = _F(default=None, description="Fields to write; without it all")
+    fields: list[str] | None = _F(default=None, description="Fields that the [[writer]] modules get, such as files for ParaView; without it all. results.h5 always has every field")
     node_ordering: str | None = _F(default=None, description="Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes (D-017)")
     off_grid: Literal["nearest_step", "interpolate"] | None = _F(default=None, description="An output time between two steps: nearest_step takes the values of the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)")
     times: Union[OutputTimes1, OutputTimes2, OutputTimes3] | None = _F(default=None, description="Output times; without them the start and the end only (D-103)")

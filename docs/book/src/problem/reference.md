@@ -258,7 +258,7 @@ Output settings.
 | `off_grid` | `"nearest_step"`, `"interpolate"` | `"nearest_step"` | An output time between two steps: nearest_step takes the values of the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] |
 | `node_ordering` | text | | Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes |
 | `compression` | whole number | `0` | Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small |
-| `fields` | list of text | | Fields to write; without it all |
+| `fields` | list of text | | Fields that the [[writer]] modules get, such as files for ParaView; without it all. results.h5 always has every field |
 
 ## Checkpoint
 

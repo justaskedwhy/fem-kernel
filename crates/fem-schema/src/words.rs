@@ -147,3 +147,16 @@ pub fn found(v: &Value) -> String {
         v => v.to_string(),
     }
 }
+
+/// A number in a message: -3e-10, not -0.0000000003, and 12.5 as it is.
+pub fn number(v: f64) -> String {
+    match v.abs() {
+        a if a == 0.0 || (1e-4..1e7).contains(&a) || !v.is_finite() => v.to_string(),
+        _ => format!("{v:e}"),
+    }
+}
+
+/// `1 component`, `2 components`.
+pub fn counted(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}

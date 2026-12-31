@@ -159,8 +159,8 @@ fn an_included_file_adds_its_tables() {
         &all,
         &[
             "[[bc]]  # base.toml:17\nfield = \"u\"\non = \"left\"\n",
-            "f = 0\n",
-            "on = \"right\"\n",
+            "f = 0  # checked.toml:4\n",
+            "[[bc]]  # checked.toml:5\nfield = \"u\"\non = \"right\"\n",
         ],
     );
     assert!(!all.contains("include"), "{all}");
@@ -511,6 +511,9 @@ fn a_mesh_of_cells_that_repeat_is_refused() {
     file(&p, "twice.msh", &m);
     let s = p.refused("twice", &on_file("twice.msh"));
     has(&s, &["mesh.repeated_cell", "cell 2 is cell 0 once more"]);
+    // A mistake in the user's file, not in the kernel (I19).
+    let o = p.fem("twice", &on_file("twice.msh"), &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     // Three cells at one side.
     let m = with(&m, "7 5 1 2\n", "7 1 2 6\n");
     file(&p, "three.msh", &m);
@@ -1424,4 +1427,265 @@ fn a_hard_stop_is_not_the_fault_of_a_module() {
         has(&text(&o), &[c, &dir]);
         has(&p.cli(&["diagnose", dir.trim()]), &[&format!("{c}{dir}")]);
     }
+}
+
+/// `fem` in the project with these arguments: its exit code and what it says.
+fn fem(p: &Project, args: &[&str]) -> (Option<i32>, String) {
+    let o = p.command(args).output().expect("fem runs");
+    (o.status.code(), text(&o))
+}
+
+/// The value and the source of a setting in run.json.
+fn setting(p: &Project, run: &str, key: &str) -> (Value, String) {
+    let r = json_of(p, run, "run.json");
+    let all = r["settings"].as_array().expect("settings");
+    let s = all.iter().find(|s| s["key"] == key).expect("the setting");
+    (s["value"].clone(), s["source"].as_str().unwrap().into())
+}
+
+/// I11: the command line, then the problem file for what changes results
+/// and the user's file for the machine; an overruled key gets a line.
+#[test]
+fn settings_have_one_order() {
+    let p = Project::new();
+    std::fs::create_dir(p.path().join(".fem")).unwrap();
+    file(
+        &p,
+        ".fem/config.toml",
+        "[runtime]\nthreads = 1\ndeterministic = false\n[modules]\nsearch_path = [\"theirs\"]\nupdate = \"major\"\n",
+    );
+    let own = "[runtime]\nthreads = 3\ndeterministic = true\n[modules]\nsearch_path = [\"mine\"]\nupdate = \"patch\"\n";
+    file(&p, "a.toml", &format!("{SQUARE}{own}"));
+    let (code, s) = fem(&p, &["run", "a.toml", "--out", "file"]);
+    assert_eq!(code, Some(0), "{s}");
+    let line = "runtime.threads = 1 from ~/.fem/config.toml, not 3 from a.toml:";
+    has(&s, &[line]);
+    assert_eq!(s.matches("config.toml").count(), 1, "{s}");
+    let is = |run: &str, key: &str, v: Value, from: &str| {
+        assert_eq!(setting(&p, run, key), (v, from.into()), "{key} of {run}");
+    };
+    is("file", "runtime.threads", 1.into(), "config");
+    is("file", "runtime.deterministic", true.into(), "problem");
+    is(
+        "file",
+        "modules.search_path",
+        serde_json::json!(["mine"]),
+        "problem",
+    );
+    is("file", "modules.update", "patch".into(), "problem");
+    let set = ["--set", "runtime.threads=2"];
+    let args = ["run", "a.toml", "--out", "set"];
+    let (code, s) = fem(&p, &[&args[..], &set].concat());
+    assert_eq!(code, Some(0), "{s}");
+    assert!(!s.contains("config.toml"), "{s}");
+    is("set", "runtime.threads", 2.into(), "flag");
+}
+
+/// I12: a warning of the run counts too, after the results are written.
+#[test]
+fn deny_warnings_sees_those_of_the_run() {
+    let p = Project::new();
+    let odd = with(SQUARE, "= f*v*dx", "= 0 - f*v*dx");
+    let odd = with(&odd, "inner(grad(u)", "-inner(grad(u)");
+    file(&p, "a.toml", &odd);
+    let (code, s) = fem(&p, &["run", "a.toml", "--out", "a", "--deny-warnings"]);
+    assert_eq!(code, Some(5), "{s}");
+    has(&s, &["warnings_denied: ", "the run gave 1 warning, which"]);
+    assert!(folder(&p, "a").join("results.h5").exists());
+    assert_eq!(json_of(&p, "a", "run.json")["status"], "warnings_denied");
+    let allow = "[diagnostics]\nallow = [\"linalg.not_positive_definite\"]\n";
+    file(&p, "a.toml", &format!("{odd}{allow}"));
+    let (code, s) = fem(&p, &["run", "a.toml", "--deny-warnings"]);
+    assert_eq!(code, Some(0), "{s}");
+}
+
+/// I13: who is at fault can be told from the exit code.
+#[test]
+fn exit_codes_name_the_right_party() {
+    let p = Project::new();
+    file(&p, "a.toml", SQUARE);
+    for args in [
+        &["run", "a.toml", "--thredas", "2"][..],
+        &["run"],
+        &["frobnicate"],
+    ] {
+        assert_eq!(fem(&p, args).0, Some(64), "{args:?}");
+    }
+    assert_eq!(fem(&p, &["run", "--help"]).0, Some(0));
+    assert_eq!(fem(&p, &["--version"]).0, Some(0));
+    for run in ["nothing", ""] {
+        let resume = format!("--resume={run}");
+        let args = match run {
+            "" => vec!["run", "a.toml", "--resume"],
+            _ => vec!["run", "a.toml", &resume],
+        };
+        let (code, s) = fem(&p, &args);
+        assert_eq!(code, Some(1), "{s}");
+        has(&s, &["plan_failed: "]);
+    }
+    let cg = "\"fem.ref.cg_amg@^1\"\nparams = { max_iterations = 1, method = \"gmres\" }";
+    let few = with(SQUARE, "\"fem.ref.direct@^1\"", cg);
+    file(&p, "b.toml", &with(&few, "cells = 2", "cells = 12"));
+    let (code, s) = fem(&p, &["run", "b.toml", "--out", "b"]);
+    assert_eq!(code, Some(6), "{s}");
+    has(
+        &s,
+        &[
+            "not_converged: ",
+            "linalg.default: GMRES stopped after 1 iteration with a relative residual of ",
+            "check the signs of the coefficients, or try fem.ref.direct",
+        ],
+    );
+    assert!(!s.contains("{\""), "{s}");
+}
+
+/// I14: a run goes into runs/ of a project that is there.
+#[test]
+fn a_run_has_a_plain_name_and_a_project() {
+    let p = Project::new();
+    file(&p, "a.toml", SQUARE);
+    for (name, words) in [
+        ("runs/x", "write --out x, without runs/"),
+        ("../../esc", "give a plain name"),
+        ("..", "give a plain name"),
+        ("", "a plain name"),
+    ] {
+        let (code, s) = fem(&p, &["run", "a.toml", "--out", name]);
+        assert_eq!(code, Some(64), "{s}");
+        has(&s, &[words]);
+    }
+    for args in [
+        &["run", "a.toml", "--project", "hetaa"][..],
+        &["modules", "lock", "--project", "hetaa"],
+    ] {
+        let (code, s) = fem(&p, args);
+        assert_eq!(code, Some(1), "{s}");
+        has(&s, &["there is no project folder hetaa"]);
+    }
+    assert!(!p.path().join("hetaa").exists());
+}
+
+/// I15: what does nothing is said, and what means nothing is refused.
+#[test]
+fn tables_without_an_effect_are_named() {
+    let p = Project::new();
+    let idle = "[output]\ntimes = { every = 1 }\n[checkpoint]\nevery = 1\n[initial.u]\nvalue = 1\n[linalg.eigne]\nuse = \"fem.ref.direct@^1\"\n";
+    let s = said(&p, "a", &format!("{SQUARE}{idle}"));
+    has(
+        &s,
+        &[
+            "[checkpoint] does nothing here: the problem has no time steps",
+            "`times` in [output] does nothing here",
+            "[initial] does nothing here",
+            "[linalg.eigne] does nothing here",
+            "did you mean `[linalg.eigen]`?",
+            "warnings 4 (plan.unused_table x4)",
+        ],
+    );
+    // What only the run can know.
+    let other = "[linalg.pressure]\nuse = \"fem.ref.direct@^1\"\n";
+    let s = said(&p, "b", &format!("{SQUARE}{other}"));
+    has(&s, &["[linalg.pressure] does nothing here"]);
+    wrong(
+        &p,
+        &with(SQUARE, "on = \"left\"", "on = []"),
+        &["`on` names no boundary"],
+    );
+    for every in ["0", "-0.1"] {
+        let out = with(WARMING, "every = 0.05", &format!("every = {every}"));
+        wrong(&p, &out, &["must be more than 0"]);
+        let cp = format!("[checkpoint]\nevery = {every}\n");
+        wrong(&p, &format!("{WARMING}{cp}"), &["must be more than 0"]);
+    }
+}
+
+/// I15: a direction has a letter.
+#[test]
+fn a_component_has_a_letter() {
+    let p = Project::new();
+    let held = |c: &str| {
+        let bc = "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 9\nparams = { component = ";
+        format!("{VECTOR}{bc}{c} }}\n")
+    };
+    p.run("letter", &held("\"y\""));
+    p.run("number", &held("1"));
+    let u = p.field("letter", "u");
+    assert_eq!(u, p.field("number", "u"));
+    assert!(u.contains(&9.0), "{u:?}");
+    wrong(
+        &p,
+        &held("\"z\""),
+        &["component must be \"x\" or \"y\", or its number, 0 to 1"],
+    );
+}
+
+/// I15: the budget stands beside what it counts.
+#[test]
+fn the_report_compares_the_memory_of_all() {
+    let p = Project::new();
+    p.run("a", SQUARE);
+    let s = p.cli(&["report", "runs/a"]);
+    let line = s.lines().find(|l| l.starts_with("memory ")).unwrap();
+    has(line, &["peak ", " MiB (of which shared arrays "]);
+    let of = |after: &str| -> f64 {
+        let rest = line.split(after).nth(1).unwrap();
+        rest.split(' ').next().unwrap().parse().unwrap()
+    };
+    assert!(of("peak ") > of("shared arrays "), "{line}");
+}
+
+/// I16: units by their names, and what a 0 needs.
+#[test]
+fn units_have_names_in_messages() {
+    let p = Project::new();
+    let si = with(SQUARE, "nondimensional", "SI");
+    let si = with(&si, "degree = 1 }", "degree = 1, components = 1 }\nunits = \"K\"");
+    let si = with(&si, "inner(grad", "k*inner(grad");
+    let si = |k: &str, f: &str| with(&si, "f = 1\n", &format!("k = {k}\nf = {f}\n"));
+    wrong(
+        &p,
+        &si("\"2 W/m/K\"", "0"),
+        &["`f` has no unit", "0 needs a unit too: \"0 W/m^3\""],
+    );
+    wrong(
+        &p,
+        &si("\"2 Gpascal\"", "0"),
+        &["unknown unit `Gpascal`", "`GPa`"],
+    );
+    let s = text(&p.check(&si("\"2 Gpascal\"", "0")));
+    assert!(!s.contains("position"), "{s}");
+}
+
+/// I16: `fem report` for people.
+#[test]
+fn the_report_shows_plain_numbers_in_line() {
+    let p = Project::new();
+    let si = with(SQUARE, "nondimensional", "SI");
+    let si = with(&si, "degree = 1 }", "degree = 1 }\nunits = \"Pa\"");
+    let si = with(&si, "inner(grad(u), grad(v))*dx = f*v*dx", "u*v*dx = f*v*dx");
+    let si = with(&si, "f = 1\n", "f = \"3.92 Pa\"\n");
+    let sides = "shape = \"square\"\nsize = \"1 m\"";
+    let si = with(&si, "shape = \"square\"", sides);
+    let bc = &si[si.find("[[bc]]").unwrap()..];
+    let si = si.replace(bc, "");
+    let expect = "[expect]\n\"max.u\" = { value = \"3.9 Pa\", atol = \"0.1 Pa\" }\n";
+    let s = said(&p, "a", &format!("{si}{expect}"));
+    has(&s, &["expect pass max.u: 3.920000 Pa (expected 3.9 Pa within"]);
+    let s = p.cli(&["report", "runs/a"]);
+    has(&s, &["max.u, 3.92 Pa, expected 3.9 Pa, error 0.02 Pa"]);
+    let rows = s.lines().skip_while(|l| !l.starts_with("modules"));
+    let rows: Vec<&str> = rows.skip(1).take_while(|l| l.starts_with("  ")).collect();
+    let tier = |l: &&str| l.rfind(" T").unwrap();
+    assert!(rows.len() > 1 && rows.iter().all(|l| tier(l) == tier(&rows[0])), "{s}");
+}
+
+/// I19: small numbers, one component, and a mesh that is the user's.
+#[test]
+fn small_numbers_have_powers_of_ten() {
+    let p = Project::new();
+    let off = with(WARMING, "on = \"left\"\nvalue = 0", "on = \"left\"\nvalue = -3e-10");
+    wrong(&p, &off, &["u is -3e-10 here at the start"]);
+    let two = "space = { degree = 1, components = 2 }\ncomponents = 1";
+    let two = with(SQUARE, "space = { degree = 1 }", two);
+    wrong(&p, &two, &["u has 1 component here and 2 in its space"]);
 }

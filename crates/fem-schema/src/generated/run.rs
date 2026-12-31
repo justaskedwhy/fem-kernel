@@ -179,6 +179,13 @@ pub struct ExpectResult {
     pub level: ::std::option::Option<::std::string::String>,
     pub name: ::std::string::String,
     pub passed: bool,
+    #[doc = "The unit of value, expected and error, when they have one"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub unit: ::std::option::Option<::std::string::String>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -628,7 +635,7 @@ pub struct RunRecord {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub started: ::std::option::Option<::std::string::String>,
-    #[doc = "Maps onto the exit codes 0, 1, 2, 3, 4, 130 and 5 (D-092)"]
+    #[doc = "Maps onto the exit codes 0, 1, 2, 3, 4, 130, 5 and 6: expect_failed and warnings_denied are both 5 (D-092)"]
     pub status: RunRecordStatus,
     #[doc = "Committed time steps"]
     #[serde(
@@ -915,7 +922,7 @@ impl ::std::str::FromStr for RunRecordResultChecks {
         }
     }
 }
-#[doc = "Maps onto the exit codes 0, 1, 2, 3, 4, 130 and 5 (D-092)"]
+#[doc = "Maps onto the exit codes 0, 1, 2, 3, 4, 130, 5 and 6: expect_failed and warnings_denied are both 5 (D-092)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -947,6 +954,10 @@ pub enum RunRecordStatus {
     Interrupted,
     #[serde(rename = "expect_failed")]
     ExpectFailed,
+    #[serde(rename = "warnings_denied")]
+    WarningsDenied,
+    #[serde(rename = "not_converged")]
+    NotConverged,
 }
 impl ::std::convert::TryFrom<&str> for RunRecordStatus {
     type Error = self::error::ConversionError;
@@ -974,6 +985,8 @@ impl ::std::fmt::Display for RunRecordStatus {
             Self::OutOfMemory => f.write_str("out_of_memory"),
             Self::Interrupted => f.write_str("interrupted"),
             Self::ExpectFailed => f.write_str("expect_failed"),
+            Self::WarningsDenied => f.write_str("warnings_denied"),
+            Self::NotConverged => f.write_str("not_converged"),
         }
     }
 }
@@ -990,6 +1003,8 @@ impl ::std::str::FromStr for RunRecordStatus {
             "out_of_memory" => Ok(Self::OutOfMemory),
             "interrupted" => Ok(Self::Interrupted),
             "expect_failed" => Ok(Self::ExpectFailed),
+            "warnings_denied" => Ok(Self::WarningsDenied),
+            "not_converged" => Ok(Self::NotConverged),
             _ => Err("invalid value".into()),
         }
     }

@@ -5,6 +5,7 @@ use fem_plan::facts::Facts;
 use fem_space::FunctionSpace;
 use fem_store::Reservation;
 
+use fem_schema::words::{counted, number};
 use super::*;
 use crate::conditions::{self, Clock, Condition, Conditions};
 use crate::sched::{Flow, Work};
@@ -334,9 +335,11 @@ impl Run {
                     codes::PLAN_PROBLEM,
                     &format!("fields.{}", planned.name),
                     format!(
-                        "the mesh is in {} dimensions but the problem was planned with {} \
-                         components; write components = {}",
-                        mesh.gdim, planned.ncomp, real.ncomp
+                        "the mesh is in {} dimensions but the problem was planned with {}; \
+                         write components = {}",
+                        mesh.gdim,
+                        counted(planned.ncomp, "component"),
+                        real.ncomp
                     ),
                 );
             }
@@ -653,9 +656,9 @@ impl Run {
                         "two conditions meet at {}{more}: {} is {} there in the {}, and {} in the {}; the first one counts",
                         point(&s.at, mesh.gdim),
                         fields[s.field].def.name,
-                        s.values.0,
+                        number(s.values.0),
                         place(a),
-                        s.values.1,
+                        number(s.values.1),
                         place(b),
                     );
                     d.warn(warnings::BC_SHARED, &format!("bc[{b}]"), m).help = Some(

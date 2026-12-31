@@ -349,14 +349,16 @@ fn units_help(g: &Graph, first: (ExprId, Unit), this: (ExprId, Unit)) -> String 
     }
     let number = |x: (ExprId, Unit)| matches!(g.node(x.0).kind, NodeKind::Const(_));
     let help = match &bare[..] {
-        [(name, Some(u))] => format!(
-            "`{name}` has no unit; the two agree with {name} = \"<number> {}\" in [coefficients]",
-            u.canonical()
-        ),
-        [(name, None)] => format!("`{name}` has no unit; give it one in [coefficients]"),
+        [(name, Some(u))] => {
+            let u = u.readable();
+            format!(
+                "`{name}` has no unit; the two agree with {name} = \"<number> {u}\" in [coefficients]; 0 needs a unit too: \"0 {u}\""
+            )
+        }
+        [(name, None)] => format!("`{name}` has no unit; give it one in [coefficients], a 0 too"),
         [_, ..] => {
             let all: Vec<String> = bare.iter().map(|(n, _)| format!("`{n}`")).collect();
-            format!("{} have no unit; give them theirs in [coefficients]", all.join(", "))
+            format!("{} have no unit; give them theirs in [coefficients], a 0 too", all.join(", "))
         }
         [] if number(first) || number(this) => {
             "a number in a form has no unit; make it a coefficient that has one, such as T0 = \"300 K\""

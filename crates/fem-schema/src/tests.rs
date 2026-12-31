@@ -213,3 +213,20 @@ fn an_error_inside_a_character_has_a_place() {
     }
     assert_eq!(crate::load::line_col("a\nbé", 4), (2, 2));
 }
+
+#[test]
+fn numbers_and_counts_read_well() {
+    use crate::words::{counted, number};
+    for (v, text) in [
+        (-0.0000000003, "-3e-10"),
+        (0.0, "0"),
+        (12.5, "12.5"),
+        (2.1e11, "2.1e11"),
+        (0.001, "0.001"),
+        (f64::NAN, "NaN"),
+    ] {
+        assert_eq!(number(v), text);
+    }
+    assert_eq!(counted(1, "component"), "1 component");
+    assert_eq!(counted(2, "component"), "2 components");
+}

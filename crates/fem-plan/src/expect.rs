@@ -244,7 +244,7 @@ fn has_unit(
                 x.help = Some(format!(
                     "a norm has the unit of its field times a power of the length, such as {}",
                     [own, power(1).unwrap_or(own)]
-                        .map(|u| u.canonical())
+                        .map(|u| u.readable())
                         .join(" or ")
                 ));
             }
@@ -273,6 +273,8 @@ pub struct Entry {
     pub at: Option<f64>,
     /// The expected value.
     pub value: f64,
+    /// Its unit.
+    pub unit: Unit,
     /// Allowed difference relative to `value`.
     pub rtol: f64,
     /// Allowed difference.
@@ -562,6 +564,7 @@ impl Expectations {
                 quantity: q,
                 at,
                 value,
+                unit,
                 rtol: e.rtol.unwrap_or(0.0),
                 atol: atol.unwrap_or(0.0),
             });

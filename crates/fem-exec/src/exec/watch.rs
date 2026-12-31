@@ -6,6 +6,7 @@
 use fem_host::{CallOutput, InstanceId};
 use fem_plan::load::Validate;
 
+use fem_schema::words::number;
 use super::solve::no_loop;
 use super::*;
 
@@ -152,7 +153,13 @@ impl Run {
                     short(t),
                     v[k]
                 );
-                let e = ErrorObject::new(codes::STEP_NONFINITE, e).with_detail("t", t);
+                let mut e = ErrorObject::new(codes::STEP_NONFINITE, e).with_detail("t", t);
+                if v.iter().all(|x| x.is_nan()) {
+                    // As the SDKs hand an output out.
+                    e = e.with_hint(format!(
+                        "every entry of {port} is NaN: was it never filled?"
+                    ));
+                }
                 return Err(blame_on(e, m));
             }
         }
@@ -339,8 +346,8 @@ fn blame_on(e: ErrorObject, m: &SlotUse) -> ErrorObject {
 }
 
 /// A time as people write it: 0.72, not 0.7200000000000002.
-fn short(t: f64) -> f64 {
-    format!("{t:.8e}").parse().unwrap_or(t)
+fn short(t: f64) -> String {
+    number(format!("{t:.8e}").parse().unwrap_or(t))
 }
 
 #[cfg(test)]

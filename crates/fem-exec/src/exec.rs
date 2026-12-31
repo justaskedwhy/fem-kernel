@@ -933,7 +933,14 @@ impl Run {
     fn execute(&mut self, sched: &mut Scheduler) -> Res<Status> {
         if let Some(from) = &self.opts.resume {
             // Before anything is computed for it.
-            self.resume_from = Some(self.find_checkpoint(from)?);
+            match self.find_checkpoint(from) {
+                Ok(found) => self.resume_from = Some(found),
+                // Nothing ran: the command asks for what is not there.
+                Err(e) => {
+                    self.errors.push(e);
+                    return Ok(Status::PlanFailed);
+                }
+            }
         }
         let g = self.graph.clone();
         match sched.run(self, &g, 0..g.nodes.len() - 1)? {
@@ -1243,7 +1250,7 @@ impl Run {
         })
     }
 
-    fn finish(mut self, status: Status, dry: bool) -> Outcome {
+    fn finish(mut self, mut status: Status, dry: bool) -> Outcome {
         let process_peak = self.watchdog.take().map(Watchdog::end);
         log_all(&self.d);
         for w in self.eng.store().take_warnings() {
@@ -1256,8 +1263,38 @@ impl Run {
             all.iter()
                 .any(|p| p.code.as_str() == w.code.as_str() && p.message == w.message)
         };
+        if status == Status::Ok && !dry {
+            // Which solvers modules ask for shows only here.
+            let g = self.eng.linalg.lock().unwrap_or_else(|e| e.into_inner());
+            for (name, _) in g.iter().filter(|(_, s)| s.instance.is_none()) {
+                if !["default", "eigen"].contains(&name.as_str()) {
+                    let m = fem_plan::checks::unused_solver(name);
+                    self.host.warn(ErrorObject::new(warnings::PLAN_UNUSED_TABLE, m));
+                }
+            }
+        }
         let mut warnings = self.host.warnings();
         warnings.retain(|w| !planned(w));
+        if self.opts.deny_warnings && status == Status::Ok {
+            let is_warning = |code: &str| {
+                let c = fem_ids::catalog_entry(code);
+                c.is_none_or(|c| c.level != fem_ids::Level::Info)
+            };
+            // An update of a module that was asked for is no mistake.
+            let plan = self.d.of(fem_schema::Severity::Warning);
+            let plan = plan.map(|w| w.code.as_str());
+            let plan = plan.filter(|c| *c != warnings::REGISTRY_HASH_CHANGED.as_str());
+            let run = warnings.iter().map(|w| w.code.as_str());
+            let n = plan.chain(run.filter(|c| is_warning(c))).count();
+            if n > 0 {
+                let s = if n == 1 { "" } else { "s" };
+                let m = format!("the run gave {n} warning{s}, which --deny-warnings does not allow");
+                let e = ErrorObject::new(codes::PLAN_PROBLEM, m);
+                self.errors
+                    .push(e.with_hint("the results are written; [diagnostics] allow = [\"<code>\"] is for a warning that is fine"));
+                status = Status::WarningsDenied;
+            }
+        }
         let unverified = self.unverified();
         let tested = unverified.is_empty();
         let outputs: Vec<OutputRecord> = self
@@ -1467,7 +1504,6 @@ impl Run {
             failed = failed.or(e.err());
         }
         // Nothing else says it then: the record is what is missing.
-        let mut status = status;
         if let Some(e) = failed {
             if status == Status::Ok {
                 status = Status::KernelFailed;

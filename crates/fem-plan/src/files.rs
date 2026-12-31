@@ -142,8 +142,8 @@ impl FileSource {
             (Some(a), Some(b)) if a != b => {
                 return Err(format!(
                     "{label} is in {}, the problem says {}; leave units out to take that of the file",
-                    a.canonical(),
-                    b.canonical()
+                    a.readable(),
+                    b.readable()
                 ));
             }
             (a, b) => a.or(b).unwrap_or(Unit::ONE),

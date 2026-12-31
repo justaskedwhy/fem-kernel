@@ -116,6 +116,73 @@ pub(crate) const OTHER: &[(&str, &str)] = &[
     ("psi", "`lbf/in^2`"),
 ];
 
+/// The prefixes in words, in small letters.
+pub(crate) const PREFIX_NAMES: &[(&str, &str)] = &[
+    ("giga", "G"),
+    ("mega", "M"),
+    ("kilo", "k"),
+    ("centi", "c"),
+    ("milli", "m"),
+    ("micro", "u"),
+    ("nano", "n"),
+];
+
+/// The unit in units with names, when there is a short way to write it:
+/// `Pa`, `kN`, `N/m^3`, `W/(m*K)`, `Pa*s`. Units that other quantities have
+/// too, such as 1/s, stay as they are.
+pub(crate) fn readable(u: Unit) -> Option<String> {
+    const NAMED: [&str; 12] = [
+        "Pa", "N", "J", "W", "V", "C", "F", "Ohm", "S", "Wb", "T", "H",
+    ];
+    const SIZES: [&str; 6] = ["", "k", "M", "G", "m", "u"];
+    let is = |text: &str| Unit::parse(text).is_ok_and(|x| x == u);
+    // Lengths, times and their quotients say best what they are themselves,
+    // but not all are in metres and seconds.
+    let [length, mass, time, current, kelvin, ..] = u.dim.0;
+    if [mass, current, kelvin] == [0; 3] {
+        let (names, n): (&[&str], i8) = match (length, time) {
+            (0, 0) => return None,
+            (n, 0) => (&["mm", "cm", "km", "um", "in", "ft"], n),
+            (0, n) => (&["ms", "us", "min", "h", "d"], n),
+            _ => return None,
+        };
+        let all = names.iter().map(|x| match n {
+            1 => x.to_string(),
+            n => format!("{x}^{n}"),
+        });
+        return all.into_iter().find(|t| is(t));
+    }
+    let mut all = Vec::new();
+    for size in SIZES {
+        all.extend(NAMED.iter().map(|n| format!("{size}{n}")));
+    }
+    if let Some(one) = all.iter().find(|t| is(t)) {
+        return Some(one.clone());
+    }
+    for size in SIZES {
+        for length in ["m", "mm"] {
+            for n in ["", "^2", "^3"] {
+                let l = format!("{length}{n}");
+                let tried = [
+                    format!("{size}N/{l}"),
+                    format!("{size}W/{l}"),
+                    format!("{size}W/({l}*K)"),
+                ];
+                if let Some(one) = tried.into_iter().find(|t| is(t)) {
+                    return Some(one);
+                }
+            }
+        }
+        for per in ["Pa*s", "N*s/m", "W/K", "J/K", "J/(kg*K)", "Pa/K", "V/m", "A/m^2"] {
+            let t = format!("{size}{per}");
+            if is(&t) {
+                return Some(t);
+            }
+        }
+    }
+    None
+}
+
 /// SI prefixes with their power of ten. Longest first so "da" wins over "d".
 pub(crate) const PREFIXES: &[(&str, i16)] = &[
     ("da", 1),

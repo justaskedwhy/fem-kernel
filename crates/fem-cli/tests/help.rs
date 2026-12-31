@@ -175,7 +175,7 @@ fn messages_of_a_problem_file() {
 /// `ELSEWHERE` with the test that sees it.
 #[test]
 fn every_warning_has_its_words() {
-    const ELSEWHERE: [(&str, &str); 22] = [
+    const ELSEWHERE: [(&str, &str); 23] = [
         ("adapt.first_guess", "review.rs"),
         ("bc.shared", "review.rs"),
         ("checkpoint.never_due", "review.rs"),
@@ -189,6 +189,7 @@ fn every_warning_has_its_words() {
         ("linalg.loose", "review.rs"),
         ("memory.high", "behaviour.rs"),
         ("nonlinear.round_off", "behaviour.rs"),
+        ("plan.unused_table", "review.rs"),
         ("registry.hash_changed", "tooling.rs"),
         ("registry.suite_outdated", "fem-host registry.rs"),
         ("schema.deprecated", "tooling.rs"),

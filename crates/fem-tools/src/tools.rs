@@ -587,20 +587,27 @@ pub fn report_text(run: &Path) -> Res<String> {
     }
     if let Some(m) = r.get("memory") {
         let mib = |k: &str| m[k].as_f64().unwrap_or(0.0) / 1048576.0;
+        // The budget is for the heap of the modules and of the kernel too
+        // (D-153), when that was measured.
+        let report = read_json(&run.join("report.json")).unwrap_or_default();
+        let all = report["memory"]["process_peak"].as_f64();
+        let peak = match all {
+            Some(n) => format!(
+                "{:.1} MiB of {:.1} MiB (of which shared arrays {:.1} MiB)",
+                n / 1048576.0,
+                mib("budget"),
+                mib("peak")
+            ),
+            None => format!(
+                "of the shared arrays {:.1} MiB, budget {:.1} MiB",
+                mib("peak"),
+                mib("budget")
+            ),
+        };
         s.push_str(&format!(
-            "memory   peak {:.1} MiB of {:.1} MiB, {:.1} MiB spilled\n",
-            mib("peak"),
-            mib("budget"),
+            "memory   peak {peak}, {:.1} MiB spilled\n",
             mib("spilled")
         ));
-        // With the heap of the modules and of the kernel (D-153).
-        let report = read_json(&run.join("report.json")).unwrap_or_default();
-        if let Some(n) = report["memory"]["process_peak"].as_f64() {
-            s.push_str(&format!(
-                "         {:.1} MiB in all processes, their heap included\n",
-                n / 1048576.0
-            ));
-        }
     }
     // The settings that are not the defaults, with where they come from.
     if let Some(Value::Array(l)) = r.get("settings") {
@@ -619,15 +626,17 @@ pub fn report_text(run: &Path) -> Res<String> {
     }
     if let Some(Value::Array(ms)) = r.get("modules") {
         s.push_str("modules\n");
-        for m in ms {
-            s.push_str(&format!(
-                "  {:<24} {:<16} {}\n",
-                text(m.get("slot").cloned().unwrap_or(Value::Null)),
-                text(m.get("id").cloned().unwrap_or(Value::Null))
-                    + "@"
-                    + &text(m.get("version").cloned().unwrap_or(Value::Null)),
-                text(m.get("tier").cloned().unwrap_or(Value::Null)),
-            ));
+        let rows: Vec<[String; 3]> = ms
+            .iter()
+            .map(|m| {
+                let label = format!("{}@{}", text(m["id"].clone()), text(m["version"].clone()));
+                [text(m["slot"].clone()), label, text(m["tier"].clone())]
+            })
+            .collect();
+        let wide = |k: usize| rows.iter().map(|r| r[k].len()).max().unwrap_or(0);
+        let (a, b) = (wide(0), wide(1));
+        for [slot, label, tier] in &rows {
+            s.push_str(&format!("  {slot:<a$}  {label:<b$}  {tier}\n"));
         }
     }
     for (n, (file, hash)) in r["inputs"].as_object().into_iter().flatten().enumerate() {
@@ -729,12 +738,18 @@ fn metrics(r: &Value) -> String {
     let text = |v: &Value| v.as_str().unwrap_or("-").to_string();
     let mut s = String::new();
     let calls = list("module_calls");
+    let wide = calls.iter().map(|c| text(&c["module"]).len()).max();
+    let wide = wide.unwrap_or(0).max(20);
     if !calls.is_empty() {
-        s += "module calls             calls   seconds    around  moved MiB   peak MiB\n";
+        s += &format!(
+            "{:<w$}   calls   seconds    around  moved MiB   peak MiB\n",
+            "module calls",
+            w = wide + 2
+        );
     }
     for c in &calls {
         s += &format!(
-            "  {:<20} {:>7} {:>9.3} {:>9.3} {:>10.1} {:>10.1}\n",
+            "  {:<wide$} {:>7} {:>9.3} {:>9.3} {:>10.1} {:>10.1}\n",
             text(&c["module"]),
             c["calls"],
             secs(&c["seconds"]),
@@ -815,7 +830,7 @@ pub fn key_results(run: &Path) -> String {
         lines(
             all.filter_map(|(k, v)| {
                 let unit = stats["scalar_units"][k].as_str();
-                let unit = unit.map(|u| format!(" {u}")).unwrap_or_default();
+                let unit = unit.map(|u| format!(" {}", readable(u))).unwrap_or_default();
                 Some(format!("{k} = {}{unit}{at}", number(v.as_f64()?)))
             })
             .collect(),
@@ -824,7 +839,7 @@ pub fn key_results(run: &Path) -> String {
     let eigen = stats["eigenvalues"].as_array().into_iter().flatten();
     let unit = match stats["eigenvalue_unit"].as_str() {
         None | Some("1") => String::new(),
-        Some(u) => format!(" {u}"),
+        Some(u) => format!(" {}", readable(u)),
     };
     let hz = |k: usize| {
         let f = stats["frequencies_hz"][k].as_f64();
@@ -906,9 +921,29 @@ fn time_steps(stats: &Value) -> Vec<String> {
     all
 }
 
+/// The text of a unit in a record of a run, for people.
+fn readable(unit: &str) -> String {
+    let u = fem_units::Unit::parse(unit);
+    u.map_or_else(|_| unit.into(), fem_units::Unit::readable)
+}
+
 /// Six digits, without zeros at the end.
 fn short(v: f64) -> String {
-    let r: f64 = format!("{v:.5e}").parse().unwrap_or(v);
+    rounded(format!("{v:.5e}"), v)
+}
+
+/// Seven digits, as many as tell two results apart.
+fn plain(v: f64) -> String {
+    rounded(format!("{v:.6e}"), v)
+}
+
+/// Two digits, for an error.
+fn few(v: f64) -> String {
+    rounded(format!("{v:.1e}"), v)
+}
+
+fn rounded(text: String, v: f64) -> String {
+    let r: f64 = text.parse().unwrap_or(v);
     match r.abs() {
         0.0 => "0".into(),
         a if (1e-4..1e6).contains(&a) => r.to_string(),
@@ -956,13 +991,16 @@ fn solver(rec: &Value, slot: &str, report: &Value) -> String {
 /// An entry of `expect` in run.json as one line.
 pub(crate) fn expectation(x: &Value) -> String {
     let mut s = x["name"].as_str().unwrap_or("-").to_string();
+    let unit = x["unit"].as_str().map(|u| format!(" {}", readable(u)));
+    let unit = unit.unwrap_or_default();
     for (key, label) in [
         ("value", ""),
         ("expected", "expected "),
         ("error", "error "),
     ] {
         if let Some(v) = x[key].as_f64() {
-            s += &format!(", {label}{v:.6e}");
+            let v = if key == "error" { few(v) } else { plain(v) };
+            s += &format!(", {label}{v}{unit}");
         }
     }
     s

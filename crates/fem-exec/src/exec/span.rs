@@ -1,6 +1,7 @@
 //! Modules that replace several stages in place (D-014). The kernel sees
 //! what goes in and what comes out, and checks that.
 
+use fem_schema::words::number;
 use super::build::{mesh_output, not_yet};
 use super::*;
 use crate::conditions::Conditions;
@@ -132,7 +133,8 @@ impl Run {
                 for (t, v) in before.chain([(t, u)]) {
                     if v.len() != to.len() || v.iter().any(|x| !x.is_finite()) {
                         let m = format!(
-                            "the state at t = {t} must be {} finite values, field after field",
+                            "the state at t = {} must be {} finite values, field after field",
+                            number(t),
                             to.len()
                         );
                         return Err(blame(&s, codes::HOST_PORT_TYPE, m));

@@ -217,8 +217,8 @@ impl SpaceBuilder for ModuleSpace {
         let dofmap = DofMap::from_pxf(o, self.module.host.allocator())?;
         if dofmap.block_size() != self.components {
             return Err(self.module.wrong(format!(
-                "a space with {} components per node for a field with {}",
-                dofmap.block_size(),
+                "a space with {} per node for a field with {}",
+                fem_schema::words::counted(dofmap.block_size(), "component"),
                 self.components
             )));
         }
