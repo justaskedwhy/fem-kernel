@@ -141,16 +141,17 @@ groups of cells.
 | Rule | What happens otherwise |
 |---|---|
 | A curve or surface is in **one** group only | only the first group counts, with a warning that names both. For a load on all sides write `ds("left", "right")` instead of a second group for the whole boundary |
-| Parts that touch share their nodes (`Coherence;`, or `BooleanFragments`) | they are not connected, and the matrix is singular |
+| Parts that touch share their nodes (`Coherence;`, or `BooleanFragments`) | they are not connected, and the matrix is singular. The mesher warns when points lie on each other |
 | `ds` and `[[bc]]` name sides on the boundary | a line inside the domain is an error. Integrate over it with [`dS`](equations.md#parts-of-the-domain-and-materials) |
-| Points have no groups here | a `Physical Point` is skipped, and its name is unknown |
+| The outline of a surface goes round counterclockwise | its cells are inverted: `mesh.inverted_cell`. Turn the `Curve Loop` round |
+| Points have no groups here, and neither have curves in a mesh of volumes | a `Physical Point` is skipped, and `fem check` says so when a problem names it |
 
 ## Which cells are read
 
 | Gmsh | Here | Order |
 |---|---|---|
 | line, triangle, quadrangle, tetrahedron, hexahedron, prism, pyramid | `line`, `tri`, `quad`, `tet`, `hex`, `wedge`, `pyramid` | 1 to 8 |
-| 8-node quadrangle, 20-node hexahedron and other incomplete elements (`Mesh.SecondOrderIncomplete = 1`) | not read | |
+| 8-node quadrangle, 20-node hexahedron and other incomplete elements (`Mesh.SecondOrderIncomplete = 1`) | not read: set it to 0 | |
 
 A file may mix them. For quadrilaterals add `Mesh.RecombineAll = 1;` to the `.geo` file.
 

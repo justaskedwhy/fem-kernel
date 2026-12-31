@@ -147,6 +147,24 @@ impl Diags {
         self.point_into_form();
     }
 
+    /// Moves the last finding from a whole value to the `part` of it, when it
+    /// is there once; false if it is not.
+    pub fn point_at(&mut self, part: &str) -> bool {
+        let Some(d) = self.list.0.last_mut() else {
+            return false;
+        };
+        let found = d.span.as_ref().and_then(|s| {
+            let (_, text) = self.sources.files.iter().find(|(n, _)| *n == s.file)?;
+            let mut all = text.get(s.bytes.clone())?.match_indices(part);
+            let (at, _) = all.next().filter(|_| all.next().is_none())?;
+            let at = s.bytes.start + at;
+            Some(span(&s.file, text, at..at + part.len()))
+        });
+        let there = found.is_some();
+        d.span = found.or(d.span.take());
+        there
+    }
+
     /// Moves the last finding from a whole form to the part its message marks.
     pub fn point_into_form(&mut self) {
         let Some(d) = self.list.0.last_mut() else {
@@ -257,6 +275,21 @@ impl Diags {
                 })
             })
             .collect()
+    }
+
+    /// The line of the file that a finding marks, the name of the file and
+    /// the number of the line.
+    pub fn marked(&self, x: &Diagnostic) -> Option<serde_json::Value> {
+        let s = x.span.as_ref()?;
+        let mut files = self.sources.files.iter();
+        let (_, text) = files.find(|(name, _)| *name == s.file)?;
+        let line = text.lines().nth(s.line.checked_sub(1)?)?;
+        let left = line.chars().count().saturating_sub(s.column - 1);
+        let long = text.get(s.bytes.clone()).map_or(1, |t| t.chars().count());
+        Some(serde_json::json!({
+            "file": s.file, "line": s.line, "column": s.column,
+            "length": long.min(left).max(1), "text": line,
+        }))
     }
 
     /// The findings of one severity.

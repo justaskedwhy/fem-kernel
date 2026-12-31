@@ -237,7 +237,7 @@ impl Mesh {
                 }
                 if p[meta.gdim as usize..].iter().any(|&x| x != 0.0) {
                     return Err(MeshError::Check(format!(
-                        "point {i} has a non-zero coordinate beyond gdim = {} (D-077: pad with zeros)",
+                        "point {i} has a non-zero coordinate beyond gdim = {} (pad with zeros)",
                         meta.gdim
                     )));
                 }
@@ -258,7 +258,7 @@ impl Mesh {
                 let dim = if bm.cell_type == "polygon" { 2 } else { 3 };
                 if dim != meta.dim {
                     return Err(MeshError::Check(format!(
-                        "block {b}: {} cells are {dim}D in a {}D mesh (mixed-dimensional meshes come in v2, D-078)",
+                        "block {b}: {} cells are {dim}D in a {}D mesh (mixed-dimensional meshes come in v2)",
                         bm.cell_type, meta.dim
                     )));
                 }
@@ -331,7 +331,7 @@ impl Mesh {
             }
             if refcell.dim != meta.dim {
                 return Err(MeshError::Check(format!(
-                    "block {b}: `{}` cells are {}D in a {}D mesh (mixed-dimensional meshes come in v2, D-078)",
+                    "block {b}: `{}` cells are {}D in a {}D mesh (mixed-dimensional meshes come in v2)",
                     bm.cell_type, refcell.dim, meta.dim
                 )));
             }

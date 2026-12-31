@@ -117,7 +117,7 @@ fn read_entry(path: &str, a: &Value) -> Result<RawEntry> {
         Some(_) => return Err(bad("unit must be a string".into())),
     };
     if a.get("device").is_some_and(|d| d.as_str() != Some("cpu")) {
-        return Err(bad("device must be \"cpu\" in v1 (D-007)".into()));
+        return Err(bad("device must be \"cpu\" in v1".into()));
     }
     let meta = ArrayMeta { dtype, shape, unit };
     let nbytes = a.get("nbytes").and_then(Value::as_u64);

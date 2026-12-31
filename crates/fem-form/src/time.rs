@@ -108,7 +108,7 @@ fn time_nodes(g: &Graph, id: ExprId, out: &mut Vec<ExprId>) {
 
 fn limit(form: &WeakForm, i: usize, why: &str) -> FormError {
     FormError::TimeTerm(format!(
-        "{why}: {} (v1 limit, D-031: time terms must be linear in the unknowns, with coefficients independent of t and u)",
+        "{why}: {} (limit of this version: time terms must be linear in the unknowns, with coefficients independent of t and u)",
         form.term_text(i)
     ))
 }

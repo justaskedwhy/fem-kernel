@@ -102,8 +102,29 @@ json ModuleUse::to_json() const {
     return o;
 }
 
+NotePlace NotePlace::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"column", "file", "length", "line", "text"}, true);
+    NotePlace o;
+    f.need("column", o.column, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
+    f.need("file", o.file, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.need("length", o.length, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
+    f.need("line", o.line, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
+    f.need("text", o.text, [](const json& j, const std::string& at) { return get_text(j, at); });
+    return o;
+}
+
+json NotePlace::to_json() const {
+    json o = json::object();
+    put(o, "column", column);
+    put(o, "file", file);
+    put(o, "length", length);
+    put(o, "line", line);
+    put(o, "text", text);
+    return o;
+}
+
 Note Note::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"at", "causes", "code", "details", "hint", "message", "module", "stage"}, true);
+    const Fields f(j, at, {"at", "causes", "code", "details", "hint", "message", "module", "place", "stage"}, true);
     Note o;
     f.maybe("at", o.at, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("causes", o.causes, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Box<Note>(Note::parse(j, at)); }); });
@@ -112,6 +133,7 @@ Note Note::parse(const json& j, const std::string& at) {
     f.maybe("hint", o.hint, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("message", o.message, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("module", o.module, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("place", o.place, [](const json& j, const std::string& at) { return NotePlace::parse(j, at); });
     f.maybe("stage", o.stage, [](const json& j, const std::string& at) { return get_text(j, at); });
     return o;
 }
@@ -125,6 +147,7 @@ json Note::to_json() const {
     put(o, "hint", hint);
     put(o, "message", message);
     put(o, "module", module);
+    put(o, "place", place);
     put(o, "stage", stage);
     return o;
 }

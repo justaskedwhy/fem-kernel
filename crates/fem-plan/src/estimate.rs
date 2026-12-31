@@ -46,6 +46,8 @@ pub struct Estimate {
     pub vectors: u64,
     /// Bytes without which the solve does not start; never too large.
     pub least: u64,
+    /// Bytes of the qp_state fields, committed and new values.
+    pub points: u64,
     /// Bytes of one kept time step, for a transient problem.
     pub step: Option<u64>,
     /// The linear solver and the bytes it says that it will hold itself.
@@ -55,6 +57,10 @@ pub struct Estimate {
 /// Heap of the kernel per entry while it makes the pattern of a matrix and
 /// adds up its values, before the solver starts; measured on elasticity.
 const ASSEMBLING: u64 = 16;
+
+/// What the program with the reference modules holds in a run of a few cells: it
+/// counts in the budget too (D-153). Measured on Linux.
+const PROGRAM: u64 = 15 << 20;
 
 /// A cell type in a box grid.
 struct Kind {
@@ -110,6 +116,21 @@ impl Shape {
             Shape::Hex => (p + 1).pow(3),
             Shape::Wedge => (p + 1).pow(2) * (p + 2) / 2,
             Shape::Pyramid => (p + 1) * (p + 2) * (2 * p + 3) / 6,
+        }
+    }
+
+    /// Points of the built-in quadrature that is exact for degree `q`.
+    fn points(self, q: u64) -> u64 {
+        let n = (q + 2).div_ceil(2);
+        match self {
+            Shape::Point => 1,
+            Shape::Line => n,
+            Shape::Tri => n * (n + 1),
+            Shape::Quad => n.pow(2),
+            Shape::Tet => n * (n + 1) * (n + 2),
+            Shape::Hex => n.pow(3),
+            Shape::Wedge => n.pow(2) * (n + 1),
+            Shape::Pyramid => n.pow(2) * (n + 2),
         }
     }
 
@@ -332,6 +353,14 @@ fn past(pipe: &Pipeline, forms: &Forms) -> u64 {
     8 * states * forms.states().min(3) as u64
 }
 
+/// Bytes of the qp_state fields on `n` cells of a kind: the store keeps the
+/// committed values and the new ones.
+fn at_points(forms: &Forms, (cell, n): (Shape, u64)) -> u64 {
+    let one = forms.points.iter();
+    let one = one.map(|p| cell.points(p.degree.into()) * p.ncomp as u64);
+    n.saturating_mul(one.sum::<u64>()).saturating_mul(2 * 8)
+}
+
 fn of_grid(g: &Grid, spaces: &[Space], forms: &Forms) -> Option<Estimate> {
     let boxes = g.boxes()?;
     let inner =
@@ -374,6 +403,7 @@ fn of_grid(g: &Grid, spaces: &[Space], forms: &Forms) -> Option<Estimate> {
         matrices: nnz.checked_mul(per_entry(forms))?,
         vectors,
         least: surely.checked_mul(16)?.checked_add(vectors)?,
+        points: at_points(forms, (cell, cells)),
         step: forms.stepped().then_some(dofs * 8),
         solver: None,
     })
@@ -535,6 +565,7 @@ impl Counted {
             // Without the matrix: how large it is at least depends on the
             // boundary.
             least: surely * VECTORS,
+            points: self.cells().map(|c| at_points(forms, *c)).sum(),
             step: forms.stepped().then_some(dofs * 8),
             solver: None,
         })
@@ -566,6 +597,33 @@ pub fn bytes(n: u64) -> String {
     }
 }
 
+/// A budget with some room for `need` bytes, as `--mem` takes it: `640M`.
+/// `None` when the machine has too little memory for it.
+pub fn budget_for(need: u64, ram: u64) -> Option<String> {
+    let mib = need.saturating_add(need / 4).div_ceil(1 << 20);
+    // Two digits are enough.
+    let round = 10u64.pow(mib.max(1).ilog10().saturating_sub(1));
+    let mib = mib.div_ceil(round) * round;
+    let fits = mib.checked_mul(1 << 20)? <= ram / 10 * 9;
+    fits.then(|| match mib {
+        0..10_000 => format!("{mib}M"),
+        _ => format!("{}G", mib.div_ceil(1024)),
+    })
+}
+
+/// How to get it, for a help text.
+pub fn try_budget(need: u64, ram: u64) -> String {
+    match budget_for(need, ram) {
+        Some(b) => format!(
+            "try a budget of {b}, with `--mem {b}` or `budget = \"{b}\"` in [memory]; or take fewer cells or a lower degree"
+        ),
+        None => format!(
+            "take fewer cells or a lower degree: this machine has {} of memory, too little for this run",
+            bytes(ram)
+        ),
+    }
+}
+
 impl Estimate {
     /// Heap of the kernel while a matrix is assembled. It is free again when
     /// the solver starts, so only the larger of the two counts.
@@ -576,7 +634,9 @@ impl Estimate {
     /// All of it, without the kept time steps.
     pub fn total(&self) -> u64 {
         let solver = self.solver.as_ref().map_or(0, |s| s.1);
-        self.mesh
+        PROGRAM
+            .saturating_add(self.mesh)
+            .saturating_add(self.points)
             .saturating_add(self.matrices)
             .saturating_add(self.vectors)
             .saturating_add(solver.max(self.assembling()))
@@ -586,7 +646,7 @@ impl Estimate {
     pub fn json(&self) -> Value {
         json!({
             "cells": self.cells, "dofs": self.dofs, "nnz": self.nnz,
-            "total": self.total(), "mesh": self.mesh, "matrices": self.matrices,
+            "total": self.total(), "program": PROGRAM, "points": self.points, "mesh": self.mesh, "matrices": self.matrices,
             "vectors": self.vectors, "assembling": self.assembling(), "least": self.least, "per_kept_step": self.step,
             "solver": self.solver.as_ref().map(|s| json!({"module": s.0, "bytes": s.1})),
         })
@@ -620,11 +680,16 @@ pub fn line(memory: &Value) -> String {
         Some(b) => format!(", assembling {}{solver}", bytes(b)),
         None => solver,
     };
+    let points = match n("points") {
+        None | Some(0) => String::new(),
+        Some(b) => format!(", fields at quadrature points {}", bytes(b)),
+    };
     format!(
-        "memory: about {}{of} for {} cells and {} unknowns (mesh {}, matrices {}, vectors {}{own}){rest}{step}",
+        "memory: about {}{of} for {} cells and {} unknowns (the program itself {}, mesh {}, matrices {}, vectors {}{points}{own}){rest}{step}",
         bytes(total),
         count(cells),
         count(dofs),
+        part("program"),
         part("mesh"),
         part("matrices"),
         part("vectors"),
@@ -703,15 +768,42 @@ mod tests {
         };
         let say = |e: &Estimate| line(&json!({"budget_bytes": 1u64 << 30, "estimate": e.json()}));
         let none = say(&e);
-        assert!(none.starts_with("memory: about 32.0 MiB"), "{none}");
+        assert!(none.starts_with("memory: about 47.0 MiB"), "{none}");
         assert!(
             none.contains("assembling 16.0 MiB), and what the linear"),
             "{none}"
         );
         e.solver = Some(("a.solver".into(), 48 << 20));
         let some = say(&e);
-        assert!(some.starts_with("memory: about 64.0 MiB"), "{some}");
+        assert!(some.starts_with("memory: about 79.0 MiB"), "{some}");
         assert!(some.ends_with("solver: about 48.0 MiB)"), "{some}");
+    }
+
+    #[test]
+    fn the_estimate_has_the_fields_at_quadrature_points() {
+        let mut e = Estimate {
+            points: 32 << 20,
+            ..Estimate::default()
+        };
+        let say = |e: &Estimate| line(&json!({"budget_bytes": 1u64 << 30, "estimate": e.json()}));
+        let some = say(&e);
+        assert!(some.starts_with("memory: about 47.0 MiB"), "{some}");
+        assert!(some.contains("quadrature points 32.0 MiB"), "{some}");
+        e.points = 0;
+        assert!(!say(&e).contains("quadrature"));
+        // The same numbers as the rules themselves have.
+        assert_eq!([2, 4].map(|q| Shape::Hex.points(q)), [8, 27]);
+        assert_eq!([2, 4].map(|q| Shape::Tri.points(q)), [6, 12]);
+    }
+
+    #[test]
+    fn a_budget_to_try_is_larger_and_round() {
+        let ram = 64 << 30;
+        assert_eq!(budget_for(100 << 20, ram).unwrap(), "130M");
+        assert_eq!(budget_for(7 << 20, ram).unwrap(), "9M");
+        assert_eq!(budget_for(20 << 30, ram).unwrap(), "26G");
+        assert_eq!(budget_for(60 << 30, ram), None);
+        assert!(try_budget(60 << 30, ram).starts_with("take fewer cells"));
     }
 
     #[test]

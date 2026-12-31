@@ -322,7 +322,7 @@ impl D<'_> {
                     }
                     (_, None) => {
                         return Err(FormError::NoDerivative(format!(
-                            "module operator '{name}' declares no derivative and does not set allow_fd (D-086)"
+                            "module operator '{name}' declares no derivative and does not set allow_fd"
                         )));
                     }
                     _ => {

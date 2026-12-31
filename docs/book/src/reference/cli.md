@@ -48,7 +48,8 @@ keys, units, the tags that `[[bc]]` and the weak form name, the points of `fem.r
 module can do its part, and the mesh file: its format, its tags, its unit of length. What needs the mesh itself
 is left to the run when the mesher cannot tell it beforehand; `fem run` then checks it right after
 meshing. It takes the options of `fem run` except `--resume`, `--validate` and
-`--keep-intermediates`, which only matter while a run goes.
+`--keep-intermediates`, which only matter while a run goes. It makes no folder in `runs/`: the last five
+plans are in `.fem/check/`, where `fem diagnose` finds them, and `--out` names a folder of your own.
 
 ## fem view
 
@@ -87,7 +88,8 @@ promise the same result every time, and memory that a module never gave back.
 fem diagnose runs/20261224T061248Z_c4cc216e
 ```
 
-says what became of a run, what usually leads to that, and what to do next. See
+says what became of a run, what usually leads to that, and what to do next. Without a folder it takes
+the last run or check, whichever came later, also one that found a mistake before anything ran. See
 [When a run fails](diagnosis.md).
 
 ## fem replay
@@ -147,7 +149,8 @@ fem doctor
 ```
 
 checks the installation: this program, the modules, HDF5, the SDKs and ParaView. It says what to
-do about each thing that is missing, and ends with exit code 1 when no problem could run.
+do about each thing that is missing, and ends with exit code 1 when no problem could run. What is
+marked `optional` is not needed for that. It does not look at problem files: `fem check` does.
 
 ## fem new
 

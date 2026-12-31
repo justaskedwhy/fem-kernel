@@ -152,7 +152,7 @@ class Initial(Open):
 class Memory(Closed):
     """Machine settings: memory"""
 
-    budget: Union[Annotated[int, _F(ge=0)], Annotated[str, _F(pattern="^[0-9.]+ ?(%|B|KiB|MiB|GiB|TiB)$")]] | None = _F(default=None, description="\"60%\" or bytes (D-065)")
+    budget: Union[Annotated[int, _F(ge=0)], Annotated[str, _F(pattern="^[0-9.]+ ?(%|B|[kKMGT](iB|B)?)$")]] | None = _F(default=None, description="How much a run may hold: a share of the RAM such as \"60%\", or a size such as \"8G\" or \"512 MiB\": K, M, G and T are the same as KiB, MiB, GiB and TiB (D-065)")
     huge_pages: Literal["off", "transparent", "reserved"] | None = _F(default=None, description="Large memory pages for large arrays, on Linux (D-074)")
     huge_pages_min: str | None = _F(default=None, description="Smallest array that gets huge pages (D-074)")
 
@@ -230,7 +230,7 @@ class ProblemFile(Closed):
     bc: list[Bc] | None = _F(default=None, description="Prescribed values on parts of the boundary")
     cell_type: list[Slot] | None = _F(default=None, description="Modules registering extra reference cells (D-042)")
     checkpoint: Checkpoint | None = _F(default=None, description="When the state is saved, to go on with `fem run --resume`")
-    coefficients: dict[str, Union[Value, ProblemFileCoefficientsValue2]] | None = _F(default=None, description="name = value (D-031, D-033)")
+    coefficients: dict[str, Union[Value, ProblemFileCoefficientsValue2]] | None = _F(default=None, description="The names that the weak form uses besides the fields, such as a conductivity: name = value (D-031, D-033)")
     constraint: list[Constraint] | None = _F(default=None, description="Periodic boundaries")
     dev: Dev | None = _F(default=None, description="Dev mode: run modules that are not pinned or tested")
     diagnostics: Diagnostics | None = _F(default=None, description="How much a run checks and what it warns about")
@@ -241,12 +241,12 @@ class ProblemFile(Closed):
     fields: dict[str, Field] | None = _F(default=None, description="Fields by name")
     form_compiler: Slot | None = _F(default=None, description="The module that compiles the weak form; without one the kernel evaluates it itself")
     form_transform: list[Slot] | None = _F(default=None, description="Weak-form rewrites, run in order (D-028)")
-    geometry: dict[str, Any] | None = _F(default=None, description="Free-form, passed to the mesher as JSON params; its keys are those of the mesher in use")
+    geometry: dict[str, Any] | None = _F(default=None, description="What the mesher needs to know about the shape; its keys are those of the mesher in use")
     hooks: Hooks | None = _F(default=None, description="Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)")
     include: list[str] | None = _F(default=None, description="Files merged into this one; the same key in two files is an error (D-104)")
     initial: dict[str, Initial] | None = _F(default=None, description="Initial data per field (D-036)")
-    linalg: dict[str, Slot] | None = _F(default=None, description="Named linalg slots; default is required when any solve happens (D-103, D-118)")
-    macros: dict[str, str] | None = _F(default=None, description="name = expression (D-032)")
+    linalg: dict[str, Slot] | None = _F(default=None, description="The linear solvers, by name; [linalg.default] is needed when anything is solved (D-103, D-118)")
+    macros: dict[str, str] | None = _F(default=None, description="Short names for expressions in weak forms: name = expression (D-032)")
     memory: Memory | None = _F(default=None, description="Memory budget")
     mesh: Mesh | None = _F(default=None, description="How the kernel prepares the mesh")
     mesh_transform: list[Slot] | None = _F(default=None, description="Run in order (D-097)")
@@ -260,7 +260,7 @@ class ProblemFile(Closed):
     postprocessor: list[Slot] | None = _F(default=None, description="Modules that compute values and fields from the solution")
     runtime: Runtime | None = _F(default=None, description="Threads and other settings of the machine")
     schema_: Annotated[str, _F(pattern="^fem\\.problem/1\\.[0-9]+$")] = _F(alias="schema", description="Which problem schema the file follows: \"fem.problem/1.0\"")
-    service_provider: list[ServiceSlot] | None = _F(default=None, description="Modules providing ext.* services (D-029)")
+    service_provider: list[ServiceSlot] | None = _F(default=None, description="Modules that give other modules a service, such as a material law (D-029)")
     space: SpaceSettings | None = _F(default=None, description="How the unknowns are numbered")
     span: list[Span] | None = _F(default=None, description="Modules that each take over several stages in a row")
     time: Time | None = _F(default=None, description="Start, end and first step of a problem in time, or the load steps of a stationary one")
@@ -331,7 +331,7 @@ class ServiceSlot(Closed):
 
 
 class Slot(Closed):
-    """A pipeline slot filled by one module"""
+    """The module that does this step"""
 
     fallback: ModuleRef | None = _F(default=None, description="The module that takes over when this one fails")
     params: dict[str, Any] | None = _F(default=None, description="Module parameters; checked against the module's own schema at plan time")
@@ -340,7 +340,7 @@ class Slot(Closed):
 
 
 class SlotOptional(Closed):
-    """A slot whose module may be left to the kernel default"""
+    """The module that does this step; without one the kernel does it"""
 
     fallback: ModuleRef | None = _F(default=None, description="The module that takes over when this one fails")
     params: dict[str, Any] | None = _F(default=None, description="Module parameters")
@@ -352,7 +352,7 @@ class Space(Closed):
     """Function space of a field (D-043, D-060)"""
 
     components: Union[Annotated[int, _F(ge=1)], Literal["vector", "scalar"]] | None = _F(default=None, description="Number of components, or \"scalar\" or \"vector\" (one per axis)")
-    degree: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Degree of the polynomials; a qp_state field without one takes twice the highest degree of the unknowns")
+    degree: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Degree of the polynomials: 1 to 4 for the built-in Lagrange element, 0 or more for others; a qp_state field without one takes twice the highest degree of the unknowns")
     element: ModuleRef | None = _F(default=None, description="The element module; without one Lagrange, built into the kernel")
     function_space: ModuleRef | None = _F(default=None, description="The module that numbers the unknowns; without one the kernel does it")
     mixed: list[MixedPart] | None = _F(default=None, description="Sub-spaces of a mixed space, e.g. Taylor-Hood")

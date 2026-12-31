@@ -141,10 +141,10 @@
       "description": "What the module expects to use; nothing is reserved for it (D-066)",
       "properties": {
         "hint": {
-          "description": "Bytes, or a size such as \"2 GiB\". The run warns when the module holds more than twice as much",
+          "description": "Bytes, or a size such as \"2 GiB\" or \"2G\". The run warns when the module holds more than twice as much",
           "oneOf": [
             { "type": "integer", "minimum": 1 },
-            { "type": "string", "pattern": "^[0-9.]+ ?(B|KiB|MiB|GiB|TiB)$" }
+            { "type": "string", "pattern": "^[0-9.]+ ?(B|[kKMGT](iB|B)?)$" }
           ]
         }
       },

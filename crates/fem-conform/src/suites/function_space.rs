@@ -40,7 +40,7 @@ const TESTS: &[Test] = &[
         level: Level::Basic,
         needs: always,
         expects: codes::CONFORMANCE_ACCURACY,
-        causes: "A constraint of the space on a dof whose master is constrained to the slave (D-022), or dof_coords that are not the points of the dofs.",
+        causes: "A constraint of the space on a dof whose master is constrained to the slave, or dof_coords that are not the points of the dofs.",
         run: solves,
     },
     Test {
@@ -67,7 +67,7 @@ const TESTS: &[Test] = &[
         level: Level::Strict,
         needs: always,
         expects: codes::CONFORMANCE_ACCURACY,
-        causes: "No constraint for a node on the edge of a larger cell (D-078), or weights that do not sum to one.",
+        causes: "No constraint for a node on the edge of a larger cell, or weights that do not sum to one.",
         run: continuous,
     },
     Test {
@@ -76,7 +76,7 @@ const TESTS: &[Test] = &[
         level: Level::Strict,
         needs: geometry,
         expects: codes::CONFORMANCE_ACCURACY,
-        causes: "The Jacobian is stored by columns: it is dx_i/dxi_a with i first (D-082).",
+        causes: "The Jacobian is stored by columns: it is dx_i/dxi_a with i first.",
         run: jacobian,
     },
     Test {
@@ -85,7 +85,7 @@ const TESTS: &[Test] = &[
         level: Level::Strict,
         needs: extraction,
         expects: codes::CONFORMANCE_ACCURACY,
-        causes: "The extraction matrix is transposed: rows are dofs, columns element functions (D-083).",
+        causes: "The extraction matrix is transposed: rows are dofs, columns element functions.",
         run: extracts,
     },
     super::perf("conform.function_space.008"),

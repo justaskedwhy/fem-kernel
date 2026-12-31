@@ -271,7 +271,7 @@ impl T2Handle {
             err(
                 &self.module,
                 codes::HOST_SERVICE_CYCLE,
-                format!("module {} is busy: one call at a time (D-087)", self.module),
+                format!("module {} is busy: one call at a time", self.module),
             )
         })?;
         let cx = CallCx {

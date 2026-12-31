@@ -2,16 +2,10 @@
 //! write there: the same words for `fem check` and `fem keys` (D-154).
 
 use fem_schema::check_value;
+pub use fem_schema::words::follow;
 use serde_json::{Map, Value, json};
 
 use crate::ModuleRecord;
-
-/// `s`, or what its `$ref` in `root` names; a description next to the
-/// `$ref` wins.
-pub fn follow<'a>(s: &'a Value, root: &'a Value) -> &'a Value {
-    let to = s["$ref"].as_str().and_then(|r| r.strip_prefix('#'));
-    to.and_then(|p| root.pointer(p)).unwrap_or(s)
-}
 
 /// A JSON value as it stands in a problem file.
 pub fn toml_text(v: &Value) -> String {

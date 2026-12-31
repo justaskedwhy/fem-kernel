@@ -20,11 +20,11 @@ pub enum Health {
 }
 
 impl Health {
-    /// `ok`, `missing` or `BAD`.
+    /// `ok`, `optional` or `BAD`.
     pub fn name(self) -> &'static str {
         match self {
             Health::Ok => "ok",
-            Health::Missing => "missing",
+            Health::Missing => "optional",
             Health::Bad => "BAD",
         }
     }

@@ -11,6 +11,7 @@ use fem_host::fit::{
 use fem_ids::{ModuleId, codes};
 use fem_schema::generated::hook::HookKind;
 use fem_schema::generated::problem::ProblemFile;
+use fem_schema::words::without_ids;
 use fem_schema::{ErrorObject, Schema, suggest};
 use serde_json::{Map, Value, json};
 
@@ -25,37 +26,6 @@ fn description(s: &Value, root: &Value) -> String {
     let own = s["description"].as_str();
     let text = own.or_else(|| follow(s, root)["description"].as_str());
     without_ids(text.unwrap_or_default())
-}
-
-/// A text of a schema without the numbers of the decisions behind it, such
-/// as `(D-091)`.
-fn without_ids(text: &str) -> String {
-    let id = |w: &&str| {
-        let n = w.trim().split_once('-');
-        n.is_some_and(|(a, n)| {
-            a.len() == 1 && !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())
-        })
-    };
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(i) = rest.find(" (") {
-        let end = rest[i..].find(')').map_or(rest.len(), |e| i + e + 1);
-        let inside = rest[i + 2..end].trim_end_matches(')');
-        let all: Vec<&str> = inside.split(", ").collect();
-        let kept: Vec<&str> = all.iter().copied().filter(|w| !id(w)).collect();
-        out.push_str(&rest[..i]);
-        if kept.len() == all.len() {
-            out.push_str(&rest[i..end]);
-        } else if !kept.is_empty() {
-            let _ = write!(out, " ({})", kept.join(", "));
-        }
-        rest = &rest[end..];
-    }
-    out.push_str(rest);
-    match out.split_once("; ") {
-        Some((first, after)) if id(&first) => after.into(),
-        _ => out,
-    }
 }
 
 /// The type of a key in a few words: `square | cube`, `integer 1..2`,
@@ -527,6 +497,41 @@ fn hooks_text() -> String {
     out
 }
 
+/// The ways to write a value, for `fem keys coefficients` and the other
+/// places that take one.
+const VALUE_FORMS: &str = r#"
+a value is one of
+  45                                     a number without a unit
+  "45 W/(m*K)"                           a number, a space and its unit
+  { value = 45, units = "W/(m*K)" }      the same
+  { expr = "1 + x[0]", units = "1" }     it varies: x[0], x[1], x[2] and t
+  ["0 N/m^3", "-9.81 N/m^3"]             a vector, one entry per axis
+  [["1 Pa", "0 Pa"], ["0 Pa", "2 Pa"]]   a matrix, a list of rows
+  { file = "k.h5" }                      measured or computed values
+"#;
+
+/// Whether the table holds values, or is one.
+fn takes_values(s: &Value, root: &Value) -> bool {
+    let value = root["$defs"]["Value"].as_object();
+    let is = |s: &Value| follow(s, root).as_object() == value;
+    let free = &s["additionalProperties"];
+    let one = free["oneOf"].as_array();
+    is(s) || is(free) || one.is_some_and(|l| l.iter().any(is))
+}
+
+/// Which slots the kernel fills itself when no module is named.
+fn built_in(ty: &str) -> Option<&'static str> {
+    Some(match ty {
+        "bc" => "the kernel fixes `value` itself",
+        "element" => "the kernel has Lagrange elements",
+        "quadrature" => "the kernel has Gauss rules",
+        "function_space" => "the kernel numbers the unknowns itself",
+        "form_compiler" => "the kernel evaluates the weak form itself",
+        "formulation" => "the kernel reads the weak form itself",
+        _ => return None,
+    })
+}
+
 /// `fem keys [table]`, without modules or a problem file.
 pub fn keys(path: Option<&str>) -> Res<String> {
     keys_with(path, true)
@@ -567,6 +572,12 @@ fn keys_with(path: Option<&str>, pointers: bool) -> Res<String> {
         let ty = type_text(&t.schema, &root);
         if ty != "{ ... }" {
             let _ = writeln!(out, "  {ty}");
+        }
+    }
+    if takes_values(&t.schema, &root) {
+        out += VALUE_FORMS;
+        if t.header == "[coefficients]" {
+            out += "\nexample\n  [coefficients]\n  k = \"45 W/(m*K)\"\n  f = { expr = \"100*sin(pi*x[0])\", units = \"W/m^3\" }\n";
         }
     }
     if t.header == "[hooks]" {
@@ -777,6 +788,21 @@ fn chosen(doc: &Value, names: &[String]) -> Vec<String> {
 /// The value of each key of `schema` in `given`: set, needed and missing,
 /// or the default.
 fn status_text(schema: &Value, given: &Map<String, Value>, file: &str) -> String {
+    status_in(schema, given, &format!("in {file}"))
+}
+
+/// The same for each table under names of one's own, such as `[fields.u]`
+/// and `[fields.p]` for `[fields.<name>]`.
+fn named_text(t: &Table, given: &Map<String, Value>, file: &str) -> String {
+    let one = |(k, v): (&String, &Value)| {
+        let title = format!("in {file}, {}", t.header.replace("<name>", k));
+        status_in(&t.schema, v.as_object()?, &title).into()
+    };
+    let all: Vec<String> = given.iter().filter_map(one).collect();
+    all.concat()
+}
+
+fn status_in(schema: &Value, given: &Map<String, Value>, title: &str) -> String {
     let props = schema["properties"].as_object();
     let Some(props) = props.filter(|p| !p.is_empty()) else {
         return String::new();
@@ -786,7 +812,7 @@ fn status_text(schema: &Value, given: &Map<String, Value>, file: &str) -> String
         l.is_some_and(|l| l.iter().any(|x| x == k))
     };
     let wide = props.keys().map(|k| k.chars().count()).max().unwrap_or(0);
-    let mut out = format!("\nin {file}\n");
+    let mut out = format!("\n{title}\n");
     for (k, s) in props {
         let what = match (given.get(k), s.get("default")) {
             (Some(v), _) => format!("= {}", toml_text(v)),
@@ -873,8 +899,16 @@ pub fn keys_resolved(scope: &ModulesScope, path: Option<&str>, q: &KeysQuery) ->
     };
     let Some((ty, slot_names, part)) = owner else {
         // A table of the kernel itself.
+        if let Some(u) = q.use_ {
+            let m = format!("no module fills {}, so --use {u} chooses nothing", t.header);
+            return Err(ErrorObject::new(codes::PLAN_PROBLEM, m)
+                .with_hint("leave out --use, or name the table of a module, such as mesher"));
+        }
         if let Some(g) = given(&t.names) {
-            out += &status_text(&t.schema, &g, file);
+            out += &match t.header.ends_with("<name>]") {
+                true => named_text(&t, &g, file),
+                false => status_text(&t.schema, &g, file),
+            };
         }
         return Ok(out);
     };
@@ -909,11 +943,11 @@ pub fn keys_resolved(scope: &ModulesScope, path: Option<&str>, q: &KeysQuery) ->
     } else {
         header.clone()
     };
+    let candidates: Vec<&ModuleRecord> = reg
+        .modules()
+        .filter(|m| m.module_type() == ty || m.hook(&ty).is_some())
+        .collect();
     if ids.is_empty() {
-        let candidates: Vec<&ModuleRecord> = reg
-            .modules()
-            .filter(|m| m.module_type() == ty || m.hook(&ty).is_some())
-            .collect();
         let why = match q.problem {
             Some(_) => format!("{file} chooses no {ty} module"),
             None => {
@@ -921,6 +955,18 @@ pub fn keys_resolved(scope: &ModulesScope, path: Option<&str>, q: &KeysQuery) ->
                 format!("{looked}, to say which one is used (--problem names a file)")
             }
         };
+        // Without one there is still a kernel that does it.
+        let own = built_in(&ty);
+        if let (Some(does), true) = (own, candidates.is_empty()) {
+            let _ = writeln!(
+                out,
+                "\nWithout `use` {does}, and that is all most problems need; `params` are for a {ty} module, and none is installed."
+            );
+            if let Some(g) = given(&t.names) {
+                out += &status_text(&t.schema, &g, file);
+            }
+            return Ok(out);
+        }
         let _ = writeln!(
             out,
             "\nThe keys of {shown} are those of the {ty} module; {why}."
@@ -985,7 +1031,15 @@ pub fn keys_resolved(scope: &ModulesScope, path: Option<&str>, q: &KeysQuery) ->
             Some(of) => table(&root, of)?.header,
             None => header.clone(),
         };
-        let lines = paste(&slot, first).replace('\n', "\n  ");
+        let mut lines = paste(&slot, first);
+        if part == "geometry" {
+            let schema = json!(first.manifest.geometry);
+            lines += "\n\n[geometry]";
+            for (k, v) in needed(&schema, &schema) {
+                let _ = write!(lines, "\n{k} = {}", toml_text(&v));
+            }
+        }
+        let lines = lines.replace('\n', "\n  ").replace("\n  \n", "\n\n");
         let _ = writeln!(out, "\nto start from\n  {lines}");
         let _ = writeln!(
             out,
@@ -999,6 +1053,15 @@ pub fn keys_resolved(scope: &ModulesScope, path: Option<&str>, q: &KeysQuery) ->
             Ok(m) => m,
             Err(e) => {
                 let _ = writeln!(out, "\n{id}: {}", e.message);
+                if let Some(h) = &e.hint {
+                    let _ = writeln!(out, "  {h}");
+                }
+                if !candidates.is_empty() {
+                    let _ = writeln!(out, "  the installed {ty} modules:");
+                }
+                for m in &candidates {
+                    let _ = writeln!(out, "    {:<22}  {}", m.id.as_str(), summary(m));
+                }
                 continue;
             }
         };

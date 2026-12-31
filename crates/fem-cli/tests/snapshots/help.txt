@@ -40,7 +40,9 @@ Options:
 
 New here?
   fem new problem my_beam          a problem file that runs, with TODO marks
+  fem check my_beam/problem.toml   find what is wrong with it, without running it
   fem run my_beam/problem.toml     run it; the last line names the run folder
+  fem diagnose                     what went wrong in the last run or check
   fem <command> --help             more on any command
 ==== fem new --help
 Start a problem file, or a module from an SDK template.
@@ -150,6 +152,12 @@ Global options:
           
           [default: auto]
           [possible values: auto, always, never]
+
+Examples:
+  fem new problem beam                                      asks what you need
+  fem new problem beam --kind static --dim 3 --components 3
+  fem new problem heat --kind transient
+  fem new problem poisson --from E03                        a standard example
 ==== fem keys --help
 The tables of a problem file, or the keys of one table
 

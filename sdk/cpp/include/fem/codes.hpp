@@ -180,6 +180,8 @@ inline constexpr Code json{"plan.json", Category::internal};
 inline constexpr Code missing_key{"plan.missing_key", Category::invalid_params};
 /// use does not resolve to an installed module
 inline constexpr Code module_missing{"plan.module_missing", Category::invalid_params};
+/// A command about a run got no folder of one
+inline constexpr Code no_run{"plan.no_run", Category::invalid_params};
 /// Something the design has and this kernel does not do yet; docs/deferred.md lists each case
 inline constexpr Code not_supported{"plan.not_supported", Category::unsupported};
 /// A weak form names an operator that more than one module provides

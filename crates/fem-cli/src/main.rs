@@ -9,7 +9,7 @@
 //! budget, 5 an `[expect]` check did not hold, 130 interrupted.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -76,7 +76,9 @@ Options:
 
 New here?
   fem new problem my_beam          a problem file that runs, with TODO marks
+  fem check my_beam/problem.toml   find what is wrong with it, without running it
   fem run my_beam/problem.toml     run it; the last line names the run folder
+  fem diagnose                     what went wrong in the last run or check
   fem <command> --help             more on any command
 ";
 
@@ -484,6 +486,12 @@ enum NewCmd {
     /// A problem file that runs as it is, with TODO marks for your own
     /// problem. Without --kind and --from it asks what you need, in a
     /// terminal.
+    #[command(after_help = "\
+Examples:
+  fem new problem beam                                      asks what you need
+  fem new problem beam --kind static --dim 3 --components 3
+  fem new problem heat --kind transient
+  fem new problem poisson --from E03                        a standard example")]
     Problem(NewProblemArgs),
 }
 
@@ -731,9 +739,14 @@ fn plan(
         opts.validate = r.validate.clone();
         opts.keep_intermediates = r.keep_intermediates;
     }
-    let session = match Session::open(opts) {
+    let opened = match dry {
+        true => Session::open_check(opts.clone()),
+        false => Session::open(opts.clone()),
+    };
+    let session = match opened {
         Ok(s) => s,
         Err(out) => {
+            fem_exec::keep_failed(&opts, &out, dry);
             console::outcome(con, &out, a.all);
             return out.status.exit_code();
         }
@@ -755,29 +768,113 @@ fn plan(
     out.status.exit_code()
 }
 
+/// The folders of attempts, each with the time its run.json was written and
+/// what it says: those in `dir`, or, when there are none, those of the
+/// folders below it. `checks`: also what `fem check` and files that cannot
+/// be read left in `.fem/check`.
+fn attempts(dir: &Path, checks: bool) -> Vec<(std::time::SystemTime, PathBuf, serde_json::Value)> {
+    let of = |dir: &Path| {
+        let mut out = Vec::new();
+        for (sub, on) in [("runs", true), (".fem/check", checks)] {
+            let l = std::fs::read_dir(dir.join(sub)).into_iter().flatten();
+            for p in l.flatten().map(|e| e.path()).filter(|_| on) {
+                // A run that was killed has only what it left for this case.
+                let names: &[&str] = match checks {
+                    true => &["run.json", "running.json"],
+                    false => &["run.json"],
+                };
+                let Some(f) = names.iter().map(|n| p.join(n)).find(|f| f.exists()) else {
+                    continue;
+                };
+                let t = f.metadata().and_then(|m| m.modified());
+                let text = std::fs::read_to_string(&f);
+                let (Ok(t), Ok(text)) = (t, text) else {
+                    continue;
+                };
+                let r: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+                // A check that passed is no attempt, and `fem check --out`
+                // leaves its folder among the runs.
+                let passed = r["dry_run"] == true && r["status"] == "planned";
+                if !passed && (checks || r["dry_run"] != true) {
+                    out.push((t, p.strip_prefix("./").unwrap_or(&p).to_path_buf(), r));
+                }
+            }
+        }
+        out
+    };
+    let mut all = of(dir);
+    if all.is_empty() {
+        let below = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        for p in below.map(|e| e.path()).filter(|p| p.is_dir()) {
+            all.extend(of(&p));
+        }
+    }
+    all.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    all
+}
+
+/// The names of the last runs in `all`, for a message.
+fn last_runs(all: &[(std::time::SystemTime, PathBuf, serde_json::Value)]) -> String {
+    let last = all.iter().rev().take(5);
+    let last: Vec<String> = last.map(|(_, p, _)| p.display().to_string()).collect();
+    match all.len() > last.len() {
+        true => format!("{} and {} more", last.join(", "), all.len() - last.len()),
+        false => last.join(", "),
+    }
+}
+
+/// For a command that wants a run folder and got something else: the runs
+/// that there are.
+fn no_run(given: &Path) -> ErrorObject {
+    let m = format!("{} is not the folder of a run", given.display());
+    let e = ErrorObject::new(fem_ids::codes::PLAN_NO_RUN, m);
+    let dir = if given.is_dir() {
+        given
+    } else {
+        Path::new(".")
+    };
+    let all = attempts(dir, false);
+    e.with_hint(match all.is_empty() {
+        true => "give the folder that `fem run` names at its end: runs/<name>".into(),
+        false => format!("the runs here, the last one first: {}", last_runs(&all)),
+    })
+}
+
+/// The run folder `fem diagnose` was given, or that of the last attempt: a
+/// run, or a check that failed.
+#[allow(clippy::result_large_err)] // the usual error object, once per command
+fn last_attempt(given: Option<&PathBuf>) -> Result<PathBuf, ErrorObject> {
+    if let Some(r) = given {
+        let known = ["run.json", "running.json", "log.jsonl"];
+        return match known.iter().any(|f| r.join(f).exists()) {
+            true => Ok(r.clone()),
+            false => Err(no_run(r)),
+        };
+    }
+    let last = attempts(Path::new("."), true).pop().map(|(_, p, _)| p);
+    last.ok_or_else(nothing_ran)
+}
+
+fn nothing_ran() -> ErrorObject {
+    ErrorObject::new(
+        fem_ids::codes::PLAN_NO_RUN,
+        "no run folder given, and there is no run in ./runs or in a folder below",
+    )
+    .with_hint("name the run folder, e.g. runs/<name>, or start in the folder of the problem")
+}
+
 /// The run folder a command was given, or the newest one in ./runs: the one
-/// whose run.json changed last.
+/// whose run.json changed last. Checks do not count.
 #[allow(clippy::result_large_err)] // the usual error object, once per command
 fn run_folder(given: Option<&PathBuf>) -> Result<PathBuf, ErrorObject> {
     if let Some(r) = given {
-        return Ok(r.clone());
+        return match r.join("run.json").exists() || r.join("log.jsonl").exists() {
+            true => Ok(r.clone()),
+            false => Err(no_run(r)),
+        };
     }
-    let newest = std::fs::read_dir("runs").ok().and_then(|dir| {
-        dir.flatten()
-            .filter_map(|e| {
-                let t = e.path().join("run.json").metadata().ok()?.modified().ok()?;
-                Some((t, e.path()))
-            })
-            .max()
-            .map(|(_, p)| p)
-    });
-    newest.ok_or_else(|| {
-        ErrorObject::new(
-            fem_ids::codes::PLAN_PROBLEM,
-            "no run folder given, and there is no run in ./runs",
-        )
-        .with_hint("name the run folder, e.g. runs/<name>, or start in the folder of the problem")
-    })
+    let last = attempts(Path::new("."), false).pop().map(|(_, p, _)| p);
+    last.ok_or_else(nothing_ran)
 }
 
 fn fail(con: &Console, errs: &[ErrorObject]) -> i32 {
@@ -1123,6 +1220,14 @@ fn keys(
     use_: Option<&str>,
     s: &ScopeArgs,
 ) -> i32 {
+    if let (Some(u), None) = (use_, table) {
+        let m = format!("--use {u} chooses the module of a table, and no table is named");
+        let e = ErrorObject::new(fem_ids::codes::PLAN_PROBLEM, m);
+        return fail(
+            con,
+            &[e.with_hint(format!("for example: fem keys mesher --use {u}"))],
+        );
+    }
     let (file, missing) = match (problem, table) {
         (Some(p), _) => (Some(p.clone()), None),
         // The list of tables is the same for every problem.
@@ -1152,6 +1257,10 @@ fn keys(
         None => None,
         Some(Ok(doc)) => Some(doc),
         Some(Err(d)) => {
+            // What the file does not change can still be shown.
+            if let (false, Ok(text)) = (con.json, tools::keys(table)) {
+                println!("{text}");
+            }
             con.findings(&d);
             return fem_exec::Status::PlanFailed.exit_code();
         }
@@ -1205,9 +1314,9 @@ fn doctor(con: &Console, s: &ScopeArgs) -> i32 {
             println!("{line}");
             continue;
         }
-        println!("{:<8}{:<12}{}", f.health.name(), f.what, f.found);
+        println!("{:<10}{:<12}{}", f.health.name(), f.what, f.found);
         if !f.fix.is_empty() {
-            println!("{:<20}fix: {}", "", f.fix);
+            println!("{:<22}fix: {}", "", f.fix);
         }
     }
     let bad = all.iter().any(|f| f.health == tools::Health::Bad);
@@ -1216,7 +1325,9 @@ fn doctor(con: &Console, s: &ScopeArgs) -> i32 {
             "{}",
             match bad {
                 true => "problems cannot run yet: see the lines marked BAD",
-                false => "ready to run problems",
+                false => {
+                    "ready to run problems\n(this looks at the installation, not at a problem file: `fem check <FILE>` does that)"
+                }
             }
         );
     }
@@ -1339,7 +1450,7 @@ fn main() {
             Err(e) => fail(&con, &[e]),
         },
         Command::Diagnose(a) => {
-            match run_folder(a.run.as_ref()).and_then(|r| tools::diagnose(&r).map(|d| (d, r))) {
+            match last_attempt(a.run.as_ref()).and_then(|r| tools::diagnose(&r).map(|d| (d, r))) {
                 Ok((d, _)) if con.json => {
                     println!("{}", d.json());
                     0

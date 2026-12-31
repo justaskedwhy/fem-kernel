@@ -208,7 +208,7 @@ impl Run {
             None => Ok(()),
             Some((i, x, a, b)) => Err(ErrorObject::new(
                 codes::PLAN_INITIAL_CONDITIONS,
-                format!("the initial value {a} of {} does not match the boundary value {b} at {x:?}, t = {t0} (D-036)", sys.fields[i].def.name),
+                format!("the initial value {a} of {} does not match the boundary value {b} at {x:?}, t = {t0}", sys.fields[i].def.name),
             )
             .with_stage("solve")),
         }
@@ -346,6 +346,22 @@ impl Run {
         let most = most.unwrap_or(0).max(u64::from(n.iterations()));
         self.stats.insert("newton_iterations", json!(most));
         self.stats.insert("newton_residuals", json!(n.norms));
+        // One entry per load step, a failed one included.
+        let mut one = json!({"residuals": n.norms});
+        let mut at = String::new();
+        if self.expect.study.is_some() {
+            one["level"] = json!(self.level + 1);
+        }
+        if self.loads.k > 0 {
+            (one["step"], one["t"]) = (json!(self.loads.k), json!(self.t));
+            at = format!(" of load step {} (t = {})", self.loads.k, self.t);
+        }
+        let all = self.stats.entry("newton").or_insert_with(|| json!([]));
+        if let Some(l) = all.as_array_mut() {
+            l.push(one);
+        }
+        let norms = crate::engine::history(&n.norms);
+        tracing::info!(target: "solve", "residuals{at}: {norms}");
         if self.forms.stepped() && n.first().is_finite() {
             self.loads.first = self.loads.first.max(n.first());
         }
@@ -515,6 +531,19 @@ impl Run {
         }
         self.eigenvalues = values.iter().map(|v| v[0]).collect();
         self.stats.insert("eigenvalues", json!(self.eigenvalues));
+        let atoms = &sys.forms.eqs[0].time.atoms;
+        // `K phi = lambda M phi`: one over a time squared, when the
+        // equation is one of motion.
+        if let Ok(u) = atoms[1].form.unit.div(atoms[0].form.unit) {
+            self.stats.insert("eigenvalue_unit", json!(u.canonical()));
+            let mut per_time = fem_units::Dim::NONE;
+            per_time.0[fem_units::Dim::T] = -2;
+            if u.dim == per_time && self.eigenvalues.iter().all(|v| *v >= 0.0) {
+                let hz = |v: &f64| u.scale.apply(*v).sqrt() / std::f64::consts::TAU;
+                let all: Vec<f64> = self.eigenvalues.iter().map(hz).collect();
+                self.stats.insert("frequencies_hz", json!(all));
+            }
+        }
         for j in 0..nev {
             let mut u = vec![0.0; sys.n()];
             for (i, &d) in free.iter().enumerate() {
@@ -821,7 +850,7 @@ impl Run {
                 return Err(ErrorObject::new(
                     codes::STEP_PAST_END,
                     format!(
-                        "{} stepped to t = {t_new}, past t_end = {end} (D-103)",
+                        "{} stepped to t = {t_new}, past t_end = {end}",
                         m.record.label(),
                     ),
                 ));
@@ -987,7 +1016,7 @@ impl Run {
                     };
                     self.host.warn(ErrorObject::new(
                         warnings::OUTPUT_SNAPPED,
-                        format!("output at t = {o} written from the step at t = {ts}; off_grid = \"snap\" takes the nearest step (D-103)"),
+                        format!("output at t = {o} written from the step at t = {ts}; off_grid = \"snap\" takes the nearest step"),
                     ));
                     Some(u)
                 }

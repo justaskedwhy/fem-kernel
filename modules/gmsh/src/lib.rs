@@ -144,9 +144,14 @@ fn preview(m: &Msh, dim: i32, unit: &str) -> Value {
             false => unused.insert(id, name),
         };
     }
+    // Named groups of what the kernel does not read, such as a corner.
+    let below = |k: &(i32, i32)| k.0 < dim - 1 && k.0 >= 0;
+    let smaller: serde_json::Map<String, Value> = (m.names.iter().filter(|(k, _)| below(k)))
+        .map(|(k, name)| (name.clone(), json!(["point", "curve"][k.0.min(1) as usize])))
+        .collect();
     let mut out = json!({
         "dim": dim, "length_unit": unit, "cell_types": cells,
-        "tags": {"cells": cell, "facets": facet, "unused": unused},
+        "tags": {"cells": cell, "facets": facet, "unused": unused, "smaller": smaller},
     });
     if !m.nodes.is_empty() {
         out["bounds"] = json!(bounds);
@@ -159,7 +164,7 @@ fn preview(m: &Msh, dim: i32, unit: &str) -> Value {
 }
 
 /// Turns the file into a `Mesh`; `warn` hears about what was simplified.
-fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> Res<Out> {
+fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(ErrorCode, String), stop: Stop<'_>) -> Res<Out> {
     let types = types();
     let dim = dimension(m)?;
     let names = tags(m, dim);
@@ -231,13 +236,22 @@ fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> R
         let all: Vec<String> = groups.iter().map(name).collect();
         let list: Vec<String> = entities.iter().map(|e| e.1.to_string()).collect();
         let kind = ["point", "curve", "surface", "volume"][d.clamp(0, 3) as usize];
-        warn(format!(
+        let m = format!(
             "{kind} {} is in {} physical groups: {}. Only {} counts there; the others do not reach it",
             list.join(", "),
             groups.len(),
             all.join(" and "),
             all[0]
-        ));
+        );
+        warn(TWO_GROUPS, m);
+    }
+    if let Some((n, at)) = twice(&points) {
+        warn(
+            APART,
+            format!(
+                "{n} point(s) lie on another point, the first at {at:?}; the parts that touch there share no nodes, so nothing passes from one to the other. In Gmsh, join them with `Coherence;` or BooleanFragments before meshing, unless this is a crack"
+            ),
+        );
     }
     // Coordinates that are 0 everywhere do not count.
     let used = |a: usize| points.iter().skip(a).step_by(3).any(|x| *x != 0.0);
@@ -274,6 +288,27 @@ fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(String), stop: Stop<'_>) -> R
         }
     }
     Ok(out)
+}
+
+/// An entity in more than one physical group.
+const TWO_GROUPS: ErrorCode = ErrorCode("fem.ref.gmsh.two_groups");
+/// Parts that touch without common nodes.
+const APART: ErrorCode = ErrorCode("fem.ref.gmsh.apart");
+
+/// How many points lie on an earlier one, and where the first of them is.
+fn twice(points: &[f64]) -> Option<(usize, [f64; 3])> {
+    let mut all: Vec<[f64; 3]> = points.chunks_exact(3).map(|x| [x[0], x[1], x[2]]).collect();
+    let size = points.iter().fold(0.0f64, |a, x| a.max(x.abs()));
+    let near = |a: f64, b: f64| (a - b).abs() <= 1e-12 * size;
+    all.sort_by(|a, b| {
+        let by = |k: usize| a[k].total_cmp(&b[k]);
+        by(0).then(by(1)).then(by(2))
+    });
+    let mut found = all
+        .windows(2)
+        .filter(|w| (0..3).all(|k| near(w[0][k], w[1][k])));
+    let first = found.next()?[1];
+    Some((1 + found.count(), first))
 }
 
 /// `count`: the cells of the highest dimension by type, and the nodes.
@@ -347,11 +382,10 @@ impl Gmsh {
             Need::All => {}
         }
         let mut said = Vec::new();
-        let out = build(&m, unit, &mut |w| said.push(w), stop)?;
+        let out = build(&m, unit, &mut |c, w| said.push((c, w)), stop)?;
         let reply = Reply::new().output("mesh", out);
-        Ok(said.into_iter().fold(reply, |r, w| {
-            r.warning(ErrorCode("fem.ref.gmsh.two_groups"), w)
-        }))
+        let all = said.into_iter();
+        Ok(all.fold(reply, |r, (code, w)| r.warning(code, w)))
     }
 }
 
@@ -359,6 +393,8 @@ fem_module_rt::export_module!(Gmsh);
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::*;
     use fem_module_rt::testing::{Answer, Loaded};
 
@@ -449,7 +485,10 @@ $EndElements
     fn read_with(data: &[u8], geometry: Value, cancelled: bool) -> Res<Answer> {
         let dir = std::env::temp_dir().join(format!("fem-gmsh-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join(format!("{:p}-{cancelled}.msh", data));
+        // Tests run side by side, some on the same text.
+        static FILES: AtomicU32 = AtomicU32::new(0);
+        let n = FILES.fetch_add(1, Ordering::Relaxed);
+        let file = dir.join(format!("{n}.msh"));
         std::fs::write(&file, data).unwrap();
         let mut g = geometry;
         g["files"] = json!([file]);
@@ -579,7 +618,7 @@ $EndElements
             let want = json!({
                 "dim": 2, "gdim": 2, "length_unit": "mm", "cell_types": ["tri"],
                 "tags": {"cells": {"1": "plate"},
-                         "facets": {"1": "left", "2": "right side"}, "unused": {}},
+                         "facets": {"1": "left", "2": "right side"}, "unused": {}, "smaller": {}},
                 "bounds": [[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
             });
             assert_eq!(r.json["mesh"], want);

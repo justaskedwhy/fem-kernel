@@ -1126,7 +1126,7 @@ impl ::std::str::FromStr for InitialMethod {
 )]
 #[serde(deny_unknown_fields)]
 pub struct Memory {
-    #[doc = "\"60%\" or bytes (D-065)"]
+    #[doc = "How much a run may hold: a share of the RAM such as \"60%\", or a size such as \"8G\" or \"512 MiB\": K, M, G and T are the same as KiB, MiB, GiB and TiB (D-065)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1148,7 +1148,7 @@ pub struct Memory {
     )]
     pub huge_pages_min: ::std::option::Option<::std::string::String>,
 }
-#[doc = "\"60%\" or bytes (D-065)"]
+#[doc = "How much a run may hold: a share of the RAM such as \"60%\", or a size such as \"8G\" or \"512 MiB\": K, M, G and T are the same as KiB, MiB, GiB and TiB (D-065)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -1229,10 +1229,10 @@ impl ::std::convert::TryFrom<&str> for MemoryBudgetString {
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
             ::std::sync::LazyLock::new(|| {
-                ::regress::Regex::with_flags("^[0-9.]+ ?(%|B|KiB|MiB|GiB|TiB)$", "u").unwrap()
+                ::regress::Regex::with_flags("^[0-9.]+ ?(%|B|[kKMGT](iB|B)?)$", "u").unwrap()
             });
         if PATTERN.find(value).is_none() {
-            return Err("doesn't match pattern \"^[0-9.]+ ?(%|B|KiB|MiB|GiB|TiB)$\"".into());
+            return Err("doesn't match pattern \"^[0-9.]+ ?(%|B|[kKMGT](iB|B)?)$\"".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -1935,7 +1935,7 @@ pub struct ProblemFile {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub checkpoint: ::std::option::Option<Checkpoint>,
-    #[doc = "name = value (D-031, D-033)"]
+    #[doc = "The names that the weak form uses besides the fields, such as a conductivity: name = value (D-031, D-033)"]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub coefficients:
         ::std::collections::HashMap<::std::string::String, ProblemFileCoefficientsValue>,
@@ -1996,7 +1996,7 @@ pub struct ProblemFile {
     #[doc = "Weak-form rewrites, run in order (D-028)"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub form_transform: ::std::vec::Vec<Slot>,
-    #[doc = "Free-form, passed to the mesher as JSON params; its keys are those of the mesher in use"]
+    #[doc = "What the mesher needs to know about the shape; its keys are those of the mesher in use"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub geometry: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
     #[doc = "Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)"]
@@ -2012,10 +2012,10 @@ pub struct ProblemFile {
     #[doc = "Initial data per field (D-036)"]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub initial: ::std::collections::HashMap<::std::string::String, Initial>,
-    #[doc = "Named linalg slots; default is required when any solve happens (D-103, D-118)"]
+    #[doc = "The linear solvers, by name; [linalg.default] is needed when anything is solved (D-103, D-118)"]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub linalg: ::std::collections::HashMap<::std::string::String, Slot>,
-    #[doc = "name = expression (D-032)"]
+    #[doc = "Short names for expressions in weak forms: name = expression (D-032)"]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub macros: ::std::collections::HashMap<::std::string::String, ::std::string::String>,
     #[doc = "Memory budget"]
@@ -2092,7 +2092,7 @@ pub struct ProblemFile {
     pub runtime: ::std::option::Option<Runtime>,
     #[doc = "Which problem schema the file follows: \"fem.problem/1.0\""]
     pub schema: ProblemFileSchema,
-    #[doc = "Modules providing ext.* services (D-029)"]
+    #[doc = "Modules that give other modules a service, such as a material law (D-029)"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub service_provider: ::std::vec::Vec<ServiceSlot>,
     #[doc = "How the unknowns are numbered"]
@@ -2510,7 +2510,7 @@ impl<'de> ::serde::Deserialize<'de> for ServiceSlotCacheItem {
             })
     }
 }
-#[doc = "A pipeline slot filled by one module"]
+#[doc = "The module that does this step"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Slot {
@@ -2533,7 +2533,7 @@ pub struct Slot {
     #[serde(rename = "use")]
     pub use_: ModuleRef,
 }
-#[doc = "A slot whose module may be left to the kernel default"]
+#[doc = "The module that does this step; without one the kernel does it"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SlotOptional {
@@ -2583,7 +2583,7 @@ pub struct Space {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub components: ::std::option::Option<SpaceComponents>,
-    #[doc = "Degree of the polynomials; a qp_state field without one takes twice the highest degree of the unknowns"]
+    #[doc = "Degree of the polynomials: 1 to 4 for the built-in Lagrange element, 0 or more for others; a qp_state field without one takes twice the highest degree of the unknowns"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",

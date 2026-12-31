@@ -56,10 +56,21 @@ class Note(Closed):
     causes: list[Note] | None = _F(default=None, description="What led to it, the first cause last")
     code: str
     details: dict[str, Any] | None = _F(default=None, description="The numbers behind it, by name")
-    hint: str | None = _F(default=None, description="How to fix it")
+    hint: str | None = _F(default=None, description="How to fix it; a blank line between two ways")
     message: str
     module: str | None = None
+    place: NotePlace | None = _F(default=None, description="What it marks in the problem file: the line, and `length` letters from `column` on")
     stage: str | None = _F(default=None, description="The stage that failed")
+
+
+class NotePlace(Closed):
+    """What it marks in the problem file: the line, and `length` letters from `column` on"""
+
+    column: Annotated[int, _F(ge=1)]
+    file: str
+    length: Annotated[int, _F(ge=1)]
+    line: Annotated[int, _F(ge=1)]
+    text: str = _F(description="The whole line")
 
 
 class Output(Closed):

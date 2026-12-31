@@ -345,7 +345,7 @@ pub struct Note {
     #[doc = "The numbers behind it, by name"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub details: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
-    #[doc = "How to fix it"]
+    #[doc = "How to fix it; a blank line between two ways"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -359,6 +359,12 @@ pub struct Note {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub module: ::std::option::Option<::std::string::String>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub place: ::std::option::Option<NotePlace>,
     #[doc = "The stage that failed"]
     #[serde(
         default,
@@ -366,6 +372,27 @@ pub struct Note {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub stage: ::std::option::Option<::std::string::String>,
+}
+#[doc = "What it marks in the problem file: the line, and `length` letters from `column` on"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+#[serde(deny_unknown_fields)]
+pub struct NotePlace {
+    pub column: ::std::num::NonZeroU64,
+    pub file: ::std::string::String,
+    pub length: ::std::num::NonZeroU64,
+    pub line: ::std::num::NonZeroU64,
+    #[doc = "The whole line"]
+    pub text: ::std::string::String,
 }
 #[doc = "`Output`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]

@@ -1225,7 +1225,7 @@ impl Newton {
 }
 
 /// The residuals of all iterations, short.
-fn history(norms: &[f64]) -> String {
+pub(crate) fn history(norms: &[f64]) -> String {
     let all: Vec<String> = norms.iter().map(|n| format!("{n:.1e}")).collect();
     match all.len() {
         0..=12 => all.join(", "),

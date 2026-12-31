@@ -81,7 +81,7 @@ json Failure::to_json() const {
 Memory Memory::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"budget", "huge_pages", "huge_pages_min"}, true);
     Memory o;
-    f.maybe("budget", o.budget, [](const json& j, const std::string& at) { return get_union<std::variant<std::int64_t, std::string>>(j, at, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); }, [](const json& j, const std::string& at) { return get_text(j, at, "^[0-9.]+ ?(%|B|KiB|MiB|GiB|TiB)$"); }); });
+    f.maybe("budget", o.budget, [](const json& j, const std::string& at) { return get_union<std::variant<std::int64_t, std::string>>(j, at, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); }, [](const json& j, const std::string& at) { return get_text(j, at, "^[0-9.]+ ?(%|B|[kKMGT](iB|B)?)$"); }); });
     f.maybe("huge_pages", o.huge_pages, [](const json& j, const std::string& at) { return get_choice(j, at, {"off", "transparent", "reserved"}); });
     f.maybe("huge_pages_min", o.huge_pages_min, [](const json& j, const std::string& at) { return get_text(j, at); });
     return o;

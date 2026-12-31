@@ -59,7 +59,7 @@ fn check_transform(
             return Err(wrong(
                 codes::MESH_CELLMAP_MISSING,
                 format!(
-                    "{who} made {} cells of {} and returned no parent map (D-097)",
+                    "{who} made {} cells of {} and returned no parent map",
                     cells(new),
                     cells(old)
                 ),

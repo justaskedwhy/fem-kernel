@@ -188,6 +188,8 @@ class plan:
     missing_key = Code("plan.missing_key", "invalid_params")
     #: use does not resolve to an installed module
     module_missing = Code("plan.module_missing", "invalid_params")
+    #: A command about a run got no folder of one
+    no_run = Code("plan.no_run", "invalid_params")
     #: Something the design has and this kernel does not do yet; docs/deferred.md lists each case
     not_supported = Code("plan.not_supported", "unsupported")
     #: A weak form names an operator that more than one module provides
@@ -600,6 +602,7 @@ ALL = {
     "plan.json": plan.json_,
     "plan.missing_key": plan.missing_key,
     "plan.module_missing": plan.module_missing,
+    "plan.no_run": plan.no_run,
     "plan.not_supported": plan.not_supported,
     "plan.operator_ambiguous": plan.operator_ambiguous,
     "plan.port_mismatch": plan.port_mismatch,

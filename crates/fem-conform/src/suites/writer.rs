@@ -43,7 +43,7 @@ const TESTS: &[Test] = &[
         level: Level::Strict,
         needs: vtkhdf,
         expects: codes::CONFORMANCE_ACCURACY,
-        causes: "Nodes of a quad or of cells above order 1 in the kernel's order: VTK has another (D-017).",
+        causes: "Nodes of a quad or of cells above order 1 in the kernel's order: VTK has another.",
         run: round_trip,
     },
     Test {

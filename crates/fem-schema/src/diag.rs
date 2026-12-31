@@ -125,6 +125,41 @@ fn closed_early(text: &str, line: usize, col: usize) -> bool {
         && !after.trim_start().starts_with([',', ']', '}', '#'])
 }
 
+/// The value at this place, when it is text without quotes: `square`, or
+/// `210 GPa`. Its place and what is there.
+fn unquoted(text: &str, line: usize, col: usize) -> Option<(Range<usize>, String)> {
+    let start: usize = text
+        .split_inclusive('\n')
+        .take(line.checked_sub(1)?)
+        .map(str::len)
+        .sum();
+    let l = text.get(start..)?.lines().next()?;
+    if l.trim_start().starts_with('[') {
+        return None;
+    }
+    let col = l.char_indices().nth(col.saturating_sub(1));
+    let col = col.map_or(l.len(), |(i, _)| i);
+    // The value begins after the last sign before the place and ends before
+    // the next one.
+    let head = l.get(..=col).unwrap_or(l).trim_end();
+    let from = head.rfind(['=', ',', '['])? + 1;
+    let rest = &l[from..];
+    let rest = &rest[..rest.find([',', ']', '}', '#']).unwrap_or(rest.len())];
+    let word = rest.trim();
+    let from = from + rest.find(word)?;
+    let first = word.chars().next()?;
+    let plain = first.is_alphanumeric() || matches!(first, '-' | '/' | '.');
+    let letters = word.chars().any(char::is_alphabetic);
+    let right = format!("x = {word}").parse::<toml::Table>().is_ok();
+    let odd = |c: char| matches!(c, '"' | '\'' | '=' | '{' | '\\');
+    if !plain || !letters || right || word.contains(odd) || l[..from].matches('"').count() % 2 == 1
+    {
+        return None;
+    }
+    let at = start + from;
+    Some((at..at + word.len(), word.to_string()))
+}
+
 /// How to fix a finding that does not say so itself: every warning has a way
 /// out, so the catalog's stands in for it.
 pub fn general_help(code: &str) -> Option<&'static str> {
@@ -168,6 +203,19 @@ impl Diagnostics {
     pub fn from_toml_error(err: &SchemaError, file: &str, text: &str) -> Diagnostics {
         let located = |path: &str, key: Option<&str>| locate(file, text, path, key.is_some());
         let diags = match err {
+            SchemaError::Syntax { line, col, .. } if unquoted(text, *line, *col).is_some() => {
+                let (at, word) = unquoted(text, *line, *col).unwrap_or_default();
+                vec![Diagnostic {
+                    severity: Severity::Error,
+                    code: codes::SCHEMA_SYNTAX,
+                    path: String::new(),
+                    span: Some(span(file, text, at)),
+                    message: "text needs quotes".into(),
+                    suggestion: Some(format!("write \"{word}\"")),
+                    help: None,
+                    notes: vec![],
+                }]
+            }
             SchemaError::Syntax { line, col, message } => vec![Diagnostic {
                 severity: Severity::Error,
                 code: codes::SCHEMA_SYNTAX,

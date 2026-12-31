@@ -160,7 +160,7 @@ pub fn problem(con: &Console, a: &NewProblemArgs) -> i32 {
         Ok(p) => println!("made {}, for your editor", p.display()),
         Err(all) => all.iter().for_each(|e| con.error(e)),
     }
-    println!("next: fem run {}", file.display());
+    println!("next: fem check {0}, then fem run {0}", file.display());
     0
 }
 

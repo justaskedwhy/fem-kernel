@@ -95,6 +95,8 @@ struct Run {
     adapt: Option<fem_plan::expect::Adapt>,
     /// What `[adapt]` knows of the current mesh and the one before.
     adapting: adapt::Adapting,
+    /// Bytes the plan expects the run to hold; 0 when not known.
+    estimate: u64,
     expect_results: Vec<ExpectResult>,
     /// Eigenvalues of an eigenvalue problem.
     eigenvalues: Vec<f64>,
@@ -217,6 +219,7 @@ pub fn drive(
             cancel,
             folder: run.folder.clone(),
             record: run.record_start(),
+            estimate: run.estimate,
             diags: run.d.clone(),
             last_words,
         })
@@ -226,8 +229,8 @@ pub fn drive(
     run.status = match run.execute(&mut sched) {
         Ok(s) => s,
         Err(e) => {
-            let st = Status::of_error(&e);
             let e = run.bad_coefficient(e);
+            let st = Status::of_error(&e);
             run.errors.push(e);
             st
         }
@@ -448,6 +451,9 @@ fn begin(
     let limit = eng.store().budget().limit();
     plan["memory"]["budget_bytes"] = json!(limit);
     let bytes = fem_plan::estimate::bytes;
+    let ram = fem_store::share_of_ram(1.0);
+    let total = estimate.as_ref().map_or(0, |e| e.total());
+    let help = fem_plan::estimate::try_budget(total, ram);
     if let Some(e) = estimate.as_ref().filter(|e| e.total() > limit) {
         // Only about: the run may still fit, and is stopped if not (D-153).
         if e.least <= limit {
@@ -457,7 +463,7 @@ fn begin(
                 bytes(limit)
             );
             let x = d.warn(warnings::MEMORY_HIGH, "memory.budget", m);
-            x.help = Some("raise --mem or [memory] budget if the machine has more, or take fewer cells; a run that passes its budget is stopped".into());
+            x.help = Some(format!("{help}. A run that passes its budget is stopped"));
         }
     }
     if let Some(e) = estimate.filter(|e| e.least > limit) {
@@ -468,7 +474,7 @@ fn begin(
             bytes(limit)
         );
         let x = d.error(codes::PLAN_BUDGET, "memory.budget", m);
-        x.help = Some("raise --mem or [memory] budget, or take fewer cells".into());
+        x.help = Some(help);
     }
     for (module, service) in &pipe.dear {
         tracing::info!(target: "plan", "{service} of {module} is pure and expensive: `cache = [\"{service}\"]` in its [[service_provider]] keeps the results from run to run");
@@ -540,8 +546,7 @@ fn begin(
             d.note(warnings::REGISTRY_ID_HIDDEN, &u.slot, m);
         }
     }
-    let runs = folder.root.parent().unwrap_or(&folder.root);
-    let changed = crate::since::changed(runs, &folder.root, &problem.path, &pipe.uses());
+    let changed = crate::since::changed(&opts.runs(), &folder.root, &problem.path, &pipe.uses());
     let mut run = Run {
         first_dt: times.as_ref().map_or(0.0, |t| t.dt0),
         opts,
@@ -586,6 +591,7 @@ fn begin(
         expect,
         adapt,
         adapting: Default::default(),
+        estimate: total,
         expect_results: vec![],
         last: None,
         levels: vec![],
@@ -648,15 +654,20 @@ fn log_all(d: &Diags) {
 }
 
 /// A finding of the plan phase, for run.json.
-pub(crate) fn plan_note(d: &fem_schema::Diagnostic) -> Value {
+pub(crate) fn plan_note(all: &Diags, d: &fem_schema::Diagnostic) -> Value {
     let mut v = json!({"code": d.code.as_str(), "message": d.message});
+    if let Some(place) = all.marked(d) {
+        v["place"] = place;
+    }
     if !d.path.is_empty() {
         v["at"] = json!(d.path);
     }
-    let hints = [&d.suggestion, &d.help];
-    let hints: Vec<&str> = hints.into_iter().flatten().map(String::as_str).collect();
+    let hints = [&d.suggestion, &d.help].into_iter().flatten();
+    // The notes say what is installed, or how to define a name.
+    let hints: Vec<&str> = hints.chain(&d.notes).map(String::as_str).collect();
     if !hints.is_empty() {
-        v["hint"] = json!(hints.join("\n"));
+        // A blank line between two of them: each may have several lines.
+        v["hint"] = json!(hints.join("\n\n"));
     }
     v
 }
@@ -690,6 +701,53 @@ pub(crate) fn note(e: &ErrorObject) -> Value {
     v
 }
 
+/// Keeps an attempt that ended before there was a run folder: a file that
+/// cannot be read as a problem. `fem diagnose` finds it.
+pub(crate) fn keep_failed(opts: &PlanOptions, d: &Diags, dry: bool) {
+    let Ok(text) = std::fs::read(&opts.problem) else {
+        return;
+    };
+    let hash = fem_ids::Hash256(*blake3::hash(&text).as_bytes());
+    let Ok(folder) = RunFolder::create(&opts.checks(), None, &hash) else {
+        return;
+    };
+    let _ = folder.write("problem.toml", &text);
+    let path = opts.problem.display().to_string();
+    let rec = failed_record(&folder, &path, hash, &opts.overrides, d, &rfc3339(), dry);
+    let _ = folder.write("run.json", &rec.to_string().into_bytes());
+    RunFolder::keep_newest(&opts.checks(), CHECKS_KEPT);
+}
+
+/// run.json of a problem that could not be planned.
+fn failed_record(
+    folder: &RunFolder,
+    problem: &str,
+    hash: fem_ids::Hash256,
+    overrides: &[String],
+    d: &Diags,
+    started: &str,
+    dry: bool,
+) -> Value {
+    let found = |s| d.of(s).map(|x| plan_note(d, x)).collect::<Vec<_>>();
+    json!({
+        "run_version": 1,
+        "run_id": folder.id,
+        "kernel": {"version": env!("CARGO_PKG_VERSION"), "kernel_api": fem_host::KERNEL_API},
+        "problem": {"path": problem, "hash": hash.to_hex(), "overrides": overrides},
+        "started": started,
+        "finished": rfc3339(),
+        "status": "plan_failed",
+        "exit_code": 1,
+        "dry_run": dry,
+        "errors": found(fem_schema::Severity::Error),
+        "warnings": found(fem_schema::Severity::Warning),
+    })
+}
+
+/// How many folders of `fem check` to keep: the last one is of use, and
+/// some others may still be written.
+pub(crate) const CHECKS_KEPT: usize = 5;
+
 fn finish_failed(
     opts: PlanOptions,
     problem: Problem,
@@ -698,19 +756,9 @@ fn finish_failed(
     started: String,
     dry: bool,
 ) -> Outcome {
-    let rec = json!({
-        "run_version": 1,
-        "run_id": folder.id,
-        "kernel": {"version": env!("CARGO_PKG_VERSION"), "kernel_api": fem_host::KERNEL_API},
-        "problem": {"path": problem.path.display().to_string(), "hash": problem.hash.to_hex(), "overrides": problem.overrides},
-        "started": started,
-        "finished": rfc3339(),
-        "status": "plan_failed",
-        "exit_code": 1,
-        "dry_run": dry,
-        "errors": d.of(fem_schema::Severity::Error).map(plan_note).collect::<Vec<_>>(),
-        "warnings": d.of(fem_schema::Severity::Warning).map(plan_note).collect::<Vec<_>>(),
-    });
+    let path = problem.path.display().to_string();
+    let (hash, set) = (problem.hash, &problem.overrides);
+    let rec = failed_record(&folder, &path, hash, set, &d, &started, dry);
     let _ = folder.write(
         "run.json",
         serde_json::to_string_pretty(&rec)
@@ -1132,7 +1180,7 @@ impl Run {
                     .unwrap_or_default(),
             })
             .collect();
-        let found = |severity| self.d.of(severity).map(plan_note);
+        let found = |severity| self.d.of(severity).map(|x| plan_note(&self.d, x));
         let mut errs: Vec<Value> = found(fem_schema::Severity::Error).collect();
         errs.extend(self.errors.iter().map(note));
         let mut warns: Vec<Value> = found(fem_schema::Severity::Warning).collect();

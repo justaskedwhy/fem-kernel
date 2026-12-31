@@ -1282,7 +1282,7 @@ impl Host {
             let name = s.name.to_string();
             if !name.starts_with(&own) {
                 let m = format!(
-                    "{} provides {name}; the names of its services start with {own} (D-115)",
+                    "{} provides {name}; the names of its services start with {own}",
                     rec.label()
                 );
                 return Err(ErrorObject::new(codes::HOST_MANIFEST, m).with_module(rec.id.as_str()));
@@ -2230,7 +2230,7 @@ impl Host {
                 return Err(ErrorObject::new(
                     codes::HOST_INPUT_MODIFIED,
                     format!(
-                        "{} changed its input {port} during the call; inputs are read-only (D-065)",
+                        "{} changed its input {port} during the call; inputs are read-only",
                         inst.name
                     ),
                 )

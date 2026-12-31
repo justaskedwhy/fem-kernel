@@ -86,6 +86,36 @@ pub(crate) static SYMBOLS: phf::Map<&'static str, Entry> = phf::phf_map! {
     "pi" => e(NODIM, sc(0, 1, 1, 1), false),
 };
 
+/// Names of units, in small letters, and what to write for them.
+pub(crate) const OTHER: &[(&str, &str)] = &[
+    ("wat", "`W`"),
+    ("watt", "`W`"),
+    ("watts", "`W`"),
+    ("newton", "`N`"),
+    ("newtons", "`N`"),
+    ("joule", "`J`"),
+    ("joules", "`J`"),
+    ("pascal", "`Pa`"),
+    ("pascals", "`Pa`"),
+    ("kelvin", "`K`"),
+    ("meter", "`m`"),
+    ("meters", "`m`"),
+    ("metre", "`m`"),
+    ("metres", "`m`"),
+    ("second", "`s`"),
+    ("seconds", "`s`"),
+    ("sec", "`s`"),
+    ("hour", "`h`"),
+    ("hours", "`h`"),
+    ("minute", "`min`"),
+    ("minutes", "`min`"),
+    ("gram", "`g`"),
+    ("grams", "`g`"),
+    ("ohm", "`Ohm`"),
+    ("hertz", "`Hz`"),
+    ("psi", "`lbf/in^2`"),
+];
+
 /// SI prefixes with their power of ten. Longest first so "da" wins over "d".
 pub(crate) const PREFIXES: &[(&str, i16)] = &[
     ("da", 1),

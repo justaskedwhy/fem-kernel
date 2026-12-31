@@ -642,7 +642,7 @@ fn eigen_tables_are_checked() {
         "does not support which",
     );
     // A form that is missing, unknown or not bilinear.
-    bad(&eigen(A, SLOT), "schema.", "\"b\"");
+    bad(&eigen(A, SLOT), "schema.", "`b` is missing in [eigen]");
     let unknown = format!("{A}\nb = \"rho*u*v*dx\"");
     bad(&eigen(&unknown, SLOT), "form.unknown_symbol", "rho");
     let source = format!("{A}\nb = \"u*v*dx - v*dx\"");

@@ -81,7 +81,7 @@ public:
     /// Outputs: count (Params).
     virtual void count(Ctx& ctx, const mesher::CountIn& in, mesher::CountOut& out);
 
-    /// Whether the params fit each other and the geometry, without making a mesh: a list of { at = "params.cell", message = "...", hint = "..." }, empty when all is well; at begins with params or geometry. Asked for by fem check, with the capability checks. mesh tells what the mesh will have, as far as the mesher knows it, so that the problem is checked against it: { dim = 2, gdim = 2, length_unit = "m", cell_types = ["tri"], tags = { cells = { 1 = "steel" }, facets = { 2 = "left" }, unused = {} }, bounds = [[0, 0, 0], [1, 1, 0]] }, tags by their number in the mesh, those that nothing has under unused, bounds in length_unit. Optional.
+    /// Whether the params fit each other and the geometry, without making a mesh: a list of { at = "params.cell", message = "...", hint = "..." }, empty when all is well; at begins with params or geometry. Asked for by fem check, with the capability checks. mesh tells what the mesh will have, as far as the mesher knows it, so that the problem is checked against it: { dim = 2, gdim = 2, length_unit = "m", cell_types = ["tri"], tags = { cells = { 1 = "steel" }, facets = { 2 = "left" }, unused = {}, smaller = { corner = "point" } }, bounds = [[0, 0, 0], [1, 1, 0]] }, tags by their number in the mesh, those that nothing has under unused, names of points and curves that the mesh leaves out under smaller, bounds in length_unit. Optional.
     /// Inputs: files (Params?), geometry (Params).
     /// Outputs: mesh (Params?), problems (Params).
     virtual void check(Ctx& ctx, const mesher::CheckIn& in, mesher::CheckOut& out);

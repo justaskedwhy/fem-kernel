@@ -176,7 +176,7 @@ impl WeakForm {
     /// Checks every term: scalar, linear in the test function, units.
     pub(crate) fn check_terms(&self, spans: Option<(&str, &[Span])>) -> Result<()> {
         let g = &self.graph;
-        let mut first: Option<Unit> = None;
+        let mut first: Option<(ExprId, Unit)> = None;
         for (i, t) in self.terms.iter().enumerate() {
             let at = |e: FormError| match spans {
                 Some((src, sp)) => e.with_message(sp[i].render(src, e.message())),
@@ -212,13 +212,20 @@ impl WeakForm {
                 .mul(measure_unit(g.ctx(), t.measure.kind)?)
                 .map_err(|e| FormError::Units(e.to_string()))?;
             match first {
-                None => first = Some(u),
-                Some(f) if f != u => {
-                    return Err(at(FormError::Units(format!(
+                None => first = Some((t.expr, u)),
+                Some(f) if f.1 != u => {
+                    let e = at(FormError::Units(format!(
                         "this term is in {} but the first term is in {}",
                         u.canonical(),
-                        f.canonical()
-                    ))));
+                        f.1.canonical()
+                    )));
+                    return Err(match spans {
+                        Some(_) => {
+                            let help = units_help(g, f, (t.expr, u));
+                            e.with_message(format!("{}{help}", e.message()))
+                        }
+                        None => e,
+                    });
                 }
                 _ => {}
             }
@@ -263,7 +270,158 @@ fn at(src: &str, span: Span, e: FormError) -> FormError {
     }
 }
 
+/// Ends the message about a mistake in a define, before its place in
+/// [`Symbols::defines`]: the text above is not that of the form.
+pub const IN_DEFINE: &str = "\n  = in define ";
+
+/// What people write for something that has another name here.
+const OTHER_NAMES: [(&str, &str); 8] = [
+    ("ln", "log"),
+    ("trace", "tr"),
+    ("ddot", "inner"),
+    ("nabla", "grad"),
+    ("gradient", "grad"),
+    ("divergence", "div"),
+    ("eye", "Identity"),
+    ("identity", "Identity"),
+];
+
+/// The coefficients in an expression, each once.
+fn coefficients(g: &Graph, id: ExprId, out: &mut Vec<(String, Unit)>) {
+    let n = g.node(id);
+    match &n.kind {
+        NodeKind::Coef(c) => {
+            if !out.iter().any(|(k, _)| k == c) {
+                out.push((c.clone(), n.unit));
+            }
+        }
+        NodeKind::Op(_, args) => args.iter().for_each(|a| coefficients(g, *a, out)),
+        NodeKind::Time(_, x) => coefficients(g, *x, out),
+        _ => {}
+    }
+}
+
+/// Whether the unit of an expression goes with that of the coefficient
+/// `name` in it: it is a factor, once.
+fn is_factor(g: &Graph, id: ExprId, name: &str) -> bool {
+    let has = |id: ExprId| {
+        let mut all = Vec::new();
+        coefficients(g, id, &mut all);
+        all.iter().any(|(n, _)| n == name)
+    };
+    match &g.node(id).kind {
+        NodeKind::Coef(c) => c == name,
+        NodeKind::Op(Op::Mul | Op::Inner | Op::Dot | Op::Outer | Op::Cross, a) => {
+            match (has(a[0]), has(a[1])) {
+                (true, false) => is_factor(g, a[0], name),
+                (false, true) => is_factor(g, a[1], name),
+                _ => false,
+            }
+        }
+        NodeKind::Op(Op::Divide, a) => !has(a[1]) && is_factor(g, a[0], name),
+        NodeKind::Op(Op::Neg | Op::Tr | Op::Transpose | Op::Sym | Op::Skew | Op::Dev, a) => {
+            is_factor(g, a[0], name)
+        }
+        _ => false,
+    }
+}
+
+/// What to look at when two parts of a sum have different units: the
+/// coefficient that has none, a number, or else the factor between the two.
+/// `first` and `this` are the parts with their units.
+fn units_help(g: &Graph, first: (ExprId, Unit), this: (ExprId, Unit)) -> String {
+    let mut bare: Vec<(String, Option<Unit>)> = Vec::new();
+    let mut given: Vec<(String, Unit)> = Vec::new();
+    for (own, other) in [(this, first), (first, this)] {
+        let mut all = Vec::new();
+        coefficients(g, own.0, &mut all);
+        for (name, unit) in all {
+            if unit == Unit::ONE && !bare.iter().any(|b| b.0 == name) {
+                let want = other.1.div(own.1).ok();
+                let want = want.filter(|_| is_factor(g, own.0, &name));
+                bare.push((name, want));
+            } else if unit != Unit::ONE && !given.iter().any(|b| b.0 == name) {
+                given.push((name, unit));
+            }
+        }
+    }
+    let number = |x: (ExprId, Unit)| matches!(g.node(x.0).kind, NodeKind::Const(_));
+    let help = match &bare[..] {
+        [(name, Some(u))] => format!(
+            "`{name}` has no unit; the two agree with {name} = \"<number> {}\" in [coefficients]",
+            u.canonical()
+        ),
+        [(name, None)] => format!("`{name}` has no unit; give it one in [coefficients]"),
+        [_, ..] => {
+            let all: Vec<String> = bare.iter().map(|(n, _)| format!("`{n}`")).collect();
+            format!("{} have no unit; give them theirs in [coefficients]", all.join(", "))
+        }
+        [] if number(first) || number(this) => {
+            "a number in a form has no unit; make it a coefficient that has one, such as T0 = \"300 K\""
+                .into()
+        }
+        [] => {
+            let by = first.1.div(this.1).map(Unit::canonical).unwrap_or_default();
+            let all: Vec<String> = given
+                .iter()
+                .map(|(n, u)| format!("`{n}` in {}", u.canonical()))
+                .collect();
+            match all.is_empty() {
+                true => format!("a factor of {by} is missing in this one"),
+                false => format!(
+                    "a factor of {by} is missing in this one, or its inverse in the other; check {}",
+                    all.join(", ")
+                ),
+            }
+        }
+    };
+    format!("\n  = help: {help}")
+}
+
 impl Lower<'_> {
+    /// Reads `name = expression`.
+    fn define(&mut self, d: &str) -> Result<()> {
+        let (name, body) = split_define(d)?;
+        if self.name(&name).is_some() || self.defines.contains_key(&name) {
+            return Err(FormError::Parse(Span::new(0, d.len()).render(
+                d,
+                &format!("define '{name}' reuses a name that is already defined"),
+            )));
+        }
+        let ast = parse_expr(body)?;
+        let id = self.expr(body, &ast)?;
+        self.defines.insert(name, id);
+        Ok(())
+    }
+
+    /// `F^-T`, `F^T` and `F^-1` of a matrix: what to write for them here.
+    fn matrix_power(&mut self, src: &str, sp: Span, l: &Ast, r: &Ast) -> Result<()> {
+        let is_t = |a: &Ast| matches!(&a.kind, AstKind::Name(n) if n == "T");
+        let base = src[l.span.start..l.span.end].trim();
+        let plain = matches!(l.kind, AstKind::Name(_) | AstKind::Call { .. });
+        let own = |s: &str| match plain {
+            true => s.to_string(),
+            false => format!("({s})"),
+        };
+        let (sign, better) = match &r.kind {
+            AstKind::Neg(x) if is_t(x) => ("^-T", format!("inv({base}).T")),
+            AstKind::Neg(x) if matches!(x.kind, AstKind::Num(n) if n == 1.0) => {
+                ("^-1", format!("inv({base})"))
+            }
+            _ if is_t(r) => ("^T", format!("{}.T", own(base))),
+            _ => return Ok(()),
+        };
+        let id = self.expr(src, l)?;
+        let matrix = matches!(self.g.node(id).shape, Shape::Matrix(..));
+        if matrix || (sign != "^-1" && self.name("T").is_none()) {
+            return Err(FormError::Parse(sp.render(
+                src,
+                &format!("'{sign}' is not written so here; did you mean '{better}'?"),
+            )));
+        }
+        Ok(())
+    }
+
     fn names(&self) -> Vec<String> {
         let mut v: Vec<String> = Vec::new();
         v.extend(self.defines.keys().cloned());
@@ -342,7 +500,13 @@ impl Lower<'_> {
                     Some(id) => Ok(id),
                     None => {
                         let names = self.names();
-                        let hint = did_you_mean(n, names.iter().map(String::as_str))
+                        let near = match n.as_str() {
+                            "I" | "Id" | "eye" | "identity" => {
+                                Some(format!("Identity({})", self.sym.gdim))
+                            }
+                            _ => did_you_mean(n, names.iter().map(String::as_str)),
+                        };
+                        let hint = near
                             .map(|s| format!("; did you mean '{s}'?"))
                             .unwrap_or_default();
                         Err(FormError::UnknownSymbol(
@@ -356,6 +520,9 @@ impl Lower<'_> {
                 self.g.op(Op::Neg, &[x]).map_err(|e| at(src, sp, e))
             }
             AstKind::Bin(op, l, r) => {
+                if *op == BinOp::Pow {
+                    self.matrix_power(src, sp, l, r)?;
+                }
                 let l = self.expr(src, l)?;
                 let r = self.expr(src, r)?;
                 let res = match op {
@@ -368,7 +535,20 @@ impl Lower<'_> {
                     BinOp::Div => self.g.op(Op::Divide, &[l, r]),
                     BinOp::Pow => self.g.op(Op::Pow, &[l, r]),
                 };
-                res.map_err(|e| at(src, sp, e))
+                let sum = matches!(op, BinOp::Add | BinOp::Sub);
+                res.map_err(|e| {
+                    let units = matches!(e, FormError::Units(_)) && sum;
+                    let e = at(src, sp, e);
+                    let with = |id: ExprId| (id, self.g.node(id).unit);
+                    match units {
+                        true => e.with_message(format!(
+                            "{}{}",
+                            e.message(),
+                            units_help(&self.g, with(l), with(r))
+                        )),
+                        false => e,
+                    }
+                })
             }
             AstKind::Transpose(x) => {
                 let x = self.expr(src, x)?;
@@ -538,7 +718,12 @@ impl Lower<'_> {
                         false => cands.extend(self.sym.ops.values().map(OpSig::short)),
                     }
                     cands.extend(["dx", "ds", "dS"]);
-                    let hint = did_you_mean(name, cands.into_iter())
+                    let other = OTHER_NAMES.iter().find(|(n, _)| *n == name);
+                    let near = match other {
+                        Some((_, to)) => Some(to.to_string()),
+                        None => did_you_mean(name, cands.into_iter()),
+                    };
+                    let hint = near
                         .map(|s| format!("; did you mean '{s}'?"))
                         .unwrap_or_default();
                     return Err(FormError::UnknownOp(
@@ -757,17 +942,9 @@ pub fn lower(ast: &Ast, src: &str, sym: &Symbols) -> Result<WeakForm> {
         env: Vec::new(),
         time_uses: Vec::new(),
     };
-    for d in &sym.defines {
-        let (name, body) = split_define(d)?;
-        if lw.name(&name).is_some() || lw.defines.contains_key(&name) {
-            return Err(FormError::Parse(Span::new(0, d.len()).render(
-                d,
-                &format!("define '{name}' reuses a name that is already defined"),
-            )));
-        }
-        let ast = parse_expr(body)?;
-        let id = lw.expr(body, &ast)?;
-        lw.defines.insert(name, id);
+    for (k, d) in sym.defines.iter().enumerate() {
+        lw.define(d)
+            .map_err(|e| e.with_message(format!("{}{IN_DEFINE}{k}", e.message())))?;
     }
     let mut parts = Vec::new();
     match &ast.kind {

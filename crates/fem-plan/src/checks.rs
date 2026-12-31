@@ -197,6 +197,11 @@ pub fn free_motion(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Di
         if !used || forms.time_order(&f.name) > 0.0 || forms.eqs.iter().any(sees) {
             continue;
         }
+        // A [[bc]] on a name that is no field may have been meant for it.
+        let known = |n: &String| forms.fields.iter().any(|f| f.name == *n);
+        if doc.bc.iter().any(|bc| !known(&bc.field)) {
+            continue;
+        }
         let mut free = vec![true; f.ncomp];
         let mut any = false;
         for bc in doc.bc.iter().filter(|bc| bc.field == f.name) {

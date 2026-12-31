@@ -545,7 +545,7 @@ fn golden_plans() {
             .output()
             .unwrap();
         assert!(o.status.success(), "{}:\n{}", f.display(), text(&o));
-        let run = std::fs::read_dir(project.path().join("runs")).unwrap();
+        let run = std::fs::read_dir(project.path().join(".fem/check")).unwrap();
         let plan = run.last().unwrap().unwrap().path().join("plan.json");
         let mut plan: Value = serde_json::from_slice(&std::fs::read(plan).unwrap()).unwrap();
         neutral(&mut plan);

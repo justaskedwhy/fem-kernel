@@ -56,6 +56,7 @@ pub mod paint;
 pub mod services;
 mod validate;
 mod version;
+pub mod words;
 
 pub use diag::{Diagnostic, Diagnostics, Severity, Span, check_toml};
 pub use load::{claimed_version, from_json, from_toml, from_value, to_json};

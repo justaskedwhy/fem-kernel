@@ -10,7 +10,7 @@ mod factor;
 use std::time::Instant;
 
 use csr::Csr;
-use factor::{Factor, Method, may_be_spd};
+use factor::{Factor, Method, SINGULAR, may_be_spd};
 use fem_module_rt::{Cx, Module, Out, Reply, Res, Stop, bad_param, codes, fail};
 use serde_json::{Value, json};
 
@@ -128,7 +128,7 @@ impl Module for Direct {
                             f.method()
                         ),
                     )
-                    .with_hint("a singular matrix often means missing boundary conditions, or a field fixed only up to a constant"));
+                    .with_hint(SINGULAR));
                 }
                 let report = Out::new(
                     "LinalgReport",

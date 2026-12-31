@@ -61,7 +61,7 @@ What the module expects to use; nothing is reserved for it.
 
 | Key | Value | |
 |---|---|---|
-| `hint` | whole number or text | Bytes, or a size such as "2 GiB". The run warns when the module holds more than twice as much |
+| `hint` | whole number or text | Bytes, or a size such as "2 GiB" or "2G". The run warns when the module holds more than twice as much |
 
 ## `[tests]`
 

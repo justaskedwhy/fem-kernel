@@ -639,7 +639,7 @@ fn new_problems_run_as_they_are() {
             let name = format!("{kind}{dim}{components}");
             let args = ["new", "problem", &name, "--kind", kind, "--dim", dim];
             let args = [&args[..], &["--components", components]].concat();
-            has(&ok(p.path(), &args), &["next: fem run "]);
+            has(&ok(p.path(), &args), &["next: fem check "]);
             let file = p.path().join(&name).join("problem.toml");
             let text = std::fs::read_to_string(&file).unwrap();
             assert!(
@@ -689,7 +689,7 @@ fn doctor() {
     has(
         &said,
         &[
-            "ok      modules     14 installed",
+            "ok        modules     14 installed",
             "HDF5",
             "Python SDK",
             "C++ SDK",
@@ -704,7 +704,11 @@ fn doctor() {
     let said = fails(p.path(), &["doctor"]);
     has(
         &said,
-        &["BAD     modules", "14 installed", "problems cannot run yet"],
+        &[
+            "BAD       modules",
+            "14 installed",
+            "problems cannot run yet",
+        ],
     );
 
     let o = Command::new(env!("CARGO_BIN_EXE_fem"))
@@ -1058,4 +1062,53 @@ fn diagnose_names_round_off_first() {
     std::fs::write(run.join("run.json"), error("[2.0, 0.3, 0.29, 0.31]")).unwrap();
     let said = ok(dir.path(), &["diagnose", "r"]);
     assert!(!said.contains("round-off"), "{said}");
+}
+
+/// Numbers of decisions, such as those of the design log, are of no use to a
+/// user, who cannot look them up: no text of the programs has one.
+#[test]
+fn no_message_names_a_decision() {
+    let digits = |t: &str| t.len() >= 3 && t.bytes().take(3).all(|b| b.is_ascii_digit());
+    let named = |line: &str| line.split("D-").skip(1).any(digits);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut dirs = vec![root.join("crates"), root.join("modules")];
+    let mut wrong = Vec::new();
+    let mut seen = 0;
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let (p, name) = (e.path(), e.file_name().to_string_lossy().to_string());
+            if p.is_dir() {
+                if !["tests", "generated", "target"].contains(&name.as_str()) {
+                    dirs.push(p);
+                }
+                continue;
+            }
+            // The catalog says where a code comes from; nothing prints that.
+            if !name.ends_with(".rs") || name == "tests.rs" || name.starts_with("gen_") {
+                continue;
+            }
+            seen += 1;
+            let text = std::fs::read_to_string(&p).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                // Comments may: they are for those who work on the kernel.
+                let code = line.split("//").next().unwrap_or_default();
+                if named(code) {
+                    wrong.push(format!("{}:{}: {}", p.display(), n + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(seen > 100, "{seen}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // What comes from the schemas is stripped when it is shown.
+    let dir = tempfile::tempdir().unwrap();
+    for args in [
+        &["keys"][..],
+        &["keys", "bc"],
+        &["keys", "hooks"],
+        &["explain", "plan.bad_value"],
+    ] {
+        let said = ok(dir.path(), args);
+        assert!(!said.lines().any(named), "{args:?}:\n{said}");
+    }
 }
