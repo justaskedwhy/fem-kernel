@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import faulthandler
 import gc
 import math
 import os
@@ -215,6 +216,8 @@ class Module:
         if threading.current_thread() is threading.main_thread():
             # Ctrl-C reaches the whole process group; the kernel stops its modules.
             signal.signal(signal.SIGINT, signal.SIG_IGN)
+        if not faulthandler.is_enabled():
+            faulthandler.enable()  # a crash, such as a late write, names its line
         logs.install(dev=False)
         conn = transport.Connection(sock)
         conn.serve(Session(self, conn).handle)

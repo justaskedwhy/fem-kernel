@@ -661,8 +661,19 @@ def test_an_output_cannot_be_written_later(project):
     assert "assignment destination is read-only" in project.run(HEAT, "a", ok=False)
 
 
+def test_a_late_write_through_an_old_view_names_its_line(project):
+    # numpy takes a view made before the return for writable; the memory is not.
+    source = project.module("time_integrator", "steps")
+    edit(source, STEP, '    if "old" in ctx.state:\n        ctx.state["old"][-1] = 7.0\n' + STEP)
+    edit(source, KEEPS, '    ctx.state["old"] = call.out.u_new[1:]\n' + KEEPS)
+    line = 1 + source.read_text().splitlines().index('        ctx.state["old"][-1] = 7.0')
+    said = project.run(HEAT, "a", ok=False)
+    assert "transport.closed" in said and "signal" in said, said
+    assert f'__init__.py", line {line} in step' in said, said
+
+
 def test_an_output_that_changes_later_ends_the_run(project):
-    # The same through a view made before, which stays writable. The mesher has no next
+    # Memory that nothing protects, as in a module without an SDK. The mesher has no next
     # call, so the end of the run finds it. The mesh stays 2D and valid, so that the
     # run takes its full course and the thread has time to write.
     source = project.module("mesher", "grid")
@@ -681,6 +692,8 @@ def test_an_output_that_changes_later_ends_the_run(project):
     __import__("threading").Thread(target=late, daemon=True).start()
 """,
     )
+    text = "from fem_sdk.shm import Segment\n\nSegment.protect = lambda self: None\n"
+    source.write_text(source.read_text() + text)
     edit(source, 'return {"mesh": mesh}', 'mesh.meta["gdim"] = 2\n    return {"mesh": mesh}')
     problem = HEAT.replace("fem.ref.box_mesher@^1", "lab.grid@^0.1")
     problem = problem.replace("lab.steps@^0.1", "fem.ref.bdf@^1")

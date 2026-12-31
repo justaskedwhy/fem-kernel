@@ -106,7 +106,7 @@ class Wire:
 
     def hand_over(self, outputs: Mapping[str, Any]) -> None:
         """What a call returned belongs to the kernel now: writing to it later is
-        an error at the line that does it."""
+        an error at the line that does it, or through a view made before, a crash."""
         names = {
             parse_ref(h["ref"])[0]
             for o in outputs.values()
@@ -116,6 +116,9 @@ class Wire:
             a = r()
             if a is not None and name in names:
                 a.flags.writeable = False
+        for s in self.link.segments:
+            if s.name in names:
+                s.protect()
 
     def answer(self, method: str, result: Any) -> Any:
         """A service's result as the module sees it."""

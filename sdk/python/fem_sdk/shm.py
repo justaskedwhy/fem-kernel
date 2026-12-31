@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import mmap
 import os
@@ -31,6 +32,9 @@ DTYPES: dict[str, np.dtype[Any]] = {
 NAMES = {v: k for k, v in DTYPES.items()}
 ALIGN = 64
 
+_mprotect = ctypes.CDLL(None).mprotect
+_mprotect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+
 
 def address(a: np.ndarray) -> int:
     """Where an array's first element lies in this process."""
@@ -52,6 +56,7 @@ class Segment:
         self.length = length
         self.sealed = sealed
         self._mem = mem
+        self._shared = False
         self.start = address(np.frombuffer(mem, np.uint8))
         #: offset = unit, for arrays made with `ctx.alloc`
         self.units: dict[int, str | None] = {}
@@ -70,7 +75,9 @@ class Segment:
             raise FemError(codes.shm.os, f"cannot map segment {name}: {e}") from e
         finally:
             os.close(fd)
-        return cls(name, length, sealed, mem)
+        s = cls(name, length, sealed, mem)
+        s._shared = True
+        return s
 
     @classmethod
     def private(cls, name: str, length: int) -> Segment:
@@ -99,6 +106,14 @@ class Segment:
         if not writeable:
             a.flags.writeable = False
         return a
+
+    def protect(self) -> None:
+        """Makes the pages read-only, for arrays made before too: a write ends the
+        process instead of changing what the kernel has. Memory that is not shared
+        with a kernel stays as it is."""
+        if self._shared and not self.sealed:
+            # On failure the memory stays writable; the kernel's hashes still look.
+            _mprotect(self.start, max(self.length, 1), mmap.PROT_READ)
 
     def close(self) -> bool:
         """Unmaps the segment; False while an array still uses it."""
