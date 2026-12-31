@@ -23,7 +23,7 @@ const TESTS: &[Test] = &[
         level: Level::Basic,
         needs: always,
         expects: codes::STEP_BAD_STATUS,
-        causes: "status is not one of accepted, rejected and stop, dt_next is zero, or a step went past t_end.",
+        causes: "status is not one of accepted, rejected and stop, an accepted step has no dt_taken, dt_next is missing or zero, or a step went past t_end.",
         run: protocol,
     },
     Test {
@@ -81,6 +81,15 @@ const TESTS: &[Test] = &[
         run: caputo,
     },
     super::perf("conform.time_integrator.008"),
+    Test {
+        id: "conform.time_integrator.009",
+        purpose: "The last step is shortened to end at t_end, and dt_taken says how long it was",
+        level: Level::Basic,
+        needs: ordinary,
+        expects: codes::STEP_PAST_END,
+        causes: "The step uses dt although less time is left up to t_end, or dt_taken is not the time that the new state is for. This holds with output = \"grid\" too.",
+        run: shortened,
+    },
 ];
 
 fn accepts(cx: &Ctx, key: &str) -> Json {
@@ -195,8 +204,7 @@ fn status(c: &Record) -> String {
 }
 
 fn taken(c: &Record) -> f64 {
-    let given = result(c)["dt_taken"].as_f64();
-    given.unwrap_or_else(|| number(c, "dt"))
+    result(c)["dt_taken"].as_f64().unwrap_or(f64::NAN)
 }
 
 fn protocol(cx: &mut Ctx) -> R {
@@ -215,20 +223,11 @@ fn protocol(cx: &mut Ctx) -> R {
         let all = steps(cx, from);
         ensure(!all.is_empty(), || "no step was made".into())?;
         for c in &all {
-            // The kernel stops the run at a bad status; dt_next it reads
-            // only when it is there.
-            let r = result(c);
-            if let Some(d) = r.get("dt_next").filter(|d| !d.is_null()) {
-                let ok = d.as_f64().is_some_and(|d| d > 0.0);
-                ensure(ok, || format!("dt_next = {d} at t = {}", number(c, "t")))?;
-            }
-            ensure(status(c) != "rejected" || r["dt_next"].is_number(), || {
-                format!(
-                    "a step rejected at t = {} without a dt_next",
-                    number(c, "t")
-                )
-            })?;
-            ensure(taken(c) > 0.0, || {
+            // The kernel stops the run at a bad status, too.
+            let d = &result(c)["dt_next"];
+            let ok = status(c) == "stop" || d.as_f64().is_some_and(|d| d > 0.0);
+            ensure(ok, || format!("dt_next = {d} at t = {}", number(c, "t")))?;
+            ensure(status(c) != "accepted" || taken(c) > 0.0, || {
                 format!("dt_taken = {} at t = {}", taken(c), number(c, "t"))
             })?;
         }
@@ -256,6 +255,44 @@ fn lands(cx: &mut Ctx) -> R {
                 format!("no step ends at the output time {t}; the nearest is {off:.3e} away")
             })?;
         }
+    }
+    Ok(())
+}
+
+/// Nine steps and a rest that is a tenth of one. The state has to change in
+/// it by what the time that it says it took allows.
+fn shortened(cx: &mut Ctx) -> R {
+    for case in cx.cases.clone() {
+        if case.problem.is_some() {
+            continue;
+        }
+        let name = ode(cx);
+        let mut p = small(cx, &case, name, 0.11);
+        outputs(&mut p, &[1.0]);
+        let from = cx.calls().len();
+        cx.run(&p)?;
+        let all = steps(cx, from);
+        let good: Vec<&Record> = all.iter().filter(|c| status(c) == "accepted").collect();
+        let [.., before, last] = good[..] else {
+            return contract("a run over nine steps took fewer than two");
+        };
+        let end = number(last, "t") + taken(last);
+        ensure((end - 1.0).abs() < 1e-9, || {
+            format!("the last step ends at t = {end}, not at t_end = 1")
+        })?;
+        let (old, new) = (new_state(before)?, new_state(last)?);
+        let rate = difference(&old, &new) / taken(last);
+        let exact = match name {
+            "decay" => (-1.0f64).exp(),
+            _ => 3.0 * 3.0f64.sin(),
+        };
+        ensure(rate > exact / 3.0 && rate < 3.0 * exact, || {
+            format!(
+                "the last step says dt_taken = {:.3}, and the state changed in it as in {:.3}",
+                taken(last),
+                taken(last) * rate / exact
+            )
+        })?;
     }
     Ok(())
 }
@@ -399,8 +436,32 @@ fn order_ode(cx: &mut Ctx) -> R {
             let u = end_of(cx, &p)?;
             Ok(largest(&u.iter().map(|u| u - exact).collect::<Vec<_>>()))
         })?;
-        falls(coarse, fine, order, tol, name)
+        falls(coarse, fine, order, tol, name)?;
+        if name == "decay" {
+            return Ok(());
+        }
+        damped(cx, case, order, tol)
     })
+}
+
+/// `u'' + 0.6 u' + 9 u = 0` from 1 at rest: a scheme may have its order only
+/// without a damping term.
+fn damped(cx: &mut Ctx, case: &Case, order: f64, tol: f64) -> R {
+    let w = (9.0f64 - 0.09).sqrt();
+    let exact = (-0.3f64).exp() * (w.cos() + 0.3 / w * w.sin());
+    let errors = halved(|n| {
+        let mut p = small(cx, case, "oscillation", 1.0 / f64::from(n));
+        let form = "dt2(u)*v*dx + 0.6*dt(u)*v*dx + 9*u*v*dx = 0";
+        problems::at(&mut p, &["equations"]).insert("weak_form".into(), form.into());
+        outputs(&mut p, &[1.0]);
+        let u = end_of(cx, &p)?;
+        Ok(largest(&u.iter().map(|u| u - exact).collect::<Vec<_>>()))
+    });
+    match errors {
+        Err(Stop::Fail(e)) if refusal(&e) => Ok(()),
+        Err(e) => Err(e),
+        Ok((coarse, fine)) => falls(coarse, fine, order, tol, "oscillation with damping"),
+    }
 }
 
 /// The errors with `n` steps and with twice as many. The order that they

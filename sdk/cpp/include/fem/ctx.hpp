@@ -55,6 +55,8 @@ struct PendingState {
     bool done = false;
     json answer;
 };
+/// Throws when a number in it is not finite: JSON would send null in its place.
+void check_finite(const json& value, const std::string& name);
 }  // namespace detail
 
 template <class T>

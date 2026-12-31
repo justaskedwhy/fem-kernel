@@ -273,10 +273,9 @@ fn record(dir: &Path) -> serde_json::Value {
     serde_json::from_slice(&std::fs::read(dir.join("run.json")).unwrap()).unwrap()
 }
 
-/// A term given as text, an output the integrator hands over itself and an
-/// expression evaluated by the kernel.
+/// A term given as text and an expression evaluated by the kernel.
 #[test]
-fn an_integrator_may_use_terms_outputs_and_expressions() {
+fn an_integrator_may_use_terms_and_expressions() {
     let p = Project::new();
     let plain = fem_exec::run(p.opts(&p.problem("a.toml", HEAT)));
     let more = HEAT.replace(
@@ -289,8 +288,7 @@ fn an_integrator_may_use_terms_outputs_and_expressions() {
         results(plain.run_dir.as_ref().unwrap()),
         results(more.run_dir.as_ref().unwrap()),
     );
-    // One more output in each of the 4 steps.
-    assert_eq!(b.len(), a.len() + 4);
+    assert_eq!(b.len(), a.len());
     let (x, y) = (&a.last().unwrap().1, &b.last().unwrap().1);
     assert!(x.iter().zip(y).all(|(x, y)| (x - y).abs() < 1e-13));
 }

@@ -96,6 +96,7 @@ class AssembleServices(_Group):
     def force(self, t: float | None = None, u: VectorLike | None = None, *, constraints: Literal["homogeneous", "none"] | None = None) -> Vector:
         """The force F(t, u) of M u'' + C u' + K u = F(t, u), to add to the right-hand side with +1: all terms that are in no matrix. These are the external loads and sources, minus the nonlinear internal forces (of a Neo-Hookean material, say), and every other term with t in it.
 
+        t: The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]
         constraints: homogeneous (default): for solving for a change, with zero at the prescribed dofs. none: the sum of all loads, also at those dofs (D-090)
         """
         return self._call("core.assemble.force", {"t": t, "u": u, "constraints": constraints})
@@ -109,12 +110,16 @@ class AssembleServices(_Group):
     def jacobian(self, u: VectorLike, t: float | None = None, *, mode: Literal["matrix", "action"] | None = None, v: VectorLike | None = None) -> CsrMatrix | Vector:
         """The tangent -dF/du of M u'' + C u' + K u = F(t, u), F being core.assemble.force: the stiffness of the nonlinear terms, so add it to K. A matrix, or its action on v.
 
+        t: The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]
         mode: matrix (default) or matrix-free action
         """
         return self._call("core.assemble.jacobian", {"u": u, "t": t, "mode": mode, "v": v})
 
-    def lumped(self, op: str | CsrMatrix, *, method: Literal["rowsum", "hrz"] | None = None) -> Vector:
-        """Diagonal of a lumped matrix, in one pass."""
+    def lumped(self, op: str | CsrMatrix, *, method: Literal["row_sum", "hrz"] | None = None) -> Vector:
+        """Diagonal of a lumped matrix, in one pass.
+
+        method: row_sum (default): the sum of each row, which may be zero or negative for higher orders. hrz: the diagonal, scaled to the mass of each cell; it is positive for every order, and accurate for degree 1, and degree 2 on quads
+        """
         return self._call("core.assemble.lumped", {"op": op, "method": method})
 
     def matrix(self, op: str | CsrMatrix, t: float | None = None, *, constraints: Literal["homogeneous", "none"] | None = None, u: VectorLike | None = None) -> CsrMatrix:
@@ -124,9 +129,12 @@ class AssembleServices(_Group):
         """
         return self._call("core.assemble.matrix", {"op": op, "t": t, "constraints": constraints, "u": u})
 
-    def term(self, term: str, *, coefficients: Mapping[str, VectorLike] | None = None, out: Literal["matrix", "vector"] | None = None) -> CsrMatrix | Vector:
-        """Assemble one weak-form term with coefficient fields the module built."""
-        return self._call("core.assemble.term", {"term": term, "coefficients": coefficients, "out": out})
+    def term(self, term: str, *, coefficients: Mapping[str, VectorLike] | None = None, out: Literal["matrix", "vector"] | None = None, t: float | None = None) -> CsrMatrix | Vector:
+        """Assemble one weak-form term with coefficient fields the module built.
+
+        t: The time to take the coefficients at. Required when one of them depends on it
+        """
+        return self._call("core.assemble.term", {"term": term, "coefficients": coefficients, "out": out, "t": t})
 
 
 class CacheServices(_Group):
@@ -151,11 +159,17 @@ class ConstraintsServices(_Group):
     """core.constraints.* services."""
 
     def apply(self, x: VectorLike, t: float | None = None, *, derivative: int | None = None, homogeneous: bool | None = None, out: VectorLike | None = None) -> Vector:
-        """Write constraint values at t into a vector, or zeros (homogeneous) for a Newton increment."""
+        """Write constraint values at t into a vector, or zeros (homogeneous) for a Newton increment.
+
+        t: The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time], unless homogeneous
+        """
         return self._call("core.constraints.apply", {"x": x, "t": t, "derivative": derivative, "homogeneous": homogeneous, "out": out})
 
     def values(self, t: float | None = None, derivative: int | None = None) -> Vector:
-        """Values of the constrained dofs at t; derivative order 0, 1 or 2."""
+        """Values of the constrained dofs at t; derivative order 0, 1 or 2.
+
+        t: The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]
+        """
         return self._call("core.constraints.values", {"t": t, "derivative": derivative})
 
 
@@ -282,21 +296,26 @@ class MemoryServices(_Group):
 class NonlinearServices(_Group):
     """core.nonlinear.* services."""
 
-    def solve(self, u: VectorLike, t: float | None = None, *, atol: float | None = None, b: VectorLike | None = None, jacobian_every: int | None = None, line_search: bool | None = None, max_iters: int | None = None, out: VectorLike | None = None, rtol: float | None = None, slot: str | None = None, terms: Sequence[tuple[float, Any]] | None = None) -> Vector:
+    def solve(self, u: VectorLike, t: float | None = None, *, allow_failure: bool | None = None, atol: float | None = None, b: VectorLike | None = None, jacobian_every: int | None = None, line_search: bool | None = None, max_iterations: int | None = None, out: VectorLike | None = None, rtol: float | None = None, slot: str | None = None, terms: Sequence[tuple[float, Any]] | None = None) -> Vector:
         """Newton loop kept in the kernel: residual, Jacobian, linear solve, update.
 
+        t: The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]
+        allow_failure: true: a solve that runs out of iterations gives its last vector, with converged = false, for a module that retries with a smaller step. Without it that is the error nonlinear.not_converged
         b: What the step knows already, such as -M u_old / dt; without it zero
         slot: linalg slot name, default "default" (D-103, D-118)
         terms: In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + b = F(t, u), F being core.assemble.force
         """
-        return self._call("core.nonlinear.solve", {"u": u, "t": t, "atol": atol, "b": b, "jacobian_every": jacobian_every, "line_search": line_search, "max_iters": max_iters, "out": out, "rtol": rtol, "slot": slot, "terms": terms})
+        return self._call("core.nonlinear.solve", {"u": u, "t": t, "allow_failure": allow_failure, "atol": atol, "b": b, "jacobian_every": jacobian_every, "line_search": line_search, "max_iterations": max_iterations, "out": out, "rtol": rtol, "slot": slot, "terms": terms})
 
 
 class OutputServices(_Group):
     """core.output.* services."""
 
     def emit(self, t: float, u: VectorLike) -> None:
-        """Hand the state at t to postprocessors and writers (monolithic modules and spans only, D-101)."""
+        """Hand the state at t to postprocessors and writers (monolithic modules and spans only, D-101).
+
+        t: Inside [time], and later than that of the call before
+        """
         return self._call("core.output.emit", {"t": t, "u": u})
 
 

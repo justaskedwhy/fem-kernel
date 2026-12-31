@@ -10,7 +10,7 @@ number). ``order`` is the order of the error estimate: ``err`` behaves like
     control = helpers.PI(order=2)           # once, in configure
 
     step = control(dt, err)                 # in every step
-    return accept(dt_next=step.dt) if step.accepted else reject(dt_next=step.dt)
+    return accept(dt_taken=call.dt, dt_next=step.dt) if step.accepted else reject(dt_next=step.dt)
 
 The exponents follow G. Söderlind, "Digital filters in adaptive time-stepping",
 ACM Trans. Math. Softw. 29 (2003) 1-26.

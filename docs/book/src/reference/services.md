@@ -14,7 +14,7 @@ What a module can ask of the kernel while one of its operations runs. The manife
 | `core.assemble.jacobian` | `u`, `t?`, `mode?`, `v?` | The tangent -dF/du of M u'' + C u' + K u = F(t, u), F being core.assemble.force: the stiffness of the nonlinear terms, so add it to K. A matrix, or its action on v |
 | `core.assemble.lumped` | `op`, `method?` | Diagonal of a lumped matrix, in one pass |
 | `core.assemble.matrix` | `op`, `t?`, `constraints?`, `u?` | Assemble a named matrix of the system (M, K, ...) as CSR |
-| `core.assemble.term` | `term`, `coefficients?`, `out?` | Assemble one weak-form term with coefficient fields the module built |
+| `core.assemble.term` | `term`, `coefficients?`, `out?`, `t?` | Assemble one weak-form term with coefficient fields the module built |
 
 The names are those of `M u'' + C u' + K u = F(t, u)`. A matrix has the terms that are linear in `u` or in one of its time derivatives, with constant coefficients. The force `F` has all others: the external loads and sources, minus the nonlinear internal forces, and every term with `t` in it.
 
@@ -83,7 +83,7 @@ The names are those of `M u'' + C u' + K u = F(t, u)`. A matrix has the terms th
 
 | Service | Arguments | |
 |---|---|---|
-| `core.nonlinear.solve` | `u`, `t?`, `atol?`, `b?`, `jacobian_every?`, `line_search?`, `max_iters?`, `out?`, `rtol?`, `slot?`, `terms?` | Newton loop kept in the kernel: residual, Jacobian, linear solve, update |
+| `core.nonlinear.solve` | `u`, `t?`, `allow_failure?`, `atol?`, `b?`, `jacobian_every?`, `line_search?`, `max_iterations?`, `out?`, `rtol?`, `slot?`, `terms?` | Newton loop kept in the kernel: residual, Jacobian, linear solve, update |
 
 ## `core.output`
 

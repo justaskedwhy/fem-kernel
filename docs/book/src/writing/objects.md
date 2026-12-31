@@ -311,7 +311,8 @@ What a time integrator gets in `init`. It has no arrays, only `meta`:
 | `classical` (required) | `true` or `false` | Only M, C and K: M u'' + C u' + K u = F(t, u) |
 | `max_order` (required) | number | The highest time derivative in the equation |
 | `initial` | whole number | How many state vectors there are: u, u', ... up to ceil(max_order) - 1 |
-| `field_split` | list of `{ block_size, field, size, start, units }` | The fields of the state vector |
+| `field_split` | list of `{ block_size, degree, field, size, start, units }` | The fields of the state vector |
+| `cell_types` | list of text | The kinds of cell in the mesh, such as tri or quad |
 | `constraints` | `{ constrained, time_varying }` | How many unknowns have a prescribed value, and whether these values change in time |
 
 <!-- /gen -->

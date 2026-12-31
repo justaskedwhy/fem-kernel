@@ -24,19 +24,19 @@ class AssembleCombinationParams(Closed):
 
 class AssembleForceParams(Closed):
     constraints: Literal["homogeneous", "none"] | None = _F(default=None, description="homogeneous (default): for solving for a change, with zero at the prescribed dofs. none: the sum of all loads, also at those dofs (D-090)")
-    t: float | None = None
+    t: float | None = _F(default=None, description="The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]")
     u: ObjId | None = None
 
 
 class AssembleJacobianParams(Closed):
     mode: Literal["matrix", "action"] | None = _F(default=None, description="matrix (default) or matrix-free action")
-    t: float | None = None
+    t: float | None = _F(default=None, description="The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]")
     u: ObjId
     v: ObjId | None = None
 
 
 class AssembleLumpedParams(Closed):
-    method: Literal["rowsum", "hrz"] | None = None
+    method: Literal["row_sum", "hrz"] | None = _F(default=None, description="row_sum (default): the sum of each row, which may be zero or negative for higher orders. hrz: the diagonal, scaled to the mass of each cell; it is positive for every order, and accurate for degree 1, and degree 2 on quads")
     op: Operator
 
 
@@ -50,6 +50,7 @@ class AssembleMatrixParams(Closed):
 class AssembleTermParams(Closed):
     coefficients: dict[str, ObjId] | None = None
     out: Literal["matrix", "vector"] | None = None
+    t: float | None = _F(default=None, description="The time to take the coefficients at. Required when one of them depends on it")
     term: str
 
 
@@ -71,13 +72,13 @@ class ConstraintsApplyParams(Closed):
     derivative: Annotated[int, _F(ge=0, le=2)] | None = None
     homogeneous: bool | None = None
     out: ObjId | None = None
-    t: float | None = None
+    t: float | None = _F(default=None, description="The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time], unless homogeneous")
     x: ObjId
 
 
 class ConstraintsValuesParams(Closed):
     derivative: Annotated[int, _F(ge=0, le=2)] | None = None
-    t: float | None = None
+    t: float | None = _F(default=None, description="The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]")
 
 
 class ConstraintsValuesResult(Closed):
@@ -253,21 +254,22 @@ class NoResult(Closed):
 
 
 class NonlinearSolveParams(Closed):
+    allow_failure: bool | None = _F(default=None, description="true: a solve that runs out of iterations gives its last vector, with converged = false, for a module that retries with a smaller step. Without it that is the error nonlinear.not_converged")
     atol: float | None = None
     b: ObjId | None = _F(default=None, description="What the step knows already, such as -M u_old / dt; without it zero")
     jacobian_every: Annotated[int, _F(ge=1)] | None = None
     line_search: bool | None = None
-    max_iters: Annotated[int, _F(ge=1)] | None = None
+    max_iterations: Annotated[int, _F(ge=1)] | None = None
     out: ObjId | None = None
     rtol: float | None = None
     slot: str | None = _F(default=None, description="linalg slot name, default \"default\" (D-103, D-118)")
-    t: float | None = None
+    t: float | None = _F(default=None, description="The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]")
     terms: Annotated[list[Term], _F(min_length=1)] | None = _F(default=None, description="In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + b = F(t, u), F being core.assemble.force")
     u: ObjId
 
 
 class NonlinearSolveResult(Closed):
-    converged: bool
+    converged: bool = _F(description="false only with allow_failure")
     iterations: Annotated[int, _F(ge=0)]
     ref: ObjId
     residuals: list[float] | None = None
@@ -278,7 +280,7 @@ class ObjId2(Closed):
 
 
 class OutputEmitParams(Closed):
-    t: float
+    t: float = _F(description="Inside [time], and later than that of the call before")
     u: ObjId
 
 

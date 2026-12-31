@@ -1014,6 +1014,62 @@ fn hanging_faces_give_a_continuous_field_in_3d() {
     });
 }
 
+/// Small cells far from the origin: their coordinates have few digits left
+/// for the place in a cell.
+#[test]
+fn transfer_finds_the_cells_far_from_the_origin() {
+    with_ctx(1, |ctx| {
+        for (at, h) in [(1000.1, 1.0 / 60.0), (1e6, 0.01), (1e-7, 1e-9)] {
+            let quads = |n: usize| {
+                let (h, k) = (2.0 * h / n as f64, n + 1);
+                let x = |i: usize| at + h * i as f64;
+                let pts: Vec<[f64; 3]> = (0..k * k).map(|i| [x(i % k), x(i / k), 0.0]).collect();
+                let c = |i: usize| [0, 1, k, k + 1].map(|d| (i % n + k * (i / n) + d) as i32);
+                let conn: Vec<i32> = (0..n * n).flat_map(c).collect();
+                mesh(2, &pts, "quad4", &conn, false, 0)
+            };
+            let coarse = space(ctx, quads(1), 1, false);
+            let fine = space(ctx, quads(2), 1, false);
+            let f = |x: &[f64; 3], o: &mut [f64]| o[0] = (x[0] - at) / h - 2.0 * (x[1] - at) / h;
+            let u = coarse.interpolate(ctx, &f).unwrap();
+            let map = CellMap {
+                kind: CellMapKind::Refine,
+                parent: vec![0; 4],
+            };
+            let v = fine.transfer_mapped(ctx, &coarse, &u, &map).unwrap();
+            for (a, b) in v.iter().zip(fine.interpolate(ctx, &f).unwrap()) {
+                assert!((a - b).abs() < 1e-5, "at {at}: {a} vs {b}");
+            }
+        }
+    });
+}
+
+/// A point a little outside takes the field of its cell, continued; the
+/// strict transfer refuses it.
+#[test]
+fn transfer_near_reaches_a_boundary_that_moved() {
+    with_ctx(1, |ctx| {
+        let quad = |top: f64| {
+            let pts = [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, top, 0.0]];
+            mesh(2, &pts, "quad4", &[0, 1, 2, 3], false, 0)
+        };
+        let old = space(ctx, quad(1.0), 1, false);
+        let new = space(ctx, quad(1.2), 1, false);
+        let f = |x: &[f64; 3], o: &mut [f64]| o[0] = 1.0 + 2.0 * x[1];
+        let u = old.interpolate(ctx, &f).unwrap();
+        let map = CellMap {
+            kind: CellMapKind::Refine,
+            parent: vec![0],
+        };
+        assert!(new.transfer_mapped(ctx, &old, &u, &map).is_err());
+        assert!(new.transfer_near(ctx, &old, &u, &map, 0.1).is_err());
+        let v = new.transfer_near(ctx, &old, &u, &map, 0.5).unwrap();
+        for (a, b) in v.iter().zip(new.interpolate(ctx, &f).unwrap()) {
+            assert!((a - b).abs() < 1e-12, "{a} vs {b}");
+        }
+    });
+}
+
 /// One hex on [0,2]^3 and its eight children (the 2x2x2 grid).
 fn coarse_and_fine(seed: u64) -> (Arc<Mesh>, Arc<Mesh>) {
     let (pts, id) = grid_points([1, 1, 1]);

@@ -140,7 +140,9 @@ use = "fem.ref.refine@^1"
 params = { theta = 0.5 }       # the worst cells, with half of the squared error
 ```
 
-The estimate of `fem.ref.zz` is relative: 0.02 is two percent of the norm of the gradient. With
+The estimate of `fem.ref.zz` is relative: 0.02 is two percent of the norm of the gradient. For a
+displacement give it `params = { of = "sym_gradient" }`, the strain: the gradient of a beam that bends is nearly all
+rotation, which carries no stress, and the estimate looks small while the strain is wrong. With
 elements of degree 1 and 2 it is close to the true error; from degree 3 on it is too large where the
 solution has a corner, up to about twice. When
 the meshes run out before the `tolerance` is met, the run ends with the warning
@@ -155,11 +157,27 @@ start on every mesh; the mesh does not change between time steps.
 Here `fem.ref.refine` splits only cells with straight sides, and leaves hanging nodes, to which
 the kernel fits the solution. [E15](../examples/E15_adaptive_l_shape.md) is an example.
 
+### Curved boundaries
+
+Refining does not improve a curved boundary: new points lie on the sides of the old cells, so a disc of 8 triangles stays
+an octagon, and the error stops falling at that of the octagon. Make finer meshes with Gmsh, use a
+curved mesh (cells of order 2), or tell `fem.ref.refine` what the boundary is:
+
+```toml
+[[mesh_transform]]
+use = "fem.ref.refine@^1"
+params = { levels = 1, sphere = { tag = "rim", radius = 1.0, center = [0, 0] } }
+```
+
+The points on the facets with this tag then move to the circle in 2D, and to the sphere in 3D. With `axis = [0, 0, 1]` they
+move to a cylinder around the line through `center`. A study with `vary = "mesh.refine"` applies the table again for each level;
+for `[adapt]` give them in `[adapt.refine]`.
+
 ## Surfaces and polygons
 
 The cells of a mesh file may have fewer dimensions than their coordinates: triangles in space
 make a surface. `grad` is then the gradient along the cells. `fem.ref.refine` can move the points
-of a surface out to a sphere, as in [E16](../examples/E16_sphere.md).
+of a surface out to a sphere or a cylinder, as in [E16](../examples/E16_sphere.md).
 
 A mesh of a module may also have polygons, convex and with 3 to 32 sides. The kernel has linear
 functions for them, and [element](../types/element.md) and [quadrature](../types/quadrature.md)

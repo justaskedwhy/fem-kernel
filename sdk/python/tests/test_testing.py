@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from fem_sdk import FemError, pxf
+from fem_sdk import FemError, accept, codes, pxf
 from fem_sdk.testing import FakeKernel, System, fixtures, systems
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
@@ -95,9 +95,14 @@ def test_a_formulation_on_a_mesh(module):
 
 SERVICES = """
 [requires.services]
+"core.assemble.force" = "^1"
+"core.assemble.jacobian" = "^1"
 "core.assemble.term" = "^1"
+"core.constraints.apply" = "^1"
+"core.constraints.values" = "^1"
 "core.form.eval" = "^1"
 "core.nonlinear.solve" = "^1"
+"core.output.emit" = "^1"
 """
 
 
@@ -114,7 +119,10 @@ def ask(module, f, system):
 
     def step(ctx, call):
         got.append(f(ctx))
-        return {"state_new": [np.array(call.state.u)], "result": {"status": "accepted"}}
+        return {
+            "state_new": [np.array(call.state.u)],
+            "result": accept(dt_taken=call.dt, dt_next=call.dt),
+        }
 
     k = FakeKernel(stepper(module, step), system=system)
     k.call("step", state=[np.zeros(system.size)], t=0.0, dt=1.0, t_next_output=1.0, t_end=1.0)
@@ -174,11 +182,16 @@ def test_newton(module):
         constraints={1: 7.0},
     )
     for given in ({}, {"line_search": True}, {"jacobian_every": 3}):
-        g = {"max_iters": 60, **given}
+        g = {"max_iterations": 60, **given}
         u = ask(module, lambda ctx, g=g: ctx.core.nonlinear.solve(np.array([4.0, 0.0]), **g), s)
         assert u.info["converged"], given
         assert np.array(u) == pytest.approx([1, 7])
-    u = ask(module, lambda ctx: ctx.core.nonlinear.solve(np.array([4.0, 0.0]), max_iters=2), s)
+    start = np.array([4.0, 0.0])
+    with pytest.raises(FemError, match="did not converge in 2 iterations") as e:
+        ask(module, lambda ctx: ctx.core.nonlinear.solve(start, max_iterations=2), s)
+    assert e.value.code == codes.nonlinear.not_converged
+    more = {"max_iterations": 2, "allow_failure": True}
+    u = ask(module, lambda ctx: ctx.core.nonlinear.solve(start, **more), s)
     assert (u.info["converged"], u.info["iterations"]) == (False, 2)
 
 
@@ -191,7 +204,7 @@ def test_an_implicit_step_with_the_kernels_newton(module):
         u = ctx.core.nonlinear.solve(
             old, call.t + call.dt, terms=[(1 / call.dt, "M"), (1.0, "K")], b=-old / call.dt
         )
-        return {"state_new": [np.array(u)], "result": {"status": "accepted"}}
+        return {"state_new": [np.array(u)], "result": accept(dt_taken=call.dt, dt_next=call.dt)}
 
     k = FakeKernel(stepper(module, step), system=systems.scalar_decay(1.0))
     k.system.time_units = "s"
@@ -253,7 +266,7 @@ def test_replay(module, tmp_path):
         if ctx.state["n"] == 2:
             raise ValueError("as before")
         new = [np.array(v) for v in call.inputs.state]
-        return {"state_new": new, "result": {"status": "accepted"}}
+        return {"state_new": new, "result": accept(dt_taken=call.dt, dt_next=call.dt)}
 
     mod = stepper(module, step_)
     k = FakeKernel(mod, system=systems.harmonic_oscillator())
@@ -261,10 +274,32 @@ def test_replay(module, tmp_path):
     assert (start.name, conf.name, k.params) == ("initialize", "configure", {"tol": 0.5})
     assert [list(x) for x in good.result.state_new] == [[1.0], [2.0]]
     assert list(good.kept.state_new[0]) == [9.0]
-    assert good.kept.result == good.result.result == {"status": "accepted"}
+    assert good.kept.result == {"status": "accepted"}
+    assert good.result.result == {"status": "accepted", "dt_taken": 1.0, "dt_next": 1.0}
     assert isinstance(bad.error, ValueError)
     assert (bad.result, bad.kept, bad.kept_error) == (None, None, {"code": "x.y"})
     (only,) = FakeKernel(mod).replay(last)
     assert isinstance(only.error, ValueError)
     with pytest.raises(FileNotFoundError):
         k.replay(tmp_path)
+
+
+def test_a_time_that_is_left_out(module):
+    """It has no default when time runs: 0 would give a wrong answer without a word."""
+    s, u = systems.scalar_decay(), np.ones(1)
+    for name, f in {
+        "assemble.force": lambda c: c.assemble.force(),
+        "assemble.jacobian": lambda c: c.assemble.jacobian(u),
+        "constraints.apply": lambda c: c.constraints.apply(u),
+        "constraints.values": lambda c: c.constraints.values(),
+        "nonlinear.solve": lambda c: c.nonlinear.solve(u, terms=[(1.0, "K")]),
+    }.items():
+        with pytest.raises(FemError, match=f"core.{name} needs a time .* give t"):
+            ask(module, lambda ctx, f=f: f(ctx.core), s)
+    ask(module, lambda ctx: ctx.core.constraints.apply(u, homogeneous=True), s)
+    ask(module, lambda ctx: ctx.core.assemble.force(), System({0: [[1.0]]}))
+
+
+def test_an_integrator_emits_nothing(module):
+    with pytest.raises(FemError, match="replaces the solve"):
+        ask(module, lambda ctx: ctx.core.output.emit(1.0, np.ones(1)), systems.scalar_decay())

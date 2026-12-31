@@ -575,7 +575,7 @@
         },
         "refine": {
           "$ref": "#/$defs/Slot",
-          "description": "The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out"
+          "description": "The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out, whose new points lie on the sides of the old cells: splitting does not improve a curved boundary, unless its param sphere says which circle, cylinder or sphere it is"
         }
       },
       "additionalProperties": false
@@ -1586,7 +1586,7 @@
             "time.dt0",
             "adapt"
           ],
-          "description": "What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt]"
+          "description": "What changes from level to level. mesh.refine: every cell is split, which does not improve a curved boundary, because new points lie on the sides of the old cells: a disc of 8 triangles stays an octagon. Make finer meshes with Gmsh, use a curved mesh, or give the param sphere of fem.ref.refine. time.dt0: the time step is halved. adapt: the meshes of [adapt]"
         },
         "levels": {
           "type": "integer",

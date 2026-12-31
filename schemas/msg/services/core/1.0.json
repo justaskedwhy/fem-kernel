@@ -511,7 +511,8 @@
       "x-args": ["t", "u"],
       "properties": {
         "t": {
-          "type": "number"
+          "type": "number",
+          "description": "The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]"
         },
         "u": {
           "$ref": "#/$defs/ObjId",
@@ -536,7 +537,8 @@
       "x-args": ["u", "t"],
       "properties": {
         "t": {
-          "type": "number"
+          "type": "number",
+          "description": "The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]"
         },
         "u": {
           "$ref": "#/$defs/ObjId",
@@ -572,6 +574,10 @@
             "$ref": "#/$defs/ObjId",
             "x-type": "Vector"
           }
+        },
+        "t": {
+          "type": "number",
+          "description": "The time to take the coefficients at. Required when one of them depends on it"
         },
         "out": {
           "type": "string",
@@ -644,9 +650,13 @@
         "method": {
           "type": "string",
           "enum": [
-            "rowsum",
+            "row_sum",
             "hrz"
-          ]
+          ],
+          "x-renamed": {
+            "rowsum": "row_sum"
+          },
+          "description": "row_sum (default): the sum of each row, which may be zero or negative for higher orders. hrz: the diagonal, scaled to the mass of each cell; it is positive for every order, and accurate for degree 1, and degree 2 on quads"
         }
       },
       "additionalProperties": false,
@@ -806,9 +816,13 @@
     "NonlinearSolveParams": {
       "type": "object",
       "x-args": ["u", "t"],
+      "x-renamed": {
+        "max_iters": "max_iterations"
+      },
       "properties": {
         "t": {
-          "type": "number"
+          "type": "number",
+          "description": "The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]"
         },
         "u": {
           "$ref": "#/$defs/ObjId",
@@ -837,9 +851,13 @@
           "x-type": "Vector",
           "description": "What the step knows already, such as -M u_old / dt; without it zero"
         },
-        "max_iters": {
+        "max_iterations": {
           "type": "integer",
           "minimum": 1
+        },
+        "allow_failure": {
+          "type": "boolean",
+          "description": "true: a solve that runs out of iterations gives its last vector, with converged = false, for a module that retries with a smaller step. Without it that is the error nonlinear.not_converged"
         },
         "line_search": {
           "type": "boolean"
@@ -865,7 +883,8 @@
           "$ref": "#/$defs/ObjId"
         },
         "converged": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "false only with allow_failure"
         },
         "iterations": {
           "type": "integer",
@@ -994,7 +1013,8 @@
       "x-args": ["t", "derivative"],
       "properties": {
         "t": {
-          "type": "number"
+          "type": "number",
+          "description": "The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]"
         },
         "derivative": {
           "type": "integer",
@@ -1028,7 +1048,8 @@
           "x-type": "Vector"
         },
         "t": {
-          "type": "number"
+          "type": "number",
+          "description": "The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time], unless homogeneous"
         },
         "derivative": {
           "type": "integer",
@@ -1402,7 +1423,8 @@
       "type": "object",
       "properties": {
         "t": {
-          "type": "number"
+          "type": "number",
+          "description": "Inside [time], and later than that of the call before"
         },
         "u": {
           "$ref": "#/$defs/ObjId",

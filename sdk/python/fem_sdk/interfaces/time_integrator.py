@@ -27,9 +27,9 @@ class TimeIntegrator(Interface):
         "init": Operation(
             "init",
             required=True,
-            params=["t0", "t_end"],
+            params=["dt0", "t0", "t_end"],
             inputs=(Port("system", ("TimeSystem",), False, False, True),),
-            outputs=(),
+            outputs=(Port("method", ("string",), False, True, False),),
         ),
         "step": Operation(
             "step",
@@ -41,17 +41,17 @@ class TimeIntegrator(Interface):
     }
 
     def init(self, fn: F) -> F:
-        """Called once before the first step; system says which time derivatives the equation has.
+        """Called once before the first step; system says which time derivatives the equation has, dt0 is [time] dt0, and method names the scheme for the summary, such as "BDF2".
 
         Required.
-        Params: t0 (number), t_end (number).
+        Params: dt0 (number?), t0 (number), t_end (number).
         Inputs: system (TimeSystem).
-        Outputs: nothing.
+        Outputs: method (string?).
         """
         return self._operation("init", fn)
 
     def step(self, fn: F) -> F:
-        """Returns status accepted, rejected or stop, dt_next and optionally dt_taken.
+        """Returns status accepted with dt_taken and dt_next, rejected with dt_next, or stop.
 
         Required.
         Params: dt (number), t (number), t_end (number), t_next_output (number).

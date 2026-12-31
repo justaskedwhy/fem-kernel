@@ -297,6 +297,7 @@ class TimeSystemMeta(Open):
     """The time structure of the equations: sum of atoms and densities = F(t, u) (D-033). Matrices and vectors are assembled through core.assemble.*, by operator name. The schema checks the header's meta; x-pxf lists the arrays."""
 
     atoms: list[TimeSystemMetaAtomsItem] = _F(description="Point orders, highest first; order 0 is the linear stiffness")
+    cell_types: list[str] | None = _F(default=None, description="The kinds of cell in the mesh, such as tri or quad")
     classical: bool = _F(description="Only M, C and K: M u'' + C u' + K u = F(t, u)")
     constraints: TimeSystemMetaConstraints | None = _F(default=None, description="How many unknowns have a prescribed value, and whether these values change in time")
     densities: list[TimeSystemMetaDensitiesItem] = _F(description="Order ranges with a weight")
@@ -329,6 +330,7 @@ class TimeSystemMetaDensitiesItem(Closed):
 
 class TimeSystemMetaFieldSplitItem(Closed):
     block_size: Annotated[int, _F(ge=1)] | None = None
+    degree: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The polynomial degree of its element")
     field: str
     size: Annotated[int, _F(ge=0)]
     start: Annotated[int, _F(ge=0)]

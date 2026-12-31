@@ -440,6 +440,7 @@ fn a_module_with_its_own_time_loop_emits_its_states() {
     let whole = "[monolithic]\nuse = \"test.whole@^0.1\"\nparams = { steps = 3 }\n";
     let own = with(WAVE, "use_\n", "value = 0\n");
     let own = with(&own, "x*t^2\" }", "x*t\" }") + whole;
+    let own = with(&own, "end = 0.5", "end = 3");
     let r = p.run("steps", &own);
     let run = std::fs::read(p.path().join("runs/steps/run.json")).unwrap();
     let run: Value = serde_json::from_slice(&run).unwrap();
@@ -450,6 +451,20 @@ fn a_module_with_its_own_time_loop_emits_its_states() {
         .map(|o| o["t"].as_f64().unwrap())
         .collect();
     assert_eq!(t, [1.0, 2.0, 3.0], "{r}");
+    // Times inside the run, one after the other.
+    for (emit, words) in [
+        (
+            "[1, 1]",
+            "at t = 1 after one at t = 1: the times must increase",
+        ),
+        ("[2, 1]", "at t = 1 after one at t = 2"),
+        ("[1, 4]", "at t = 4, outside of the run from 0 to 3"),
+        ("[-1]", "outside of the run"),
+    ] {
+        let given = format!("steps = 3, emit = {emit}");
+        let e = p.refused("emit", &with(&own, "steps = 3", &given));
+        assert!(e.contains(words), "{emit}: {e}");
+    }
 }
 
 #[test]
@@ -496,6 +511,7 @@ fn modules_ask_each_other_through_the_kernel() {
     // While running.
     let own = with(WAVE, "use_\n", "value = 0\n");
     let own = with(&own, "x*t^2\" }", "x*t\" }");
+    let own = with(&own, "end = 0.5", "end = 3");
     let whole = |m: &str| format!("{own}[monolithic]\nuse = \"test.{m}@^0.1\"\n{asks}");
     p.run("run", &(whole("whole") + &provider("steps = 3")));
 

@@ -107,6 +107,8 @@ private:
 struct Manifest {
     bool found = false;
     bool exact = false;
+    /// It replaces the solve: a monolithic module, or one with a span.
+    bool emits = false;
     std::set<std::string> services;
     /// The library or program of the first driver.
     std::string file;
@@ -166,6 +168,8 @@ private:
             file = line.substr(start, line.find('"', start) - start);
         } else if (section == "[capabilities]" && line.starts_with("output=\"exact\"")) {
             exact = true;
+        } else if (section.starts_with("[span") || (section == "[module]" && line.starts_with("type=\"monolithic\""))) {
+            emits = true;
         }
     }
 };
@@ -503,8 +507,18 @@ struct FakeKernel::Impl {
         return i->second;
     }
 
+    /// The time a service works at, which has no default when time runs.
+    void need_time(const std::string& method, const json& p) {
+        if (p.contains("t") || !outer.system || outer.system->orders().at(0) == 0.0) return;
+        throw Error(codes::batch::type_mismatch,
+                    method + " needs a time in a problem with [time]: give t, such as t + dt for the end of the step");
+    }
+
     json built_in(const std::string& method, const json& p) {
         const std::string s = method.starts_with("core.") ? method.substr(5) : "";
+        if (s == "assemble.force" || s == "assemble.jacobian" || s == "constraints.values" || s == "nonlinear.solve" ||
+            s == "output.emit" || (s == "constraints.apply" && !p.value("homogeneous", false)))
+            need_time(method, p);
         const double t = p.value("t", 0.0);
         const std::string constraints = p.value("constraints", "homogeneous");
         if (constraints != "homogeneous" && constraints != "none")
@@ -545,7 +559,7 @@ struct FakeKernel::Impl {
         }
         if (s == "assemble.lumped") {
             const Matrix a = matrix(p["op"]);
-            if (p.value("method", "rowsum") == "hrz") {
+            if (p.value("method", "row_sum") == "hrz") {
                 double all = 0, trace = 0;
                 for (double v : a.a) all += v;
                 Values d(a.n);
@@ -614,6 +628,13 @@ struct FakeKernel::Impl {
             return r;
         }
         if (s == "output.emit") {
+            if (manifest.found && !manifest.emits)
+                throw Error(codes::batch::type_mismatch,
+                            "core.output.emit is for a module that replaces the solve, one of type monolithic or with a "
+                            "span: the kernel writes the outputs of the steps itself");
+            if (!emitted.empty() && !(t > emitted.back().first))
+                throw Error(codes::batch::type_mismatch, "core.output.emit at t = " + json(t).dump() + " after one at t = " +
+                                                             json(emitted.back().first).dump() + ": the times must increase");
             emitted.emplace_back(t, arg(p, "u"));
             return json::object();
         }
@@ -714,7 +735,7 @@ struct FakeKernel::Impl {
             throw Error(codes::batch::type_mismatch, "terms and b are for problems with time derivatives");
         const std::size_t n = s.size();
         const double t = p.value("t", 0.0), atol = p.value("atol", 0.0), rtol = p.value("rtol", 1e-10);
-        const auto most = p.value("max_iters", std::size_t{25}), every = p.value("jacobian_every", std::size_t{1});
+        const auto most = p.value("max_iterations", std::size_t{25}), every = p.value("jacobian_every", std::size_t{1});
         const bool search = p.value("line_search", false);
         Matrix linear(n);
         const auto add = [&](double c, const Matrix& m) {
@@ -748,10 +769,19 @@ struct FakeKernel::Impl {
         Values norms{norm};
         Matrix j;
         bool converged = true;
-        const double enough = atol + rtol * norm;
+        // Numbers as large as those of b cancel; no less than their round-off is left.
+        double size = 0;
+        for (auto i : free) size += known_part[i] * known_part[i];
+        const double enough = std::max(atol + rtol * norm, 1e-14 * std::sqrt(size));
         while (!(norm <= enough || (norms.size() > 1 && norm == 0.0))) {
             const std::size_t k = norms.size() - 1;
+            if (k >= 3 && norm <= 1e-6 * norms.front() && norm > 0.5 * norms[k - 3]) break;  // round-off keeps it there
             if (k == most) {
+                if (!p.value("allow_failure", false))
+                    throw Error(codes::nonlinear::not_converged,
+                                "Newton did not converge in " + std::to_string(k) + " iterations: the residual went from " +
+                                    json(norms.front()).dump() + " to " + json(norm).dump())
+                        .hint("allow_failure = true returns the last one, with converged false");
                 converged = false;
                 break;
             }
@@ -1243,6 +1273,27 @@ Outcome FakeKernel::call(const std::string& operation, const Inputs& inputs) {
     return out;
 }
 
+namespace {
+
+/// The sizes in the answer of a step, as the kernel checks them.
+void check_step(const json& step, const std::string& status, double dt, double tol) {
+    const auto look = [&](const char* name, double least, double most, const std::string& want) {
+        const auto i = step.find(name);
+        const bool number = i != step.end() && i->is_number();
+        const double x = number ? i->get<double>() : 0.0;
+        if (number && std::isfinite(x) && x >= least && x <= most) return;
+        throw Error(codes::step::bad_status, "step returned " + status + ", and " + name + " " +
+                                                 (number ? "= " + i->dump() : "is missing or not a number") + ": give " + want);
+    };
+    constexpr double tiny = std::numeric_limits<double>::denorm_min(), any = std::numeric_limits<double>::max();
+    if (status != "stop") look("dt_next", tiny, any, "the size of the next step, above zero");
+    if (status == "accepted" || (status == "stop" && step.contains("dt_taken")))
+        look("dt_taken", status == "stop" ? 0.0 : tiny, dt * (1 + 1e-9) + tol,
+             "the size of the step it took, above zero and at most dt = " + json(dt).dump());
+}
+
+}  // namespace
+
 Run FakeKernel::integrate(double t_end, double dt0, const Values& u0, const Values& v0, double t0, Values outputs) {
     Impl& k = *impl_;
     const System& s = k.system();
@@ -1267,7 +1318,7 @@ Run FakeKernel::integrate(double t_end, double dt0, const Values& u0, const Valu
                  {"field_split", {{{"field", "u"}, {"start", 0}, {"size", n}, {"units", s.unit}}}},
                  {"constraints", {{"constrained", s.constraints.size()}, {"time_varying", !s.constraints.empty()}}}};
     if (s.rhs) meta["force"] = {{"nonlinear", static_cast<bool>(s.jacobian)}};
-    call("init", {{"t0", t0}, {"t_end", t_end}, {"system", TimeSystem::with_meta(meta)}});
+    call("init", {{"t0", t0}, {"t_end", t_end}, {"dt0", dt0}, {"system", TimeSystem::with_meta(meta)}});
 
     // As in the kernel: times closer than this are the same time.
     const double tol = 1e-12 * std::abs(t_end - t0)
@@ -1289,12 +1340,13 @@ Run FakeKernel::integrate(double t_end, double dt0, const Values& u0, const Valu
         const Outcome r = call("step", {{"state", in}, {"t", t}, {"dt", dt}, {"t_next_output", next}, {"t_end", t_end}});
         const json& step = r.values.at("result");
         const std::string status = step.at("status").get<std::string>();
+        check_step(step, status, dt, tol);
         if (status == "rejected") {
             ++run.rejects;
             k.histories = before;
             if (++refused > max_rejects)
                 throw Error(codes::step::rejected_too_often, std::to_string(refused) + " steps in a row at t = " + std::to_string(t));
-            dt = step.value("dt_next", 0.5 * dt);
+            dt = step.at("dt_next").get<double>();
         } else {
             refused = 0;
             const double now = t + step.value("dt_taken", dt);
@@ -1316,7 +1368,6 @@ Run FakeKernel::integrate(double t_end, double dt0, const Values& u0, const Valu
                 break;
             }
         }
-        if (!(std::isfinite(dt) && dt > 0)) throw Error(codes::step::bad_status, "dt_next = " + std::to_string(dt) + " is not positive");
     }
     return run;
 }

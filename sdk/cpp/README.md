@@ -98,13 +98,22 @@ Other exceptions are caught too, and reach the user as an unhandled exception.
 Each call returns a `Pending`, which can be the argument of a later one:
 
 ```cpp
+// u with the prescribed values of the new time
+const fem::Vector x = ctx.core().constraints.apply(u, t + dt);
 ctx.batch([&](fem::Batch& b) {
-    auto A = b.core().assemble.combination({{1.0 / dt, "M"}, {1.0, "K"}});
-    auto rhs = b.core().vector.combine({{1.0 / dt, b.core().assemble.action("M", u)},
-                                        {1.0, b.core().assemble.force(t + dt)}});
-    b.core().linalg.solve(A, rhs, out.u_new());
+    auto core = b.core();
+    auto A = core.assemble.combination({{1.0 / dt, "M"}, {1.0, "K"}});
+    auto stiff = core.assemble.combination_action({{1.0 / dt, "M"}, {1.0, "K"}}, x);
+    auto mass = core.assemble.combination_action({{1.0 / dt, "M"}}, u);
+    auto rhs = core.vector.combine({{-1.0, stiff}, {1.0, mass}, {1.0, core.assemble.force(t + dt)}});
+    auto d = core.linalg.solve(A, rhs);
+    core.vector.combine({{1.0, x}, {1.0, d}}, out.u_new());
 });
+return fem::accept({.dt_taken = dt, .dt_next = in.dt()});
 ```
+
+This is a step of backward Euler. It solves for the change `d = u_new - x`, which is zero where
+values are prescribed: there the matrices have rows of the identity and the vectors zeros.
 
 A `Pending` has a `value()` when the batch is over. For a result that a later call of
 the batch uses, ask for that with `b.keep(...)`.

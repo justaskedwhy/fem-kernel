@@ -48,21 +48,21 @@ type = "string"
 enum = ["newmark", "central_difference"]
 
 [parameters.properties.beta]
-description = "Newmark beta; 0.25 is average acceleration"
+description = "Newmark beta; 0.25 is average acceleration. With less than gamma / 2 the scheme is stable only below a certain step"
 default = 0.25
 type = "number"
 exclusiveMinimum = 0
 maximum = 0.5
 
 [parameters.properties.gamma]
-description = "Newmark gamma; 0.5 has no numerical damping"
+description = "Newmark gamma, 0.5 or more: 0.5 has no numerical damping, more damps and lowers the order to 1; less is never stable and is refused"
 default = 0.5
 type = "number"
-minimum = 0
+minimum = 0.5
 maximum = 1
 
 [parameters.properties.lumping]
-description = "central_difference: hrz (positive for every order) or row_sum"
+description = "central_difference: hrz is positive for every order, and accurate for degree 1, and degree 2 on quads; row_sum may be zero or negative above degree 1"
 default = "hrz"
 type = "string"
 enum = ["hrz", "row_sum"]
@@ -74,13 +74,13 @@ type = "string"
 enum = ["exact", "grid"]
 
 [parameters.properties.newton_rtol]
-description = "Nonlinear problems: size of the last Newton update relative to the state"
+description = "Nonlinear problems: size of the last Newton update relative to the state, for each field"
 default = 1e-10
 type = "number"
 exclusiveMinimum = 0
 
 [parameters.properties.max_newton]
-description = "Newton iterations before the step is rejected and halved"
+description = "Newton iterations before the step is rejected and halved; the steps grow back to dt0 after that"
 default = 12
 type = "integer"
 minimum = 1
@@ -91,4 +91,8 @@ a_stable = true
 
 [[conformance.cases]]
 params = { method = "central_difference" }
+order = 2
+
+[[conformance.cases]]
+params = { method = "central_difference", lumping = "row_sum" }
 order = 2

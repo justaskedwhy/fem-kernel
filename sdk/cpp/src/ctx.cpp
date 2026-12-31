@@ -1,6 +1,7 @@
 #include <fem/codes.hpp>
 #include <fem/ctx.hpp>
 
+#include <cmath>
 #include <cstdio>
 #include <deque>
 #include <mutex>
@@ -16,6 +17,16 @@ void Params::missing(const std::string& name) {
 
 void Params::wrong(const std::string& name, const std::string& why) {
     throw Error(codes::schema::invalid, "the param \"" + name + "\" is of another type: " + why);
+}
+
+void detail::check_finite(const json& v, const std::string& name) {
+    if (v.is_number_float() && !std::isfinite(v.get<double>()))
+        throw Error(codes::transport::bad_message,
+                    name + " is " + (std::isnan(v.get<double>()) ? "not a number" : "infinite") + ", which cannot be sent");
+    if (v.is_array())
+        for (std::size_t i = 0; i < v.size(); ++i) check_finite(v[i], name + "[" + std::to_string(i) + "]");
+    if (v.is_object())
+        for (const auto& [k, x] : v.items()) check_finite(x, name + "." + k);
 }
 
 // ---------------------------------------------------------------- batch
@@ -45,6 +56,7 @@ std::size_t Batch::add(const Request& r) {
     };
     const std::size_t n = entries_.size();
     json params = r.encode(wire_, earlier);
+    detail::check_finite(params, r.method);
     Entry e;
     e.request = {{"id", "r" + std::to_string(n)}, {"method", r.method}, {"params", std::move(params)}};
     e.out = r.out;
@@ -154,7 +166,9 @@ json Ctx::send(const Request& r) {
     check_cancel();
     if (hot_ != nullptr) slow(r.method, "ask for it once, in configure, and keep the answer");
     try {
-        return link_.request(r.method, r.encode(wire_, nullptr));
+        const json params = r.encode(wire_, nullptr);
+        detail::check_finite(params, r.method);
+        return link_.request(r.method, params);
     } catch (const Cancelled&) {
         link_.cancel();
         throw;

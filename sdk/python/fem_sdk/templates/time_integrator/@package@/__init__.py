@@ -22,7 +22,8 @@ def step(ctx: Ctx, call: StepCall) -> StepResult:
 
     call.state.u is the solution, and call.state.v its rate for equations of second
     order. Fill call.out.u_new (and v_new). Never go past call.t_next_output.
-    Returns accept(), reject(dt_next) to try again with another size, or stop().
+    Returns accept(dt_taken=, dt_next=) with the size the step had and the next one,
+    reject(dt_next) to try again with another size, or stop().
     """
     t, u = call.t, call.state.u
     dt = min(call.dt, call.t_next_output - t)
@@ -37,4 +38,4 @@ def step(ctx: Ctx, call: StepCall) -> StepResult:
         rhs = b.core.vector.combine([(-1.0, stiff), (1.0, mass), (1.0, force)])
         d = b.core.linalg.solve(b.core.assemble.combination(lhs), rhs)
         b.core.vector.combine([(1.0, x), (1.0, d)], out=call.out.u_new)
-    return accept(dt_next=call.dt, dt_taken=dt)
+    return accept(dt_taken=dt, dt_next=call.dt)

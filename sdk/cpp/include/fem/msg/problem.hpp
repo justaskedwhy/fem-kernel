@@ -353,7 +353,7 @@ struct Convergence {
     Rate rate{};
     /// How many of the first levels the rate leaves out, where the mesh is still too coarse to show it
     std::optional<std::int64_t> skip{};
-    /// What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt]
+    /// What changes from level to level. mesh.refine: every cell is split, which does not improve a curved boundary, because new points lie on the sides of the old cells: a disc of 8 triangles stays an octagon. Make finer meshes with Gmsh, use a curved mesh, or give the param sphere of fem.ref.refine. time.dt0: the time step is halved. adapt: the meshes of [adapt]
     std::string vary{};
     /// The other fields, by name.
     std::map<std::string, RateCheck> unknown{};
@@ -548,7 +548,7 @@ struct Adapt {
     std::optional<std::int64_t> levels{};
     /// Stop when the mesh has this many cells
     std::optional<std::int64_t> max_cells{};
-    /// The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out
+    /// The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out, whose new points lie on the sides of the old cells: splitting does not improve a curved boundary, unless its param sphere says which circle, cylinder or sphere it is
     std::optional<Slot> refine{};
     /// Stop when the estimate of the whole error is this small, in the unit of the postprocessor's indicator
     std::optional<double> tolerance{};

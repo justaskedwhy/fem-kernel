@@ -419,12 +419,20 @@ pub struct Output {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub step: ::std::option::Option<u64>,
+    #[doc = "The time of the solution in it"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub t: ::std::option::Option<f64>,
+    #[doc = "The output time asked for, when no step ended on it: `t` is then that of the nearest step"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub t_requested: ::std::option::Option<f64>,
 }
 #[doc = "`OutputHash`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

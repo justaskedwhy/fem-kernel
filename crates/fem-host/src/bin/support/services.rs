@@ -49,6 +49,7 @@ pub fn check(env: &mut dyn Env, params: &Value, n: usize) -> Res<()> {
     let a = heap();
     let ones = env.object(&vector(&a, &vec![1.0; n]))?;
     let twos = env.object(&vector(&a, &vec![2.0; n]))?;
+    let t = params["t"].clone();
     let mut c = Check { env, params };
 
     // `out`: the answer takes the place of an object.
@@ -77,8 +78,12 @@ pub fn check(env: &mut dyn Env, params: &Value, n: usize) -> Res<()> {
             &json!(small),
             &json!(zero),
         )?;
-        c.ask("core.assemble.force", json!({"constraints": constraints}))?;
+        c.ask(
+            "core.assemble.force",
+            json!({"constraints": constraints, "t": t}),
+        )?;
     }
+    refusals(&mut c, &ones)?;
 
     // Several variables; a list of one value counts for every point.
     let e = json!({"expr": "p^2*q", "vars": {"p": [1.0, 2.0], "q": [3.0]}});
@@ -106,6 +111,43 @@ pub fn check(env: &mut dyn Env, params: &Value, n: usize) -> Res<()> {
         )?;
     }
     Ok(())
+}
+
+/// What a problem in time refuses.
+fn refusals(c: &mut Check<'_>, ones: &Value) -> Res<()> {
+    for (method, args) in [
+        ("core.assemble.force", json!({})),
+        ("core.assemble.jacobian", json!({"u": ones})),
+        ("core.constraints.values", json!({})),
+        ("core.constraints.apply", json!({"x": ones})),
+        (
+            "core.nonlinear.solve",
+            json!({"u": ones, "terms": [[1.0, "M"]], "b": ones}),
+        ),
+    ] {
+        c.refused(method, args, "give t")?;
+    }
+    c.ask(
+        "core.constraints.apply",
+        json!({"x": ones, "homogeneous": true}),
+    )?;
+    let term = |t: &str| json!({"term": t, "out": "vector"});
+    c.ask("core.assemble.term", term("2.0*v*dx"))?;
+    c.refused("core.assemble.term", term("t*v*dx"), "give t")?;
+    let old = json!({"u": ones, "t": 0.0, "max_iters": 3});
+    c.refused(
+        "core.nonlinear.solve",
+        old,
+        "\"max_iters\" is called \"max_iterations\" now",
+    )?;
+    let old = json!({"op": "M", "method": "rowsum"});
+    c.refused(
+        "core.assemble.lumped",
+        old,
+        "\"rowsum\" is called \"row_sum\" now",
+    )?;
+    let emit = json!({"t": 0.0, "u": ones});
+    c.refused("core.output.emit", emit, "replaces the solve")
 }
 
 /// Entries of two vectors, with their steps and times.

@@ -723,3 +723,314 @@ fn a_loose_solver_is_named_and_refused_when_strict() {
     let s = said(&p, "tight", &with(&loose, "rtol = 0.1", "rtol = 1e-8"));
     assert!(!s.contains("linalg.loose"), "{s}");
 }
+
+/// A field that falls from 1, held at 1 on the left.
+fn cooling(integrator: &str) -> String {
+    let t = with(
+        SQUARE,
+        "inner(grad(u), grad(v))*dx = f*v*dx",
+        "dt(u)*v*dx + inner(grad(u), grad(v))*dx = f*v*dx",
+    );
+    let t = with(&t, "value = 0", "value = 1");
+    format!(
+        "{t}[initial.u]\nvalue = 1\n[time]\nend = 0.1\ndt0 = 0.02\n[time_integrator]\n{integrator}"
+    )
+}
+
+/// A wave on the square, with `params` of `fem.ref.newmark`.
+fn wave(cell: &str, degree: u8, params: &str) -> String {
+    let t = with(
+        SQUARE,
+        "inner(grad(u), grad(v))*dx = f*v*dx",
+        "dt2(u)*v*dx + inner(grad(u), grad(v))*dx = 0",
+    );
+    let t = with(&t, "cells = 2", &format!("cells = 2, cell = \"{cell}\""));
+    let t = with(&t, "degree = 1", &format!("degree = {degree}"));
+    let t = with(&t, "[coefficients]\nf = 1\n", "");
+    format!(
+        "{t}[initial.u]\nvalue = {{ expr = \"x*(2 - x)\" }}\nrate = 0\n[time]\nend = 0.02\ndt0 = 0.01\n\
+         [time_integrator]\nuse = \"fem.ref.newmark@^1\"\nparams = {{ {params} }}\n"
+    )
+}
+
+const BDF: &str = "use = \"fem.ref.bdf@^1\"\n";
+
+#[test]
+fn a_run_says_its_method_and_steps() {
+    let p = Project::new();
+    let s = said(&p, "bdf", &cooling(BDF));
+    has(&s, &["time: BDF2, dt = 0.02, 5 steps"]);
+    let one = format!("{BDF}params = {{ order = 1 }}\n");
+    let s = said(&p, "euler", &cooling(&one));
+    has(&s, &["time: backward Euler, dt = 0.02, 5 steps"]);
+    has(
+        &p.cli(&["report", "runs/euler"]),
+        &["backward Euler, dt = 0.02, 5 steps"],
+    );
+    let s = said(
+        &p,
+        "cd",
+        &wave("quad", 1, "method = \"central_difference\""),
+    );
+    has(&s, &["time: central differences, dt = 0.01, 2 steps"]);
+    let s = said(&p, "nm", &wave("quad", 1, "beta = 0.25"));
+    has(&s, &["time: Newmark, average acceleration, dt = 0.01"]);
+}
+
+#[test]
+fn an_adaptive_run_needs_the_error_that_is_always_allowed() {
+    let p = Project::new();
+    let t = cooling(&format!("{BDF}params = {{ adaptive = true }}\n"));
+    wrong(&p, &t, &["`atol` is missing", "such as atol = 1e-3"]);
+    let t = with(&t, "adaptive = true", "adaptive = true, atol = 1e-3");
+    has(&said(&p, "good", &t), &["BDF2, adaptive"]);
+}
+
+/// The output is that of a step, so it has the time and number of the step.
+#[test]
+fn an_output_of_the_nearest_step_has_its_time() {
+    let p = Project::new();
+    let grid = format!("{BDF}params = {{ output = \"grid\" }}\n");
+    let t = cooling(&grid);
+    let t = format!("{t}[output]\ntimes = {{ at = [0.05, 0.1] }}\n");
+    said(&p, "near", &t);
+    let read = |name: &str| -> Vec<(f64, u64, Option<f64>)> {
+        let f = p.path().join("runs").join(name).join("run.json");
+        let r: Value = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap();
+        let all = r["outputs"].as_array().unwrap().iter();
+        all.map(|o| {
+            let step = o["step"].as_u64().unwrap();
+            (o["t"].as_f64().unwrap(), step, o["t_requested"].as_f64())
+        })
+        .collect()
+    };
+    let near = read("near");
+    let (t1, step, asked) = near[1];
+    assert!((t1 - 0.02 * step as f64).abs() < 1e-12, "{near:?}");
+    assert_eq!(
+        (step == 2 || step == 3, asked),
+        (true, Some(0.05)),
+        "{near:?}"
+    );
+    assert_eq!(near.last().unwrap().2, None);
+    // An output at every step that also comes at the end is there once.
+    let t = cooling(&grid);
+    let t = format!("{t}[output]\ntimes = {{ every_steps = 5 }}\n");
+    said(&p, "every", &t);
+    let steps: Vec<u64> = read("every").iter().map(|o| o.1).collect();
+    assert_eq!(steps, [0, 5]);
+}
+
+#[test]
+fn newmark_refuses_what_is_never_stable() {
+    let p = Project::new();
+    wrong(&p, &wave("quad", 1, "gamma = 0.4"), &["the least is 0.5"]);
+    let s = said(&p, "low", &wave("quad", 1, "beta = 0.1"));
+    has(&s, &["stable only below a certain step"]);
+    let s = said(&p, "linear", &wave("quad", 1, "beta = 0.25"));
+    assert!(!s.contains("warning["), "{s}");
+}
+
+/// The lumped mass is as exact as the elements only on some of them.
+#[test]
+fn a_lumped_mass_that_costs_the_order_warns() {
+    let p = Project::new();
+    let cd = |lumping: &str| format!("method = \"central_difference\", lumping = \"{lumping}\"");
+    let words = "the lumped mass limits the order to about 2";
+    for (name, cell, degree, warns) in [
+        ("q1", "quad", 1, false),
+        ("q2", "quad", 2, false),
+        ("q3", "quad", 3, true),
+        ("t1", "tri", 1, false),
+        ("t2", "tri", 2, true),
+    ] {
+        let t = with(&wave(cell, degree, &cd("hrz")), "dt0 = 0.01", "dt0 = 0.002");
+        let s = said(&p, name, &t);
+        assert_eq!(s.contains(words), warns, "{name}:\n{s}");
+    }
+}
+
+/// Every spelling that a manifest offers is one the kernel's service takes:
+/// `row_sum` was not.
+#[test]
+fn every_value_of_a_choice_runs() {
+    let p = Project::new();
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../modules");
+    let mut seen = 0;
+    for (module, base) in [
+        (
+            "newmark",
+            wave("quad", 1, "method = \"central_difference\""),
+        ),
+        ("bdf", cooling(&format!("{BDF}params = {{ order = 2 }}\n"))),
+    ] {
+        let m = std::fs::read_to_string(format!("{root}/{module}/fem-module.toml")).unwrap();
+        let m: Value = serde_json::to_value(m.parse::<toml::Table>().unwrap()).unwrap();
+        for (name, s) in m["parameters"]["properties"].as_object().unwrap() {
+            for v in s["enum"].as_array().into_iter().flatten() {
+                let at = base.rfind(" }\n").unwrap();
+                let given = base[..at].rfind('{').unwrap();
+                let mut params = base[given + 1..at].trim().to_string();
+                match params.split_once(" = ").filter(|(k, _)| k == name) {
+                    Some(_) => params = format!("{name} = {v}"),
+                    None => params = format!("{params}, {name} = {v}"),
+                }
+                let t = format!("{}{{ {params} }}\n", &base[..given]);
+                said(&p, &format!("{module}_{name}_{seen}"), &t);
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen >= 6, "{seen}");
+}
+
+/// Eight triangles around the origin, whose rim is an octagon.
+fn octagon() -> String {
+    let mut nodes = "0 0 0\n".to_string();
+    let (mut rim, mut cells) = (String::new(), String::new());
+    for i in 0..8 {
+        let a = f64::from(i) * std::f64::consts::FRAC_PI_4;
+        let (b, c) = (i + 2, (i + 1) % 8 + 2);
+        nodes += &format!("{} {} 0\n", a.cos(), a.sin());
+        rim += &format!("{} {b} {c}\n", i + 1);
+        cells += &format!("{} 1 {b} {c}\n", i + 9);
+    }
+    let ids: String = (1..=9).map(|i| format!("{i}\n")).collect();
+    format!(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n\
+         $PhysicalNames\n2\n1 1 \"rim\"\n2 2 \"disc\"\n$EndPhysicalNames\n\
+         $Entities\n0 1 1 0\n1 -1 -1 0 1 1 0 1 1 0\n1 -1 -1 0 1 1 0 1 2 1 1\n$EndEntities\n\
+         $Nodes\n1 9 1 9\n2 1 0 9\n{ids}{nodes}$EndNodes\n\
+         $Elements\n2 16 1 16\n1 1 1 8\n{rim}2 1 2 8\n{cells}$EndElements\n"
+    )
+}
+
+/// Refining an octagon gives an octagon, and with `sphere` the disc.
+#[test]
+fn a_finer_disc_is_rounder_when_asked() {
+    let p = Project::new();
+    file(&p, "disc.msh", &octagon());
+    let base = with(SQUARE, "shape = \"square\"", "files = [\"disc.msh\"]");
+    let base = with(
+        &base,
+        "fem.ref.box_mesher@^1\"\nparams = { cells = 2 }",
+        "fem.ref.gmsh@^1\"",
+    );
+    let base = with(&base, "\"left\"", "\"rim\"");
+    let study = |sphere: &str, rate: f64| {
+        format!(
+            "{base}[[mesh_transform]]\nuse = \"fem.ref.refine@^1\"\nparams = {{ levels = 1{sphere} }}\n\
+             [expect.exact]\nu = {{ expr = \"(1 - x^2 - y^2)/4\" }}\n[expect.convergence]\n\
+             quantity = \"error.l2\"\nvary = \"mesh.refine\"\nlevels = 4\nrate = {{ value = {rate}, tol = 0.2 }}\n"
+        )
+    };
+    said(
+        &p,
+        "round",
+        &study(", sphere = { tag = \"rim\", radius = 1 }", 2.0),
+    );
+    said(&p, "octagon", &study("", 0.1));
+    let s = p.refused(
+        "tag",
+        &study(", sphere = { tag = \"hole\", radius = 1 }", 2.0),
+    );
+    has(&s, &["no facet has the tag \"hole\"", "there are: rim"]);
+    // Splitting some cells only, too.
+    let t = format!(
+        "{base}[[postprocessor]]\nuse = \"fem.ref.zz@^1\"\n[adapt]\nlevels = 5\n[adapt.refine]\n\
+         use = \"fem.ref.refine@^1\"\nparams = {{ sphere = {{ tag = \"rim\", radius = 1 }} }}\n\
+         [expect.exact]\nu = {{ expr = \"(1 - x^2 - y^2)/4\" }}\n[expect]\n\
+         \"error.l2\" = {{ value = 0, atol = 0.01 }}\n"
+    );
+    let s = said(&p, "adapt", &t);
+    assert!(!s.contains("warning["), "{s}");
+    // Points that go farther than that lose the solution, not the run.
+    let t = with(&t, "radius = 1 ", "radius = 1.6 ");
+    let t = &t[..t.find("[expect.exact]").unwrap()];
+    has(
+        &said(&p, "far", t),
+        &[
+            "adapt.first_guess",
+            "starts from the initial values",
+            "in none of the old cells",
+        ],
+    );
+}
+
+/// A beam that bends: nearly all of the gradient is rotation, and the
+/// estimate said 3.5 % where the strain was wrong by more than itself.
+#[test]
+fn the_estimate_of_a_solid_can_be_that_of_the_strain() {
+    let p = Project::new();
+    let bend = |params: &str| {
+        let t = with(
+            VECTOR,
+            "dot(u, v)*dx = a*dot(g, v)*dx",
+            "inner(sym(grad(u)), sym(grad(v)))*dx = 0*div(v)*dx",
+        );
+        let t = with(
+            &t,
+            "shape = \"square\"",
+            "shape = \"rectangle\"\nsize = [20, 1]\norigin = [0, -0.5]",
+        );
+        let t = with(&t, "cells = 2", "cells = [10, 1]");
+        let t = with(
+            &t,
+            "[coefficients]\na = { expr = \"x\" }\ng = [3, -4]\n",
+            "",
+        );
+        format!(
+            "{t}[[bc]]\nfield = \"u\"\non = [\"left\", \"right\"]\nvalue = {{ expr = [\"0.01*x*y\", \"-0.005*x^2\"] }}\n\
+             [[postprocessor]]\nuse = \"fem.ref.zz@^1\"\n{params}"
+        )
+    };
+    let estimate = |name: &str, params: &str, warns: bool| {
+        let s = said(&p, name, &bend(params));
+        assert_eq!(s.contains("rotation counts too"), warns, "{name}:\n{s}");
+        let line = s.lines().find(|l| l.starts_with("zz.error_u = ")).unwrap();
+        let v = line["zz.error_u = ".len()..].split(' ').next().unwrap();
+        v.parse::<f64>().unwrap()
+    };
+    let whole = estimate("whole", "", true);
+    assert!((whole - 0.035).abs() < 0.001, "{whole}");
+    assert_eq!(
+        estimate("meant", "params = { of = \"gradient\" }\n", false),
+        whole
+    );
+    let strain = estimate("strain", "params = { of = \"sym_gradient\" }\n", false);
+    assert!(strain > 0.5, "{strain}");
+    let t = format!(
+        "{SQUARE}[[postprocessor]]\nuse = \"fem.ref.zz@^1\"\nparams = {{ of = \"sym_gradient\" }}\n"
+    );
+    has(
+        &p.refused("scalar", &t),
+        &["as many components as the space has dimensions"],
+    );
+}
+
+/// Far from the origin a point was in no cell, and the solution on the mesh
+/// before was lost: three times as many solves.
+#[test]
+fn a_mesh_far_from_the_origin_adapts_like_one_at_it() {
+    let p = Project::new();
+    let solves = |name: &str, at: &str| {
+        let t = with(
+            SQUARE,
+            "shape = \"square\"",
+            &format!("shape = \"square\"\norigin = [{at}, {at}]"),
+        );
+        let t = with(&t, "cells = 2", "cells = 30");
+        let t = with(
+            &t,
+            "inner(grad(u), grad(v))*dx = f*v*dx",
+            "(1 + u*u)*inner(grad(u), grad(v))*dx + 100*u*u*u*v*dx = 500*v*dx",
+        );
+        let t = with(&t, "[coefficients]\nf = 1\n", "");
+        let t = format!("{t}[[postprocessor]]\nuse = \"fem.ref.zz@^1\"\n[adapt]\nlevels = 3\n");
+        let s = said(&p, name, &t);
+        assert!(!s.contains("warning["), "{s}");
+        let at = s.find(" solves,").unwrap();
+        s[..at].rsplit(' ').next().unwrap().parse::<u32>().unwrap()
+    };
+    assert_eq!(solves("near", "0"), solves("far", "1000.1"));
+}

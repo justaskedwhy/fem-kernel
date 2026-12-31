@@ -715,7 +715,7 @@ fn rewritten(a: &Allocator, c: &Call<'_>) -> Res<Outs> {
 /// `-laplace(u) = 2 pi^2 sin(pi x) sin(pi y)` with P1 triangles on the unit
 /// square, u = 0 on its boundary: mesh, assembly and solve, nothing of it
 /// from the kernel. With `steps` in its params it returns `u = t x`
-/// instead, for t = 1, 2, ..., and emits all but the last.
+/// instead, for t = 1, 2, ..., and emits all but the last, or those of `emit`.
 fn whole(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Res<(Value, Outs)> {
     let conf = &c.params["config"];
     let (points, cells) = match c.inputs.contains_key("mesh") {
@@ -752,10 +752,12 @@ fn whole(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Res<(Value, Outs)> {
     };
     let solution = match conf["steps"].as_u64() {
         Some(steps) => {
-            let all = 1..steps;
-            m.emit = all
-                .map(|k| (k as f64, state(k as f64, &u(k as f64))))
-                .collect();
+            let given = conf["emit"].as_array();
+            let all: Vec<f64> = match given {
+                Some(l) => l.iter().filter_map(Value::as_f64).collect(),
+                None => (1..steps).map(|k| k as f64).collect(),
+            };
+            m.emit = all.into_iter().map(|t| (t, state(t, &u(t)))).collect();
             state(steps as f64, &u(steps as f64))
         }
         None => state(0.0, &poisson(&points, &cells)),

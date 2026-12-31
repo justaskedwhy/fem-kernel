@@ -132,9 +132,18 @@ pub fn check_params(name: &str, params: &Value) -> Result<(), Vec<String>> {
             let own = table().root.pointer(&format!("{def}{own}"));
             let given = e.instance().as_str().unwrap_or_default();
             let now = own.and_then(|o| o["x-renamed"][given].as_str());
-            let now = now.map_or(String::new(), |n| {
-                format!("; \"{given}\" is called \"{n}\" now")
-            });
+            // Beside the `properties`: the same for the names of params.
+            let old = e
+                .instance()
+                .as_object()
+                .filter(|_| at.ends_with("/additionalProperties"));
+            let old = old.into_iter().flat_map(|o| o.keys());
+            let old = old.filter_map(|k| Some((k, own?["x-renamed"][k].as_str()?)));
+            let now = now.map(|n| (given, n));
+            let now = now.into_iter().chain(old.map(|(k, n)| (k.as_str(), n)));
+            let now: String = now
+                .map(|(k, n)| format!("; \"{k}\" is called \"{n}\" now"))
+                .collect();
             format!("{}: {}{now}", e.instance_path(), e)
         })
         .collect();

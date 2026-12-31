@@ -80,6 +80,19 @@ pub enum Handle {
     Factor(String, Arc<PxfObject>),
 }
 
+/// `[time]` as the services need it.
+#[derive(Clone, Debug)]
+pub struct Clock {
+    /// Its start, the only time of a problem without steps.
+    pub start: f64,
+    /// Its end.
+    pub end: f64,
+    /// False for a problem that is solved once.
+    pub runs: bool,
+    /// The module that replaces the solve, and so writes its own outputs.
+    pub solver: Option<fem_ids::ModuleId>,
+}
+
 /// Kernel state shared by the scheduler and the services.
 pub struct Engine {
     /// The runtime.
@@ -104,6 +117,8 @@ pub struct Engine {
     tasks: IdGen<TaskId>,
     /// Cores granted to the node that is running (D-091).
     grant: AtomicUsize,
+    /// The time of the run.
+    pub clock: std::sync::OnceLock<Clock>,
     /// `[nonlinear]` (D-128).
     pub nonlinear: std::sync::OnceLock<NewtonSettings>,
     /// Time unit of the run (vectors of rates).
@@ -141,6 +156,7 @@ impl Engine {
             histories: Mutex::new(BTreeMap::new()),
             tasks: IdGen::new(),
             grant: AtomicUsize::new(grant.max(1)),
+            clock: std::sync::OnceLock::new(),
             nonlinear: std::sync::OnceLock::new(),
             time_unit: Unit::ONE,
             emitted: Mutex::new(Vec::new()),

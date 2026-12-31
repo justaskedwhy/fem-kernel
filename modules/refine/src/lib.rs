@@ -13,8 +13,11 @@
 //! faces (D-078). That works for cells with straight sides (order 1).
 //!
 //! New points lie on the cells they come from, so a rough sphere stays
-//! rough however fine its cells. With `sphere` every point of a surface mesh
-//! is moved to the sphere, along the line through its centre.
+//! rough however fine its cells. With `sphere` the points of a surface mesh,
+//! or of the facets with a tag, are moved to the sphere (in 2D the circle),
+//! along the line through its centre, or to a cylinder around an axis. A
+//! point where finer cells meet the side of a coarser one stays in the
+//! middle of that side, where the kernel looks for it.
 
 // Module errors are ErrorObjects, the wire type (D-096).
 #![allow(clippy::result_large_err)]
@@ -35,35 +38,132 @@ pub struct Refine {
     sphere: Option<Sphere>,
 }
 
-/// The surface a mesh stands for.
-#[derive(Debug, Clone, Copy)]
+/// The round surface a mesh, or the tagged part of its boundary, stands for.
+#[derive(Debug, Clone)]
 struct Sphere {
     center: [f64; 3],
     radius: f64,
+    /// Of a cylinder: the direction of its axis, of length 1.
+    axis: Option<[f64; 3]>,
+    /// The facets on it; `None`: the cells themselves.
+    tag: Option<String>,
 }
+
+/// Points this far from the surface, as a share of the radius, are of
+/// another one.
+const ELSEWHERE: f64 = 0.6;
 
 impl Sphere {
     fn read(v: &Value) -> Res<Option<Sphere>> {
         if v.is_null() {
             return Ok(None);
         }
-        let mut center = [0.0; 3];
-        if !v["center"].is_null() {
-            let c = v["center"].as_array().filter(|c| c.len() == 3);
-            for (k, x) in center.iter_mut().enumerate() {
-                let c = c.and_then(|c| c[k].as_f64());
-                *x = c.ok_or_else(|| bad_param("sphere.center", "three numbers are required"))?;
+        let vector = |key: &str, least: usize| -> Res<Option<[f64; 3]>> {
+            if v[key].is_null() {
+                return Ok(None);
             }
-        }
+            let wrong = || {
+                let m = if least < 3 { "two or three" } else { "three" };
+                bad_param(
+                    &format!("sphere.{key}"),
+                    format!("{m} numbers are required"),
+                )
+            };
+            let c = v[key].as_array().filter(|c| (least..=3).contains(&c.len()));
+            let mut out = [0.0; 3];
+            for (x, c) in out.iter_mut().zip(c.ok_or_else(wrong)?) {
+                *x = c.as_f64().ok_or_else(wrong)?;
+            }
+            Ok(Some(out))
+        };
+        let center = vector("center", 2)?.unwrap_or_default();
+        let axis = match vector("axis", 3)? {
+            None => None,
+            Some(a) => {
+                let long = a.iter().map(|a| a * a).sum::<f64>().sqrt();
+                if long <= 0.0 {
+                    return Err(bad_param("sphere.axis", "has no direction"));
+                }
+                Some(a.map(|x| x / long))
+            }
+        };
         let radius = v["radius"].as_f64().filter(|r| *r > 0.0);
         let radius = radius.ok_or_else(|| bad_param("sphere.radius", "a positive number"))?;
-        Ok(Some(Sphere { center, radius }))
+        Ok(Some(Sphere {
+            center,
+            radius,
+            axis,
+            tag: v["tag"].as_str().map(str::to_string),
+        }))
     }
 
-    fn pull(&self, points: &mut [f64]) -> Res<()> {
-        for x in points.chunks_exact_mut(3) {
-            let d = [0, 1, 2].map(|k| x[k] - self.center[k]);
-            let r = d.iter().map(|d| d * d).sum::<f64>().sqrt();
+    fn name(&self, gdim: usize) -> &'static str {
+        match (gdim, self.axis) {
+            (_, Some(_)) => "cylinder",
+            (3, _) => "sphere",
+            _ => "circle",
+        }
+    }
+
+    /// The points of the grid that belong on the surface.
+    fn points(&self, g: &Grid) -> Res<Vec<bool>> {
+        let number = |k: &str| g.meta[k].as_u64().unwrap_or(0) as usize;
+        let (dim, gdim) = (number("dim"), number("gdim"));
+        if self.axis.is_some() && gdim < 3 {
+            let m =
+                format!("a cylinder is in 3D, and this mesh is in {gdim}D: a circle has no axis");
+            return Err(bad_param("sphere.axis", m));
+        }
+        let n = g.points.len() / 3;
+        let Some(tag) = &self.tag else {
+            if (dim, gdim) == (2, 3) {
+                return Ok(vec![true; n]);
+            }
+            let m = format!(
+                "the cells of this mesh are {dim}D in {gdim}D, so the {} is a part of the boundary: give its tag, as in {{ tag = \"{}\", radius = {} }}",
+                self.name(gdim),
+                tags(g).first().map_or("rim", String::as_str),
+                self.radius
+            );
+            return Err(bad_param("sphere", m));
+        };
+        let mut on = vec![false; n];
+        let mut any = false;
+        for b in &g.facets {
+            for (f, t) in b.conn.chunks(b.nodes).zip(b.tags.iter().flatten()) {
+                if tag_name(g, *t).as_deref() == Some(tag) {
+                    any = true;
+                    f.iter().for_each(|&p| on[p as usize] = true);
+                }
+            }
+        }
+        if !any {
+            let have = tags(g);
+            let m = match have.is_empty() {
+                true => format!("no facet has the tag \"{tag}\", and the mesh has no others"),
+                false => format!(
+                    "no facet has the tag \"{tag}\"; there are: {}",
+                    have.join(", ")
+                ),
+            };
+            return Err(bad_param("sphere.tag", m));
+        }
+        Ok(on)
+    }
+
+    /// From the centre, or the axis, to a point.
+    fn arm(&self, x: &[f64]) -> ([f64; 3], f64) {
+        let mut d = [0, 1, 2].map(|k| x[k] - self.center[k]);
+        if let Some(a) = &self.axis {
+            let along: f64 = (0..3).map(|k| d[k] * a[k]).sum();
+            d = [0, 1, 2].map(|k| d[k] - along * a[k]);
+        }
+        (d, d.iter().map(|d| d * d).sum::<f64>().sqrt())
+    }
+
+    fn pull(&self, points: &mut [f64], on: &[bool]) -> Res<()> {
+        for (x, _) in points.chunks_exact_mut(3).zip(on).filter(|p| *p.1) {
+            let (d, r) = self.arm(x);
             if r < 1e-6 * self.radius {
                 return Err(bad_param(
                     "sphere.center",
@@ -71,11 +171,54 @@ impl Sphere {
                 ));
             }
             for k in 0..3 {
-                x[k] = self.center[k] + d[k] * (self.radius / r);
+                x[k] += d[k] * (self.radius / r - 1.0);
             }
         }
         Ok(())
     }
+
+    /// Whether the tagged facets can be this surface: the numbers may be
+    /// those of another one, or in another unit.
+    fn check(&self, g: &Grid, on: &[bool]) -> Res<()> {
+        if self.tag.is_none() {
+            return Ok(());
+        }
+        let points = g.points.chunks_exact(3).zip(on).filter(|p| *p.1);
+        let r: Vec<f64> = points.map(|(x, _)| self.arm(x).1).collect();
+        let (low, high) = r
+            .iter()
+            .fold((f64::INFINITY, 0.0f64), |(a, b), r| (a.min(*r), b.max(*r)));
+        if low < (1.0 - ELSEWHERE) * self.radius || high > (1.0 + ELSEWHERE) * self.radius {
+            let m = format!(
+                "is {}, and the points of \"{}\" are {low:.3e} to {high:.3e} from the {}: give the numbers in the unit of the mesh, and a tag that is on the curved part alone",
+                self.radius,
+                self.tag.as_deref().unwrap_or_default(),
+                if self.axis.is_some() {
+                    "axis"
+                } else {
+                    "center"
+                }
+            );
+            return Err(bad_param("sphere.radius", m));
+        }
+        Ok(())
+    }
+}
+
+/// The name of a facet tag, or its number.
+fn tag_name(g: &Grid, t: i32) -> Option<String> {
+    let k = t.to_string();
+    let named = |m: &str| g.meta[m][&k].as_str().map(str::to_string);
+    named("facet_tag_names")
+        .or_else(|| named("tag_names"))
+        .or(Some(k.clone()))
+}
+
+/// The names of the facet tags of a grid.
+fn tags(g: &Grid) -> Vec<String> {
+    let all = g.facets.iter().flat_map(|b| b.tags.iter().flatten());
+    let all: std::collections::BTreeSet<i32> = all.copied().collect();
+    all.into_iter().filter_map(|t| tag_name(g, t)).collect()
 }
 
 fn unsupported(msg: String) -> ErrorObject {
@@ -427,7 +570,7 @@ fn refine(
     reg: &RefCellRegistry,
     chosen: Option<Vec<bool>>,
     stop: Stop<'_>,
-) -> Res<(Grid, Vec<i32>)> {
+) -> Res<(Grid, Vec<i32>, Option<Points>)> {
     let mut points = g.points.clone();
     let mut known = Points::new();
     let some = chosen.is_some() || g.meta["hanging_faces"] == json!(true);
@@ -472,6 +615,7 @@ fn refine(
             meta,
         },
         parent,
+        step.map(|_| known),
     ))
 }
 
@@ -512,14 +656,13 @@ impl Module for Refine {
             meta: m.meta().clone(),
         };
         if let Some(s) = &self.sphere {
-            if (&g.meta["dim"], &g.meta["gdim"]) != (&json!(2), &json!(3)) {
-                let m = format!(
-                    "is for a surface in space, and the cells of this mesh are {}D in {}D",
-                    g.meta["dim"], g.meta["gdim"]
-                );
-                return Err(bad_param("sphere", m));
+            let on = s.points(&g)?;
+            s.check(&g, &on)?;
+            // A mesh with hanging points comes from this module, which has
+            // moved the others already.
+            if g.meta["hanging_faces"] != json!(true) {
+                s.pull(&mut g.points, &on)?;
             }
-            s.pull(&mut g.points)?;
         }
         let coarse: usize = g.cells.iter().map(|b| b.conn.len() / b.nodes).sum();
         let mut parent: Vec<i32> = (0..coarse as i32).collect();
@@ -537,11 +680,16 @@ impl Module for Refine {
         };
         let levels = if marks.is_some() { 1 } else { self.levels };
         for _ in 0..levels {
-            let (finer, p) = refine(&g, &reg, marks.clone(), cx.stop())?;
+            let (finer, p, known) = refine(&g, &reg, marks.clone(), cx.stop())?;
             parent = p.iter().map(|&c| parent[c as usize]).collect();
             g = finer;
             if let Some(s) = &self.sphere {
-                s.pull(&mut g.points)?;
+                let mut on = s.points(&g)?;
+                let held = known.map(|k| local::hanging(&g, &reg, &k));
+                let held = held.unwrap_or_default();
+                held.iter().for_each(|(p, _)| on[*p as usize] = false);
+                s.pull(&mut g.points, &on)?;
+                local::hold(&mut g.points, &held);
             }
         }
         let list = |b: &[Block]| b.iter().map(|b| b.meta.clone()).collect::<Vec<_>>();
@@ -857,5 +1005,192 @@ mod tests {
         assert_eq!(on(0.8), [1, 2, 3]);
         assert_eq!(on(1.0), [0, 1, 2, 3]);
         assert!(!local::mark(&[0.0; 3], 0.5).contains(&true));
+    }
+
+    /// A mesh of one type of cells with tagged facets.
+    fn tagged(
+        cell: CellTypeId,
+        gdim: usize,
+        pts: &[[f64; 3]],
+        conn: Vec<i32>,
+        facet: CellTypeId,
+        facets: Vec<i32>,
+    ) -> Out {
+        let reg = RefCellRegistry::builtin();
+        let (c, f) = (reg.get(cell), reg.get(facet));
+        let (k, m) = (c.vertices.len(), f.vertices.len());
+        let n = facets.len() / m;
+        Out::new(
+            "Mesh",
+            json!({"dim": c.dim, "gdim": gdim, "node_ordering": "pxf-1",
+                "cell_blocks": [{"cell_type": c.name, "order": 1}],
+                "facet_blocks": [{"cell_type": f.name, "order": 1}],
+                "tag_names": {"5": "rim"}}),
+        )
+        .f64(
+            "points",
+            &[pts.len(), 3],
+            Some("m"),
+            pts.as_flattened().to_vec(),
+        )
+        .i32("blocks/0/connectivity", &[conn.len() / k, k], conn)
+        .i32("facets/0/connectivity", &[n, m], facets)
+        .i32("facets/0/tags", &[n], vec![5; n])
+    }
+
+    /// Eight triangles around (1, 0).
+    fn disc() -> Out {
+        let at = |i: i32| f64::from(i) * std::f64::consts::FRAC_PI_4;
+        let mut pts = vec![[1.0, 0.0, 0.0]];
+        pts.extend((0..8).map(|i| [1.0 + 2.0 * at(i).cos(), 2.0 * at(i).sin(), 0.0]));
+        let next = |i: i32| 1 + (i + 1) % 8;
+        let conn = (0..8).flat_map(|i| [0, 1 + i, next(i)]).collect();
+        let rim = (0..8).flat_map(|i| [1 + i, next(i)]).collect();
+        tagged(CellTypeId::TRI, 2, &pts, conn, CellTypeId::LINE, rim)
+    }
+
+    fn run(params: Value, inputs: Vec<(&'static str, Out)>) -> Res<Answer> {
+        Loaded::<Refine>::new(params)?.run("apply", json!({}), inputs)
+    }
+
+    /// The distance of the points on tagged facets from the z axis at `x`.
+    fn rim(m: &Obj<'_>, x: f64) -> Vec<f64> {
+        let pts = m.f64("points").unwrap();
+        let on = m.i32("facets/0/connectivity").unwrap().iter();
+        on.map(|&p| (pts[3 * p as usize] - x).hypot(pts[3 * p as usize + 1]))
+            .collect()
+    }
+
+    /// The octagon becomes a circle; without the param it stays one.
+    #[test]
+    fn a_tagged_boundary_moves_to_its_circle() {
+        let area = |sphere: Value| {
+            let a = run(
+                json!({"levels": 2, "sphere": sphere}),
+                vec![("mesh", disc())],
+            )
+            .unwrap();
+            let m = a.output("mesh");
+            let p = m.f64("points").unwrap();
+            let x = |v: i32, d: usize| p[3 * v as usize + d];
+            let of = |c: &[i32]| {
+                let e = |k: usize, d: usize| x(c[k], d) - x(c[0], d);
+                0.5 * (e(1, 0) * e(2, 1) - e(1, 1) * e(2, 0))
+            };
+            let sum: f64 = m
+                .i32("blocks/0/connectivity")
+                .unwrap()
+                .chunks(3)
+                .map(of)
+                .sum();
+            (sum, rim(&m, 1.0))
+        };
+        let polygon = |n: f64| 2.0 * n * (2.0 * std::f64::consts::PI / n).sin();
+        let (a, r) = area(json!({"tag": "rim", "radius": 2.0, "center": [1, 0]}));
+        assert!((a - polygon(32.0)).abs() < 1e-12, "{a}");
+        assert!(r.iter().all(|r| (r - 2.0).abs() < 1e-14), "{r:?}");
+        assert!((area(Value::Null).0 - polygon(8.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_wrong_circle_is_refused() {
+        for (sphere, words) in [
+            (
+                json!({"radius": 2.0}),
+                "give its tag, as in { tag = \"rim\"",
+            ),
+            (json!({"radius": 2.0, "tag": "hole"}), "there are: rim"),
+            (
+                json!({"radius": 2.0, "tag": "rim", "axis": [0, 0, 1]}),
+                "a circle has no axis",
+            ),
+            (
+                json!({"radius": 0.01, "tag": "rim", "center": [1, 0]}),
+                "in the unit of the mesh",
+            ),
+            (
+                json!({"radius": 2.0, "tag": "rim", "center": [1]}),
+                "two or three numbers",
+            ),
+        ] {
+            let e = run(json!({"sphere": sphere}), vec![("mesh", disc())]).unwrap_err();
+            assert!(e.message.contains(words), "{}", e.message);
+        }
+    }
+
+    /// Two cubes in a cylinder, one split first: where its new points meet
+    /// the sides of the other they stay in the middle, and move with the
+    /// next step.
+    #[test]
+    fn a_cylinder_keeps_the_points_that_hang() {
+        let r = 2f64.sqrt();
+        let at = |v: i32| {
+            [
+                f64::from(v & 1) * 2.0 - 1.0,
+                f64::from(v >> 1 & 1) * 2.0 - 1.0,
+                f64::from(v >> 2),
+            ]
+        };
+        let pts: Vec<[f64; 3]> = (0..12).map(at).collect();
+        let sides: [[i32; 4]; 4] = [[0, 1, 4, 5], [2, 3, 6, 7], [0, 2, 4, 6], [1, 3, 5, 7]];
+        let facets = [0, 4]
+            .iter()
+            .flat_map(|z| sides.as_flattened().iter().map(move |v| v + z));
+        let mesh = tagged(
+            CellTypeId::HEX,
+            3,
+            &pts,
+            (0..8).chain(4..12).collect(),
+            CellTypeId::QUAD,
+            facets.collect(),
+        );
+        let params =
+            json!({"theta": 1.0, "sphere": {"tag": "rim", "radius": r, "axis": [0, 0, 3]}});
+        let error = |e: Vec<f64>| {
+            Out::new("Field", json!({"location": "cell"})).f64("values", &[e.len()], Some("1"), e)
+        };
+        let a = run(
+            params.clone(),
+            vec![("mesh", mesh), ("indicator", error(vec![1.0, 0.0]))],
+        )
+        .unwrap();
+        let m = a.output("mesh");
+        assert_eq!(m.meta()["hanging_faces"], json!(true));
+        let p = m.f64("points").unwrap();
+        let on = m.i32("facets/0/connectivity").unwrap();
+        for (&v, r1) in on.iter().zip(rim(&m, 0.0)) {
+            let z = p[3 * v as usize + 2];
+            let corner = p[3 * v as usize].abs() > 0.1 && p[3 * v as usize + 1].abs() > 0.1;
+            let want = if z < 0.9 || corner { r } else { 1.0 };
+            assert!((r1 - want).abs() < 1e-14, "{r1} at z = {z}");
+        }
+        let n = m.shape("blocks/0/connectivity").unwrap()[0];
+        assert_eq!(n, 9);
+        let again = Out::new("Mesh", m.meta().clone())
+            .f64("points", &[p.len() / 3, 3], Some("m"), p.to_vec())
+            .i32(
+                "blocks/0/connectivity",
+                &[n, 8],
+                m.i32("blocks/0/connectivity").unwrap().to_vec(),
+            )
+            .i32("facets/0/connectivity", &[on.len() / 4, 4], on.to_vec())
+            .i32(
+                "facets/0/tags",
+                &[on.len() / 4],
+                m.i32("facets/0/tags").unwrap().to_vec(),
+            );
+        // Only the big cell now, whose neighbours are as fine then.
+        let conn = m.i32("blocks/0/connectivity").unwrap();
+        let big = |c: &[i32]| f64::from(u8::from(c.iter().any(|&v| p[3 * v as usize + 2] > 1.5)));
+        let e = conn.chunks(8).map(big).collect();
+        let b = run(params, vec![("mesh", again), ("indicator", error(e))]).unwrap();
+        let m = b.output("mesh");
+        assert_eq!(m.shape("blocks/0/connectivity").unwrap()[0], 16);
+        assert!(
+            rim(&m, 0.0).iter().all(|x| (x - r).abs() < 1e-14),
+            "{:?}",
+            rim(&m, 0.0)
+        );
+        assert_ne!(m.meta()["hanging_faces"], json!(true));
     }
 }

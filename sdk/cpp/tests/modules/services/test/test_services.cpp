@@ -105,6 +105,32 @@ FEM_TEST(terms_with_coefficients_of_the_module) {
     FEM_CHECK_ERROR(k.integrate(1.0, 1.0, {3.0}), codes::batch::type_mismatch);
 }
 
+FEM_TEST(the_step_of_the_readme_with_a_boundary_value) {
+    // Zero start, 1 and 3 at the ends: the solution goes to the line between them.
+    System s = systems::heat_1d(5);
+    const std::size_t n = s.size();
+    s.constraints[0] = [](double) { return 1.0; };
+    s.constraints[n - 1] = [](double t) { return std::min(3.0, 30.0 * t); };
+    Kernel k("readme", s);
+    const Run run = k.integrate(4.0, 0.05, std::vector<double>(n, 0.0));
+    std::vector<double> line(n);
+    for (std::size_t i = 0; i < n; ++i) line[i] = 1.0 + 2.0 * static_cast<double>(i) / static_cast<double>(n - 1);
+    near(run.u.back(), line, 1e-9);
+}
+
+FEM_TEST(wrong_sizes_and_numbers_are_refused) {
+    for (const char* mode : {"no_next", "nan_next", "nan_reject", "too_long"}) {
+        Kernel k(mode);
+        FEM_CHECK_ERROR(k.integrate(1.0, 0.1, {1.0}), codes::step::bad_status);
+    }
+    for (const char* mode : {"nan_metric", "inf_param"}) {
+        Kernel k(mode);
+        FEM_CHECK_ERROR(k.integrate(1.0, 0.1, {1.0}), codes::transport::bad_message);
+    }
+    Kernel k("no_time");
+    FEM_CHECK_ERROR(k.integrate(1.0, 0.1, {1.0}), codes::batch::type_mismatch);
+}
+
 FEM_TEST(the_newton_loop_of_the_kernel) {
     // u' + u^3 = 0 has the solution 1 / sqrt(1 + 2 t).
     System s = systems::scalar_decay(0.0);

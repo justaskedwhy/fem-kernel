@@ -16,7 +16,8 @@ public:
     //
     // in.u() is the solution, and in.v() its rate for equations of second order. Fill
     // out.u_new() (and v_new()). Never go past in.t_next_output().
-    // Return accept(), reject(dt_next) to try again with another size, or stop().
+    // Return accept({.dt_taken = , .dt_next = }) with the size the step had and the next one,
+    // reject(dt_next) to try again with another size, or stop().
     fem::StepResult step(fem::Ctx& ctx, const fem::time_integrator::StepIn& in,
                          fem::time_integrator::StepOut& out) override {
         const double t = in.t(), dt = std::min(in.dt(), in.t_next_output() - t);
@@ -34,7 +35,7 @@ public:
             const auto d = core.linalg.solve(lhs, rhs);
             core.vector.combine({{1.0, x}, {1.0, d}}, out.u_new());
         });
-        return fem::accept(in.dt(), dt);
+        return fem::accept({.dt_taken = dt, .dt_next = in.dt()});
     }
 };
 

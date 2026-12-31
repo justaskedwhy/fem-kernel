@@ -55,17 +55,33 @@ List what you use in the manifest, and call it:
 [requires.services]
 "core.assemble.combination" = "^1"
 "core.assemble.force" = "^1"
+"core.constraints.apply" = "^1"
 "core.linalg.solve" = "^1"
 "core.vector.combine" = "^1"
 ```
 
 ```python
-with ctx.batch() as b:
-    a = b.core.assemble.combination([(1 / dt, "M"), (1.0, "K")])
-    mass = b.core.assemble.combination([(1 / dt, "M")], mode="action", x=u)
-    rhs = b.core.vector.combine([(1.0, mass), (1.0, b.core.assemble.force(t + dt))])
-    b.core.linalg.solve(a, rhs, out=u_new)
+from fem_sdk import accept
+
+
+@mod.step
+def step(ctx, call):
+    t, dt, u = call.t, call.dt, call.state.u
+    x = ctx.core.constraints.apply(u, t + dt)  # u with the prescribed values of the new time
+    with ctx.batch() as b:
+        lhs = [(1 / dt, "M"), (1.0, "K")]
+        stiff = b.core.assemble.combination(lhs, mode="action", x=x)
+        mass = b.core.assemble.combination([(1 / dt, "M")], mode="action", x=u)
+        force = b.core.assemble.force(t + dt)
+        rhs = b.core.vector.combine([(-1.0, stiff), (1.0, mass), (1.0, force)])
+        d = b.core.linalg.solve(b.core.assemble.combination(lhs), rhs)
+        b.core.vector.combine([(1.0, x), (1.0, d)], out=call.out.u_new)
+    return accept(dt_taken=dt, dt_next=dt)
 ```
+
+This is a step of backward Euler. It solves for the change `d` and adds it to `x`, because the
+kernel's matrices and vectors give 0 for `d` where values are prescribed. A step that solves for
+`u_new` itself would put 0 there.
 
 Inside a batch, a result can go into the next call before it is there. The whole batch is
 one message, which matters when steps are short.

@@ -369,6 +369,12 @@ fn the_services_take_all_their_options() {
         "core.history.close",
         "core.memory.alloc",
         "core.log.message",
+        "core.assemble.jacobian",
+        "core.assemble.lumped",
+        "core.assemble.term",
+        "core.constraints.values",
+        "core.nonlinear.solve",
+        "core.output.emit",
     ];
     let more: String = more.map(|s| format!("\"{s}\" = \"^1\"\n")).concat();
     let p = Project::new().module("test.asks", "time_integrator", &(STEPS.to_string() + &more));

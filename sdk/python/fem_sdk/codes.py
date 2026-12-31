@@ -342,7 +342,7 @@ class space:
 
 
 class step:
-    #: Step result status not accepted, rejected or stop
+    #: Step result with a wrong status, dt_taken or dt_next
     bad_status = Code("step.bad_status", "invalid_output")
     #: A new solution has NaN or infinity in it; says who gave it first
     nonfinite = Code("step.nonfinite", "numerical")
@@ -427,6 +427,8 @@ class warnings:
     """Warning codes; a warning never stops a run."""
 
     class adapt:
+        #: The solution could not be moved to the next mesh of [adapt], whose solve starts from the initial values
+        first_guess = Code("adapt.first_guess", None)
         #: The meshes of [adapt] ran out before the error estimate was small enough
         tolerance = Code("adapt.tolerance", None)
 

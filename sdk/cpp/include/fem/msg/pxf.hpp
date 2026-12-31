@@ -575,6 +575,8 @@ struct TimeSystemMetaDensitiesItem {
 
 struct TimeSystemMetaFieldSplitItem {
     std::optional<std::int64_t> block_size{};
+    /// The polynomial degree of its element
+    std::optional<std::int64_t> degree{};
     std::string field{};
     std::int64_t size{};
     std::int64_t start{};
@@ -601,6 +603,8 @@ struct TimeSystemMetaForce {
 struct TimeSystemMeta {
     /// Point orders, highest first; order 0 is the linear stiffness
     std::vector<TimeSystemMetaAtomsItem> atoms{};
+    /// The kinds of cell in the mesh, such as tri or quad
+    std::optional<std::vector<std::string>> cell_types{};
     /// Only M, C and K: M u'' + C u' + K u = F(t, u)
     bool classical{};
     /// How many unknowns have a prescribed value, and whether these values change in time

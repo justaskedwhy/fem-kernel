@@ -10,9 +10,14 @@
 #[path = "../../bdf/src/system.rs"]
 mod system;
 
-use fem_module_rt::{Cx, Module, Out, Reply, Res, bad_param, codes, fail};
+use fem_module_rt::{Cx, ErrorCode, Module, Out, Reply, Res, bad_param, codes, fail};
 use serde_json::{Value, json};
-use system::{Newton, Past, Step, System, axpy, constrain, near, norm, solve};
+use system::{Newton, Past, Settled, Step, System, Times, axpy, constrain, norm, solve};
+
+/// Larger steps than this scheme takes make the solution blow up.
+const CONDITIONAL: ErrorCode = ErrorCode("fem.ref.newmark.conditionally_stable");
+/// The lumped mass costs the order of the elements.
+const LUMPED: ErrorCode = ErrorCode("fem.ref.newmark.lumped_order");
 
 /// The module.
 #[derive(Debug)]
@@ -26,7 +31,7 @@ pub struct Newmark {
     system: System,
     /// Lumped mass, once it was needed.
     mass: Option<Vec<f64>>,
-    near: f64,
+    times: Times,
 }
 
 impl Default for Newmark {
@@ -40,7 +45,7 @@ impl Default for Newmark {
             newton: Newton::read(&Value::Null),
             system: System::default(),
             mass: None,
-            near: 0.0,
+            times: Times::default(),
         }
     }
 }
@@ -77,7 +82,7 @@ impl Newmark {
     }
 
     fn step(&mut self, cx: &Cx<'_>) -> Res<Reply> {
-        let s = Step::read(cx, self.exact, self.near)?;
+        let s = Step::read(cx, self.exact, &self.times)?;
         let (dt, t1) = (s.dt, s.t + s.dt);
         let u = cx.input("state")?.f64("values")?;
         let v = cx.input("state[1]")?.f64("values")?;
@@ -90,7 +95,11 @@ impl Newmark {
             // Velocity Verlet, the one-step form of central differences.
             let half = axpy(v, 0.5 * dt, &a);
             let u1 = constrain(cx, &axpy(u, dt, &half), t1, 0)?;
-            let a1 = self.acceleration(cx, t1, &u1, &half)?;
+            // C takes the velocity at t1, as the last acceleration predicts
+            // it. That at the half step would make the scheme one of first
+            // order in the damping.
+            let ahead = axpy(&half, 0.5 * dt, &a);
+            let a1 = self.acceleration(cx, t1, &u1, &ahead)?;
             let v1 = constrain(cx, &axpy(&half, 0.5 * dt, &a1), t1, 1)?;
             (u1, v1, a1)
         } else {
@@ -104,6 +113,7 @@ impl Newmark {
                 (axpy(&vp, g, &a1), a1)
             };
             let mut done = false;
+            let mut settled = Settled::default();
             for _ in 0..self.newton.max {
                 cx.stop().check()?;
                 let (v1, a1) = rates(&x);
@@ -112,11 +122,10 @@ impl Newmark {
                 let m = sys.matrix(cx, [1.0, g / b, 1.0 / b], t1, &x)?;
                 let d = solve(cx, &m, &r)?;
                 x = axpy(&x, -1.0, &d);
-                let size = norm(&d);
-                if !size.is_finite() {
+                if !norm(&d).is_finite() {
                     break;
                 }
-                done = !sys.nonlinear || size <= self.newton.rtol * norm(&x);
+                done = !sys.nonlinear || settled.after(sys, self.newton.rtol, &d, &x);
                 if done {
                     break;
                 }
@@ -137,9 +146,54 @@ impl Newmark {
             ));
         }
         past.push(cx, &a1, t1, 1)?;
-        Ok(s.accept(s.wanted)
+        Ok(s.accept(self.times.next(cx, &s)?)
             .output("state_new", Out::vector(u1))
             .output("state_new[1]", Out::vector(v1)))
+    }
+}
+
+impl Newmark {
+    /// The name of the scheme, and what the user should know about it.
+    fn about(&self, system: &Value) -> Reply {
+        let (b, g) = (self.beta, self.gamma);
+        if !self.explicit {
+            let method = match (b, g) {
+                (0.25, 0.5) => "Newmark, average acceleration".into(),
+                _ => format!("Newmark, beta = {b}, gamma = {g}"),
+            };
+            let reply = Reply::new().value("method", method);
+            // beta = 0.3025 and gamma = 0.6 are not to be one bit apart.
+            if b >= 0.5 * g * (1.0 - 1e-12) {
+                return reply;
+            }
+            let m = format!(
+                "beta = {b} is less than gamma / 2 = {}: the scheme is stable only below a certain step, which the smallest cell sets; beta = {} is stable for every step",
+                0.5 * g,
+                0.25 * (0.5 + g) * (0.5 + g)
+            );
+            return reply.warning(CONDITIONAL, m);
+        }
+        let reply = Reply::new().value("method", "central differences");
+        let list = |k: &str| system[k].as_array().cloned().unwrap_or_default();
+        let tensor = ["line", "quad", "hex"];
+        let mut cells = list("cell_types").into_iter();
+        let others = cells.any(|c| c.as_str().is_some_and(|c| !tensor.contains(&c)));
+        let split = list("field_split");
+        let degree = |f: &Value| f["degree"].as_u64().unwrap_or(0);
+        let top = split.iter().max_by_key(|f| degree(f));
+        match top.map(|f| (degree(f), f["field"].as_str().unwrap_or_default())) {
+            Some((p, f)) if p > 2 || (p == 2 && others) => {
+                let of = match p {
+                    2 => "degree 2 on cells other than quads and hexes",
+                    _ => "degree 3 and more",
+                };
+                let m = format!(
+                    "{f} has degree {p}: the lumped mass limits the order to about 2 with {of}, so smaller cells gain less than they should; take method = \"newmark\", or degree 1"
+                );
+                reply.warning(LUMPED, m)
+            }
+            _ => reply,
+        }
     }
 }
 
@@ -158,6 +212,12 @@ impl Module for Newmark {
                 "must be positive; for beta = 0 use method = \"central_difference\"",
             ));
         }
+        if self.gamma.is_nan() || self.gamma < 0.5 {
+            return Err(bad_param(
+                "gamma",
+                "must be at least 0.5: with less the solution grows without bound for every step",
+            ));
+        }
         self.lumping = match p["lumping"].as_str() {
             None | Some("hrz") => "hrz",
             Some("row_sum") => "row_sum",
@@ -173,14 +233,14 @@ impl Module for Newmark {
             "init" => {
                 self.system = System::read(cx.input("system")?)?;
                 self.mass = None;
-                self.near = near(cx);
+                self.times = Times::read(cx);
                 if self.system.ops[2].is_none() {
                     return Err(fail(
                         codes::PLAN_TIME_SYSTEM,
                         "newmark solves equations with a second time derivative",
                     ));
                 }
-                Ok(Reply::new())
+                Ok(self.about(cx.input("system")?.meta()))
             }
             "step" => self.step(cx),
             _ => Err(fem_module_rt::no_operation(operation)),
@@ -229,6 +289,80 @@ mod tests {
         }
     }
 
+    #[test]
+    fn both_methods_have_order_two_with_damping() {
+        // `u'' + c u' + 9 u = 0`, and a C that couples the masses.
+        for p in methods() {
+            for c in [vec![vec![0.6]], vec![vec![4.0, -2.0], vec![-2.0, 4.0]]] {
+                let n = c.len();
+                let eye = |x: f64| -> Vec<Vec<f64>> {
+                    let one = |i| (0..n).map(|j| if i == j { x } else { 0.0 }).collect();
+                    (0..n).map(one).collect()
+                };
+                let make = || Dense {
+                    ops: [("M", eye(1.0)), ("K", eye(9.0)), ("C", c.clone())]
+                        .map(|(n, m)| (n.to_string(), m))
+                        .into(),
+                    ..Dense::default()
+                };
+                let end = |dt: f64| {
+                    let mut u0 = vec![0.0; n];
+                    u0[0] = 1.0;
+                    let states = vec![u0, vec![0.0; n]];
+                    let r = make().integrate::<Newmark>(p.clone(), states, 1.0, dt);
+                    r.unwrap().0[0][0]
+                };
+                let (a, b, c) = (end(0.02), end(0.01), end(0.005));
+                let rate = ((a - b) / (b - c)).log2();
+                assert!((rate - 2.0).abs() < 0.1, "{p}, {n}: {rate}");
+            }
+        }
+    }
+
+    #[test]
+    fn params_that_are_not_stable() {
+        let e = Loaded::<Newmark>::new(json!({"gamma": 0.4})).unwrap_err();
+        assert!(e.message.contains("at least 0.5"), "{e:?}");
+        let note = |p: Value, system: Value| {
+            let mut m = Loaded::<Newmark>::new(p).unwrap();
+            let mut meta = json!({"atoms": [{"order": 2, "matrix": "M"}], "densities": [],
+                "max_order": 2, "classical": true});
+            let more = system.as_object().cloned().unwrap_or_default();
+            meta.as_object_mut().expect("an object").extend(more);
+            let r = m.run(
+                "init",
+                json!({}),
+                vec![("system", Out::new("TimeSystem", meta))],
+            );
+            let r = r.unwrap().json;
+            r["warnings"][0]["message"]
+                .as_str()
+                .unwrap_or("")
+                .to_string()
+        };
+        let small = json!({"beta": 0.2, "gamma": 0.5});
+        assert!(note(small, json!({})).contains("stable only below a certain step"));
+        assert_eq!(note(json!({"beta": 0.3025, "gamma": 0.6}), json!({})), "");
+        let field = |degree: u64, cell: &str| {
+            json!({"cell_types": [cell],
+            "field_split": [{"field": "u", "start": 0, "size": 4, "degree": degree}]})
+        };
+        for (degree, cell, warns) in [
+            (1, "tri", false),
+            (2, "tri", true),
+            (2, "quad", false),
+            (3, "quad", true),
+        ] {
+            let m = note(methods()[1].clone(), field(degree, cell));
+            assert_eq!(
+                m.contains("limits the order to about 2"),
+                warns,
+                "{degree} {cell}: {m}"
+            );
+            assert_eq!(note(json!({}), field(degree, cell)), "");
+        }
+    }
+
     fn energy(u: &[Vec<f64>]) -> f64 {
         let (x, v) = (&u[0], &u[1]);
         0.5 * (2.0 * v[0] * v[0] + v[1] * v[1])
@@ -262,6 +396,7 @@ mod tests {
         s.integrate::<Newmark>(methods()[1].clone(), u0, 1.0, 0.1)
             .unwrap();
         assert_eq!(s.solves, 0);
+        assert_eq!(s.history["acceleration"].len(), 1);
         assert_eq!(s.history.len(), 1);
     }
 

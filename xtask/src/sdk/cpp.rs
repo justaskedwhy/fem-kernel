@@ -931,6 +931,7 @@ fn output(o: &mut String, op: &Operation, p: &Port, known: &BTreeSet<&str>) {
     if !p.object {
         let t = match p.types[0].as_str() {
             "FileList" => "std::vector<std::string>",
+            "string" => "std::string",
             _ => "std::map<std::string, double>",
         };
         writeln!(o, "    void {n}(const {t}& v) {{ Out::value({q}, v); }}").unwrap();

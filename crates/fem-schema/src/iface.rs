@@ -41,7 +41,14 @@ descriptors!(
 
 /// Port types that are plain JSON or kernel handles in the run frame, not
 /// PXF objects with a schema in `schemas/pxf/`.
-pub const NON_PXF_TYPES: &[&str] = &["Params", "ObjRef", "StepResult", "FileList", "Scalars"];
+pub const NON_PXF_TYPES: &[&str] = &[
+    "Params",
+    "ObjRef",
+    "StepResult",
+    "FileList",
+    "Scalars",
+    "string",
+];
 
 fn all() -> &'static BTreeMap<&'static str, Interface> {
     static ALL: OnceLock<BTreeMap<&'static str, Interface>> = OnceLock::new();

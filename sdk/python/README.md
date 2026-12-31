@@ -117,10 +117,13 @@ One step per call; the answer is `accept`, `reject` or `stop`:
 ```python
 @mod.step
 def step(ctx, call):
+    dt = min(call.dt, call.t_next_output - call.t)  # land on output times
     ...
-    ok, dt_next = control(call.dt, error)  # helpers.PI(order=2)
-    return accept(dt_next) if ok else reject(dt_next)
+    ok, dt_next = control(dt, error)  # helpers.PI(order=2)
+    return accept(dt_taken=dt, dt_next=dt_next) if ok else reject(dt_next)
 ```
+
+`dt_taken` is the size the step had, `call.dt` or less, and `dt_next` the one to try next.
 
 `fem_sdk.helpers` has step-size controllers, error norms and a retry loop.
 `examples/backward_euler` is an adaptive integrator with all of it, `examples/newmark` one of

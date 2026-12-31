@@ -10,6 +10,10 @@ use fem_space::{CellMap, FunctionSpace};
 use super::*;
 use crate::system::FieldSpace;
 
+/// How far outside of its old cell, in sizes of a cell, a new point may lie:
+/// a transform may move the points of a curved boundary out to it.
+const MOVED: f64 = 0.5;
+
 /// An error per cell, and that of the whole.
 struct Estimate {
     cells: Vec<f64>,
@@ -159,9 +163,8 @@ impl Run {
             let mut first = 0;
             for (f, from) in s.fields.iter().zip(&spaces) {
                 let n = from.num_dofs();
-                let v = f
-                    .space
-                    .transfer_mapped(ctx, from, &old[first..first + n], &map);
+                let v = &old[first..first + n];
+                let v = f.space.transfer_near(ctx, from, v, &map, MOVED);
                 let v = v.map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
                 u[f.range()].copy_from_slice(&v);
                 first += n;
@@ -170,8 +173,18 @@ impl Run {
         });
         match moved {
             Ok(u) => sys.apply_constraints(&u, t, 0, false).map(Some),
-            // It is only a first guess: an element without points of its own
-            // starts from the initial values as on the first mesh.
+            // It is only a first guess: without it the solve starts from the
+            // initial values, as on the first mesh.
+            Err(e) if e.code.as_str() == codes::SPACE_CELL_MAP.as_str() => {
+                let m = format!(
+                    "the solve on this mesh starts from the initial values, because the solution on the last mesh could not be moved to it: {}",
+                    e.message
+                );
+                let w = ErrorObject::new(warnings::ADAPT_FIRST_GUESS, m);
+                self.host.warn(w.with_stage("mesh_transform").with_hint("the answer is the same when the solver converges, after more iterations; a nonlinear problem may not converge"));
+                Ok(None)
+            }
+            // An element without points of its own.
             Err(e) => {
                 tracing::info!(target: "plan", "the solution is not moved to the new mesh: {}", e.message);
                 Ok(None)

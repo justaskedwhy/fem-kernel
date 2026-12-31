@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import gc
+import math
 import os
 import signal
 import sys
@@ -487,9 +488,10 @@ def _models(type_name: str) -> dict[str, Any]:
     return import_module(f".msg.{type_name}", __package__).OPERATIONS
 
 
-def accept(dt_next: float | None = None, dt_taken: float | None = None) -> StepResult:
-    """The step is good. ``dt_next``: the size to try next; ``dt_taken``: the size
-    used, when it is not the one asked for (D-101)."""
+def accept(*, dt_taken: float, dt_next: float) -> StepResult:
+    """The step is good. ``dt_taken``: the size the step had, ``call.dt`` or less;
+    ``dt_next``: the size to try next. Both by name, because one in the place of the
+    other gives a wrong time without a word (D-101)."""
     return _step("accepted", dt_next=dt_next, dt_taken=dt_taken)
 
 
@@ -498,13 +500,18 @@ def reject(dt_next: float, reason: str | None = None) -> StepResult:
     return _step("rejected", dt_next=dt_next, reason=reason)
 
 
-def stop(reason: str | None = None) -> StepResult:
-    """End the run here, as wanted (a steady state, an event)."""
-    return _step("stop", reason=reason)
+def stop(reason: str | None = None, *, dt_taken: float | None = None) -> StepResult:
+    """End the run here, as wanted (a steady state, an event). With a new state,
+    ``dt_taken`` is the size its step had, when that is not ``call.dt``. Without one
+    the run ends at the state that the step began with."""
+    return _step("stop", reason=reason, dt_taken=dt_taken)
 
 
 def _step(status: Any, reason: str | None = None, **numbers: float | None) -> StepResult:
     given: dict[str, Any] = {k: float(v) for k, v in numbers.items() if v is not None}
+    for name, v in given.items():
+        if not (math.isfinite(v) and (v > 0 or (status == "stop" and v == 0))):
+            raise FemError(codes.step.bad_status, f"{name} = {v}: give a size above zero")
     if reason is not None:
         given["reason"] = reason
     return StepResult(status=status, **given)

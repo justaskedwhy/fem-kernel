@@ -12,7 +12,7 @@ mod system;
 use fem_module_rt::{Cx, Module, Out, Reply, Res, bad_param, codes, fail};
 use fem_units::Unit;
 use serde_json::{Value, json};
-use system::{Newton, Past, Step, System, axpy, constrain, near, norm, solve, vector};
+use system::{Newton, Past, Settled, Step, System, Times, axpy, constrain, norm, solve, vector};
 
 /// Largest growth of a step; BDF2 is stable up to 1 + sqrt(2).
 const GROW: f64 = 2.0;
@@ -28,7 +28,7 @@ pub struct Bdf {
     atol_unit: Option<Unit>,
     newton: Newton,
     system: System,
-    near: f64,
+    times: Times,
 }
 
 /// The step over the one before, which began at `before`. The two are the
@@ -45,7 +45,7 @@ fn ratio(s: &Step, before: f64) -> f64 {
 impl Default for Bdf {
     fn default() -> Bdf {
         Bdf {
-            order: 1,
+            order: 2,
             adaptive: false,
             exact: true,
             rtol: 1e-4,
@@ -53,7 +53,7 @@ impl Default for Bdf {
             atol_unit: None,
             newton: Newton::read(&Value::Null),
             system: System::default(),
-            near: 0.0,
+            times: Times::default(),
         }
     }
 }
@@ -65,7 +65,7 @@ fn bdf2(w: f64) -> (f64, f64, f64) {
 
 impl Bdf {
     fn step(&self, cx: &Cx<'_>) -> Res<Reply> {
-        let s = Step::read(cx, self.exact, self.near)?;
+        let s = Step::read(cx, self.exact, &self.times)?;
         let (dt, t1) = (s.dt, s.t + s.dt);
         let sys = &self.system;
         let u = cx.input("state")?.f64("values")?;
@@ -127,6 +127,7 @@ impl Bdf {
         // M (a0 x + base) / dt + K x - F(t1, x) = 0.
         let mut x = constrain(cx, &guess, t1, 0)?;
         let mut done = false;
+        let mut settled = Settled::default();
         for _ in 0..self.newton.max {
             cx.stop().check()?;
             let rate: Vec<f64> = x
@@ -138,11 +139,10 @@ impl Bdf {
             let a = sys.matrix(cx, [1.0, a0 / dt, 0.0], t1, &x)?;
             let d = solve(cx, &a, &r)?;
             x = axpy(&x, -1.0, &d);
-            let size = norm(&d);
-            if !size.is_finite() {
+            if !norm(&d).is_finite() {
                 break;
             }
-            done = !sys.nonlinear || size <= self.newton.rtol * norm(&x);
+            done = !sys.nonlinear || settled.after(sys, self.newton.rtol, &d, &x);
             if done {
                 break;
             }
@@ -172,6 +172,9 @@ impl Bdf {
         if keep > 0 {
             past.push(cx, u, s.t, keep)?;
         }
+        if !self.adaptive {
+            next = self.times.next(cx, &s)?;
+        }
         Ok(s.accept(next).output("state_new", Out::vector(x)))
     }
 }
@@ -179,8 +182,8 @@ impl Bdf {
 impl Module for Bdf {
     fn configure(&mut self, p: &Value) -> Res<()> {
         self.order = match p["order"].as_u64() {
-            None | Some(1) => 1,
-            Some(2) => 2,
+            Some(1) => 1,
+            None | Some(2) => 2,
             Some(k) => return Err(bad_param("order", format!("{k}: bdf supports 1 and 2"))),
         };
         self.adaptive = p["adaptive"] == true;
@@ -188,6 +191,12 @@ impl Module for Bdf {
         self.rtol = p["rtol"].as_f64().unwrap_or(self.rtol);
         self.newton = Newton::read(p);
         match &p["atol"] {
+            Value::Null if self.adaptive => {
+                return Err(bad_param(
+                    "atol",
+                    "adaptive = true needs it: the error of a step that is always allowed, in the unit of the field, such as atol = 1e-3 for a temperature in K. With rtol alone the steps would shrink to nothing where the solution is near zero",
+                ));
+            }
             Value::Null => {}
             Value::String(s) => {
                 let bad = || bad_param("atol", format!("{s:?} is not a value such as \"1e-3 K\""));
@@ -211,7 +220,7 @@ impl Module for Bdf {
             "init" => {
                 let o = cx.input("system")?;
                 self.system = System::read(o)?;
-                self.near = near(cx);
+                self.times = Times::read(cx);
                 if self.system.ops[1].is_none() || self.system.ops[2].is_some() {
                     return Err(fail(
                         codes::PLAN_TIME_SYSTEM,
@@ -230,7 +239,14 @@ impl Module for Bdf {
                         }
                     }
                 }
-                Ok(Reply::new())
+                let mut method = match self.order {
+                    1 => "backward Euler".to_string(),
+                    k => format!("BDF{k}"),
+                };
+                if self.adaptive {
+                    method += ", adaptive";
+                }
+                Ok(Reply::new().value("method", method))
             }
             "step" => self.step(cx),
             _ => Err(fem_module_rt::no_operation(operation)),
@@ -335,12 +351,15 @@ mod tests {
         s.integrate::<Bdf>(p, vec![vec![1.0, 1.0]], 1.0, 0.1)
             .unwrap();
         assert_eq!(s.solves, 10);
+        assert_eq!(s.history["bdf"].len(), 1);
         assert_eq!(s.history.len(), 1);
     }
 
     #[test]
     fn atol_has_the_unit_of_the_field() {
         assert!(Loaded::<Bdf>::new(json!({"atol": "small"})).is_err());
+        let e = Loaded::<Bdf>::new(json!({"adaptive": true})).unwrap_err();
+        assert!(e.message.contains("atol = 1e-3"), "{e:?}");
         let p = json!({"adaptive": true, "atol": "1e-3 K"});
         let mut m = Loaded::<Bdf>::new(p).unwrap();
         let system = |u: &str| {
@@ -364,6 +383,73 @@ mod tests {
         let p = json!({"t": 0.0, "dt": 0.1, "t_next_output": 1.0, "t_end": 1.0});
         let e = s.step(&mut m, p, &[vec![1.0]]);
         assert_eq!(e.unwrap_err().code.as_str(), "runtime.cancelled");
+    }
+
+    /// `u' = f(t)` with a term that Newton cannot solve in one interval of
+    /// time when the step is above `limit`.
+    fn bump(limit: f64) -> Dense {
+        Dense {
+            ops: [("M".to_string(), vec![vec![1.0]])].into(),
+            // With a slope of the wrong sign Newton runs away where the
+            // term is larger than M / dt.
+            rest: Some(Box::new(move |t, u| match (0.35..0.45).contains(&t) {
+                true => (vec![u[0] / limit], vec![vec![-1.0 / limit]]),
+                false => (vec![0.0], vec![vec![0.0]]),
+            })),
+            ..Dense::default()
+        }
+    }
+
+    #[test]
+    fn a_fixed_step_comes_back_to_dt0_on_its_grid() {
+        for order in [1, 2] {
+            let mut s = bump(0.02);
+            let p = json!({"order": order, "max_newton": 60});
+            let (_, n, rejected) = s.integrate::<Bdf>(p, vec![vec![1.0]], 2.0, 0.1).unwrap();
+            assert!(rejected > 0, "{order}");
+            let least = s.taken.iter().fold(1.0, |a: f64, b| a.min(*b));
+            assert!(least < 0.03, "{:?}", s.taken);
+            // The last ten are those of a run without a rejection.
+            let end = &s.taken[n - 10..];
+            assert!(end.iter().all(|d| (d - 0.1).abs() < 1e-12), "{:?}", s.taken);
+            let mut t = 0.0;
+            for d in &s.taken {
+                if (d - 0.1).abs() < 1e-12 {
+                    let k: f64 = t / 0.1;
+                    assert!((k - k.round()).abs() < 1e-9, "a step of dt0 from {t}");
+                }
+                t += d;
+            }
+        }
+    }
+
+    #[test]
+    fn newton_looks_at_every_field() {
+        // Two fields 1e12 apart: 1 is all that the norm of both sees.
+        let make = || Dense {
+            ops: [("M".to_string(), vec![vec![1.0, 0.0], vec![0.0, 1.0]])].into(),
+            rest: Some(Box::new(|_, u| {
+                let v = u[1] * 1e6;
+                (
+                    vec![0.0, v * v * 1e-6],
+                    vec![vec![0.0, 0.0], vec![0.0, 2.0 * v]],
+                )
+            })),
+            fields: vec![(0, 1), (1, 1)],
+            ..Dense::default()
+        };
+        let p = json!({"order": 1});
+        let u0 = vec![vec![1e6, 1e-6]];
+        let (u, ..) = make().integrate::<Bdf>(p, u0, 1.0, 1.0).unwrap();
+        // w + w^2 = 1 for w = 1e6 u.
+        let w = (5f64.sqrt() - 1.0) / 2.0;
+        assert!((u[0][1] * 1e6 / w - 1.0).abs() < 1e-9, "{u:?}");
+        // A field that stays zero does not keep the others going for ever.
+        let u0 = vec![vec![1e6, 0.0]];
+        assert_eq!(
+            make().integrate::<Bdf>(json!({}), u0, 1.0, 0.5).unwrap().1,
+            2
+        );
     }
 
     #[test]

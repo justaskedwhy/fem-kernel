@@ -131,7 +131,8 @@
       "properties": {
         "path": { "type": "string", "description": "Relative to the run folder" },
         "step": { "type": "integer", "minimum": 0 },
-        "t": { "type": "number" },
+        "t": { "type": "number", "description": "The time of the solution in it" },
+        "t_requested": { "type": "number", "description": "The output time asked for, when no step ended on it: `t` is then that of the nearest step" },
         "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "modules_tested": { "type": "boolean", "description": "As that of the run" }
       },

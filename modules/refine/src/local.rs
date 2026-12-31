@@ -220,3 +220,43 @@ fn centres(
         }
     }
 }
+
+/// The points in the middle of an edge or a face of a cell, with its
+/// vertices: finer cells meet a coarser one there.
+pub fn hanging(g: &Grid, reg: &RefCellRegistry, known: &Points) -> Vec<(i32, Vec<i32>)> {
+    let mut out = HashMap::new();
+    for b in &g.cells {
+        let hex = b.cell == CellTypeId::HEX;
+        for i in 0..b.conn.len() / b.nodes {
+            let faces = if hex { parts(b, reg, i, 2) } else { Vec::new() };
+            for e in parts(b, reg, i, 1).into_iter().chain(faces) {
+                let w = vec![64 / e.len() as u8; e.len()];
+                if let Some(p) = known.get(&key(&e, &w)) {
+                    out.insert(*p, e);
+                }
+            }
+        }
+    }
+    let mut out: Vec<_> = out.into_iter().collect();
+    out.sort_unstable();
+    out
+}
+
+/// Puts these points back in the middle after their vertices moved, which
+/// may be such points themselves.
+pub fn hold(points: &mut [f64], hanging: &[(i32, Vec<i32>)]) {
+    for _ in 0..hanging.len() {
+        let mut moved = false;
+        for (p, v) in hanging {
+            for d in 0..3 {
+                let sum: f64 = v.iter().map(|&n| points[3 * n as usize + d]).sum();
+                let (new, at) = (sum / v.len() as f64, 3 * *p as usize + d);
+                moved |= (new - points[at]).abs() > 1e-14 * new.abs();
+                points[at] = new;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+}

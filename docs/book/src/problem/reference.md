@@ -155,7 +155,7 @@ Solves again and again, with smaller cells where a postprocessor finds the error
 | `max_cells` | whole number | | Stop when the mesh has this many cells |
 | `indicator` | text | | The postprocessor whose indicator counts, by the last part of its id. Needed when several give one |
 | `field` | text | | The field whose error counts. Needed when there are several |
-| `refine` | [Slot](#slot) | | The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out |
+| `refine` | [Slot](#slot) | | The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out, whose new points lie on the sides of the old cells: splitting does not improve a curved boundary, unless its param sphere says which circle, cylinder or sphere it is |
 
 ## SlotOptional
 
@@ -477,7 +477,7 @@ Runs the problem at several levels and checks how fast an error falls.
 | Key | Value | Default | |
 |---|---|---|---|
 | `quantity` (required) | text | | error.l2 or error.grad; .&lt;field> picks a field |
-| `vary` (required) | `"mesh.refine"`, `"time.dt0"`, `"adapt"` | | What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt] |
+| `vary` (required) | `"mesh.refine"`, `"time.dt0"`, `"adapt"` | | What changes from level to level. mesh.refine: every cell is split, which does not improve a curved boundary, because new points lie on the sides of the old cells: a disc of 8 triangles stays an octagon. Make finer meshes with Gmsh, use a curved mesh, or give the param sphere of fem.ref.refine. time.dt0: the time step is halved. adapt: the meshes of [adapt] |
 | `levels` | whole number | `4` | How many levels to run, the problem as written first. Not with vary = "adapt", where [adapt] says it |
 | `skip` | whole number | `0` | How many of the first levels the rate leaves out, where the mesh is still too coarse to show it |
 | `rate` (required) | [Rate](#rate) | | The order to find |

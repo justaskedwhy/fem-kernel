@@ -514,6 +514,16 @@ impl Element for ModuleElement {
         Ok(())
     }
 
+    fn tabulate_once(
+        &self,
+        pts: &[[f64; 3]],
+        nderiv: u8,
+        out: &mut BasisTable,
+    ) -> fem_space::Result<()> {
+        *out = self.call_tabulate(pts, nderiv)?;
+        Ok(())
+    }
+
     fn evaluates(&self) -> bool {
         self.has_evaluate()
     }

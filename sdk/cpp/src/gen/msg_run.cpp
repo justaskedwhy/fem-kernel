@@ -153,13 +153,14 @@ json Note::to_json() const {
 }
 
 Output Output::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"hash", "modules_tested", "path", "step", "t"}, true);
+    const Fields f(j, at, {"hash", "modules_tested", "path", "step", "t", "t_requested"}, true);
     Output o;
     f.maybe("hash", o.hash, [](const json& j, const std::string& at) { return get_text(j, at, "^[0-9a-f]{64}$"); });
     f.maybe("modules_tested", o.modules_tested, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.need("path", o.path, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("step", o.step, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("t", o.t, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("t_requested", o.t_requested, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     return o;
 }
 
@@ -170,6 +171,7 @@ json Output::to_json() const {
     put(o, "path", path);
     put(o, "step", step);
     put(o, "t", t);
+    put(o, "t_requested", t_requested);
     return o;
 }
 

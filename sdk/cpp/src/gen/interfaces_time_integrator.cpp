@@ -10,7 +10,7 @@ const InterfaceSpec& spec() {
         "time_integrator",
         "time_integrator/1.0",
         {
-            {"init", true, {{"system", "TimeSystem", false, false, true}}, {}, {{"t0", "number"}, {"t_end", "number"}}},
+            {"init", true, {{"system", "TimeSystem", false, false, true}}, {{"method", "string", false, true, false}}, {{"dt0", "number"}, {"t0", "number"}, {"t_end", "number"}}},
             {"step", true, {{"state", "Vector", true, false, true}}, {{"result", "StepResult", false, false, false}, {"state_new", "Vector", true, false, true}}, {{"dt", "number"}, {"t", "number"}, {"t_end", "number"}, {"t_next_output", "number"}}},
         }};
     return s;

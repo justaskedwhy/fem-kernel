@@ -19,6 +19,7 @@ struct AssembleForceOptions {
 
 /// The rare arguments of `assemble.lumped`.
 struct AssembleLumpedOptions {
+    /// row_sum (default): the sum of each row, which may be zero or negative for higher orders. hrz: the diagonal, scaled to the mass of each cell; it is positive for every order, and accurate for degree 1, and degree 2 on quads
     std::optional<std::string> method{};
 };
 
@@ -32,11 +33,15 @@ struct AssembleMatrixOptions {
 /// The rare arguments of `assemble.term`.
 struct AssembleTermOptions {
     std::map<std::string, Arg> coefficients{};
+    /// The time to take the coefficients at. Required when one of them depends on it
+    std::optional<double> t{};
 };
 
 /// The rare arguments of `assemble.term_vector`.
 struct AssembleTermVectorOptions {
     std::map<std::string, Arg> coefficients{};
+    /// The time to take the coefficients at. Required when one of them depends on it
+    std::optional<double> t{};
 };
 
 /// The rare arguments of `constraints.apply`.
@@ -120,12 +125,14 @@ struct MemoryAllocOptions {
 
 /// The rare arguments of `nonlinear.solve`.
 struct NonlinearSolveOptions {
+    /// true: a solve that runs out of iterations gives its last vector, with converged = false, for a module that retries with a smaller step. Without it that is the error nonlinear.not_converged
+    std::optional<bool> allow_failure{};
     std::optional<double> atol{};
     /// What the step knows already, such as -M u_old / dt; without it zero
     Arg b{};
     std::optional<std::int64_t> jacobian_every{};
     std::optional<bool> line_search{};
-    std::optional<std::int64_t> max_iters{};
+    std::optional<std::int64_t> max_iterations{};
     std::optional<double> rtol{};
     /// linalg slot name, default "default" (D-103, D-118)
     std::optional<std::string> slot{};
@@ -175,6 +182,7 @@ public:
     }
 
     /// The force F(t, u) of M u'' + C u' + K u = F(t, u), to add to the right-hand side with +1: all terms that are in no matrix. These are the external loads and sources, minus the nonlinear internal forces (of a Neo-Hookean material, say), and every other term with t in it.
+    ///   t: The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]
     typename C::template result<Vector> force(std::optional<double> t = {}, const Arg& u = {}, const AssembleForceOptions& o = {}) const {
         const detail::Uncounted sdk;
         Request r("core.assemble.force");
@@ -183,6 +191,7 @@ public:
     }
 
     /// The tangent -dF/du of M u'' + C u' + K u = F(t, u), F being core.assemble.force: the stiffness of the nonlinear terms, so add it to K. A matrix, or its action on v, as a matrix.
+    ///   t: The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]
     typename C::template result<CsrMatrix> jacobian(const Arg& u, std::optional<double> t = {}) const {
         const detail::Uncounted sdk;
         Request r("core.assemble.jacobian");
@@ -191,6 +200,7 @@ public:
     }
 
     /// The tangent -dF/du of M u'' + C u' + K u = F(t, u), F being core.assemble.force: the stiffness of the nonlinear terms, so add it to K. A matrix, or its action on v, as a vector.
+    ///   t: The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]
     typename C::template result<Vector> jacobian_action(const Arg& u, const Arg& v, std::optional<double> t = {}) const {
         const detail::Uncounted sdk;
         Request r("core.assemble.jacobian");
@@ -218,7 +228,7 @@ public:
     typename C::template result<CsrMatrix> term(const std::string& term, const AssembleTermOptions& o = {}) const {
         const detail::Uncounted sdk;
         Request r("core.assemble.term");
-        r.add("term", term).add("coefficients", o.coefficients).add("out", std::string("matrix"));
+        r.add("term", term).add("coefficients", o.coefficients).add("t", o.t).add("out", std::string("matrix"));
         return c_->template call<CsrMatrix>(r);
     }
 
@@ -226,7 +236,7 @@ public:
     typename C::template result<Vector> term_vector(const std::string& term, const AssembleTermVectorOptions& o = {}) const {
         const detail::Uncounted sdk;
         Request r("core.assemble.term");
-        r.add("term", term).add("coefficients", o.coefficients).add("out", std::string("vector"));
+        r.add("term", term).add("coefficients", o.coefficients).add("t", o.t).add("out", std::string("vector"));
         return c_->template call<Vector>(r);
     }
 
@@ -269,6 +279,7 @@ public:
     explicit ConstraintsServices(C& c) : c_(&c) {}
 
     /// Write constraint values at t into a vector, or zeros (homogeneous) for a Newton increment.
+    ///   t: The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time], unless homogeneous
     typename C::template result<Vector> apply(const Arg& x, std::optional<double> t = {}, const OutArg& out = {}, const ConstraintsApplyOptions& o = {}) const {
         const detail::Uncounted sdk;
         Request r("core.constraints.apply");
@@ -277,6 +288,7 @@ public:
     }
 
     /// Values of the constrained dofs at t; derivative order 0, 1 or 2.
+    ///   t: The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]
     typename C::template result<Vector> values(std::optional<double> t = {}, std::optional<std::int64_t> derivative = {}) const {
         const detail::Uncounted sdk;
         Request r("core.constraints.values");
@@ -484,10 +496,11 @@ public:
     explicit NonlinearServices(C& c) : c_(&c) {}
 
     /// Newton loop kept in the kernel: residual, Jacobian, linear solve, update.
+    ///   t: The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]
     typename C::template result<Vector> solve(const Arg& u, std::optional<double> t = {}, const OutArg& out = {}, const NonlinearSolveOptions& o = {}) const {
         const detail::Uncounted sdk;
         Request r("core.nonlinear.solve");
-        r.add("u", u).add("t", t).add(out).add("atol", o.atol).add("b", o.b).add("jacobian_every", o.jacobian_every).add("line_search", o.line_search).add("max_iters", o.max_iters).add("rtol", o.rtol).add("slot", o.slot).add("terms", o.terms);
+        r.add("u", u).add("t", t).add(out).add("allow_failure", o.allow_failure).add("atol", o.atol).add("b", o.b).add("jacobian_every", o.jacobian_every).add("line_search", o.line_search).add("max_iterations", o.max_iterations).add("rtol", o.rtol).add("slot", o.slot).add("terms", o.terms);
         return c_->template call<Vector>(r);
     }
 
@@ -502,6 +515,7 @@ public:
     explicit OutputServices(C& c) : c_(&c) {}
 
     /// Hand the state at t to postprocessors and writers (monolithic modules and spans only, D-101).
+    ///   t: Inside [time], and later than that of the call before
     typename C::template result<void> emit(double t, const Arg& u) const {
         const detail::Uncounted sdk;
         Request r("core.output.emit");

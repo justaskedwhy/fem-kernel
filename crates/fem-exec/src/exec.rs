@@ -37,7 +37,7 @@ use self::build::Build;
 use self::outputs::{Due, Written};
 use self::solve::{Loads, TimeLoop};
 use self::stages::{NodeRuns, Running};
-use crate::engine::{Engine, LinalgSlot, Newton, Res, store_err};
+use crate::engine::{Clock, Engine, LinalgSlot, Newton, Res, store_err};
 use crate::expect::{ExpectResult, Level};
 use crate::sched::{Flow, Scheduler};
 use crate::system::System;
@@ -69,6 +69,8 @@ struct Kept {
     field: Option<usize>,
     t: f64,
     step: u64,
+    /// The output time it stands for, when it is not `t`.
+    asked: Option<f64>,
     id: ObjectId,
 }
 
@@ -490,6 +492,16 @@ fn begin(
         }
     }
     let _ = eng.nonlinear.set(nonlinear);
+    let start = problem.doc.time.as_ref().and_then(|x| x.start.clone());
+    // Its unit was checked by the plan.
+    let start = start.and_then(|q| ucx.time(&q, "time.start", &mut Diags::default()));
+    let start = start.map_or(0.0, |x| x.0);
+    let _ = eng.clock.set(Clock {
+        start,
+        end: times.as_ref().map_or(start, |t| t.end),
+        runs: times.is_some(),
+        solver: pipe.solver().map(|s| s.slot.record.id.clone()),
+    });
     let _ = eng.shared.set(shared);
     {
         let mut g = eng.linalg.lock().unwrap_or_else(|e| e.into_inner());
@@ -1178,6 +1190,7 @@ impl Run {
             .map(|k| OutputRecord {
                 name: k.name.clone(),
                 t: k.t,
+                asked: k.asked,
                 step: k.step,
                 hash: self
                     .eng
@@ -1273,6 +1286,13 @@ impl Run {
             .iter()
             .map(|s| json!({"key": s.key, "value": s.value, "source": s.source.name()}))
             .collect();
+        let record = |o: &OutputRecord| {
+            let mut v = json!({"path": format!("results.h5#/objects/{}", o.name), "step": o.step, "t": o.t, "hash": o.hash, "modules_tested": tested});
+            if let Some(t) = o.asked {
+                v["t_requested"] = json!(t);
+            }
+            v
+        };
         let mut rec = self.record_start();
         let rest = json!({
             "finished": rfc3339(),
@@ -1286,7 +1306,7 @@ impl Run {
             "modules": modules,
             "calls": calls,
             "steps": self.steps,
-            "outputs": outputs.iter().map(|o| json!({"path": format!("results.h5#/objects/{}", o.name), "step": o.step, "t": o.t, "hash": o.hash, "modules_tested": tested})).collect::<Vec<_>>(),
+            "outputs": outputs.iter().map(record).collect::<Vec<_>>(),
             "memory": {"budget": budget, "peak": peak, "spilled": spilled},
             "expect": self.expect_results.iter().map(ExpectResult::to_json).collect::<Vec<_>>(),
             "warnings": warns,
