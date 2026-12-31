@@ -856,6 +856,10 @@ fn module_elements_and_operators_back_the_kernel_plugs() {
     let reg = fem_mesh::RefCellRegistry::builtin();
     let (quad, _, _) = reg.resolve("quad").unwrap();
     let quad = reg.get(quad).clone();
+    // It answers with order 1 whatever the call asks for.
+    let e = ModuleElement::new(host.clone(), q1, quad.clone(), 2).unwrap_err();
+    assert_eq!(e.code.as_str(), "host.port_type", "{e:?}");
+    assert!(e.message.contains("order 1"), "{}", e.message);
     let el = ModuleElement::new(host.clone(), q1, quad.clone(), 1).unwrap();
     assert_eq!(el.ndofs(), 4);
     let lag = fem_space::Lagrange::on(quad, 1).unwrap();

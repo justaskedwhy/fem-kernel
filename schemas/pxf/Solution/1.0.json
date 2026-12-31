@@ -33,7 +33,7 @@
         ],
         "required": true,
         "unit": "required",
-        "description": "The unknowns of one field, numbered as its DofMap says. Vector fields are interleaved: u_x and u_y of the first place, then of the second"
+        "description": "The unknowns of one field, numbered as its DofMap says. Vector fields are interleaved: u_x and u_y of the first node, then of the second"
       }
     ]
   }

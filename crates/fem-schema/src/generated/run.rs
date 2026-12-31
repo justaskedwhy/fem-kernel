@@ -404,6 +404,13 @@ pub struct Output {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub hash: ::std::option::Option<OutputHash>,
+    #[doc = "As that of the run"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub modules_tested: ::std::option::Option<bool>,
     #[doc = "Relative to the run folder"]
     pub path: ::std::string::String,
     #[serde(
@@ -418,13 +425,6 @@ pub struct Output {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub t: ::std::option::Option<f64>,
-    #[doc = "As that of the run"]
-    #[serde(
-        default,
-        deserialize_with = "::json_serde::deserialize_some",
-        skip_serializing_if = "::std::option::Option::is_none"
-    )]
-    pub validated: ::std::option::Option<bool>,
 }
 #[doc = "`OutputHash`"]
 #[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -531,9 +531,23 @@ pub struct RunRecord {
     pub memory: ::std::option::Option<RunRecordMemory>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub modules: ::std::vec::Vec<ModuleUse>,
+    #[doc = "Every module that took part has passed fem conform. false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub modules_tested: ::std::option::Option<bool>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub outputs: ::std::vec::Vec<Output>,
     pub problem: RunRecordProblem,
+    #[doc = "Which checks of the results were on: --validate"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub result_checks: ::std::option::Option<RunRecordResultChecks>,
     #[doc = "<timestamp>_<hash>, the run folder's name"]
     pub run_id: ::std::string::String,
     pub run_version: ::std::num::NonZeroU64,
@@ -556,13 +570,6 @@ pub struct RunRecord {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub steps: ::std::option::Option<u64>,
-    #[doc = "false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)"]
-    #[serde(
-        default,
-        deserialize_with = "::json_serde::deserialize_some",
-        skip_serializing_if = "::std::option::Option::is_none"
-    )]
-    pub validated: ::std::option::Option<bool>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<Note>,
 }
@@ -726,6 +733,61 @@ impl<'de> ::serde::Deserialize<'de> for RunRecordProblemHash {
             .map_err(|e: self::error::ConversionError| {
                 <D::Error as ::serde::de::Error>::custom(e.to_string())
             })
+    }
+}
+#[doc = "Which checks of the results were on: --validate"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum RunRecordResultChecks {
+    #[serde(rename = "off")]
+    Off,
+    #[serde(rename = "basic")]
+    Basic,
+    #[serde(rename = "strict")]
+    Strict,
+}
+impl ::std::convert::TryFrom<&str> for RunRecordResultChecks {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RunRecordResultChecks {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for RunRecordResultChecks {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Off => f.write_str("off"),
+            Self::Basic => f.write_str("basic"),
+            Self::Strict => f.write_str("strict"),
+        }
+    }
+}
+impl ::std::str::FromStr for RunRecordResultChecks {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "off" => Ok(Self::Off),
+            "basic" => Ok(Self::Basic),
+            "strict" => Ok(Self::Strict),
+            _ => Err("invalid value".into()),
+        }
     }
 }
 #[doc = "Maps onto the exit codes 0, 1, 2, 3, 4, 130 and 5 (D-092)"]

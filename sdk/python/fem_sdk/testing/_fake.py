@@ -237,7 +237,8 @@ class FakeKernel:
             raise ValueError(f"the system has {s.size} dofs, u0 has {len(state[0])}")
         self.call("init", t0=float(t0), t_end=float(t_end), system=self._time_system(s))
         exact = (self.module.manifest.capabilities or {}).get("output") == "exact"
-        tol = 1e-12 * max(1.0, abs(t_end - t0))
+        # As in the kernel: times closer than this are the same time.
+        tol = 1e-12 * abs(t_end - t0) + 4 * 2.0**-52 * max(abs(t0), abs(t_end))
         times = sorted(x for x in outputs if t0 < x < t_end - tol)
         run = Run([float(t0)], [state[0]], [state])
         t, dt, refused = float(t0), float(dt0), 0
@@ -669,7 +670,7 @@ class FakeKernel:
             "constraints": {"constrained": len(s.constraints), "time_varying": varying},
         }
         if s.rhs is not None:
-            meta["rhs"] = {"nonlinear": s.jacobian is not None}
+            meta["force"] = {"nonlinear": s.jacobian is not None}
         return pxf.BY_TYPE["TimeSystem"](meta=meta)
 
     def _fold(self, a: np.ndarray) -> np.ndarray:
@@ -691,7 +692,7 @@ class FakeKernel:
         return ops[op]
 
     def _core_assemble_matrix(
-        self, op: Any, t: float = 0.0, constraints: str = "fold", u: Any = None
+        self, op: Any, t: float = 0.0, constraints: str = "homogeneous", u: Any = None
     ) -> Any:
         a = self._matrix(op)
         return a if constraints == "none" else self._fold(a)
@@ -707,7 +708,9 @@ class FakeKernel:
     def _core_assemble_action(self, op: Any, x: Any, scale: float = 1.0) -> Any:
         return self._fold(scale * (self._matrix(op) @ x))
 
-    def _core_assemble_force(self, t: float = 0.0, u: Any = None, constraints: str = "fold") -> Any:
+    def _core_assemble_force(
+        self, t: float = 0.0, u: Any = None, constraints: str = "homogeneous"
+    ) -> Any:
         s = self._system()
         at = np.zeros(s.size) if u is None else u
         r = np.zeros(s.size) if s.rhs is None else np.asarray(s.rhs(t, at), float).reshape(-1)

@@ -5,10 +5,15 @@
   "description": "What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083). Extraction table: extraction/matrices and extraction/cell; tensor: extraction/dir/<d>, one matrix per knot span of direction d, and extraction/span, each cell's span per direction. The schema checks the header's meta; x-pxf lists the arrays.",
   "type": "object",
   "required": [
+    "num_nodes",
     "num_dofs",
     "block_size"
   ],
   "properties": {
+    "num_nodes": {
+      "type": "integer",
+      "minimum": 0
+    },
     "num_dofs": {
       "type": "integer",
       "minimum": 0
@@ -36,10 +41,17 @@
   "x-pxf": {
     "type": "SpaceParts",
     "version": "1.0",
-    "symbols": {},
+    "symbols": {
+      "N": "/num_nodes"
+    },
+    "renamed": {
+      "cell_dofs": "cell_nodes",
+      "dofs": "nodes",
+      "dof_coords": "node_coords"
+    },
     "arrays": [
       {
-        "path": "cell_dofs",
+        "path": "cell_nodes",
         "dtype": "i32",
         "shape": [
           "C",
@@ -57,10 +69,10 @@
         ],
         "required": false,
         "unit": "index",
-        "offsets_into": "dofs"
+        "offsets_into": "nodes"
       },
       {
-        "path": "dofs",
+        "path": "nodes",
         "dtype": "i32",
         "shape": [
           "K"
@@ -70,7 +82,7 @@
         "index_of": "N"
       },
       {
-        "path": "dof_coords",
+        "path": "node_coords",
         "dtype": "f64",
         "shape": [
           "N",

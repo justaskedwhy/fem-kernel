@@ -74,13 +74,20 @@ pub struct FileSource {
 const HDF5: [u8; 8] = *b"\x89HDF\r\n\x1a\n";
 
 impl FileSource {
-    /// Reads the header of a file; `units` are those the problem gives.
+    /// Reads the header of a file; `units` and `location` are those the
+    /// problem gives.
     pub fn read(
         &self,
         file: &str,
         dataset: Option<&str>,
         units: Option<Unit>,
+        location: Option<String>,
     ) -> Result<FileValues, String> {
+        let asked = location.as_deref().map(|l| match l {
+            "node" => Place::Nodes,
+            "cell" => Place::Cells,
+            _ => Place::Dofs,
+        });
         let path = self.dir.join(file);
         let mut label = file.to_string();
         if let Some(d) = dataset {
@@ -118,6 +125,17 @@ impl FileSource {
         } else {
             let (h, a) = bin::head(&path).map_err(e)?;
             (place_of(&h)?, Source::Bin, values_of(a)?)
+        };
+        let place = match (place, asked) {
+            (p, None) => p,
+            (Place::ByCount, Some(a)) => a,
+            (p, Some(a)) if p == a => p,
+            _ => {
+                return Err(format!(
+                    "{label} says itself what its rows belong to, and it is not location = {:?}; leave location out",
+                    location.unwrap_or_default()
+                ));
+            }
         };
         let (len, unit) = (meta.len(), meta.unit);
         let unit = match (unit, units) {

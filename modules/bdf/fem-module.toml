@@ -33,7 +33,7 @@ library = "libfem_ref_bdf.dylib"
 "core.vector.norm" = "^1"
 
 [capabilities]
-accepts = { max_order = 1, densities = false, nonlinear_rhs = true, time_varying_constraints = true }
+accepts = { max_order = 1, densities = false, nonlinear_force = true, time_varying_constraints = true }
 adaptive_dt = true
 output = "exact"
 
@@ -65,7 +65,7 @@ default = 1e-6
 oneOf = [{ type = "number", minimum = 0 }, { type = "string" }]
 
 [parameters.properties.output]
-description = "exact: shorten steps to end on output times; grid: let the kernel interpolate or snap"
+description = "exact: shorten steps to end on output times; grid: let the kernel interpolate or take the nearest step"
 default = "exact"
 type = "string"
 enum = ["exact", "grid"]

@@ -39,7 +39,7 @@ impl PartialEq for DofMap {
         self.cells == o.cells
             && self.num_nodes == o.num_nodes
             && self.block_size == o.block_size
-            && self.dof_coords() == o.dof_coords()
+            && self.node_coords() == o.node_coords()
     }
 }
 
@@ -57,7 +57,7 @@ impl DofMap {
             Some(a) => {
                 if a.dtype() != DType::F64 || a.shape() != [num_nodes, 3] {
                     return Err(SpaceError::Pxf(fem_pxf::PxfError::Shape {
-                        path: "dof_coords".into(),
+                        path: "node_coords".into(),
                         message: format!(
                             "{:?} {:?} for {num_nodes} nodes (want f64 ({num_nodes}, 3))",
                             a.dtype(),
@@ -82,7 +82,17 @@ impl DofMap {
     pub fn from_pxf(obj: &PxfObject, alloc: &Allocator) -> Result<DofMap> {
         let of = |key: &str| obj.meta()[key].as_u64().unwrap_or(0) as usize;
         let block = of("block_size").max(1);
-        let cells = match (obj.get("cell_dofs"), obj.get("offsets"), obj.get("dofs")) {
+        let (nodes, dofs) = (of("num_nodes"), of("num_dofs"));
+        if nodes * block != dofs {
+            return Err(SpaceError::Pxf(fem_pxf::PxfError::Schema {
+                schema: "DofMap/1.0".into(),
+                message: format!(
+                    "num_dofs is {dofs}, but {nodes} nodes (num_nodes) with {block} unknowns each (block_size) have {}",
+                    nodes * block
+                ),
+            }));
+        }
+        let cells = match (obj.get("cell_nodes"), obj.get("offsets"), obj.get("nodes")) {
             (Some(a), _, _) => {
                 let (c, l) = (a.shape()[0], a.shape()[1]);
                 let offsets: Vec<i64> = (0..=c).map(|k| (k * l) as i64).collect();
@@ -92,13 +102,18 @@ impl DofMap {
             (None, Some(o), Some(d)) => Csr::from_arrays(o.clone(), d.clone())?,
             _ => {
                 return Err(SpaceError::Pxf(fem_pxf::PxfError::Shape {
-                    path: "cell_dofs".into(),
-                    message: "a dof map has cell_dofs, or offsets and dofs".into(),
+                    path: "cell_nodes".into(),
+                    message: match obj.get("cell_dofs") {
+                        Some(_) => {
+                            "cell_dofs is called cell_nodes: it holds the nodes of each cell".into()
+                        }
+                        None => "a dof map has cell_nodes, or offsets and nodes".into(),
+                    },
                 }));
             }
         };
-        let coords = obj.get("dof_coords").cloned();
-        DofMap::from_arrays(cells, of("num_dofs") / block, block, coords)
+        let coords = obj.get("node_coords").cloned();
+        DofMap::from_arrays(cells, nodes, block, coords)
     }
 
     /// A map from plain vectors, copied into segments from `alloc`
@@ -168,14 +183,14 @@ impl DofMap {
     }
 
     /// Physical coordinates of each node (nodal spaces).
-    pub fn dof_coords(&self) -> Option<&[[f64; 3]]> {
+    pub fn node_coords(&self) -> Option<&[[f64; 3]]> {
         self.coords.as_ref().map(|(_, r)| {
             bytemuck::cast_slice::<f64, [f64; 3]>(r.as_slice::<f64>().expect("f64 array"))
         })
     }
 
     /// The node coordinates array, to share with a module.
-    pub fn dof_coords_array(&self) -> Option<&PxfArray> {
+    pub fn node_coords_array(&self) -> Option<&PxfArray> {
         self.coords.as_ref().map(|(a, _)| a)
     }
 
@@ -190,11 +205,11 @@ impl DofMap {
     }
 
     /// The map as a `DofMap/1.0` object (node numbers; `block_size` in the
-    /// meta). Uniform cells give `cell_dofs (C, L)`, mixed ones CSR. The
-    /// cell table's segments are shared, not copied; `dof_coords` (one row
-    /// per dof) is a copy when the block size is above 1.
+    /// meta). Uniform cells give `cell_nodes (C, L)`, mixed ones CSR. The
+    /// cell table's segments are shared, not copied; `node_coords` has one row per
+    /// node.
     pub fn to_pxf(&self, alloc: &Allocator, length_unit: Unit) -> Result<PxfObject> {
-        let meta = json!({"num_dofs": self.num_dofs(), "block_size": self.block_size});
+        let meta = json!({"num_nodes": self.num_nodes, "num_dofs": self.num_dofs(), "block_size": self.block_size});
         let c = self.num_cells();
         let o = self.offsets();
         let lens: Vec<i64> = o.windows(2).map(|w| w[1] - w[0]).collect();
@@ -203,30 +218,21 @@ impl DofMap {
         let (off, tgt) = self.cells.arrays();
         if uniform {
             let l = lens.first().copied().unwrap_or(0) as usize;
-            arrays.insert(ArrayPath::new("cell_dofs")?, tgt.reshaped(&[c, l])?);
+            arrays.insert(ArrayPath::new("cell_nodes")?, tgt.reshaped(&[c, l])?);
         } else {
             arrays.insert(ArrayPath::new("offsets")?, off.clone());
-            arrays.insert(ArrayPath::new("dofs")?, tgt.clone());
+            arrays.insert(ArrayPath::new("nodes")?, tgt.clone());
         }
-        if let Some(x) = self.dof_coords() {
-            let a = if self.block_size == 1
-                && self
-                    .coords
-                    .as_ref()
-                    .is_some_and(|(a, _)| a.unit() == Some(length_unit))
-            {
-                self.coords.as_ref().expect("some").0.clone()
-            } else {
-                // One row per dof: each node's point repeated for its components.
-                let flat: Vec<f64> = x
-                    .iter()
-                    .flat_map(|p| std::iter::repeat_n(p, self.block_size))
-                    .flatten()
-                    .copied()
-                    .collect();
-                PxfArray::from_slice(alloc, false, &[flat.len() / 3, 3], Some(length_unit), &flat)?
+        if let Some(x) = self.node_coords() {
+            let own = self.coords.as_ref().map(|(a, _)| a);
+            let a = match own.filter(|a| a.unit() == Some(length_unit)) {
+                Some(a) => a.clone(),
+                None => {
+                    let shape = [x.len(), 3];
+                    PxfArray::from_slice(alloc, false, &shape, Some(length_unit), x.as_flattened())?
+                }
             };
-            arrays.insert(ArrayPath::new("dof_coords")?, a);
+            arrays.insert(ArrayPath::new("node_coords")?, a);
         }
         Ok(PxfObject::assemble(
             fem_pxf::Header::new(types::DofMap::SCHEMA, meta),
@@ -242,7 +248,7 @@ pub(crate) struct NodeMap {
     pub(crate) cell_nodes: Vec<i32>,
     pub(crate) num_nodes: usize,
     pub(crate) block_size: usize,
-    pub(crate) dof_coords: Option<Vec<[f64; 3]>>,
+    pub(crate) node_coords: Option<Vec<[f64; 3]>>,
 }
 
 impl NodeMap {
@@ -386,7 +392,7 @@ impl SpaceBuilder for DefaultSpace {
         let num_nodes = next as usize;
         if num_nodes > i32::MAX as usize {
             return Err(SpaceError::Pxf(fem_pxf::PxfError::IndexOverflow {
-                path: "cell_dofs".into(),
+                path: "cell_nodes".into(),
                 count: num_nodes as u64,
             }));
         }
@@ -441,13 +447,13 @@ impl SpaceBuilder for DefaultSpace {
             cell_nodes,
             num_nodes,
             block_size: bs,
-            dof_coords: None,
+            node_coords: None,
         };
         // Coordinates of nodal dofs (needed for hanging constraints and
         // handed to modules).
         let geom = NodeGeometry::with(&mesh, elems)?;
         if elems.iter().all(|e| e.functionals().is_some()) {
-            dm.dof_coords = Some(node_coords(&dm, elems, &geom, &starts)?);
+            dm.node_coords = Some(node_coords(&dm, elems, &geom, &starts)?);
         }
         let mut cons = Constraints::new();
         let h1 = elems.iter().all(|e| e.spec().continuity == "H1");
@@ -478,7 +484,7 @@ impl SpaceBuilder for DefaultSpace {
             &dm.cell_nodes,
             dm.num_nodes,
             dm.block_size,
-            dm.dof_coords.as_deref(),
+            dm.node_coords.as_deref(),
             Some(mesh.length_unit()),
         )?;
         Ok(SpaceParts {
@@ -535,7 +541,7 @@ fn hanging(
     if hang.is_empty() {
         return Ok(());
     }
-    let coords = dm.dof_coords.as_ref().ok_or_else(|| {
+    let coords = dm.node_coords.as_ref().ok_or_else(|| {
         SpaceError::NoFunctionals("hanging-node constraints need nodal dof coordinates".into())
     })?;
     let e2v = topo.connectivity(ctx, 1, 0)?;
@@ -613,7 +619,7 @@ fn hanging_faces(
     if hang.is_empty() {
         return Ok(());
     }
-    let coords = dm.dof_coords.as_ref().ok_or_else(|| {
+    let coords = dm.node_coords.as_ref().ok_or_else(|| {
         SpaceError::NoFunctionals("hanging-face constraints need nodal dof coordinates".into())
     })?;
     let f2v = topo.connectivity(ctx, 2, 0)?;
@@ -817,12 +823,12 @@ fn apply_renumber(dm: &mut NodeMap, cons: &mut Constraints, new_of_old: &[i32]) 
     for nd in dm.cell_nodes.iter_mut() {
         *nd = new_of_old[*nd as usize];
     }
-    if let Some(x) = &dm.dof_coords {
+    if let Some(x) = &dm.node_coords {
         let mut y = vec![[0.0; 3]; x.len()];
         for (old, p) in x.iter().enumerate() {
             y[new_of_old[old] as usize] = *p;
         }
-        dm.dof_coords = Some(y);
+        dm.node_coords = Some(y);
     }
     let bs = dm.block_size as i32;
     let map = |d: i32| new_of_old[(d / bs) as usize] * bs + d % bs;

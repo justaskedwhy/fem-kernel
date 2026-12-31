@@ -94,6 +94,6 @@ levels = 4
 rate = { value = 3.0, tol = 0.1 }
 
 [expect.convergence.h1]
-quantity = "error.h1"
+quantity = "error.grad"
 rate = { value = 2.0, tol = 0.1 }
 ```

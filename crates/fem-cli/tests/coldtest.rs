@@ -249,10 +249,10 @@ fn the_estimated_error_is_near_the_true_one() {
     let e15 = with(
         &e15[..e15.find("[expect.convergence").unwrap()],
         "[expect.exact]",
-        "[expect]\n\"error.h1\" = { value = 0.0, atol = 1.0 }\n[expect.exact]",
+        "[expect]\n\"error.grad\" = { value = 0.0, atol = 1.0 }\n[expect.exact]",
     );
     // The L2 norm of the gradient of the exact solution, which makes the
-    // estimate, relative to it, an error in the units of `error.h1`.
+    // estimate, relative to it, an error in the units of `error.grad`.
     let whole = 1.355;
     for (name, file, degree) in [
         ("p1", "tri.msh", 1),
@@ -722,7 +722,7 @@ fn an_element_module_is_named_in_the_space() {
 /// load is held (B21), solve nothing.
 #[test]
 fn a_time_step_that_starts_at_the_solution_is_done() {
-    let takes = "[capabilities]\naccepts = { max_order = 1, nonlinear_rhs = true }\n\
+    let takes = "[capabilities]\naccepts = { max_order = 1, nonlinear_force = true }\n\
                  output = \"grid\"\n[parameters.properties.newton]\ntype = \"boolean\"\n\
                  [requires.services]\n\"core.assemble.action\" = \"^1\"\n\"core.nonlinear.solve\" = \"^1\"\n";
     let p = Project::new().module("test.newton", "time_integrator", takes);

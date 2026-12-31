@@ -114,11 +114,13 @@ A code without a category takes the one of the error that caused it.
 | `mesh.array` | `invalid_input` | Mesh array invalid | In the mesher: compare the arrays with the Mesh type in `fem schema pxf`. |
 | `mesh.cellmap_missing` | `invalid_output` | Refining or coarsening transform returned no CellMap | In the module: return the output cell_map. |
 | `mesh.check` | `invalid_input` | Mesh fails stage-2 checks | Mend the mesh in the program that made it. In a mesher module, `fem conform` finds this. |
-| `mesh.duplicate_vertex` | `invalid_input` | Duplicate points | Merge the points: in Gmsh, `Coherence;` in the geometry or `Coherence Mesh;` after meshing. |
 | `mesh.facet_not_found` | `invalid_input` | Tagged facet not in the mesh | Mesh volume and boundary in one go, so that they share their nodes. |
 | `mesh.inverted_cell` | `invalid_input` | Cell with non-positive measure, with its id and location | Look at the cell and the place the message names. In Gmsh, turn a Curve Loop that goes round clockwise, or, for single cells, optimize the mesh or lower its order; in a mesher module, check the order of the nodes. |
 | `mesh.ordering_unknown` | `unsupported` | Node ordering without a converter | Give the mesh in the order pxf-1, vtk or gmsh. |
 | `mesh.refcell_invalid` | `invalid_input` | Bad RefCell descriptor | In the module: correct [[provides.cell_type]] as the message says. |
+| `mesh.repeated_cell` | `invalid_input` | Two cells have the same vertices | Take the second one out: in the kernel it would count twice in every integral. In Gmsh, look for surfaces on each other and use `Coherence;` before meshing. |
+| `mesh.repeated_vertex_in_cell` | `invalid_input` | A cell has the same point twice | Look at the cell the message names. In a mesher module, check the connectivity; for a mesh file, mesh again, and merge points with a smaller tolerance. Parts that touch without sharing their points are something else: the Gmsh reader warns about those. |
+| `mesh.shared_facet` | `invalid_input` | More than two cells meet at one side | Look at the cells the message names: in a mesh that fills its space, a side has a cell on each side of it, or one at the boundary. |
 | `mesh.units` | `invalid_input` | Coordinates without units | Say it in [geometry]: `fem modules show` of the mesher names the key, such as `unit` of fem.ref.gmsh. |
 | `mesh.unknown_cell_type` | `invalid_input` | Cell type not registered | Use tri, quad, tet, hex, wedge or pyramid cells, or register the cell with a module in [[cell_type]]. |
 
@@ -252,9 +254,9 @@ A code without a category takes the one of the error that caused it.
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
 | `space.cell_map` | `invalid_input` | CellMap does not fit the meshes, or a point lies in none of its cells | In the module: every new cell lies in the old cell that cell_map names. |
-| `space.constraint_conflict` | `invalid_input` | Two conditions want different things of one dof | Give both the same value there, or take the shared part out of one of them. |
+| `space.constraint_conflict` | `invalid_input` | Two conditions want different things of one dof | Take one of the two out, or let them say the same where they meet. Between two [[bc]] with a `value`, a corner is no error: the first one counts, and the warning bc.shared names both. |
 | `space.constraint_cycle` | `invalid_input` | Constraints depend on each other in a loop | Give every unknown one master: leave a corner out of one of the pairs. |
-| `space.dof_range` | `invalid_output` | DofMap out of range | In the module: numbers go from 0 to num_dofs - 1. |
+| `space.dof_range` | `invalid_output` | DofMap out of range | In the module: the numbers in cell_nodes go from 0 to num_nodes - 1. |
 | `space.dof_unused` | `invalid_output` | Dofs nobody uses | In the module: leave out the ones without a cell. |
 | `space.element_cell` | `invalid_input` | Element does not support the cell | Mesh with cells the element supports, or choose another element: `fem modules show <id>` lists its cell_types. |
 | `space.extraction_shape` | `invalid_output` | Extraction matrix has the wrong shape | In the module: rows are the unknowns of the cell, columns the functions of the element. |
@@ -322,6 +324,7 @@ A code without a category takes the one of the error that caused it.
 | Code | Meaning | What to do |
 |---|---|---|
 | `adapt.tolerance` | The meshes of [adapt] ran out before the error estimate was small enough | Allow more meshes or cells, use elements of a higher degree, or accept a larger error. |
+| `bc.shared` | Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts | Nothing, when it does not matter which value the corner has; the difference gets smaller on a finer mesh. Otherwise put the table that must count first, or let the values agree where the sides meet. |
 | `form.compiler_fallback` | Compiled kernel rejected; reference evaluator used | The result is right, only slower: the kernel evaluated the form itself. Report it to the author of the form compiler. |
 | `form.finite_difference` | An opaque operator's derivative uses finite differences | Nothing, if Newton converges well. Otherwise the module needs a `derivative` for the operator. |
 | `form.unused_coefficient` | An entry of [coefficients] that no equation uses | Write the coefficient into the form, or take it out of [coefficients]. |
@@ -331,11 +334,13 @@ A code without a category takes the one of the error that caused it.
 | `host.nesting_deep` | Service nesting reached three quarters of the limit | Nothing yet. At the limit the run stops with host.nesting_depth; max_service_depth in [runtime] raises it. |
 | `host.reload_lost` | A module was started again in development mode and something could not be brought over | Put back what the message names, or start the run again. Make in init what cannot be written to a file. |
 | `linalg.fallback` | A linalg module failed and its fallback took over | The result is good. If it happens at every step, put the fallback into `use` and save the failed tries. |
+| `linalg.loose` | A linear solver may stop with an error of 0.1 % or more | Take 1e-6 or less. An error in the linear solution is an error in the result, and in a time problem it adds up from step to step. |
 | `linalg.not_positive_definite` | A symmetric matrix is not positive definite, so the solver took a method for general matrices | Check the signs of the values in [coefficients] and of the terms in the weak form. When the matrix is right as it is, name a method for general matrices in the solver's params, or allow the warning in [diagnostics]. |
 | `memory.high` | The processes of a run hold more than 80 % of the memory budget | Nothing, if the run ends well. Before you refine the mesh, raise --mem or look at what `fem check` estimates: at 100 % the run is stopped. |
 | `mesh.topology_jit` | Topology not declared, built during the run | Nothing: the results are the same. In the module, declare what it needs in the manifest. |
 | `nonlinear.round_off` | Newton stopped where round-off keeps the residual, above the tolerance asked for | Nothing, if the residual in the message is small enough for you; a larger rtol in [nonlinear] makes the warning go. The residual cannot get much smaller in double precision. |
 | `nonlinear.unused` | [nonlinear] in a linear problem, which is solved once | Take [nonlinear] out. The accuracy is that of the linear solver: its rtol is in [linalg]. |
+| `output.nodes_only` | A field has a higher degree than the mesh, and the files for ParaView show it at the mesh nodes only | Nothing is wrong with the results, and results.h5 has all of them. For a better picture take more cells, or cells of a higher order, such as order = 2 for the box mesher. |
 | `output.snapped` | An output was written at the nearest step instead of the requested time | Usually nothing. For values at the exact times, set off_grid = "interpolate" in [output]. |
 | `plan.free_motion` | Nothing holds a component of a field: the solution is not unique and the matrix is singular | Hold the component the message names with a [[bc]], on one side at least. If the module you use fixes it in another way, allow the warning. |
 | `plan.idle_params` | Params of a module that this problem never runs | Take the params out, or the whole table. |
@@ -349,6 +354,7 @@ A code without a category takes the one of the error that caused it.
 | `registry.unpinned` | Dev-mode module run without a lock entry | Run `fem conform` on the module before you rely on the results, then leave --dev out. |
 | `schema.deprecated` | A deprecated key or message field is used | Use the new key that the message names; the old one goes with the next major version. |
 | `schema.newer_minor` | A message from a newer minor schema version has fields this kernel ignores | Nothing, if the results are fine. Upgrade the kernel to use the new fields. |
+| `step.suspect` | The last steps of a run turn around and grow, as when the time step is too large | Do not trust the result. Take a smaller dt0, as the message says, or an implicit integrator, and compare. |
 | `store.high_usage` | Memory use above the warning threshold, or growing like a leak | Watch the peak in `fem report`. Raise --mem before you refine the mesh further. |
 | `store.resume_outputs` | The run resumed from has no results.h5; its earlier outputs are missing in the new run | Its earlier outputs cannot be had back; the new run has those from the checkpoint on. |
 | `store.spilling` | Objects are being spilled to disk | Nothing: the results are the same, the run is slower. A higher --mem avoids it. |

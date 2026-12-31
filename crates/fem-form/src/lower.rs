@@ -275,7 +275,9 @@ fn at(src: &str, span: Span, e: FormError) -> FormError {
 pub const IN_DEFINE: &str = "\n  = in define ";
 
 /// What people write for something that has another name here.
-const OTHER_NAMES: [(&str, &str); 8] = [
+const OTHER_NAMES: [(&str, &str); 9] = [
+    // Its name before D-170; an indicator is the error of each cell.
+    ("indicator", "between"),
     ("ln", "log"),
     ("trace", "tr"),
     ("ddot", "inner"),
@@ -429,7 +431,7 @@ impl Lower<'_> {
         v.extend(self.sym.tests.iter().map(|(n, _)| n.clone()));
         v.extend(self.sym.coefficients.keys().cloned());
         v.extend(self.sym.knowns.keys().cloned());
-        v.extend(["x", "n", "h", "t", "alpha", "dx", "ds", "dS"].map(String::from));
+        v.extend(["x", "n", "cell_size", "t", "alpha", "dx", "ds", "dS"].map(String::from));
         v.sort();
         v
     }
@@ -504,14 +506,17 @@ impl Lower<'_> {
                             "I" | "Id" | "eye" | "identity" => {
                                 Some(format!("Identity({})", self.sym.gdim))
                             }
+                            "h" => None,
                             _ => did_you_mean(n, names.iter().map(String::as_str)),
                         };
                         let hint = near
                             .map(|s| format!("; did you mean '{s}'?"))
                             .unwrap_or_default();
-                        Err(FormError::UnknownSymbol(
-                            sp.render(src, &format!("unknown name '{n}'{hint}")),
-                        ))
+                        let mut m = sp.render(src, &format!("unknown name '{n}'{hint}"));
+                        if n == "h" {
+                            m += "\n  = help: the size of a cell is `cell_size` (it was `h` before); a value of your own goes into [coefficients]";
+                        }
+                        Err(FormError::UnknownSymbol(m))
                     }
                 }
             }

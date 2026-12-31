@@ -6,7 +6,7 @@ version = "1.0.0"
 type = "postprocessor"
 license = "Apache-2.0"
 language = "rust"
-description = "Values of every field at given points, at every output time."
+description = "Values of every field at given points, at every output time. Of a discontinuous field on the side of a cell it gives the value in one of the cells, and warns."
 
 [interface]
 implements = ["postprocessor/1"]

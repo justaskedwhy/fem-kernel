@@ -47,7 +47,7 @@ use serde_json::Value;
 pub use arbiter::TaskArbiter;
 pub use exec::Prepared;
 pub use fem_plan::estimate::line as memory_line;
-pub use fem_plan::load::merged;
+pub use fem_plan::load::{expanded, merged};
 pub use fem_plan::{Diags, PlanOptions, RunFolder};
 pub use watchdog::LastWords;
 
@@ -155,8 +155,8 @@ pub struct Outcome {
     pub plan: Option<Value>,
     /// run.json as written.
     pub record: Option<Value>,
-    /// Why the outputs are unverified (dev mode, D-023); empty = they are
-    /// validated.
+    /// Why the outputs are unverified (dev mode, D-023); empty = every
+    /// module is tested.
     pub unverified: Vec<String>,
     /// Outputs.
     pub outputs: Vec<OutputRecord>,

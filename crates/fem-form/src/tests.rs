@@ -118,7 +118,7 @@ fn every_operator_parses_with_its_precedence() {
         "min(a, b)",
         "max(a, b)",
         "ifelse(c, a, b)",
-        "indicator(x, a, b)",
+        "between(x, a, b)",
         "jump(u)",
         "avg(u)",
         "pow(a, 2)",
@@ -227,7 +227,7 @@ fn shapes_and_units_of_builtins() {
     ok("dot(curl(u), curl(v))*mu*dx + div(u)*div(v)*mu*dx");
     ok("dot(outer(b, b)*v, u)*sqrt(mu*mu)/mu*dx");
     ok(
-        "max(A, exp(A))*min(sin(A), cos(A))*abs(mu)*gamma(A)*div(v)*dx + ifelse(A, mu, p)*indicator(A, 0, 1)*div(v)*dx",
+        "max(A, exp(A))*min(sin(A), cos(A))*abs(mu)*gamma(A)*div(v)*dx + ifelse(A, mu, p)*between(A, 0, 1)*div(v)*dx",
     );
     let bad = |src: &str| parse_form(src, &s).unwrap_err().code();
     assert_eq!(bad("exp(mu)*div(v)*dx"), fem_ids::codes::FORM_UNITS);

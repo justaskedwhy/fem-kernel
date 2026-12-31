@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 
 use fem_host::{CallOutput, InstanceId, TimeStep};
 use fem_ids::ObjectId;
-use fem_plan::resolve::INITIAL;
+use fem_plan::resolve::{INITIAL, time_tolerance};
 use fem_store::{StateSet, StepStage};
 
 use super::*;
@@ -144,8 +144,7 @@ impl Run {
             };
             // Without points or an interpolation of its own, a space gets
             // the projection (D-043).
-            let direct = f.space.interpolates()
-                || f.space.dofmap().dof_coords().is_some() && f.space.extraction().is_none();
+            let direct = f.space.interpolates() || f.space.has_point_values();
             let direct = (interp || !project) && direct;
             let s = sys.clone();
             let x = match &v {
@@ -204,7 +203,20 @@ impl Run {
             (Some(StartValues::Values(v)), _) => Some(v[dof % v.len()].at(x, t0)),
             (_, dofs) => dofs.as_ref().map(|v| v[dof]),
         };
-        match sys.conditions.mismatch(&at, t0)? {
+        // What a difference is measured with: the largest value there is.
+        let x = sys.mesh.points().to_vec::<f64>().map_err(pxf_err)?;
+        let mut x: Vec<[f64; 3]> = x.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+        // One inside too, for a mesh with all its points on the boundary.
+        let n = x.len().max(1) as f64;
+        x.push([0, 1, 2].map(|k| x.iter().map(|p| p[k]).sum::<f64>() / n));
+        let size = |f: usize| match &given[f] {
+            (Some(StartValues::Values(v)), _) => {
+                let at = |x: &[f64; 3]| v.iter().map(|v| v.at(x, t0).abs()).fold(0.0, f64::max);
+                x.iter().map(at).fold(0.0, f64::max)
+            }
+            (_, dofs) => dofs.iter().flatten().fold(0.0, |m: f64, v| m.max(v.abs())),
+        };
+        match sys.conditions.mismatch(&at, &size, t0)? {
             None => Ok(()),
             Some((i, x, a, b)) => Err(ErrorObject::new(
                 codes::PLAN_INITIAL_CONDITIONS,
@@ -634,7 +646,7 @@ impl Run {
             next_out: s.next_out,
             last_checkpoint: (s.t, self.steps),
             checkpoints: vec![],
-            tol: 1e-12 * (times.end - times.start).abs().max(1.0),
+            tol: time_tolerance(times.start, times.end),
             rejects: 0,
             integrator: None,
             step: None,
@@ -672,6 +684,7 @@ impl Run {
         let end = self.times.as_ref().expect("transient").end;
         if l.stopped || l.t >= end - l.tol {
             self.coarse_dt()?;
+            self.steady_end()?;
             return Ok(Flow::EndLoop);
         }
         match self.cancelled() {
@@ -1016,7 +1029,7 @@ impl Run {
                     };
                     self.host.warn(ErrorObject::new(
                         warnings::OUTPUT_SNAPPED,
-                        format!("output at t = {o} written from the step at t = {ts}; off_grid = \"snap\" takes the nearest step"),
+                        format!("output at t = {o} written from the step at t = {ts}; off_grid = \"nearest_step\" takes the nearest step"),
                     ));
                     Some(u)
                 }
@@ -1210,7 +1223,7 @@ impl Run {
             .collect::<Result<_, _>>()
             .map_err(crate::system::frm)?;
         if !rest.is_empty() {
-            meta["rhs"] = json!({"nonlinear": f.nonlinear, "form": rest.join("; ")});
+            meta["force"] = json!({"nonlinear": f.nonlinear, "form": rest.join("; ")});
         }
         fem_pxf::PxfBuilder::of::<fem_pxf::types::TimeSystem>(&self.eng.alloc, meta)
             .finish()

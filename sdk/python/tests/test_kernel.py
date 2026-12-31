@@ -115,13 +115,17 @@ def test_the_force_has_the_sign_of_the_right_side(project):
     edit(
         source,
         'the constraints.\n    Forget here what `step` kept in ctx.state from an earlier run.\n    """\n',
-        'the constraints.\n    """\n    ctx.log.info("form " + call.inputs.system.meta["rhs"]["form"])\n',
+        'the constraints.\n    """\n    ctx.log.info("form " + call.inputs.system.meta["force"]["form"])\n',
     )
     said = project.run(problem, "a", "-v")
     assert "force 3.000000" in said and "form 3*v*dx" in said
     # A Neo-Hookean material, say, has its nonlinear part in it, with a minus.
     nonlinear = problem.replace("*dx = 3", "*dx + u^2*v*dx = 3")
-    edit(source.parent.parent / "fem-module.toml", "nonlinear_rhs = false", "nonlinear_rhs = true")
+    edit(
+        source.parent.parent / "fem-module.toml",
+        "nonlinear_force = false",
+        "nonlinear_force = true",
+    )
     x = 3 - 1 / 3  # u = x at the start
     # The step of the template itself is for linear problems: it asks for F without u.
     assert f"force {x:.6f}" in project.run(nonlinear, "n", "-v", ok=False)
@@ -334,3 +338,80 @@ def test_a_module_that_is_not_pinned_says_what_to_do(project):
     project.fem("modules", "add", found[1])
     project.fem("run", "p.toml", "--out", "a")
     assert np.isfinite(project.last("a"))
+
+
+COUPLED = """schema = "fem.problem/1.0"
+[units]
+system = "nondimensional"
+[geometry]
+shape = "square"
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 2, cell = "tri" }
+[fields.a]
+space = { degree = 1 }
+[fields.b]
+space = { degree = 1, quadrature = "lab.fine@^0.1" }
+[coefficients]
+g = { expr = "exp(3*x)/20" }
+[equations.weak_form]
+a = "a*v*dx + g*b*v*dx = v*dx"
+b = "g*a*v*dx + 3*b*v*dx = v*dx"
+[linalg.default]
+use = "fem.ref.direct@^1"
+"""
+
+FINE = """import numpy as np
+from fem_sdk import Module, pxf
+
+mod = Module.from_manifest(__file__)
+
+
+@mod.rule
+def rule(ctx, call):
+    x, w = np.polynomial.legendre.leggauss(call.degree // 2 + 8)
+    x, w = (x + 1) / 2, w / 2
+    if call.cell_type == "line":
+        p = x[:, None]
+    else:
+        p = np.array([(a * (1 - b), b) for a in x for b in x])
+        w = np.array([a * b * (1 - y) for a in w for b, y in zip(w, x)])
+    meta = {"cell_type": call.cell_type, "degree": call.degree}
+    return {"rule": pxf.QuadratureRule({"points": p, "weights": w}, meta)}
+"""
+
+
+def fine_rule(project: Project) -> Path:
+    """A quadrature module with more points than the kernel asks for."""
+    source = project.module("quadrature", "fine")
+    source.write_text(FINE)
+    manifest = source.parents[1] / "fem-module.toml"
+    text = re.sub(r"cell_types = .*", 'cell_types = ["tri", "line"]', manifest.read_text())
+    manifest.write_text(re.sub(r"max_degree = .*", "max_degree = 20", text))
+    return source
+
+
+def test_coupled_fields_share_the_finer_rule(project: Project) -> None:
+    """A symmetric problem keeps a symmetric matrix when one field has its own rule."""
+    fine_rule(project)
+    said = project.run(COUPLED, "both")
+    assert "sparse Cholesky" in said, said
+
+
+def test_a_bubble_raises_the_quadrature_degree(project: Project) -> None:
+    """An element says the degree of its highest polynomial when that is above its order."""
+    source = project.module("element", "bubble")
+    seen = project.path / "degrees"
+    note = f"    open({str(seen)!r}, 'a').write(f'{{call.degree}} ')\n"
+    edit(fine_rule(project), "def rule(ctx, call):\n", f"def rule(ctx, call):\n{note}")
+    problem = COUPLED[: COUPLED.index("[fields.b]")] + COUPLED[COUPLED.index("[linalg") :]
+    own = 'degree = 1, element = "lab.bubble@^0.1", quadrature = "lab.fine@^0.1"'
+    problem = problem.replace("degree = 1", own)
+    problem += "[equations]\nweak_form = 'u*v*dx = v*dx'\n"
+    problem = problem.replace("fields.a", "fields.u")
+    project.run(problem, "plain")
+    assert max(map(int, seen.read_text().split())) == 2
+    seen.unlink()
+    edit(source, '"order": call.order,', '"order": call.order,\n            "highest_degree": 3,')
+    project.run(problem, "bubble")
+    assert max(map(int, seen.read_text().split())) == 6

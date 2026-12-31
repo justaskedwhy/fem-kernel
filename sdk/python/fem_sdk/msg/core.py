@@ -23,7 +23,7 @@ class AssembleCombinationParams(Closed):
 
 
 class AssembleForceParams(Closed):
-    constraints: Literal["fold", "none"] | None = None
+    constraints: Literal["homogeneous", "none"] | None = _F(default=None, description="homogeneous (default): for solving for a change, with zero at the prescribed dofs. none: the sum of all loads, also at those dofs (D-090)")
     t: float | None = None
     u: ObjId | None = None
 
@@ -41,7 +41,7 @@ class AssembleLumpedParams(Closed):
 
 
 class AssembleMatrixParams(Closed):
-    constraints: Literal["fold", "none"] | None = _F(default=None, description="fold (default): constrained rows become identity rows (D-090)")
+    constraints: Literal["homogeneous", "none"] | None = _F(default=None, description="homogeneous (default): for solving for a change, with zero at the prescribed dofs: their rows become identity rows. none: as assembled, every dof free (D-090)")
     op: Operator
     t: float | None = None
     u: ObjId | None = None

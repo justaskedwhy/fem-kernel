@@ -27,6 +27,8 @@ class TypeSpec(NamedTuple):
     doc: str
     #: symbol = pointer into the meta
     symbols: dict[str, str]
+    #: old name of an array or meta key = its name now
+    renamed: dict[str, str]
     arrays: tuple[ArraySpec, ...]
 
 
@@ -34,6 +36,7 @@ TYPES: dict[str, TypeSpec] = {
     "Array": TypeSpec(
         "1.0",
         "A plain array on a port: values, or indices (exactly one of the two).",
+        {},
         {},
         (
             ArraySpec("values", "f64", ("n", "...",), False, "required", None),
@@ -44,12 +47,14 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "Storage a form_transform asks for: an auxiliary field or per-quadrature-point state (D-041).",
         {},
+        {},
         (
         ),
     ),
     "BasisTable": TypeSpec(
         "1.0",
         "Basis values and derivatives at reference points.",
+        {},
         {},
         (
             ArraySpec("values", "f64", ("Q", "L", "...",), True, "dimensionless", None),
@@ -60,6 +65,7 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "A block of cells for a formulation: basis, geometry and coefficients at quadrature points (D-063, D-086).",
         {"dim": "/dim", "gdim": "/gdim"},
+        {},
         (
             ArraySpec("cells", "i32", ("C",), True, "index", None),
             ArraySpec("weights", "f64", ("Q",), True, "dimensionless", None),
@@ -78,6 +84,7 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "Parent cell of every new cell after refining or coarsening (D-097).",
         {},
+        {},
         (
             ArraySpec("parent", "i32", ("C",), True, "index", None),
         ),
@@ -86,6 +93,7 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "A T2 library with the kernels a form_compiler built (D-030).",
         {},
+        {},
         (
         ),
     ),
@@ -93,6 +101,7 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "General linear constraints u_r = sum_j a_rj u_j + g_r in CSR form (D-022).",
         {"D": "/num_dofs"},
+        {},
         (
             ArraySpec("rows", "i32", ("R",), True, "index", "D"),
             ArraySpec("offsets", "i64", ("R+1",), True, "index", None),
@@ -105,6 +114,7 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "Sparse matrix, compressed rows (D-046, D-076).",
         {"m": "/shape/1", "n": "/shape/0"},
+        {},
         (
             ArraySpec("indptr", "i64", ("n+1",), True, "index", None),
             ArraySpec("indices", "i32", ("nnz",), True, "index", "m"),
@@ -113,19 +123,21 @@ TYPES: dict[str, TypeSpec] = {
     ),
     "DofMap": TypeSpec(
         "1.0",
-        "Global dof numbers per cell (D-043, D-076, D-083).",
-        {"D": "/num_dofs"},
+        "Global node numbers per cell (D-043, D-076, D-083).",
+        {"N": "/num_nodes"},
+        {"cell_dofs": "cell_nodes", "dof_coords": "node_coords", "dofs": "nodes"},
         (
-            ArraySpec("cell_dofs", "i32", ("C", "L",), False, "index", "D"),
+            ArraySpec("cell_nodes", "i32", ("C", "L",), False, "index", "N"),
             ArraySpec("offsets", "i64", ("C+1",), False, "index", None),
-            ArraySpec("dofs", "i32", ("M",), False, "index", "D"),
-            ArraySpec("dof_coords", "f64", ("D", "3",), False, "required", None),
+            ArraySpec("nodes", "i32", ("M",), False, "index", "N"),
+            ArraySpec("node_coords", "f64", ("N", "3",), False, "required", None),
         ),
     ),
     "EigenResult": TypeSpec(
         "1.0",
         "Eigenpairs from linalg/1 eigen (D-117, D-118). Complex only here.",
         {"k": "/nev"},
+        {},
         (
             ArraySpec("values", "c128", ("k",), True, "required", None),
             ArraySpec("vectors", "c128", ("D", "k",), False, "required", None),
@@ -134,6 +146,7 @@ TYPES: dict[str, TypeSpec] = {
     "ElementSpec": TypeSpec(
         "1.0",
         "A local element (element/1, D-043, D-060).",
+        {},
         {},
         (
             ArraySpec("ref_dof_points", "f64", ("L", "dim",), False, "dimensionless", None),
@@ -145,6 +158,7 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "An error estimate per cell, for refinement.",
         {},
+        {},
         (
             ArraySpec("values", "f64", ("C",), True, "required", None),
         ),
@@ -153,6 +167,7 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "A block of facets: as CellBatch, with normals and, on interior facets, the '-' side (D-020).",
         {"dim": "/dim", "gdim": "/gdim"},
+        {},
         (
             ArraySpec("cells", "i32", ("C",), True, "index", None),
             ArraySpec("weights", "f64", ("Q",), True, "dimensionless", None),
@@ -179,6 +194,7 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "Values at nodes, cells, dofs or quadrature points.",
         {},
+        {},
         (
             ArraySpec("values", "f64", ("n", "...",), True, "required", None),
         ),
@@ -187,12 +203,14 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "The block structure of a mixed system, for block preconditioners (D-025).",
         {},
+        {},
         (
         ),
     ),
     "LinalgReport": TypeSpec(
         "1.0",
         "What a linear solve did.",
+        {},
         {},
         (
             ArraySpec("residual_history", "f64", ("k",), False, "dimensionless", None),
@@ -202,6 +220,7 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "One dense matrix per cell: rows are the test field's dofs, columns the trial field's.",
         {},
+        {},
         (
             ArraySpec("values", "f64", ("C", "L", "M",), True, "required", None),
         ),
@@ -210,6 +229,7 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "One dense vector per cell.",
         {},
+        {},
         (
             ArraySpec("values", "f64", ("C", "L",), True, "required", None),
         ),
@@ -217,6 +237,7 @@ TYPES: dict[str, TypeSpec] = {
     "Mesh": TypeSpec(
         "1.0",
         "A mesh in pxf-1 node ordering (D-017, D-020, D-021, D-076, D-077, D-078).",
+        {},
         {},
         (
             ArraySpec("points", "f64", ("N", "3",), True, "required", None),
@@ -236,6 +257,7 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "Which vertices, edges, facets and cells of a mesh belong together: the tables a function_space module lists in its capability `topology` (D-077). Table cells_edges has in row c the edges of cell c: tables/cells_edges/targets from offsets[c] to offsets[c+1]. Rows of cells follow the order of the reference cell, all others go up.",
         {},
+        {},
         (
             ArraySpec("vertex_points", "i32", ("V",), True, "index", None),
             ArraySpec("tables/*/offsets", "i64", ("R*+1",), False, "index", None),
@@ -246,6 +268,7 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "A linear operator without a matrix (D-089): modules apply it with core.linalg.matvec.",
         {},
+        {},
         (
             ArraySpec("diagonal", "f64", ("n",), False, "required", None),
         ),
@@ -253,6 +276,7 @@ TYPES: dict[str, TypeSpec] = {
     "QuadratureRule": TypeSpec(
         "1.0",
         "Quadrature points and weights on a reference cell.",
+        {},
         {},
         (
             ArraySpec("points", "f64", ("Q", "dim",), True, "dimensionless", None),
@@ -263,12 +287,14 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "A reference cell descriptor registered by a module (D-042, D-024). Meta only.",
         {},
+        {},
         (
         ),
     ),
     "Solution": TypeSpec(
         "1.0",
         "A solution at one time.",
+        {},
         {},
         (
             ArraySpec("values", "f64", ("D", "...",), True, "required", None),
@@ -277,12 +303,13 @@ TYPES: dict[str, TypeSpec] = {
     "SpaceParts": TypeSpec(
         "1.0",
         "What a function_space module builds: dof map, extraction, weights, implied constraints (D-060, D-082, D-083). Extraction table: extraction/matrices and extraction/cell; tensor: extraction/dir/<d>, one matrix per knot span of direction d, and extraction/span, each cell's span per direction.",
-        {},
+        {"N": "/num_nodes"},
+        {"cell_dofs": "cell_nodes", "dof_coords": "node_coords", "dofs": "nodes"},
         (
-            ArraySpec("cell_dofs", "i32", ("C", "L",), False, "index", "N"),
+            ArraySpec("cell_nodes", "i32", ("C", "L",), False, "index", "N"),
             ArraySpec("offsets", "i64", ("C+1",), False, "index", None),
-            ArraySpec("dofs", "i32", ("K",), False, "index", "N"),
-            ArraySpec("dof_coords", "f64", ("N", "3",), False, "required", None),
+            ArraySpec("nodes", "i32", ("K",), False, "index", "N"),
+            ArraySpec("node_coords", "f64", ("N", "3",), False, "required", None),
             ArraySpec("extraction/matrices", "f64", ("E", "L", "B",), False, "dimensionless", None),
             ArraySpec("extraction/cell", "i32", ("C",), False, "index", "E"),
             ArraySpec("extraction/dir/*", "f64", ("S*", "P*", "P*",), False, "dimensionless", None),
@@ -299,12 +326,14 @@ TYPES: dict[str, TypeSpec] = {
         "1.0",
         "The time structure of the equations: sum of atoms and densities = F(t, u) (D-033). Matrices and vectors are assembled through core.assemble.*, by operator name.",
         {},
+        {"rhs": "force"},
         (
         ),
     ),
     "Vector": TypeSpec(
         "1.0",
         "A vector of dof values.",
+        {},
         {},
         (
             ArraySpec("values", "f64", ("D", "...",), True, "required", None),
@@ -313,6 +342,7 @@ TYPES: dict[str, TypeSpec] = {
     "WeakForm": TypeSpec(
         "1.0",
         "A weak form as a JSON tree (D-028). Meta only; fem-form checks the tree.",
+        {},
         {},
         (
         ),

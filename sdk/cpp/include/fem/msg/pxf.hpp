@@ -42,7 +42,7 @@ struct TimeSystemMetaAtomsItem;
 struct TimeSystemMetaConstraints;
 struct TimeSystemMetaDensitiesItem;
 struct TimeSystemMetaFieldSplitItem;
-struct TimeSystemMetaRhs;
+struct TimeSystemMetaForce;
 struct TimeSystemMeta;
 struct VectorMeta;
 struct WeakFormMeta;
@@ -201,12 +201,14 @@ struct CsrMatrixMeta {
     json to_json() const;
 };
 
-/// Global dof numbers per cell (D-043, D-076, D-083). The schema checks the header's meta; x-pxf lists the arrays.
+/// Global node numbers per cell (D-043, D-076, D-083). The schema checks the header's meta; x-pxf lists the arrays.
 struct DofMapMeta {
-    /// Unknowns at one place: the components of the field
+    /// Unknowns at one node: the components of the field
     std::int64_t block_size{};
-    /// How many unknowns the field has, all components counted
+    /// How many unknowns the field has, all components counted: num_nodes * block_size
     std::int64_t num_dofs{};
+    /// How many nodes the field has. A node is a place that holds one unknown per component
+    std::int64_t num_nodes{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static DofMapMeta parse(const json& j, const std::string& at = "DofMapMeta");
@@ -248,9 +250,11 @@ struct ElementSpecMeta {
     ElementSpecMetaDofsPerEntity dofs_per_entity{};
     /// A name, such as Lagrange
     std::string family{};
+    /// The degree of the highest polynomial in the element, when it is above order: 3 for linear functions with a cubic bubble. The kernel chooses the quadrature by it; without it, by order
+    std::optional<std::int64_t> highest_degree{};
     /// How the functions go from the reference cell to the real one. identity: the values stay
     std::optional<std::string> mapping{};
-    /// Polynomials up to this order are in the element
+    /// Polynomials up to this order are in the element; the order that was asked for
     std::int64_t order{};
     /// [] for a scalar element, [2] for one whose functions are vectors in 2D
     std::vector<std::int64_t> value_shape{};
@@ -520,6 +524,7 @@ struct SpacePartsMeta {
     std::int64_t block_size{};
     std::optional<std::string> extraction{};
     std::int64_t num_dofs{};
+    std::int64_t num_nodes{};
     std::optional<bool> provides_geometry{};
     std::optional<std::string> units{};
     /// Fields this version does not know.
@@ -581,14 +586,14 @@ struct TimeSystemMetaFieldSplitItem {
 };
 
 /// F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none
-struct TimeSystemMetaRhs {
+struct TimeSystemMetaForce {
     /// Its terms, as text, with the sign of the right-hand side
     std::optional<std::string> form{};
     /// It depends on the unknowns, so core.assemble.jacobian is not zero
     bool nonlinear{};
 
     /// Reads and checks it; throws `schema.invalid`.
-    static TimeSystemMetaRhs parse(const json& j, const std::string& at = "TimeSystemMetaRhs");
+    static TimeSystemMetaForce parse(const json& j, const std::string& at = "TimeSystemMetaForce");
     json to_json() const;
 };
 
@@ -604,12 +609,12 @@ struct TimeSystemMeta {
     std::vector<TimeSystemMetaDensitiesItem> densities{};
     /// The fields of the state vector (D-025)
     std::optional<std::vector<TimeSystemMetaFieldSplitItem>> field_split{};
+    /// F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none
+    std::optional<TimeSystemMetaForce> force{};
     /// How many state vectors there are: u, u', ... up to ceil(max_order) - 1 (D-036)
     std::optional<std::int64_t> initial{};
     /// The highest time derivative in the equation
     double max_order{};
-    /// F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none
-    std::optional<TimeSystemMetaRhs> rhs{};
     /// Fields this version does not know.
     json unknown = json::object();
 

@@ -27,7 +27,7 @@
 use std::collections::HashMap;
 
 use fem_mesh::RefCellRegistry;
-use fem_module_rt::{CellDofs, Cx, ErrorObject, Module, Out, Reply, Res, codes, fail};
+use fem_module_rt::{CellNodes, Cx, ErrorObject, Module, Out, Reply, Res, codes, fail};
 use fem_space::{BasisTable, Element, Lagrange};
 use serde_json::{Map, Value, json};
 
@@ -306,7 +306,7 @@ impl Module for Zz {
         let dims = (number(&mesh.meta()["dim"]), number(&mesh.meta()["gdim"]));
         let nc = number(&space.meta()["block_size"]);
         let coords = mesh.f64("points")?;
-        let dofs = CellDofs::read(space)?;
+        let dofs = CellNodes::read(space)?;
         let reg = RefCellRegistry::builtin();
         let mut blocks = Vec::new();
         let mut first = 0;

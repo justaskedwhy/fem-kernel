@@ -2,6 +2,7 @@
 //! the error and the L2 norm of its gradient (the H1 seminorm), integrated
 //! with a Gauss rule well above the element's degree.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use fem_assembly::{AssemblyPlan, CoeffSource, Integral, PointFn, RuleSource, assemble_scalar};
@@ -14,6 +15,7 @@ use fem_schema::ErrorObject;
 use fem_space::FunctionSpace;
 
 use fem_ids::codes;
+use fem_plan::expect::Part;
 use fem_plan::units::Val;
 
 /// Integrates |u_h - u|^2, or |grad u_h - grad u|^2, over each cell.
@@ -153,7 +155,7 @@ pub fn errors(
     let order = space
         .elements()
         .iter()
-        .map(|e| e.spec().order)
+        .map(|e| e.spec().degree())
         .max()
         .unwrap_or(1);
     let grads: Vec<Val> = exact
@@ -206,6 +208,90 @@ pub fn errors(
         }
     }
     Ok((norms[0], norms[1]))
+}
+
+/// Keeps the smallest and largest values that a field has at the
+/// quadrature points.
+struct RangeKernel {
+    needs: KernelNeeds,
+    part: Part,
+    found: Mutex<(f64, f64)>,
+}
+
+/// The number that `part` picks from the components at a point.
+fn pick(v: &[f64], part: Part) -> f64 {
+    match part {
+        Part::Value => v[0],
+        Part::Component(k) => v[k],
+        Part::Size => v.iter().map(|x| x * x).sum::<f64>().sqrt(),
+    }
+}
+
+fn widen(r: (f64, f64), x: f64) -> (f64, f64) {
+    (r.0.min(x), r.1.max(x))
+}
+
+const NONE: (f64, f64) = (f64::INFINITY, f64::NEG_INFINITY);
+
+impl LocalKernel for RangeKernel {
+    fn needs(&self) -> &KernelNeeds {
+        &self.needs
+    }
+
+    fn eval(&self, b: &CellBatch, out: LocalOut) -> Result<(), FormError> {
+        let n = self.needs.coefficients[0].shape.size();
+        let values = b.coeffs[0].values.chunks_exact(n);
+        let own = values.map(|v| pick(v, self.part)).fold(NONE, widen);
+        if let LocalOut::Scalar(out) = out {
+            out.fill(0.0);
+        }
+        let mut all = self.found.lock().unwrap_or_else(|e| e.into_inner());
+        *all = widen(widen(*all, own.0), own.1);
+        Ok(())
+    }
+}
+
+/// The smallest and largest value of a field: at its nodes when its dofs are
+/// values at points, else at the points of a quadrature rule above the
+/// element's degree.
+pub fn range(
+    ctx: &TaskCtx,
+    space: &FunctionSpace,
+    values: &[f64],
+    part: Part,
+    rules: Option<&dyn RuleSource>,
+) -> Result<(f64, f64), ErrorObject> {
+    let n = space.dofmap().block_size();
+    if space.has_point_values() {
+        let all = values.chunks_exact(n).map(|v| pick(v, part));
+        return Ok(all.fold(NONE, widen));
+    }
+    let bad = |e: fem_assembly::AssemblyError| {
+        ErrorObject::new(e.code(), e.to_string()).with_stage("postprocess")
+    };
+    let mut needs = ErrorKernel::new(n, space.mesh().gdim as usize, false).needs;
+    needs.coefficients.truncate(1);
+    let kernel = RangeKernel {
+        needs,
+        part,
+        found: Mutex::new(NONE),
+    };
+    let plan = AssemblyPlan::new(ctx, space, MeasureKind::Dx, &[], None, 0).map_err(bad)?;
+    let order = space.elements().iter().map(|e| e.spec().degree()).max();
+    let integral = Integral {
+        kernel: &kernel,
+        compiled: &[],
+        test: space,
+        trial: None,
+        coeffs: &[CoeffSource::Field { space, values }],
+        scale: 1.0,
+        time: 0.0,
+        degree: Some(2 * order.unwrap_or(1) + 4),
+        place: Default::default(),
+        rules,
+    };
+    assemble_scalar(ctx, &[(&plan, integral)]).map_err(bad)?;
+    Ok(*kernel.found.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 #[cfg(test)]

@@ -53,8 +53,8 @@ define = [
 ]
 weak_form = """
   inner(grad(u), grad(v))*dx
-  - flux_u*jump(v)*dS - flux_v*jump(u)*dS + penalty/avg(h)*jump(u)*jump(v)*dS
-  - dot(grad(u), n)*v*ds - dot(grad(v), n)*u*ds + penalty/h*u*v*ds
+  - flux_u*jump(v)*dS - flux_v*jump(u)*dS + penalty/avg(cell_size)*jump(u)*jump(v)*dS
+  - dot(grad(u), n)*v*ds - dot(grad(v), n)*u*ds + penalty/cell_size*u*v*ds
   = f*v*dx"""
 
 [linalg.default]

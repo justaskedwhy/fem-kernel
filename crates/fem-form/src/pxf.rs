@@ -9,7 +9,7 @@
 //! ```
 //!
 //! Leaves: `{"const": x}`, `{"coef": n}`, `{"trial": n}`, `{"test": n}`,
-//! `{"known": n}`, `{"geom": "x"|"n"|"h"|"t"|"alpha"}`. Operators:
+//! `{"known": n}`, `{"geom": "x"|"n"|"cell_size"|"t"|"alpha"}`. Operators:
 //! `{"op": name, "args": [...]}`; `add` and `mul` chains are n-ary;
 //! `restrict` carries `"side": "+"|"-"`; `Identity`, `dt_frac` and
 //! `dt_dist` carry their numbers as `{"const": x}` arguments.

@@ -540,6 +540,7 @@ impl UnitCtx {
             file,
             dataset,
             units,
+            location,
         } = v
         else {
             return None;
@@ -549,7 +550,7 @@ impl UnitCtx {
             return Some(Err(format!("{file} cannot be read here")));
         };
         let read = |u| {
-            let mut f = from.read(file, dataset.as_deref(), u)?;
+            let mut f = from.read(file, dataset.as_deref(), u, location.map(|l| l.to_string()))?;
             (f.scale, f.unit) = self.factor(f.unit)?;
             Ok(f)
         };

@@ -203,7 +203,7 @@ fn solve(a: &CsrMatrix, b: &[f64]) -> Vec<f64> {
 
 fn dirichlet(sp: &FunctionSpace, on: impl Fn([f64; 3]) -> Option<f64>) -> Constraints {
     let mut c = Constraints::new();
-    for (d, &x) in sp.dofmap().dof_coords().unwrap().iter().enumerate() {
+    for (d, &x) in sp.dofmap().node_coords().unwrap().iter().enumerate() {
         if let Some(g) = on(x) {
             c.push(d as i32, &[], Some(g));
         }
@@ -231,7 +231,7 @@ fn poisson(cores: usize, jitter: f64, seed: u64) -> (CsrMatrix, Vec<f64>, Vec<[f
             Some(&bc),
         )
         .unwrap();
-        (a, b, sp.dofmap().dof_coords().unwrap().to_vec())
+        (a, b, sp.dofmap().node_coords().unwrap().to_vec())
     })
 }
 
@@ -512,7 +512,7 @@ fn boundary_and_interior_facets() {
         let kf = kernel("jump(f)*avg(v)*dS", OutKind::Vector);
         let lin: Vec<f64> = sp
             .dofmap()
-            .dof_coords()
+            .node_coords()
             .unwrap()
             .iter()
             .map(|x| 1.0 + 2.0 * x[0] + 3.0 * x[1])
@@ -678,7 +678,7 @@ fn elasticity_is_bit_identical_across_threads() {
                 Unit::ONE,
             )
             .unwrap();
-            let x = sp.dofmap().dof_coords().unwrap().to_vec();
+            let x = sp.dofmap().node_coords().unwrap().to_vec();
             (elasticity(ctx, &sp, 5), x, sp.num_dofs())
         })
     };
@@ -757,7 +757,7 @@ fn a_solve_with_hanging_nodes_is_exact() {
             let mut bc = sp.constraints().clone();
             let hanging = bc.len();
             assert!(hanging >= 2, "order {order}: {hanging} hanging rows");
-            let x = sp.dofmap().dof_coords().unwrap();
+            let x = sp.dofmap().node_coords().unwrap();
             for (d, x) in x.iter().enumerate() {
                 let on = |v: f64| v.min(2.0 - v) < 1e-12;
                 if on(x[0]) || on(x[1]) {

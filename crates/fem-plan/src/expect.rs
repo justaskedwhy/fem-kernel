@@ -12,17 +12,18 @@
 //! levels = 4
 //! rate = { value = 2.0, tol = 0.1 }
 //!
-//! [expect.convergence.h1]
-//! quantity = "error.h1"
+//! [expect.convergence.gradient]
+//! quantity = "error.grad"
 //! rate = { value = 1.0, tol = 0.1 }
 //!
 //! [expect]
 //! "max.u" = { value = 1.0, rtol = 1e-2 }
 //! ```
 //!
-//! Quantities: `error.l2`, `error.h1` (the L2 norm of the error's
+//! Quantities: `error.l2`, `error.grad` (the L2 norm of the error's
 //! gradient), `max`, `min`, each with `.<field>` when the problem has
-//! several, `newton.iterations` (the most any solve took), `energy.drift`
+//! several and with `[k]` for one component of a vector, `max.abs` (the
+//! largest size), `newton.iterations` (the most any solve took), `energy.drift`
 //! (largest relative change of the energy u'Mu'/2 + uKu/2 over the run),
 //! `eigen.value[k]`, `error.eigen` (largest relative error of the
 //! eigenvalues listed in `[expect.exact] eigen`), and what postprocessors
@@ -49,11 +50,11 @@ pub enum Quantity {
     /// L2 norm of the error of a field.
     ErrorL2(String),
     /// L2 norm of the gradient of the error.
-    ErrorH1(String),
-    /// Largest dof value.
-    Max(String),
-    /// Smallest dof value.
-    Min(String),
+    ErrorGrad(String),
+    /// Largest value at the points of the field.
+    Max(String, Part),
+    /// Smallest value at the points of the field.
+    Min(String, Part),
     /// Iterations of the kernel's Newton loop.
     NewtonIterations,
     /// Relative drift of the energy.
@@ -66,24 +67,40 @@ pub enum Quantity {
     Scalar(String),
 }
 
+/// Which number of a field at a point.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part {
+    /// The value of a scalar.
+    Value,
+    /// One component of a vector.
+    Component(usize),
+    /// The size: the length of a vector, the absolute value of a scalar.
+    Size,
+}
+
+/// A field with its unit and its number of components.
+type Field = (String, Unit, usize);
+
 impl Quantity {
     /// Its field, if it has one.
     pub fn field(&self) -> Option<&str> {
         match self {
-            Quantity::ErrorL2(f) | Quantity::ErrorH1(f) | Quantity::Max(f) | Quantity::Min(f) => {
-                Some(f)
-            }
+            Quantity::ErrorL2(f)
+            | Quantity::ErrorGrad(f)
+            | Quantity::Max(f, _)
+            | Quantity::Min(f, _) => Some(f),
             _ => None,
         }
     }
 
-    fn parse(s: &str, fields: &[(String, Unit)], modules: &[String]) -> Result<Quantity, String> {
+    fn parse(s: &str, fields: &[Field], modules: &[String]) -> Result<Quantity, String> {
         type Make = fn(String) -> Quantity;
-        let kinds: [(&str, Make); 4] = [
+        let kinds: [(&str, Make); 5] = [
             ("error.l2", Quantity::ErrorL2),
-            ("error.h1", Quantity::ErrorH1),
-            ("max", Quantity::Max),
-            ("min", Quantity::Min),
+            ("error.grad", Quantity::ErrorGrad),
+            ("max.abs", |f| Quantity::Max(f, Part::Size)),
+            ("max", |f| Quantity::Max(f, Part::Value)),
+            ("min", |f| Quantity::Min(f, Part::Value)),
         ];
         match s {
             "newton.iterations" => return Ok(Quantity::NewtonIterations),
@@ -101,6 +118,20 @@ impl Quantity {
         if modules.iter().any(|m| s.split('.').next() == Some(m)) {
             return Ok(Quantity::Scalar(s.into()));
         }
+        if let Some(rest) = s.strip_prefix("error.h1") {
+            return Err(format!(
+                "error.h1 is called error.grad now: write error.grad{rest}"
+            ));
+        }
+        // `[k]` at the end picks a component.
+        let (whole, s) = (s, s.split_once('[').map_or(s, |(name, _)| name));
+        let component = match &whole[s.len()..] {
+            "" => None,
+            k => match k.trim_start_matches('[').strip_suffix(']').map(str::parse) {
+                Some(Ok(k)) => Some(k),
+                _ => return Err(format!("{whole}: write [0], [1] or [2] after the field")),
+            },
+        };
         for (name, make) in kinds {
             let Some(rest) = s.strip_prefix(name) else {
                 continue;
@@ -108,18 +139,53 @@ impl Quantity {
             let field = match rest.strip_prefix('.') {
                 Some(f) => f.to_string(),
                 None if rest.is_empty() => match fields {
-                    [(f, _)] => f.clone(),
+                    [(f, ..)] => f.clone(),
                     _ => return Err(format!("{s}: name the field, e.g. {name}.{}", fields[0].0)),
                 },
                 None => continue,
             };
-            if !fields.iter().any(|(f, _)| *f == field) {
+            let Some((_, _, n)) = fields.iter().find(|(f, ..)| *f == field) else {
                 return Err(format!("{s}: {field} is not an unknown field"));
-            }
-            return Ok(make(field));
+            };
+            let q = make(field);
+            let (f, part) = match (&q, component) {
+                (Quantity::Max(f, p) | Quantity::Min(f, p), _) => (f, *p),
+                (_, None) => return Ok(q),
+                (_, Some(_)) => {
+                    return Err(format!("{whole}: only max and min take one component"));
+                }
+            };
+            let part = match (part, component) {
+                (Part::Size, Some(_)) => {
+                    return Err(format!(
+                        "{whole}: max.abs is the size of the whole vector; one component is max.{f}[k]"
+                    ));
+                }
+                (Part::Size, None) => part,
+                (_, Some(k)) if k < *n && *n > 1 => Part::Component(k),
+                (_, Some(_)) if *n == 1 => {
+                    return Err(format!("{whole}: {f} is a scalar: write {name}.{f}"));
+                }
+                (_, Some(_)) => {
+                    return Err(format!(
+                        "{whole}: {f} has {n} components, [0] to [{}]",
+                        n - 1
+                    ));
+                }
+                (_, None) if *n > 1 => {
+                    return Err(format!(
+                        "{whole}: {f} is a vector: write {name}.{f}[0] for its first component, or max.abs.{f} for its largest size"
+                    ));
+                }
+                (_, None) => part,
+            };
+            return Ok(match q {
+                Quantity::Min(f, _) => Quantity::Min(f, part),
+                q => Quantity::Max(q.field().unwrap_or_default().into(), part),
+            });
         }
         Err(format!(
-            "unknown quantity \"{s}\" (use error.l2, error.h1, max, min, newton.iterations, energy.drift, eigen.value[k], error.eigen or a scalar of a postprocessor)"
+            "unknown quantity \"{whole}\" (use error.l2, error.grad, max, max.abs, min, newton.iterations, energy.drift, eigen.value[k], error.eigen or a scalar of a postprocessor)"
         ))
     }
 }
@@ -128,9 +194,12 @@ impl std::fmt::Display for Quantity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Quantity::ErrorL2(n) => write!(f, "error.l2.{n}"),
-            Quantity::ErrorH1(n) => write!(f, "error.h1.{n}"),
-            Quantity::Max(n) => write!(f, "max.{n}"),
-            Quantity::Min(n) => write!(f, "min.{n}"),
+            Quantity::ErrorGrad(n) => write!(f, "error.grad.{n}"),
+            Quantity::Max(n, Part::Size) => write!(f, "max.abs.{n}"),
+            Quantity::Max(n, Part::Component(k)) => write!(f, "max.{n}[{k}]"),
+            Quantity::Max(n, Part::Value) => write!(f, "max.{n}"),
+            Quantity::Min(n, Part::Component(k)) => write!(f, "min.{n}[{k}]"),
+            Quantity::Min(n, _) => write!(f, "min.{n}"),
             Quantity::NewtonIterations => f.write_str("newton.iterations"),
             Quantity::EnergyDrift => f.write_str("energy.drift"),
             Quantity::EigenValue(k) => write!(f, "eigen.value[{k}]"),
@@ -146,7 +215,7 @@ impl std::fmt::Display for Quantity {
 fn has_unit(
     q: &Quantity,
     unit: Unit,
-    fields: &[(String, Unit)],
+    fields: &[Field],
     eigen: Option<Unit>,
     ucx: &UnitCtx,
     p: &str,
@@ -155,12 +224,12 @@ fn has_unit(
     let what = "the expected value";
     let of = |f: &String| fields.iter().find(|n| n.0 == *f).map(|n| n.1);
     match q {
-        Quantity::Max(f) | Quantity::Min(f) => {
+        Quantity::Max(f, _) | Quantity::Min(f, _) => {
             if let Some(want) = of(f) {
                 ucx.same(what, unit, want, p, d);
             }
         }
-        Quantity::ErrorL2(f) | Quantity::ErrorH1(f) => {
+        Quantity::ErrorL2(f) | Quantity::ErrorGrad(f) => {
             let Some(own) = of(f) else { return };
             let length = ucx.length_unit();
             let power = |k: i8| length.powi(k).and_then(|l| own.mul(l)).ok();
@@ -340,7 +409,7 @@ impl Expectations {
     pub fn read(
         doc: &ProblemFile,
         ucx: &UnitCtx,
-        fields: &[(String, Unit, usize)],
+        fields: &[Field],
         modules: &[String],
         times: Option<&Times>,
         eigen: Option<Unit>,
@@ -350,8 +419,7 @@ impl Expectations {
         let Some(table) = &doc.expect else {
             return out;
         };
-        let names: Vec<(String, Unit)> = fields.iter().map(|f| (f.0.clone(), f.1)).collect();
-        if names.is_empty() {
+        if fields.is_empty() {
             return out;
         }
         let mut exact: Vec<_> = table.exact.iter().collect();
@@ -370,7 +438,7 @@ impl Expectations {
                     }
                     continue;
                 }
-                let known: Vec<String> = names.iter().map(|n| n.0.clone()).collect();
+                let known: Vec<String> = fields.iter().map(|n| n.0.clone()).collect();
                 d.no_field(&p, f, &known);
                 continue;
             };
@@ -393,10 +461,10 @@ impl Expectations {
             }
         }
         let quantity = |s: &str, p: &str, exact: &BTreeMap<_, _>, d: &mut Diags| {
-            match Quantity::parse(s, &names, modules) {
+            match Quantity::parse(s, fields, modules) {
                 Ok(q) => {
                     let needs = match &q {
-                        Quantity::ErrorL2(f) | Quantity::ErrorH1(f) => Some(f.as_str()),
+                        Quantity::ErrorL2(f) | Quantity::ErrorGrad(f) => Some(f.as_str()),
                         Quantity::ErrorEigen => Some(EIGEN),
                         _ => None,
                     };
@@ -480,7 +548,7 @@ impl Expectations {
                 a
             });
             if !bare || near.is_some() {
-                has_unit(&q, unit, &names, eigen, ucx, &p, d);
+                has_unit(&q, unit, fields, eigen, ucx, &p, d);
             }
             if e.rtol.is_none() && atol.is_none() {
                 d.error(

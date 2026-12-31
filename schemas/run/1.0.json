@@ -39,7 +39,8 @@
     "exit_code": { "type": "integer" },
     "dry_run": { "type": "boolean", "description": "true for fem check (D-091)" },
     "dev": { "type": "boolean", "description": "Dev mode was on (D-023)" },
-    "validated": { "type": "boolean", "description": "false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)" },
+    "modules_tested": { "type": "boolean", "description": "Every module that took part has passed fem conform. false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)" },
+    "result_checks": { "type": "string", "enum": ["off", "basic", "strict"], "description": "Which checks of the results were on: --validate" },
     "settings": {
       "type": "array",
       "description": "Every setting with the place its value came from (D-104)",
@@ -132,7 +133,7 @@
         "step": { "type": "integer", "minimum": 0 },
         "t": { "type": "number" },
         "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-        "validated": { "type": "boolean", "description": "As that of the run" }
+        "modules_tested": { "type": "boolean", "description": "As that of the run" }
       },
       "additionalProperties": false
     },

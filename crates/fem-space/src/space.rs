@@ -165,8 +165,13 @@ impl FunctionSpace {
         &self.parts.dofmap
     }
 
+    /// True when a dof is the value of the field at its node.
+    pub fn has_point_values(&self) -> bool {
+        self.dofmap().node_coords().is_some() && self.extraction().is_none()
+    }
+
     /// Nodes of a cell (global cell number).
-    pub fn cell_dofs(&self, cell: usize) -> &[i32] {
+    pub fn cell_nodes(&self, cell: usize) -> &[i32] {
         self.parts.dofmap.cell(cell)
     }
 

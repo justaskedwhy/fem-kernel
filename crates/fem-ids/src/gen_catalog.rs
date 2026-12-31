@@ -97,8 +97,6 @@ pub mod codes {
     pub const MESH_CELLMAP_MISSING: ErrorCode = ErrorCode("mesh.cellmap_missing");
     /// Mesh fails stage-2 checks
     pub const MESH_CHECK: ErrorCode = ErrorCode("mesh.check");
-    /// Duplicate points
-    pub const MESH_DUPLICATE_VERTEX: ErrorCode = ErrorCode("mesh.duplicate_vertex");
     /// Tagged facet not in the mesh
     pub const MESH_FACET_NOT_FOUND: ErrorCode = ErrorCode("mesh.facet_not_found");
     /// Cell with non-positive measure, with its id and location
@@ -107,6 +105,12 @@ pub mod codes {
     pub const MESH_ORDERING_UNKNOWN: ErrorCode = ErrorCode("mesh.ordering_unknown");
     /// Bad RefCell descriptor
     pub const MESH_REFCELL_INVALID: ErrorCode = ErrorCode("mesh.refcell_invalid");
+    /// Two cells have the same vertices
+    pub const MESH_REPEATED_CELL: ErrorCode = ErrorCode("mesh.repeated_cell");
+    /// A cell has the same point twice
+    pub const MESH_REPEATED_VERTEX_IN_CELL: ErrorCode = ErrorCode("mesh.repeated_vertex_in_cell");
+    /// More than two cells meet at one side
+    pub const MESH_SHARED_FACET: ErrorCode = ErrorCode("mesh.shared_facet");
     /// Coordinates without units
     pub const MESH_UNITS: ErrorCode = ErrorCode("mesh.units");
     /// Cell type not registered
@@ -1086,21 +1090,6 @@ pub const ERRORS: &[CatalogEntry] = &[
         },
     },
     CatalogEntry {
-        code: codes::MESH_DUPLICATE_VERTEX,
-        category: Some(Category::InvalidInput),
-        meaning: "Duplicate points",
-        from: "D-077",
-        level: Level::Error,
-        explain: Explain {
-            causes: &["Parts of a geometry that were meshed one by one and not joined"],
-            fix: "Merge the points: in Gmsh, `Coherence;` in the geometry or `Coherence Mesh;` after meshing.",
-            before: "",
-            after: "",
-            related: &[],
-            details: &[],
-        },
-    },
-    CatalogEntry {
         code: codes::MESH_FACET_NOT_FOUND,
         category: Some(Category::InvalidInput),
         meaning: "Tagged facet not in the mesh",
@@ -1130,7 +1119,7 @@ pub const ERRORS: &[CatalogEntry] = &[
             fix: "Look at the cell and the place the message names. In Gmsh, turn a Curve Loop that goes round clockwise, or, for single cells, optimize the mesh or lower its order; in a mesher module, check the order of the nodes.",
             before: "",
             after: "",
-            related: &["mesh.duplicate_vertex"],
+            related: &["mesh.repeated_vertex_in_cell"],
             details: &[],
         },
     },
@@ -1161,6 +1150,63 @@ pub const ERRORS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &[],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::MESH_REPEATED_CELL,
+        category: Some(Category::InvalidInput),
+        meaning: "Two cells have the same vertices",
+        from: "D-170",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "A part that was meshed twice, or a file that was merged with itself",
+                "Two surfaces or volumes on each other in the geometry",
+                "A mesher module that returns some cells twice",
+            ],
+            fix: "Take the second one out: in the kernel it would count twice in every integral. In Gmsh, look for surfaces on each other and use `Coherence;` before meshing.",
+            before: "",
+            after: "",
+            related: &["mesh.shared_facet"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::MESH_REPEATED_VERTEX_IN_CELL,
+        category: Some(Category::InvalidInput),
+        meaning: "A cell has the same point twice",
+        from: "D-170",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "A cell that lost a side: a triangle whose corners are the points 4, 7 and 7",
+                "A mesher module that numbers the points of a cell wrongly",
+                "Points that were merged with too large a tolerance",
+            ],
+            fix: "Look at the cell the message names. In a mesher module, check the connectivity; for a mesh file, mesh again, and merge points with a smaller tolerance. Parts that touch without sharing their points are something else: the Gmsh reader warns about those.",
+            before: "",
+            after: "",
+            related: &["mesh.inverted_cell", "mesh.repeated_cell"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::MESH_SHARED_FACET,
+        category: Some(Category::InvalidInput),
+        meaning: "More than two cells meet at one side",
+        from: "D-170",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "Parts of the mesh that lie on each other",
+                "A cell that is there twice, once split in another way",
+                "A mesher module with a wrong connectivity",
+            ],
+            fix: "Look at the cells the message names: in a mesh that fills its space, a side has a cell on each side of it, or one at the boundary.",
+            before: "",
+            after: "",
+            related: &["mesh.repeated_cell"],
             details: &[],
         },
     },
@@ -1592,6 +1638,7 @@ pub const ERRORS: &[CatalogEntry] = &[
             causes: &[
                 "Time derivatives in the weak form and no [time_integrator]",
                 "[time] without end or dt0",
+                "A value that changes with t in a problem without [time]",
                 "The integrator cannot do this order of the time derivative",
             ],
             fix: "Fill [time] and [time_integrator]. fem.ref.bdf takes equations with dt(u), fem.ref.newmark those with dt2(u).",
@@ -1699,7 +1746,9 @@ pub const ERRORS: &[CatalogEntry] = &[
         from: "D-104",
         level: Level::Error,
         explain: Explain {
-            causes: &["Two included files set the same key, and neither goes before the other"],
+            causes: &[
+                "Two included files set the same key to different values, and neither goes before the other",
+            ],
             fix: "Set the key in the problem file itself, which wins over its includes, or take it out of one of the two files.",
             before: "",
             after: "",
@@ -2338,12 +2387,13 @@ pub const ERRORS: &[CatalogEntry] = &[
         level: Level::Error,
         explain: Explain {
             causes: &[
-                "Two [[bc]] tables give different values on a shared edge or corner",
+                "Two [[bc]] tables fix the same component of a field on the same part of the boundary; one of them may be in an included file",
                 "A boundary value on a periodic side",
+                "A bc module that gives other values than another condition on a shared edge or corner",
             ],
-            fix: "Give both the same value there, or take the shared part out of one of them.",
-            before: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n[[bc]]\nfield = \"u\"\non = \"top\"\nvalue = 1",
-            after: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n[[bc]]\nfield = \"u\"\non = \"top\"\nvalue = { expr = \"x\" }",
+            fix: "Take one of the two out, or let them say the same where they meet. Between two [[bc]] with a `value`, a corner is no error: the first one counts, and the warning bc.shared names both.",
+            before: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n[[bc]]\nfield = \"u\"\non = [\"left\", \"top\"]\nvalue = 1",
+            after: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n[[bc]]\nfield = \"u\"\non = \"top\"\nvalue = 1",
             related: &["space.constraint_cycle"],
             details: &[],
         },
@@ -2371,7 +2421,7 @@ pub const ERRORS: &[CatalogEntry] = &[
         level: Level::Error,
         explain: Explain {
             causes: &["A function_space module numbered an unknown past the end"],
-            fix: "In the module: numbers go from 0 to num_dofs - 1.",
+            fix: "In the module: the numbers in cell_nodes go from 0 to num_nodes - 1.",
             before: "",
             after: "",
             related: &[],
@@ -3061,6 +3111,8 @@ pub mod warnings {
 
     /// The meshes of [adapt] ran out before the error estimate was small enough
     pub const ADAPT_TOLERANCE: ErrorCode = ErrorCode("adapt.tolerance");
+    /// Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts
+    pub const BC_SHARED: ErrorCode = ErrorCode("bc.shared");
     /// Compiled kernel rejected; reference evaluator used
     pub const FORM_COMPILER_FALLBACK: ErrorCode = ErrorCode("form.compiler_fallback");
     /// An opaque operator's derivative uses finite differences
@@ -3079,6 +3131,8 @@ pub mod warnings {
     pub const HOST_RELOAD_LOST: ErrorCode = ErrorCode("host.reload_lost");
     /// A linalg module failed and its fallback took over
     pub const LINALG_FALLBACK: ErrorCode = ErrorCode("linalg.fallback");
+    /// A linear solver may stop with an error of 0.1 % or more
+    pub const LINALG_LOOSE: ErrorCode = ErrorCode("linalg.loose");
     /// A symmetric matrix is not positive definite, so the solver took a method for general matrices
     pub const LINALG_NOT_POSITIVE_DEFINITE: ErrorCode = ErrorCode("linalg.not_positive_definite");
     /// The processes of a run hold more than 80 % of the memory budget
@@ -3089,6 +3143,8 @@ pub mod warnings {
     pub const NONLINEAR_ROUND_OFF: ErrorCode = ErrorCode("nonlinear.round_off");
     /// [nonlinear] in a linear problem, which is solved once
     pub const NONLINEAR_UNUSED: ErrorCode = ErrorCode("nonlinear.unused");
+    /// A field has a higher degree than the mesh, and the files for ParaView show it at the mesh nodes only
+    pub const OUTPUT_NODES_ONLY: ErrorCode = ErrorCode("output.nodes_only");
     /// An output was written at the nearest step instead of the requested time
     pub const OUTPUT_SNAPPED: ErrorCode = ErrorCode("output.snapped");
     /// Nothing holds a component of a field: the solution is not unique and the matrix is singular
@@ -3115,6 +3171,8 @@ pub mod warnings {
     pub const SCHEMA_DEPRECATED: ErrorCode = ErrorCode("schema.deprecated");
     /// A message from a newer minor schema version has fields this kernel ignores
     pub const SCHEMA_NEWER_MINOR: ErrorCode = ErrorCode("schema.newer_minor");
+    /// The last steps of a run turn around and grow, as when the time step is too large
+    pub const STEP_SUSPECT: ErrorCode = ErrorCode("step.suspect");
     /// Memory use above the warning threshold, or growing like a leak
     pub const STORE_HIGH_USAGE: ErrorCode = ErrorCode("store.high_usage");
     /// The run resumed from has no results.h5; its earlier outputs are missing in the new run
@@ -3148,6 +3206,23 @@ pub const WARNINGS: &[CatalogEntry] = &[
             before: "",
             after: "[adapt]\nlevels = 12\ntolerance = 0.02",
             related: &[],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::BC_SHARED,
+        category: None,
+        meaning: "Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts",
+        from: "D-166",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "Two sides of the domain meet in a corner or along an edge, and their [[bc]] have different values there",
+            ],
+            fix: "Nothing, when it does not matter which value the corner has; the difference gets smaller on a finer mesh. Otherwise put the table that must count first, or let the values agree where the sides meet.",
+            before: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n[[bc]]\nfield = \"u\"\non = \"top\"\nvalue = 1",
+            after: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n[[bc]]\nfield = \"u\"\non = \"top\"\nvalue = { expr = \"x\" }",
+            related: &["space.constraint_conflict"],
             details: &[],
         },
     },
@@ -3296,6 +3371,21 @@ pub const WARNINGS: &[CatalogEntry] = &[
         },
     },
     CatalogEntry {
+        code: warnings::LINALG_LOOSE,
+        category: None,
+        meaning: "A linear solver may stop with an error of 0.1 % or more",
+        from: "D-141",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &["An rtol above 1e-3 in the params of a linear solver"],
+            fix: "Take 1e-6 or less. An error in the linear solution is an error in the result, and in a time problem it adds up from step to step.",
+            before: "[linalg.default]\nuse = \"fem.ref.cg_amg@^1\"\nparams = { rtol = 0.1 }",
+            after: "[linalg.default]\nuse = \"fem.ref.cg_amg@^1\"\nparams = { rtol = 1e-8 }",
+            related: &["linalg.residual"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
         code: warnings::LINALG_NOT_POSITIVE_DEFINITE,
         category: None,
         meaning: "A symmetric matrix is not positive definite, so the solver took a method for general matrices",
@@ -3385,6 +3475,21 @@ pub const WARNINGS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &["plan.idle_params"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::OUTPUT_NODES_ONLY,
+        category: None,
+        meaning: "A field has a higher degree than the mesh, and the files for ParaView show it at the mesh nodes only",
+        from: "D-141",
+        level: Level::Info,
+        explain: Explain {
+            causes: &["A field of degree 2 or higher on a mesh of first-order cells"],
+            fix: "Nothing is wrong with the results, and results.h5 has all of them. For a better picture take more cells, or cells of a higher order, such as order = 2 for the box mesher.",
+            before: "",
+            after: "",
+            related: &[],
             details: &[],
         },
     },
@@ -3593,6 +3698,23 @@ pub const WARNINGS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &[],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::STEP_SUSPECT,
+        category: None,
+        meaning: "The last steps of a run turn around and grow, as when the time step is too large",
+        from: "D-141",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "A time step above the limit of an explicit integrator, in a run that ended before the kernel could be sure",
+            ],
+            fix: "Do not trust the result. Take a smaller dt0, as the message says, or an implicit integrator, and compare.",
+            before: "",
+            after: "",
+            related: &["step.unstable", "time.coarse_dt"],
             details: &[],
         },
     },

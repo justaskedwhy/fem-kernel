@@ -580,7 +580,7 @@ impl Engine {
             .get(slot)
             .and_then(|s| s.params.get("rtol"))
             .and_then(Value::as_f64);
-        let limit = (10.0 * asked.unwrap_or(0.0)).max(1e-7);
+        let limit = (10.0 * asked.unwrap_or(0.0)).clamp(1e-7, 1e-6);
         if off <= limit * norm + round {
             return Ok(());
         }

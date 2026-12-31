@@ -5,20 +5,20 @@ namespace fem {
 
 const TypeSpec* type_spec(std::string_view type) {
     static const std::vector<TypeSpec> all = {
-        {"Array", "1.0", {},
+        {"Array", "1.0", {}, {},
          {
              {"values", DType::f64, {"n", "..."}, false, "required", ""},
              {"indices", DType::i32, {"n", "..."}, false, "index", ""},
          }},
-        {"AuxDecl", "1.0", {},
+        {"AuxDecl", "1.0", {}, {},
          {
          }},
-        {"BasisTable", "1.0", {},
+        {"BasisTable", "1.0", {}, {},
          {
              {"values", DType::f64, {"Q", "L", "..."}, true, "dimensionless", ""},
              {"derivs", DType::f64, {"Q", "L", "dim", "..."}, false, "dimensionless", ""},
          }},
-        {"CellBatch", "1.0", {{"dim", "/dim"}, {"gdim", "/gdim"}},
+        {"CellBatch", "1.0", {{"dim", "/dim"}, {"gdim", "/gdim"}}, {},
          {
              {"cells", DType::i32, {"C"}, true, "index", ""},
              {"weights", DType::f64, {"Q"}, true, "dimensionless", ""},
@@ -32,14 +32,14 @@ const TypeSpec* type_spec(std::string_view type) {
              {"j", DType::f64, {"C", "Q", "gdim", "dim"}, false, "required", ""},
              {"qp_state/*", DType::f64, {"C", "Q", "..."}, false, "required", ""},
          }},
-        {"CellMap", "1.0", {},
+        {"CellMap", "1.0", {}, {},
          {
              {"parent", DType::i32, {"C"}, true, "index", ""},
          }},
-        {"CompiledFormulation", "1.0", {},
+        {"CompiledFormulation", "1.0", {}, {},
          {
          }},
-        {"Constraints", "1.0", {{"D", "/num_dofs"}},
+        {"Constraints", "1.0", {{"D", "/num_dofs"}}, {},
          {
              {"rows", DType::i32, {"R"}, true, "index", "D"},
              {"offsets", DType::i64, {"R+1"}, true, "index", ""},
@@ -47,35 +47,35 @@ const TypeSpec* type_spec(std::string_view type) {
              {"vals", DType::f64, {"M"}, true, "dimensionless", ""},
              {"rhs", DType::f64, {"R"}, false, "required", ""},
          }},
-        {"CsrMatrix", "1.0", {{"m", "/shape/1"}, {"n", "/shape/0"}},
+        {"CsrMatrix", "1.0", {{"m", "/shape/1"}, {"n", "/shape/0"}}, {},
          {
              {"indptr", DType::i64, {"n+1"}, true, "index", ""},
              {"indices", DType::i32, {"nnz"}, true, "index", "m"},
              {"data", DType::f64, {"nnz"}, true, "required", ""},
          }},
-        {"DofMap", "1.0", {{"D", "/num_dofs"}},
+        {"DofMap", "1.0", {{"N", "/num_nodes"}}, {{"cell_dofs", "cell_nodes"}, {"dof_coords", "node_coords"}, {"dofs", "nodes"}},
          {
-             {"cell_dofs", DType::i32, {"C", "L"}, false, "index", "D"},
+             {"cell_nodes", DType::i32, {"C", "L"}, false, "index", "N"},
              {"offsets", DType::i64, {"C+1"}, false, "index", ""},
-             {"dofs", DType::i32, {"M"}, false, "index", "D"},
-             {"dof_coords", DType::f64, {"D", "3"}, false, "required", ""},
+             {"nodes", DType::i32, {"M"}, false, "index", "N"},
+             {"node_coords", DType::f64, {"N", "3"}, false, "required", ""},
          }},
-        {"EigenResult", "1.0", {{"k", "/nev"}},
+        {"EigenResult", "1.0", {{"k", "/nev"}}, {},
          {
              {"values", DType::c128, {"k"}, true, "required", ""},
              {"vectors", DType::c128, {"D", "k"}, false, "required", ""},
          }},
-        {"ElementSpec", "1.0", {},
+        {"ElementSpec", "1.0", {}, {},
          {
              {"ref_dof_points", DType::f64, {"L", "dim"}, false, "dimensionless", ""},
              {"to_pxf1", DType::i32, {"L"}, false, "index", ""},
              {"face_perms", DType::i32, {"F", "8", "K"}, false, "index", "K"},
          }},
-        {"ErrorIndicator", "1.0", {},
+        {"ErrorIndicator", "1.0", {}, {},
          {
              {"values", DType::f64, {"C"}, true, "required", ""},
          }},
-        {"FacetBatch", "1.0", {{"dim", "/dim"}, {"gdim", "/gdim"}},
+        {"FacetBatch", "1.0", {{"dim", "/dim"}, {"gdim", "/gdim"}}, {},
          {
              {"cells", DType::i32, {"C"}, true, "index", ""},
              {"weights", DType::f64, {"Q"}, true, "dimensionless", ""},
@@ -97,26 +97,26 @@ const TypeSpec* type_spec(std::string_view type) {
              {"minus/coefficients/*/values", DType::f64, {"C", "Q", "..."}, false, "required", ""},
              {"minus/coefficients/*/grads", DType::f64, {"C", "Q", "..."}, false, "required", ""},
          }},
-        {"Field", "1.0", {},
+        {"Field", "1.0", {}, {},
          {
              {"values", DType::f64, {"n", "..."}, true, "required", ""},
          }},
-        {"FieldSplit", "1.0", {},
+        {"FieldSplit", "1.0", {}, {},
          {
          }},
-        {"LinalgReport", "1.0", {},
+        {"LinalgReport", "1.0", {}, {},
          {
              {"residual_history", DType::f64, {"k"}, false, "dimensionless", ""},
          }},
-        {"LocalMatrices", "1.0", {},
+        {"LocalMatrices", "1.0", {}, {},
          {
              {"values", DType::f64, {"C", "L", "M"}, true, "required", ""},
          }},
-        {"LocalVectors", "1.0", {},
+        {"LocalVectors", "1.0", {}, {},
          {
              {"values", DType::f64, {"C", "L"}, true, "required", ""},
          }},
-        {"Mesh", "1.0", {},
+        {"Mesh", "1.0", {}, {},
          {
              {"points", DType::f64, {"N", "3"}, true, "required", ""},
              {"blocks/*/connectivity", DType::i32, {"C*", "k*"}, false, "index", "N"},
@@ -130,34 +130,34 @@ const TypeSpec* type_spec(std::string_view type) {
              {"facets/*/tags", DType::i32, {"F*"}, false, "index", ""},
              {"partition", DType::i32, {"Ctot"}, false, "index", ""},
          }},
-        {"MeshTopology", "1.0", {},
+        {"MeshTopology", "1.0", {}, {},
          {
              {"vertex_points", DType::i32, {"V"}, true, "index", ""},
              {"tables/*/offsets", DType::i64, {"R*+1"}, false, "index", ""},
              {"tables/*/targets", DType::i32, {"K*"}, false, "index", ""},
          }},
-        {"Operator", "1.0", {},
+        {"Operator", "1.0", {}, {},
          {
              {"diagonal", DType::f64, {"n"}, false, "required", ""},
          }},
-        {"QuadratureRule", "1.0", {},
+        {"QuadratureRule", "1.0", {}, {},
          {
              {"points", DType::f64, {"Q", "dim"}, true, "dimensionless", ""},
              {"weights", DType::f64, {"Q"}, true, "dimensionless", ""},
          }},
-        {"RefCell", "1.0", {},
+        {"RefCell", "1.0", {}, {},
          {
          }},
-        {"Solution", "1.0", {},
+        {"Solution", "1.0", {}, {},
          {
              {"values", DType::f64, {"D", "..."}, true, "required", ""},
          }},
-        {"SpaceParts", "1.0", {},
+        {"SpaceParts", "1.0", {{"N", "/num_nodes"}}, {{"cell_dofs", "cell_nodes"}, {"dof_coords", "node_coords"}, {"dofs", "nodes"}},
          {
-             {"cell_dofs", DType::i32, {"C", "L"}, false, "index", "N"},
+             {"cell_nodes", DType::i32, {"C", "L"}, false, "index", "N"},
              {"offsets", DType::i64, {"C+1"}, false, "index", ""},
-             {"dofs", DType::i32, {"K"}, false, "index", "N"},
-             {"dof_coords", DType::f64, {"N", "3"}, false, "required", ""},
+             {"nodes", DType::i32, {"K"}, false, "index", "N"},
+             {"node_coords", DType::f64, {"N", "3"}, false, "required", ""},
              {"extraction/matrices", DType::f64, {"E", "L", "B"}, false, "dimensionless", ""},
              {"extraction/cell", DType::i32, {"C"}, false, "index", "E"},
              {"extraction/dir/*", DType::f64, {"S*", "P*", "P*"}, false, "dimensionless", ""},
@@ -169,14 +169,14 @@ const TypeSpec* type_spec(std::string_view type) {
              {"constraints/vals", DType::f64, {"M"}, false, "dimensionless", ""},
              {"constraints/rhs", DType::f64, {"R"}, false, "required", ""},
          }},
-        {"TimeSystem", "1.0", {},
+        {"TimeSystem", "1.0", {}, {{"rhs", "force"}},
          {
          }},
-        {"Vector", "1.0", {},
+        {"Vector", "1.0", {}, {},
          {
              {"values", DType::f64, {"D", "..."}, true, "required", ""},
          }},
-        {"WeakForm", "1.0", {},
+        {"WeakForm", "1.0", {}, {},
          {
          }},
     };

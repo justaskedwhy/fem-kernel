@@ -73,8 +73,8 @@ struct Mass : fem::Formulation {
         if (out.wants_vectors()) out.vectors();
         for (std::size_t c = 0; c < b.ncells(); ++c)
             for (std::size_t q = 0; q < b.nqp(); ++q)
-                for (std::size_t i = 0; i < b.ndofs(); ++i)
-                    for (std::size_t j = 0; j < b.ndofs(); ++j) m(c, i, j) += w(c, q) * n(q, i) * n(q, j);
+                for (std::size_t i = 0; i < b.nbasis(); ++i)
+                    for (std::size_t j = 0; j < b.nbasis(); ++j) m(c, i, j) += w(c, q) * n(q, i) * n(q, j);
         for (int i = 0; i < TIMES; ++i) one_place();
 #ifdef EVERY_FORM
         every_form();

@@ -55,8 +55,8 @@ space = { degree = 1 }
 units = "1"
 
 [equations]
-# h is the diameter of a cell, h/sqrt(2) the side of a square one.
-define = ["tau = h/(2*sqrt(2))", "bv = dot(b, grad(v))"]
+# cell_size is the diameter of a cell, cell_size/sqrt(2) the side of a square one.
+define = ["tau = cell_size/(2*sqrt(2))", "bv = dot(b, grad(v))"]
 weak_form = """
   eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + tau*dot(b, grad(u))*bv*dx
   = f*v*dx + tau*f*bv*dx"""
@@ -113,8 +113,8 @@ define = [
   "bnp = dot(b, n('+'))",
   "upwind = bnp*avg(u) + 0.5*abs(bnp)*jump(u)",
   "outflow = 0.5*(bn + abs(bn))*u",
-  "sip = -dot(avg(grad(u)), n('+'))*jump(v) - dot(avg(grad(v)), n('+'))*jump(u) + gamma0/avg(h)*jump(u)*jump(v)",
-  "sipb = -dot(grad(u), n)*v - dot(grad(v), n)*u + gamma0/h*u*v",
+  "sip = -dot(avg(grad(u)), n('+'))*jump(v) - dot(avg(grad(v)), n('+'))*jump(u) + gamma0/avg(cell_size)*jump(u)*jump(v)",
+  "sipb = -dot(grad(u), n)*v - dot(grad(v), n)*u + gamma0/cell_size*u*v",
 ]
 weak_form = """
   eps*inner(grad(u), grad(v))*dx - u*dot(b, grad(v))*dx
@@ -169,8 +169,8 @@ define = [
   "bnp = dot(b, n('+'))",
   "upwind = bnp*avg(u) + 0.5*abs(bnp)*jump(u)",
   "outflow = 0.5*(bn + abs(bn))*u",
-  "sip = -dot(avg(grad(u)), n('+'))*jump(v) - dot(avg(grad(v)), n('+'))*jump(u) + gamma0/avg(h)*jump(u)*jump(v)",
-  "sipb = -dot(grad(u), n)*v - dot(grad(v), n)*u + gamma0/h*u*v",
+  "sip = -dot(avg(grad(u)), n('+'))*jump(v) - dot(avg(grad(v)), n('+'))*jump(u) + gamma0/avg(cell_size)*jump(u)*jump(v)",
+  "sipb = -dot(grad(u), n)*v - dot(grad(v), n)*u + gamma0/cell_size*u*v",
 ]
 weak_form = """
   eps*inner(grad(u), grad(v))*dx - u*dot(b, grad(v))*dx
@@ -202,7 +202,7 @@ levels = 4
 rate = { value = 2.0, tol = 0.1 }
 
 [expect.convergence.h1]
-quantity = "error.h1"
+quantity = "error.grad"
 rate = { value = 1.0, tol = 0.1 }
 ```
 
@@ -232,8 +232,8 @@ space = { degree = 1 }
 units = "1"
 
 [equations]
-# h is the diameter of a cell, h/sqrt(2) the side of a square one.
-define = ["tau = h/(2*sqrt(2))", "bv = dot(b, grad(v))"]
+# cell_size is the diameter of a cell, cell_size/sqrt(2) the side of a square one.
+define = ["tau = cell_size/(2*sqrt(2))", "bv = dot(b, grad(v))"]
 weak_form = """
   eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + tau*dot(b, grad(u))*bv*dx
   = f*v*dx + tau*f*bv*dx"""
@@ -267,6 +267,6 @@ levels = 4
 rate = { value = 2.0, tol = 0.1 }
 
 [expect.convergence.h1]
-quantity = "error.h1"
+quantity = "error.grad"
 rate = { value = 1.0, tol = 0.1 }
 ```

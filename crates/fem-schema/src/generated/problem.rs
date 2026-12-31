@@ -287,7 +287,7 @@ pub struct Convergence {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub levels: ::std::option::Option<i64>,
-    #[doc = "error.l2 or error.h1; .<field> picks a field"]
+    #[doc = "error.l2 or error.grad; .<field> picks a field"]
     pub quantity: ::std::string::String,
     #[doc = "The order to find"]
     pub rate: Rate,
@@ -567,6 +567,13 @@ pub struct Equations {
     #[doc = "Module parameters; checked against the module's own schema at plan time"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub params: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    #[doc = "Every integral of the weak form is exact for polynomials up to this degree. Without it the kernel chooses a degree for each integral, which `fem check` prints. An integral that reads a qp_state field keeps the points of that field"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub quadrature_degree: ::std::option::Option<i64>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -650,10 +657,10 @@ pub struct ExpectTable {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub convergence: ::std::option::Option<Convergence>,
-    #[doc = "Exact solution per field, for error.l2 and error.h1"]
+    #[doc = "Exact solution per field, for error.l2 and error.grad"]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub exact: ::std::collections::HashMap<::std::string::String, Value>,
-    #[doc = "error.l2 and error.h1 count only the points where this is positive, such as { expr = \"0.75 - x\" } to leave out a boundary layer"]
+    #[doc = "error.l2 and error.grad count only the points where this is positive, such as { expr = \"0.75 - x\" } to leave out a boundary layer"]
     #[serde(
         rename = "where",
         default,
@@ -1478,7 +1485,7 @@ pub struct MixedPart {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub function_space: ::std::option::Option<ModuleRef>,
-    #[doc = "The module for the integration points; without one the kernel does it"]
+    #[doc = "The module for the integration points; without one the kernel does it. It is for the integrals tested with this field; a term that has two fields, such as a coupling term, takes for both rows the one of their rules that has more points"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1821,7 +1828,7 @@ pub struct Output {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub node_ordering: ::std::option::Option<::std::string::String>,
-    #[doc = "An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)"]
+    #[doc = "An output time between two steps: nearest_step takes the values of the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1836,7 +1843,7 @@ pub struct Output {
     )]
     pub times: ::std::option::Option<OutputTimes>,
 }
-#[doc = "An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)"]
+#[doc = "An output time between two steps: nearest_step takes the values of the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -1850,8 +1857,8 @@ pub struct Output {
     PartialOrd,
 )]
 pub enum OutputOffGrid {
-    #[serde(rename = "snap")]
-    Snap,
+    #[serde(rename = "nearest_step")]
+    NearestStep,
     #[serde(rename = "interpolate")]
     Interpolate,
 }
@@ -1872,7 +1879,7 @@ impl ::std::convert::TryFrom<::std::string::String> for OutputOffGrid {
 impl ::std::fmt::Display for OutputOffGrid {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
-            Self::Snap => f.write_str("snap"),
+            Self::NearestStep => f.write_str("nearest_step"),
             Self::Interpolate => f.write_str("interpolate"),
         }
     }
@@ -1881,7 +1888,7 @@ impl ::std::str::FromStr for OutputOffGrid {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
-            "snap" => Ok(Self::Snap),
+            "nearest_step" => Ok(Self::NearestStep),
             "interpolate" => Ok(Self::Interpolate),
             _ => Err("invalid value".into()),
         }
@@ -2006,7 +2013,7 @@ pub struct ProblemFile {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub hooks: ::std::option::Option<Hooks>,
-    #[doc = "Files merged into this one; the same key in two files is an error (D-104)"]
+    #[doc = "Files that come before this one: lists of tables such as [[bc]] add up, and for one key this file wins. See [Several files](overview.md#several-files) (D-104, D-166)"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub include: ::std::vec::Vec<::std::string::String>,
     #[doc = "Initial data per field (D-036)"]
@@ -2235,7 +2242,7 @@ pub struct Rate {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
 #[serde(deny_unknown_fields)]
 pub struct RateCheck {
-    #[doc = "error.l2 or error.h1; .<field> picks a field"]
+    #[doc = "error.l2 or error.grad; .<field> picks a field"]
     pub quantity: ::std::string::String,
     #[doc = "The order to find"]
     pub rate: Rate,
@@ -2607,7 +2614,7 @@ pub struct Space {
     #[doc = "Sub-spaces of a mixed space, e.g. Taylor-Hood"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub mixed: ::std::vec::Vec<MixedPart>,
-    #[doc = "The module for the integration points; without one the kernel does it"]
+    #[doc = "The module for the integration points; without one the kernel does it. It is for the integrals tested with this field; a term that has two fields, such as a coupling term, takes for both rows the one of their rules that has more points"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -3119,6 +3126,13 @@ pub enum Value {
         dataset: ::std::option::Option<::std::string::String>,
         #[doc = "HDF5 or PXF file, relative to the problem file"]
         file: ::std::string::String,
+        #[doc = "What a row of the file belongs to: a node of the mesh, a cell, or a dof in the kernel's own order, as in a results.h5. Without it the number of rows says whether it is nodes or cells"]
+        #[serde(
+            default,
+            deserialize_with = "::json_serde::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        location: ::std::option::Option<ValueVariant4Location>,
         #[serde(
             default,
             deserialize_with = "::json_serde::deserialize_some",
@@ -3142,6 +3156,61 @@ impl ::std::convert::From<::std::vec::Vec<Quantity>> for Value {
 impl ::std::convert::From<::std::vec::Vec<::std::vec::Vec<Quantity>>> for Value {
     fn from(value: ::std::vec::Vec<::std::vec::Vec<Quantity>>) -> Self {
         Self::Variant6(value)
+    }
+}
+#[doc = "What a row of the file belongs to: a node of the mesh, a cell, or a dof in the kernel's own order, as in a results.h5. Without it the number of rows says whether it is nodes or cells"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ValueVariant4Location {
+    #[serde(rename = "node")]
+    Node,
+    #[serde(rename = "cell")]
+    Cell,
+    #[serde(rename = "dof")]
+    Dof,
+}
+impl ::std::convert::TryFrom<&str> for ValueVariant4Location {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ValueVariant4Location {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for ValueVariant4Location {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Node => f.write_str("node"),
+            Self::Cell => f.write_str("cell"),
+            Self::Dof => f.write_str("dof"),
+        }
+    }
+}
+impl ::std::str::FromStr for ValueVariant4Location {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "node" => Ok(Self::Node),
+            "cell" => Ok(Self::Cell),
+            "dof" => Ok(Self::Dof),
+            _ => Err("invalid value".into()),
+        }
     }
 }
 #[doc = " Error types."]

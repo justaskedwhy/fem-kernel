@@ -14,8 +14,13 @@ w = { expr = ["-y", "x"] }                           # one per component
 c = { file = "data.h5", dataset = "c", units = "1" } # numbers from an HDF5 file
 ```
 
-A file has one row for every mesh node, cell or dof. It can be the `results.h5` of an
-earlier run, with `dataset = "objects/u_000004"`.
+A file of your own has one row for every node of the mesh, or one for every cell, in the order of the mesh. The number of
+rows tells which; `location = "node"` or `location = "cell"` says it, and is needed when the mesh has as many nodes as
+cells. The log of the run says what was assumed.
+
+The file can also be the `results.h5` of an earlier run on the same mesh, with `dataset = "objects/u_000004"`. That has a value for
+every dof, in an order that only the kernel knows, and says so itself. In a file of your own such values are read as those of
+nodes when there are as many, which gives a wrong field: write `location = "dof"` if you copied them from a `results.h5`.
 
 ## Expressions
 

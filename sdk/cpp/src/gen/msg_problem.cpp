@@ -328,7 +328,7 @@ Output Output::parse(const json& j, const std::string& at) {
     f.maybe("compression", o.compression, [](const json& j, const std::string& at) { return get_int(j, at, 0, 9); });
     f.maybe("fields", o.fields, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.maybe("node_ordering", o.node_ordering, [](const json& j, const std::string& at) { return get_text(j, at); });
-    f.maybe("off_grid", o.off_grid, [](const json& j, const std::string& at) { return get_choice(j, at, {"snap", "interpolate"}); });
+    f.maybe("off_grid", o.off_grid, [](const json& j, const std::string& at) { return get_choice(j, at, {"nearest_step", "interpolate"}); });
     f.maybe("times", o.times, [](const json& j, const std::string& at) { return get_union<std::variant<OutputTimes1, OutputTimes2, OutputTimes3>>(j, at, [](const json& j, const std::string& at) { return OutputTimes1::parse(j, at); }, [](const json& j, const std::string& at) { return OutputTimes2::parse(j, at); }, [](const json& j, const std::string& at) { return OutputTimes3::parse(j, at); }); });
     return o;
 }
@@ -503,10 +503,11 @@ Timeout parse_Timeout(const json& j, const std::string& at) {
 }
 
 Equations Equations::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"define", "params", "timeout", "use", "weak_form"}, true);
+    const Fields f(j, at, {"define", "params", "quadrature_degree", "timeout", "use", "weak_form"}, true);
     Equations o;
     f.maybe("define", o.define, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("quadrature_degree", o.quadrature_degree, [](const json& j, const std::string& at) { return get_int(j, at, 0, 100); });
     f.maybe("timeout", o.timeout, [](const json& j, const std::string& at) { return parse_Timeout(j, at); });
     f.maybe("use", o.use, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
     f.maybe("weak_form", o.weak_form, [](const json& j, const std::string& at) { return get_union<std::variant<std::string, std::map<std::string, std::string>>>(j, at, [](const json& j, const std::string& at) { return get_text(j, at); }, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_text(j, at); }); }); });
@@ -517,6 +518,7 @@ json Equations::to_json() const {
     json o = json::object();
     put(o, "define", define);
     put(o, "params", params);
+    put(o, "quadrature_degree", quadrature_degree);
     put(o, "timeout", timeout);
     put(o, "use", use);
     put(o, "weak_form", weak_form);
@@ -752,10 +754,11 @@ json Value4::to_json() const {
 }
 
 Value5 Value5::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"dataset", "file", "units"}, true);
+    const Fields f(j, at, {"dataset", "file", "location", "units"}, true);
     Value5 o;
     f.maybe("dataset", o.dataset, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("file", o.file, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("location", o.location, [](const json& j, const std::string& at) { return get_choice(j, at, {"node", "cell", "dof"}); });
     f.maybe("units", o.units, [](const json& j, const std::string& at) { return get_text(j, at); });
     return o;
 }
@@ -764,6 +767,7 @@ json Value5::to_json() const {
     json o = json::object();
     put(o, "dataset", dataset);
     put(o, "file", file);
+    put(o, "location", location);
     put(o, "units", units);
     return o;
 }

@@ -100,7 +100,7 @@ impl CoeffSource<'_> {
     pub fn order(&self, block: usize, test: u8) -> u8 {
         match self {
             CoeffSource::Field { space, .. } => {
-                space.elements().get(block).map_or(0, |e| e.spec().order)
+                space.elements().get(block).map_or(0, |e| e.spec().degree())
             }
             CoeffSource::Function { .. } => test + 1,
             CoeffSource::Constant(_) | CoeffSource::Cells { .. } | CoeffSource::Points(_) => 0,

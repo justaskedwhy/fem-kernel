@@ -6,7 +6,7 @@ summary   = "Values at boundary points, plus optional general constraints"
 stateful  = false
 
 checks = [
-  "every constrained dof is set exactly once; conflicts are errors (stage 7)",
+  "values on a dof that another condition sets too must agree with it, else space.constraint_conflict (stage 7); only between two [[bc]] with a `value` in the problem file does the first one count, with the warning bc.shared",
 ]
 
 [[operation]]

@@ -371,7 +371,7 @@ ObjId parse_ObjId(const json& j, const std::string& at) {
 AssembleForceParams AssembleForceParams::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"constraints", "t", "u"}, true);
     AssembleForceParams o;
-    f.maybe("constraints", o.constraints, [](const json& j, const std::string& at) { return get_choice(j, at, {"fold", "none"}); });
+    f.maybe("constraints", o.constraints, [](const json& j, const std::string& at) { return get_choice(j, at, {"homogeneous", "none"}); });
     f.maybe("t", o.t, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     f.maybe("u", o.u, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });
     return o;
@@ -672,7 +672,7 @@ json AssembleLumpedParams::to_json() const {
 AssembleMatrixParams AssembleMatrixParams::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"constraints", "op", "t", "u"}, true);
     AssembleMatrixParams o;
-    f.maybe("constraints", o.constraints, [](const json& j, const std::string& at) { return get_choice(j, at, {"fold", "none"}); });
+    f.maybe("constraints", o.constraints, [](const json& j, const std::string& at) { return get_choice(j, at, {"homogeneous", "none"}); });
     f.need("op", o.op, [](const json& j, const std::string& at) { return parse_Operator(j, at); });
     f.maybe("t", o.t, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     f.maybe("u", o.u, [](const json& j, const std::string& at) { return parse_ObjId(j, at); });

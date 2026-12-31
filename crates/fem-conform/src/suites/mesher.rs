@@ -37,7 +37,7 @@ const TESTS: &[Test] = &[
         purpose: "No point is there twice",
         level: Level::Basic,
         needs: always,
-        expects: codes::MESH_DUPLICATE_VERTEX,
+        expects: codes::CONFORMANCE_CONTRACT,
         causes: "Parts of the domain meshed one by one without merging the points on their common boundary.",
         run: duplicates,
     },
@@ -230,7 +230,7 @@ fn duplicates(cx: &mut Ctx) -> R {
                 }
                 if distance(&g.points[a], &g.points[b]) <= near {
                     let m = format!("points {a} and {b} are both at {:?}", g.points[a]);
-                    return fail(codes::MESH_DUPLICATE_VERTEX, m);
+                    return fail(codes::CONFORMANCE_CONTRACT, m);
                 }
             }
         }

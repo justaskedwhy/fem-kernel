@@ -25,13 +25,19 @@ public:
     std::size_t ncells() const noexcept { return ncells_; }
     std::size_t nqp() const noexcept { return nqp_; }
     /// Basis functions of the test field.
-    std::size_t ndofs() const { return test().ndofs; }
-    std::size_t ndofs(std::string_view field) const { return argument(field).ndofs; }
+    std::size_t nbasis() const { return test().nbasis; }
+    std::size_t nbasis(std::string_view field) const { return argument(field).nbasis; }
+    /// Has a new name: `nbasis`.
+    template <class T = void>
+    std::size_t ndofs(std::string_view = {}) const {
+        static_assert(sizeof(T*) == 0, "ndofs() is called nbasis() now: it counts basis functions");
+        return 0;
+    }
     std::size_t block_size() const { return test().block; }
     std::size_t block_size(std::string_view field) const { return argument(field).block; }
     /// Rows and columns of an element matrix.
-    std::size_t nrows() const { return test().ndofs * test().block; }
-    std::size_t ncols() const { return trial().ndofs * trial().block; }
+    std::size_t nrows() const { return test().nbasis * test().block; }
+    std::size_t ncols() const { return trial().nbasis * trial().block; }
     /// Dimension of the cells and of the space around them.
     std::size_t dim() const noexcept { return dim_; }
     std::size_t gdim() const noexcept { return gdim_; }
@@ -77,7 +83,7 @@ public:
 protected:
     struct Argument {
         std::string field;
-        std::size_t ndofs = 0;
+        std::size_t nbasis = 0;
         std::size_t block = 1;
     };
     const Argument& test() const;

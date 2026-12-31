@@ -30,6 +30,12 @@ pub(super) struct Build {
     operators: Option<Operators>,
 }
 
+/// `(0.5, 1)`.
+fn point(x: &[f64; 3], gdim: u8) -> String {
+    let x: Vec<String> = x[..gdim as usize].iter().map(f64::to_string).collect();
+    format!("({})", x.join(", "))
+}
+
 pub(super) fn not_yet(what: &str) -> ErrorObject {
     ErrorObject::new(
         codes::PLAN_PROBLEM,
@@ -254,6 +260,37 @@ impl Run {
         Ok(Flow::Next)
     }
 
+    /// Files for ParaView have the values at the mesh nodes, and those of a
+    /// higher degree are not in them.
+    fn nodes_only(&mut self, mesh: &Mesh) {
+        let orders = mesh.blocks().iter().map(|b| match b {
+            fem_mesh::CellBlock::Fixed { order, .. } => *order,
+            fem_mesh::CellBlock::Poly { .. } => 1,
+        });
+        let order = orders.min().unwrap_or(1);
+        for f in &self.forms.fields {
+            let at = format!("fields.{}.space.degree", f.name);
+            let said = self
+                .d
+                .list
+                .0
+                .iter()
+                .any(|x| x.path == at && x.code == warnings::OUTPUT_NODES_ONLY);
+            if self.pipe.writers.is_empty() || f.degree <= order || said {
+                continue;
+            }
+            let m = format!(
+                "the ParaView file shows {} at the mesh nodes only: its degree is {}, that of the mesh {order}",
+                f.name, f.degree
+            );
+            let x = self.d.note(warnings::OUTPUT_NODES_ONLY, &at, m);
+            x.help = Some(
+                "the results are not less exact, and results.h5 has all of them; to see more in the picture take more cells, or cells of a higher order"
+                    .into(),
+            );
+        }
+    }
+
     /// The forms once more, on the mesh's real dimensions: the one call
     /// back into fem-plan.
     pub(super) fn relower(&mut self) -> Res<Flow> {
@@ -318,9 +355,10 @@ impl Run {
             &mut self.d,
         );
         if let Some(f) = &forms {
-            facts.regions(&self.problem.doc, &self.pipe, f, &mut self.d);
+            facts.regions(&self.problem.doc, &self.pipe, (f, &self.ucx), &mut self.d);
         }
         facts.points(&self.pipe, &self.ucx, &mut self.d);
+        self.nodes_only(&mesh);
         let fields = self.forms.fields.len();
         self.build = Build {
             mesh: Some(mesh),
@@ -580,10 +618,9 @@ impl Run {
                 let mut d = Diags::default();
                 let mut list = Vec::new();
                 for (k, bc) in problem.doc.bc.iter().enumerate() {
-                    let at = format!("bc[{k}]");
                     list.extend(match bc.use_ {
                         Some(_) => modules.remove(&k),
-                        None => conditions::given(ctx, &mesh, &fields, (bc, &at), &ucx, &mut d),
+                        None => conditions::given(ctx, &mesh, &fields, (bc, k), &ucx, &mut d),
                     });
                 }
                 list.extend(conditions::tables(
@@ -600,6 +637,32 @@ impl Run {
                     true => Conditions::default(),
                     false => Conditions::new(list, &fields, start)?,
                 };
+                for s in c.shared() {
+                    let bc = &problem.doc.bc;
+                    let on = |k: usize| bc[k].on.tags().join(" and ");
+                    let place = |k: usize| match problem.sources.place_of(&format!("bc[{k}]")) {
+                        Some(p) => format!("[[bc]] on {} ({p})", on(k)),
+                        None => format!("[[bc]] on {}", on(k)),
+                    };
+                    let (a, b) = s.tables;
+                    let more = match s.dofs {
+                        1 => String::new(),
+                        n => format!(", the first of {n} unknowns"),
+                    };
+                    let m = format!(
+                        "two conditions meet at {}{more}: {} is {} there in the {}, and {} in the {}; the first one counts",
+                        point(&s.at, mesh.gdim),
+                        fields[s.field].def.name,
+                        s.values.0,
+                        place(a),
+                        s.values.1,
+                        place(b),
+                    );
+                    d.warn(warnings::BC_SHARED, &format!("bc[{b}]"), m).help = Some(
+                        "put the table that must count first, or give both the same value there"
+                            .into(),
+                    );
+                }
                 Ok((c, d))
             },
             |r: &mut Run, (c, d)| {

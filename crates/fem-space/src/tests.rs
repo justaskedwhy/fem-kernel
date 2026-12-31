@@ -348,7 +348,7 @@ fn pyramid_rational_basis() {
 /// orientation permutations line up neighbours for every code.
 fn assert_shared_dofs_agree(sp: &FunctionSpace) {
     let dm = sp.dofmap();
-    let coords = dm.dof_coords().unwrap();
+    let coords = dm.node_coords().unwrap();
     let el = &sp.elements()[0];
     let pts = &el.functionals().unwrap().points;
     let cells: Vec<i32> = (0..dm.num_cells() as i32).collect();
@@ -461,7 +461,7 @@ fn hanging_nodes_give_a_continuous_field() {
             let eval = |c: usize, xi: [f64; 3]| {
                 let mut t = BasisTable::default();
                 el.tabulate(&[xi], 0, &mut t).unwrap();
-                sp.cell_dofs(c)
+                sp.cell_nodes(c)
                     .iter()
                     .enumerate()
                     .map(|(i, &n)| t.value(0, i) * u[n as usize])
@@ -641,7 +641,7 @@ fn rebuilt(topo: &Topology, dm: &DofMap, nodes: &[i32], num_nodes: usize) -> Dof
         nodes,
         num_nodes,
         dm.block_size(),
-        dm.dof_coords().filter(|x| x.len() == num_nodes),
+        dm.node_coords().filter(|x| x.len() == num_nodes),
         Some(unit("m")),
     )
     .unwrap()
@@ -735,7 +735,7 @@ fn blocked_vector_space_and_pxf_output() {
                 o[2] = x[2];
             })
             .unwrap();
-        let coords = sp.dofmap().dof_coords().unwrap();
+        let coords = sp.dofmap().node_coords().unwrap();
         for (n, x) in coords.iter().enumerate() {
             assert_eq!(&u[n * 3..n * 3 + 3], x);
         }
@@ -756,13 +756,13 @@ fn dofmap_lives_in_segments_and_the_space_gets_one_id() {
             .to_pxf(&Allocator::new(Arc::new(NoopHook)), unit("m"))
             .unwrap();
         let (_, tgt) = dm.cells().arrays();
-        let cd = obj.array("cell_dofs").unwrap();
+        let cd = obj.array("cell_nodes").unwrap();
         assert_eq!(cd.segment().id(), tgt.segment().id());
         assert!(cd.segment().is_sealed());
-        let coords = obj.array("dof_coords").unwrap();
+        let coords = obj.array("node_coords").unwrap();
         assert_eq!(
             coords.segment().id(),
-            dm.dof_coords_array().unwrap().segment().id()
+            dm.node_coords_array().unwrap().segment().id()
         );
         // The id is set once by the planner after the store put.
         assert_eq!(sp.id(), None);
@@ -873,7 +873,7 @@ fn field_at(sp: &FunctionSpace, u: &[f64], c: usize, x: [f64; 3]) -> f64 {
     }
     let mut t = BasisTable::default();
     el.tabulate(&[xi], 0, &mut t).unwrap();
-    sp.cell_dofs(c)
+    sp.cell_nodes(c)
         .iter()
         .enumerate()
         .map(|(i, &n)| t.value(0, i) * u[n as usize])

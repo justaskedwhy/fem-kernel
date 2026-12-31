@@ -102,13 +102,27 @@ impl Data {
         let (rows, nodes, cells) = (f.rows(), mesh.num_points(), mesh.num_cells());
         let place = match f.place {
             Place::ByCount if rows == nodes && rows == cells => {
-                let m = "the mesh has as many nodes as cells; a Field/1.0 object says which it is";
-                return Err(bad(m.into()));
+                let m = "the mesh has as many nodes as cells";
+                let hint =
+                    "say which one a row belongs to: location = \"node\" or location = \"cell\"";
+                return Err(bad(m.into()).with_hint(hint));
             }
             Place::ByCount if rows == nodes => Place::Nodes,
             Place::ByCount if rows == cells => Place::Cells,
             p => p,
         };
+        if f.place == Place::ByCount && place != Place::ByCount {
+            let what = if place == Place::Nodes {
+                "node"
+            } else {
+                "cell"
+            };
+            tracing::info!(
+                target: "files",
+                "{}: {rows} rows, read as one for each {what} of the mesh, in the order of the mesh (location = \"{what}\")",
+                f.label
+            );
+        }
         match place {
             Place::Dofs => {
                 let n = f.len;
@@ -133,9 +147,19 @@ impl Data {
             Place::Cells if rows == cells => {
                 Ok(Data::Cells(f.shape.size(), numbers(ctx, store, f)?))
             }
-            _ => Err(bad(format!(
-                "{rows} rows, but the mesh has {nodes} nodes and {cells} cells"
-            ))),
+            _ => {
+                let e = bad(format!(
+                    "{rows} rows, but the mesh has {nodes} nodes and {cells} cells"
+                ));
+                let same = |x: &&FieldSpace| x.space.num_dofs() == f.len;
+                Err(match fields.iter().find(same) {
+                    Some(x) if f.place == Place::ByCount => e.with_hint(format!(
+                        "{} has as many dofs; if the values are in the kernel's own order of the dofs, as in a results.h5, write location = \"dof\"",
+                        x.def.name
+                    )),
+                    _ => e,
+                })
+            }
         }
     }
 
@@ -256,8 +280,8 @@ mod tests {
         let from = FileSource {
             dir: dir.path().into(),
         };
-        let small = from.read("v.pxfb", None, None).unwrap();
-        let big = from.read("v.h5", None, None).unwrap();
+        let small = from.read("v.pxfb", None, None, None).unwrap();
+        let big = from.read("v.h5", None, None, None).unwrap();
         assert_eq!((small.len, big.len), (1000, 2000));
         let rt = Runtime::new(RuntimeConfig::with_cores(1)).unwrap();
         let eng = Engine::new(rt, store, 1);

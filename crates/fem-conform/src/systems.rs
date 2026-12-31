@@ -177,7 +177,7 @@ pub fn interior(space: &FunctionSpace) -> R<Vec<bool>> {
         .filter(|&i| boundary[i])
         .map(|i| g.points[i])
         .collect();
-    let Some(at) = space.dofmap().dof_coords() else {
+    let Some(at) = space.dofmap().node_coords() else {
         return skip("the dofs have no points");
     };
     let bs = space.dofmap().block_size();

@@ -93,8 +93,11 @@ class AssembleServices(_Group):
         """
         return self._call("core.assemble.combination", {"terms": terms, "mode": mode, "x": x})
 
-    def force(self, t: float | None = None, u: VectorLike | None = None, *, constraints: Literal["fold", "none"] | None = None) -> Vector:
-        """The force F(t, u) of M u'' + C u' + K u = F(t, u), to add to the right-hand side with +1: all terms that are in no matrix. These are the external loads and sources, minus the nonlinear internal forces (of a Neo-Hookean material, say), and every other term with t in it."""
+    def force(self, t: float | None = None, u: VectorLike | None = None, *, constraints: Literal["homogeneous", "none"] | None = None) -> Vector:
+        """The force F(t, u) of M u'' + C u' + K u = F(t, u), to add to the right-hand side with +1: all terms that are in no matrix. These are the external loads and sources, minus the nonlinear internal forces (of a Neo-Hookean material, say), and every other term with t in it.
+
+        constraints: homogeneous (default): for solving for a change, with zero at the prescribed dofs. none: the sum of all loads, also at those dofs (D-090)
+        """
         return self._call("core.assemble.force", {"t": t, "u": u, "constraints": constraints})
 
     @overload
@@ -114,10 +117,10 @@ class AssembleServices(_Group):
         """Diagonal of a lumped matrix, in one pass."""
         return self._call("core.assemble.lumped", {"op": op, "method": method})
 
-    def matrix(self, op: str | CsrMatrix, t: float | None = None, *, constraints: Literal["fold", "none"] | None = None, u: VectorLike | None = None) -> CsrMatrix:
+    def matrix(self, op: str | CsrMatrix, t: float | None = None, *, constraints: Literal["homogeneous", "none"] | None = None, u: VectorLike | None = None) -> CsrMatrix:
         """Assemble a named matrix of the system (M, K, ...) as CSR.
 
-        constraints: fold (default): constrained rows become identity rows (D-090)
+        constraints: homogeneous (default): for solving for a change, with zero at the prescribed dofs: their rows become identity rows. none: as assembled, every dof free (D-090)
         """
         return self._call("core.assemble.matrix", {"op": op, "t": t, "constraints": constraints, "u": u})
 

@@ -47,7 +47,7 @@ What `[capabilities]` in the manifest can say:
 
 ## What the kernel checks
 
-- Every constrained dof is set exactly once; conflicts are errors (stage 7).
+- Values on a dof that another condition sets too must agree with it, else space.constraint_conflict (stage 7); only between two [[bc]] with a `value` in the problem file does the first one count, with the warning bc.shared.
 
 `fem conform --explain conform.bc.001` and `fem conform --list` say what the [conformance tests](../writing/testing.md) of this type look at.
 

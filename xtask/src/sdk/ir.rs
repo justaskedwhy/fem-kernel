@@ -103,6 +103,8 @@ pub struct PxfType {
     pub doc: String,
     /// Symbol = pointer into the meta.
     pub symbols: Vec<(String, String)>,
+    /// Old name = the name it has now, of arrays and meta keys.
+    pub renamed: Vec<(String, String)>,
     pub arrays: Vec<ArraySpec>,
 }
 
@@ -543,6 +545,11 @@ fn codes(v: &Value, explain: &Value) -> Vec<Code> {
     out
 }
 
+/// Names and texts, owned.
+fn named(v: &Value) -> Vec<(String, String)> {
+    pairs(v).map(|(k, t)| (k.clone(), t.to_string())).collect()
+}
+
 fn pxf_type(name: &str, v: &Value) -> PxfType {
     let x = &v["x-pxf"];
     PxfType {
@@ -555,12 +562,8 @@ fn pxf_type(name: &str, v: &Value) -> PxfType {
             )
             .trim()
             .to_string(),
-        symbols: x["symbols"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(k, p)| (k.clone(), p.as_str().unwrap_or_default().to_string()))
-            .collect(),
+        symbols: named(&x["symbols"]),
+        renamed: named(&x["renamed"]),
         arrays: x["arrays"]
             .as_array()
             .into_iter()

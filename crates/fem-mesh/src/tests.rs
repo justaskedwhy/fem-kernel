@@ -292,17 +292,17 @@ fn numbering_is_the_same_for_any_thread_count() {
 fn two_triangles_by_hand() {
     // 2---3
     // | \ |
-    // 0---1     cells (0,1,2) and (1,3,2); (0,2,1) would be clockwise
+    // 0---1     cells (0,1,2) and (1,3,2); (1,2,3) would be clockwise
     let s = Spec {
         dim: 2,
         gdim: 2,
         points: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]],
-        blocks: vec![("tri3", 1, vec![0, 1, 2, 0, 2, 1])],
+        blocks: vec![("tri3", 1, vec![0, 1, 2, 1, 2, 3])],
         facets: vec![],
         unit: "m",
         hanging: false,
     };
-    // The second triangle (0,2,1) is clockwise: inverted.
+    // The second triangle (1,2,3) is clockwise: inverted.
     assert_eq!(
         mesh(&s).err().map(|e| e.code()),
         Some(codes::MESH_INVERTED_CELL)
@@ -406,7 +406,7 @@ fn stage_two_checks() {
     }
     assert_eq!(
         mesh(&s).err().map(|e| e.code()).unwrap(),
-        codes::MESH_DUPLICATE_VERTEX
+        codes::MESH_REPEATED_VERTEX_IN_CELL
     );
 
     let mut s = quad_grid(2, 1);

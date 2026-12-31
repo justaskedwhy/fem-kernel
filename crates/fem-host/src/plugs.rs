@@ -263,10 +263,19 @@ impl ModuleElement {
             let m = format!("describe: the element is on {cell_type}, asked for {asked}");
             return Err(ErrorObject::new(codes::HOST_PORT_TYPE, m));
         }
+        if m["order"].as_u64() != Some(order.into()) {
+            let m = format!(
+                "describe: the element has order {}, asked for order {order} on {asked}",
+                m["order"]
+            );
+            let hint = "in the module, answer with the order of the call, or refuse it with the code element.unsupported_degree; max_order in [capabilities] says how high it goes";
+            return Err(ErrorObject::new(codes::HOST_PORT_TYPE, m).with_hint(hint));
+        }
         let dim = refcell.dim as usize;
         let spec = ElementSpec {
             family: m["family"].as_str().unwrap_or_default().to_string(),
-            order: m["order"].as_u64().unwrap_or(1) as u8,
+            order,
+            highest_degree: m["highest_degree"].as_u64().map(|n| n.min(100) as u8),
             cell_type,
             value_shape: m["value_shape"]
                 .as_array()

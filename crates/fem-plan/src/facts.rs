@@ -2,7 +2,7 @@
 //! mesher with the operation `check` tells it while planning; the mesh
 //! itself does once it is made, and the same checks run again then.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fem_form::MeasureKind;
 use fem_host::ModuleRecord;
@@ -53,6 +53,18 @@ pub struct Facts {
     pub cells: Vec<String>,
     /// No cell has a curved side.
     straight: bool,
+    /// The dimension of the cells.
+    dim: Option<usize>,
+    /// What each tag has, of facets and of cells.
+    sizes: [BTreeMap<i32, Size>; 2],
+}
+
+/// The facets or cells of a tag.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Size {
+    count: usize,
+    /// Their length, area or volume in `length_unit`, if it is known.
+    size: Option<f64>,
 }
 
 impl Facts {
@@ -120,6 +132,16 @@ impl Facts {
         self.length_unit = v["length_unit"].as_str().and_then(|u| u.parse().ok());
         self.gdim = v["gdim"].as_u64().map(|n| n as usize);
         self.bounds = serde_json::from_value(v["bounds"].clone()).ok();
+        self.dim = v["dim"].as_u64().map(|n| n as usize);
+        self.sizes = ["facets", "cells"].map(|k| {
+            let all = v["tag_sizes"][k].as_object().into_iter().flatten();
+            let one = |(id, s): (&String, &Json)| {
+                let count = s["count"].as_u64()? as usize;
+                let size = s["size"].as_f64();
+                Some((id.parse().ok()?, Size { count, size }))
+            };
+            all.filter_map(one).collect()
+        });
         let cells = v["cell_types"].as_array().into_iter().flatten();
         let cells = cells.filter_map(Json::as_str);
         let straight = |n: &str| matches!(pipe.cells.resolve(n), Ok((_, 1, _)));
@@ -143,6 +165,7 @@ impl Facts {
             .tags
             .filter(|_| !span && pipe.transforms.iter().all(keeps));
         (self.gdim, self.bounds) = (None, None);
+        self.sizes = Default::default();
         self.cells.clear();
         self
     }
@@ -167,8 +190,26 @@ impl Facts {
                 bounds[1][a] = bounds[1][a].max(*x);
             }
         }
+        let sizes = [false, true].map(|cells| {
+            let named = mesh.used_tags()[usize::from(!cells)]
+                .iter()
+                .any(|t| mesh.tag_names(cells).contains_key(t) || *t != 0);
+            let all = named.then(|| mesh.tag_sizes(cells).ok()).flatten();
+            let one = |(t, (count, size))| {
+                (
+                    t,
+                    Size {
+                        count,
+                        size: Some(size),
+                    },
+                )
+            };
+            all.into_iter().flatten().map(one).collect()
+        });
         Facts {
             who: None,
+            dim: Some(mesh.dim.into()),
+            sizes,
             tags: Some(tags),
             length_unit: Some(mesh.length_unit()),
             gdim: Some(mesh.gdim.into()),
@@ -256,8 +297,65 @@ impl Facts {
         let _ = written.iter().any(|w| d.point_at(w));
     }
 
-    /// The tags of `[[bc]]`, `[[constraint]]` and the integrals.
-    pub fn regions(&self, doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
+    /// Every cell is known to be a simplex with straight sides.
+    pub fn simplices(&self) -> bool {
+        let simplex = |c: &String| ["line", "tri", "tet"].contains(&c.as_str());
+        self.straight && !self.cells.is_empty() && self.cells.iter().all(simplex)
+    }
+
+    /// One line about a tag that the problem uses: `right: 4 facets,
+    /// length 1 m`.
+    fn line(&self, tag: &str, cells: bool, ucx: &UnitCtx) -> Option<String> {
+        let want = if cells { On::Cells } else { On::Facets };
+        let of = |by: &dyn Fn(&Tag) -> bool| -> Vec<Size> {
+            let known = self.tags.iter().flatten();
+            let ids = known.filter(|t| t.on == want && by(t)).filter_map(|t| t.id);
+            ids.filter_map(|i| self.sizes[usize::from(cells)].get(&i).copied())
+                .collect()
+        };
+        let mut all = of(&|t| t.name.as_deref() == Some(tag));
+        if all.is_empty() {
+            let id = tag.parse().ok()?;
+            all = of(&|t| t.id == Some(id));
+        }
+        let count: usize = all.iter().map(|s| s.count).sum();
+        if count == 0 {
+            return None;
+        }
+        let s = if count == 1 { "" } else { "s" };
+        let mut line = format!("{tag}: {count} {}{s}", kind(cells));
+        let dim = self.dim? - usize::from(!cells);
+        let size: Option<f64> = all.iter().map(|s| s.size).sum();
+        let what = [None, Some("length"), Some("area"), Some("volume")][dim.min(3)];
+        if let (Some(size), Some(what)) = (size, what) {
+            let (mut size, mut unit) = (size, self.length_unit?);
+            if let Ok((by, to)) = ucx.factor(unit) {
+                (0..dim).for_each(|_| size = by.apply(size));
+                unit = to;
+            }
+            let size: f64 = format!("{size:.5e}").parse().unwrap_or(size);
+            let about = if self.straight { "" } else { "about " };
+            line += &format!(", {what} {about}{size}");
+            if !unit.is_dimensionless() {
+                line += &format!(" {}", unit.canonical());
+                if dim > 1 {
+                    line += &format!("^{dim}");
+                }
+            }
+        }
+        Some(line)
+    }
+
+    /// The tags of `[[bc]]`, `[[constraint]]` and the integrals: that the
+    /// mesh has them, and how much of it they are.
+    pub fn regions(
+        &self,
+        doc: &ProblemFile,
+        pipe: &Pipeline,
+        (forms, ucx): (&Forms, &UnitCtx),
+        d: &mut Diags,
+    ) {
+        d.tags.clear();
         if pipe.spans.iter().any(|s| s.replaces("bc")) {
             return;
         }
@@ -294,6 +392,15 @@ impl Facts {
                 asked.insert((t, m.kind.name()), m.kind == MeasureKind::Dx);
             }
         }
+        let mut used: BTreeSet<(bool, String)> = BTreeSet::new();
+        used.extend(asked.iter().map(|((t, _), cells)| (*cells, t.to_string())));
+        used.extend(doc.bc.iter().flat_map(|b| b.on.tags()).map(|t| (false, t)));
+        let pairs = doc.constraint.iter().flat_map(|c| &c.pairs);
+        used.extend(pairs.flat_map(|p| p.iter()).map(|t| (false, t.to_string())));
+        let lines = used
+            .iter()
+            .filter_map(|(cells, t)| self.line(t, *cells, ucx));
+        d.tags = lines.collect();
         for ((t, name), cells) in asked {
             self.tag(t, &format!("{name} integrates over"), cells, at, d);
         }

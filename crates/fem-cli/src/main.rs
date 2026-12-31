@@ -128,7 +128,7 @@ Examples:
 Examples:
   fem check beam/problem.toml
   fem check beam/problem.toml --all --deny-warnings")]
-    Check(PlanArgs),
+    Check(CheckArgs),
     /// Open a run's results (VTKHDF) in ParaView.
     #[command(after_help = "\
 Examples:
@@ -273,6 +273,16 @@ struct PlanArgs {
     /// Project folder (default: the problem file's folder).
     #[arg(long)]
     project: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+struct CheckArgs {
+    #[command(flatten)]
+    plan: PlanArgs,
+    /// Print the problem with its `include` files and --set values in it, and
+    /// where each of these is from; nothing is checked.
+    #[arg(long)]
+    expanded: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1253,17 +1263,19 @@ fn keys(
         );
         return fail(con, &[e.with_hint("name the file: --problem <FILE>")]);
     }
-    let doc = match file.as_ref().map(|p| fem_exec::merged(p, set)) {
+    let doc = match &file {
         None => None,
-        Some(Ok(doc)) => Some(doc),
-        Some(Err(d)) => {
-            // What the file does not change can still be shown.
-            if let (false, Ok(text)) = (con.json, tools::keys(table)) {
-                println!("{text}");
+        Some(p) => match fem_exec::merged(p, set) {
+            Ok(doc) => Some(doc),
+            Err(d) => {
+                // What the file does not change can still be shown.
+                if let (false, Ok(text)) = (con.json, tools::keys(table)) {
+                    println!("{text}");
+                }
+                con.findings(&d);
+                return fem_exec::Status::PlanFailed.exit_code();
             }
-            con.findings(&d);
-            return fem_exec::Status::PlanFailed.exit_code();
-        }
+        },
     };
     let name = file.as_ref().map(|p| p.display().to_string());
     let q = tools::KeysQuery {
@@ -1404,7 +1416,17 @@ fn main() {
             let resume = a.resume.as_ref().map(|r| r.clone().unwrap_or_default());
             plan(&con, &a.plan, Some(a), resume, false)
         }
-        Command::Check(a) => plan(&con, a, None, None, true),
+        Command::Check(a) if a.expanded => match fem_exec::expanded(&a.plan.problem, &a.plan.set) {
+            Ok(text) => {
+                out(&text);
+                0
+            }
+            Err(d) => {
+                con.findings(&d);
+                1
+            }
+        },
+        Command::Check(a) => plan(&con, &a.plan, None, None, true),
         Command::View(a) => view(&con, a),
         Command::Modules(m) => modules(&con, m),
         Command::New(a) => match (&a.what, &a.module) {

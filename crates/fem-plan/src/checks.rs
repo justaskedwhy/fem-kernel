@@ -81,6 +81,52 @@ fn against(
     }
 }
 
+/// Values that change with `t` in a problem that is solved once: `t` would
+/// be 0 in them without a word.
+pub fn no_time(doc: &ProblemFile, ucx: &UnitCtx, forms: &Forms, d: &mut Diags) {
+    let mut found: Vec<(String, &str)> = Vec::new();
+    let varies = |v: &[Val]| v.iter().any(Val::depends_on_t);
+    for (n, _) in forms.coeffs.iter().filter(|(_, (_, v))| varies(v)) {
+        found.push((format!("coefficients.{n}"), "coefficient"));
+    }
+    let given = |v: &fem_schema::generated::problem::Value| {
+        let v = ucx.values(v, UnitCtx::components(v));
+        v.is_ok_and(|v| varies(&v))
+    };
+    for (k, b) in doc.bc.iter().enumerate() {
+        if b.value.as_ref().is_some_and(given) {
+            found.push((format!("bc[{k}].value"), "boundary value"));
+        }
+    }
+    if let Some(e) = &doc.expect {
+        for (f, _) in e.exact.iter().filter(|(_, v)| given(v)) {
+            found.push((format!("expect.exact.{f}"), "exact solution"));
+        }
+        if e.where_.as_ref().is_some_and(given) {
+            found.push(("expect.where".into(), "value"));
+        }
+    }
+    for e in &forms.eqs {
+        let g = &e.form.graph;
+        let varies = |t: &fem_form::Term| g.node(t.expr).deps.has(fem_form::DepSet::T);
+        if e.form.terms.iter().any(varies) {
+            let at = match e.key.is_empty() {
+                true => "equations.weak_form".to_string(),
+                false => format!("equations.weak_form.{}", e.key),
+            };
+            found.push((at, "weak form"));
+        }
+    }
+    found.sort();
+    for (at, what) in found {
+        let m = format!("this {what} changes with t, but the problem has no [time]");
+        d.error(codes::PLAN_TIME_SYSTEM, &at, m).help = Some(
+            "add [time] with end and dt0 to solve step after step, or write a value without t"
+                .into(),
+        );
+    }
+}
+
 /// Initial values that contradict the boundary values at the start (Check
 /// 10, D-036), as far as both are the same everywhere; where a boundary is,
 /// and so the rest, only the mesh can say: the run compares those.
@@ -108,11 +154,16 @@ pub fn start(doc: &ProblemFile, ucx: &UnitCtx, forms: &Forms, t: f64, d: &mut Di
         };
         let Ok(given) = given else { continue };
         let first = one.unwrap_or(0) as usize;
+        // What a difference is measured with: the largest value in sight.
+        let near = [[0.0; 3], [0.31, 0.72, 0.53], [-1.3, 2.9, 0.17]];
+        let all = start.iter().chain(&given);
+        let all = all.flat_map(|v| near.map(|x| v.at(&x, t).abs()));
+        let size = all.filter(|v| v.is_finite()).fold(0.0, f64::max);
         for (i, b) in given.iter().enumerate() {
             let Some((a, b)) = start.get(first + i).and_then(fixed).zip(fixed(b)) else {
                 continue;
             };
-            if (a - b).abs() <= 1e-9 * (1.0 + a.abs().max(b.abs())) {
+            if (a - b).abs() <= 1e-9 * size {
                 continue;
             }
             let name = match f.ncomp {
@@ -130,11 +181,55 @@ pub fn start(doc: &ProblemFile, ucx: &UnitCtx, forms: &Forms, t: f64, d: &mut Di
     }
 }
 
+/// Two `[[bc]]` tables that fix the same component of a field on the same
+/// part of the boundary.
+fn twice(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
+    let fixes = |k: usize| {
+        let slot = format!("bc[{k}]");
+        let u = pipe.bcs.iter().find(|u| u.slot == slot);
+        let kinds = u.and_then(|u| u.record.capability("kinds"));
+        let kinds = kinds.and_then(Json::as_array);
+        kinds.is_none_or(|l| l.iter().any(|k| k == "dirichlet"))
+    };
+    let one = |k: usize| {
+        let c = doc.bc[k].params.get("component").and_then(Json::as_u64);
+        c.filter(|_| doc.bc[k].use_.is_none())
+    };
+    for b in 0..doc.bc.len() {
+        // A field that is not there gets its own error.
+        if forms.fields.iter().all(|f| f.name != doc.bc[b].field) {
+            continue;
+        }
+        for a in 0..b {
+            let (first, second) = (&doc.bc[a], &doc.bc[b]);
+            let apart = one(a).zip(one(b)).is_some_and(|(x, y)| x != y);
+            if first.field != second.field || apart || !fixes(a) || !fixes(b) {
+                continue;
+            }
+            let tags = first.on.tags();
+            let Some(tag) = second.on.tags().into_iter().find(|t| tags.contains(t)) else {
+                continue;
+            };
+            let what = match one(b).or(one(a)) {
+                Some(c) => format!("component {c} of {}", second.field),
+                None => second.field.clone(),
+            };
+            let place = d.sources.place_of(&format!("bc[{a}]"));
+            let place = place.map_or(String::new(), |p| format!(" at {p}"));
+            let m = format!("{what} has a condition on {tag} already, in the [[bc]]{place}");
+            d.error(codes::SPACE_CONSTRAINT_CONFLICT, &format!("bc[{b}]"), m)
+                .help = Some("take one of the two out".into());
+            break;
+        }
+    }
+}
+
 /// Fields and values of `[[bc]]`: everything about them that needs no mesh.
 pub fn conditions(doc: &ProblemFile, ucx: &UnitCtx, pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
     if pipe.spans.iter().any(|s| s.replaces("bc")) {
         return;
     }
+    twice(doc, pipe, forms, d);
     let names: Vec<String> = forms.fields.iter().map(|f| f.name.clone()).collect();
     for (k, bc) in doc.bc.iter().enumerate() {
         let p = format!("bc[{k}]");
@@ -360,6 +455,9 @@ pub fn unused_coefficients(doc: &ProblemFile, pipe: &Pipeline, names: &Names, d:
     }
 }
 
+/// A linear solver with a larger tolerance than this gets a warning.
+const LOOSE: f64 = 1e-3;
+
 /// Settings that ask for something the chosen modules or the problem do not
 /// have: they would be accepted and do nothing.
 pub fn settings(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
@@ -414,6 +512,25 @@ pub fn settings(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags
         ("linalg.default", forms.eigen),
         ("time_integrator", !forms.transient()),
     ];
+    for u in pipe
+        .uses()
+        .into_iter()
+        .filter(|u| u.slot.starts_with("linalg."))
+    {
+        let rtol = u.params.get("rtol").and_then(Json::as_f64);
+        if let Some(r) = rtol.filter(|r| *r > LOOSE) {
+            let m = format!(
+                "with rtol = {r} the solver may stop at a solution that is off by {} % or more",
+                100.0 * r
+            );
+            let x = d.warn(
+                warnings::LINALG_LOOSE,
+                &format!("{}.params.rtol", u.slot),
+                m,
+            );
+            x.help = Some("take 1e-6 or less, unless you want to see how much it matters".into());
+        }
+    }
     for u in pipe.uses() {
         let never = idle.iter().any(|(s, idle)| *idle && u.slot == *s);
         if never && !u.params.is_empty() {

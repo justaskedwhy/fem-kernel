@@ -1146,6 +1146,12 @@ fn range(list: &[String]) -> Result<(usize, usize), String> {
     }
 }
 
+/// Two times of a run closer than this are the same time: a small part of
+/// the run, and what rounding does to its largest time.
+pub fn time_tolerance(start: f64, end: f64) -> f64 {
+    1e-12 * (end - start).abs() + 4.0 * f64::EPSILON * start.abs().max(end.abs())
+}
+
 /// The run's time settings, and the checks on them. A problem without time
 /// derivatives has them too when `[time]` gives `end` and `dt0`: it is then
 /// solved step after step, each from the last (load stepping).
@@ -1173,6 +1179,20 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
     let start = time(tt.and_then(|t| t.start.as_ref()), "time.start", d).unwrap_or(0.0);
     let dt0 = time(tt.and_then(|t| t.dt0.as_ref()), "time.dt0", d);
     if !transient && (end.is_none() || dt0.is_none()) {
+        let has = |f: fn(&fem_schema::generated::problem::Time) -> bool| tt.is_some_and(f);
+        let one = match (has(|t| t.end.is_some()), has(|t| t.dt0.is_some())) {
+            (true, false) => Some(("end", "dt0")),
+            (false, true) => Some(("dt0", "end")),
+            _ => None,
+        };
+        if let Some((there, absent)) = one {
+            let m = format!(
+                "[time] has {there} but not {absent}, and the weak form has no time derivative"
+            );
+            d.error(codes::PLAN_TIME_SYSTEM, "time", m).help = Some(format!(
+                "add {absent} to solve the problem step after step, or remove [time] to solve it once"
+            ));
+        }
         return None;
     }
     let (Some(end), Some(dt0)) = (end, dt0) else {
@@ -1199,12 +1219,29 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
         }
         return None;
     };
+    let tol = time_tolerance(start, end);
     if end <= start || dt0 <= 0.0 {
         d.error(
             codes::PLAN_TIME_SYSTEM,
             "time",
             "need end > start and dt0 > 0",
         );
+        return None;
+    }
+    if end - start <= tol {
+        let m = format!(
+            "the problem would make no step: end = {end} is start = {start} but for the rounding of numbers this large"
+        );
+        d.error(codes::PLAN_TIME_SYSTEM, "time.end", m).help =
+            Some("count the time from 0, or give a later end".into());
+        return None;
+    }
+    if dt0 <= tol {
+        let m = format!(
+            "dt0 = {dt0} is too small: times from {start} to {end} that are {tol:.1e} apart are one and the same to the kernel"
+        );
+        d.error(codes::PLAN_TIME_SYSTEM, "time.dt0", m).help =
+            Some("give a larger dt0, or split the time into several runs".into());
         return None;
     }
     let out = doc.output.as_ref();
@@ -1223,9 +1260,11 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
             for (k, q) in list.iter().enumerate() {
                 if let Some(v) = time(Some(q), &format!("output.times.at[{k}]"), d) {
                     // `end` in another unit may differ in the last digit.
-                    let v = match (v - end).abs() < 1e-12 * end.abs() {
-                        true => end,
-                        false => v,
+                    let same = |t: f64| (v - t).abs() <= tol;
+                    let v = match (same(end), same(start)) {
+                        (true, _) => end,
+                        (_, true) => start,
+                        _ => v,
                     };
                     if v < start || v > end {
                         d.error(
@@ -1243,7 +1282,6 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
         None => {}
     }
     outputs.sort_by(f64::total_cmp);
-    let tol = 1e-12 * (end - start).abs().max(1.0);
     outputs.dedup_by(|a, b| (*a - *b).abs() <= tol);
     let (mut checkpoint_every, mut checkpoint_steps) = (None, None);
     let cp = doc.checkpoint.as_ref();
@@ -1303,7 +1341,7 @@ struct Accepts {
     separable: bool,
     /// The others, which the integrator assembles term by term.
     term: bool,
-    nonlinear_rhs: bool,
+    nonlinear_force: bool,
     time_varying_constraints: bool,
 }
 
@@ -1314,7 +1352,7 @@ fn accepts(rec: &ModuleRecord) -> Accepts {
         max_order: 2.0,
         separable: false,
         term: false,
-        nonlinear_rhs: true,
+        nonlinear_force: true,
         time_varying_constraints: true,
     };
     if let Some(Json::Object(m)) = rec.capability("accepts") {
@@ -1330,7 +1368,7 @@ fn accepts(rec: &ModuleRecord) -> Accepts {
         };
         a.separable = has("separable");
         a.term = has("term");
-        a.nonlinear_rhs = flag("nonlinear_rhs", true);
+        a.nonlinear_force = flag("nonlinear_force", true);
         a.time_varying_constraints = flag("time_varying_constraints", true);
     }
     a
@@ -1458,11 +1496,19 @@ pub fn check_forms(
                     format!("{lbl} does not accept {what}"),
                 );
             }
-            if forms.nonlinear && !a.nonlinear_rhs {
+            let own = u.record.capability("accepts");
+            if own.is_some_and(|c| c.get("nonlinear_rhs").is_some()) {
                 d.error(
                     codes::PLAN_TIME_SYSTEM,
                     "time_integrator.use",
-                    format!("{lbl} does not accept a right-hand side that depends on the unknown"),
+                    format!("{lbl}: `nonlinear_rhs` in the capability accepts is called `nonlinear_force` now; change its fem-module.toml"),
+                );
+            }
+            if forms.nonlinear && !a.nonlinear_force {
+                d.error(
+                    codes::PLAN_TIME_SYSTEM,
+                    "time_integrator.use",
+                    format!("{lbl} does not accept a force that depends on the unknown"),
                 );
             }
             if bc_varies && !a.time_varying_constraints {
@@ -1497,7 +1543,7 @@ pub fn check_forms(
                             format!(
                                 "output time(s) {off:?} are not multiples of dt0 = {}; {lbl} writes on its own step grid, so they will be {}",
                                 t.dt0,
-                                if t.interpolate { "interpolated" } else { "snapped to the nearest step" }
+                                if t.interpolate { "interpolated" } else { "written at the nearest step" }
                             ),
                         );
                     }

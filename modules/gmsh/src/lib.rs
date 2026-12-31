@@ -112,6 +112,8 @@ fn preview(m: &Msh, dim: i32, unit: &str) -> Value {
     let mut names = tags(m, dim);
     let mut on = [serde_json::Map::new(), serde_json::Map::new()];
     let mut cells: Vec<&str> = Vec::new();
+    let mut sizes = [BTreeMap::new(), BTreeMap::new()];
+    let at: HashMap<u64, [f64; 3]> = m.nodes.iter().copied().collect();
     for b in m.blocks.iter().filter(|b| b.count > 0) {
         let k = dim - b.dim;
         if k == 0 {
@@ -121,6 +123,26 @@ fn preview(m: &Msh, dim: i32, unit: &str) -> Value {
         let (Some(g), 0..=1) = (first, k) else {
             continue;
         };
+        // The vertices come first, round the facet.
+        let (name, _, nodes) = &types[&b.ty];
+        let corners = match name.trim_end_matches(|c: char| c.is_ascii_digit()) {
+            "point" => 1,
+            "line" => 2,
+            "tri" => 3,
+            _ => 4,
+        };
+        let one = |n: &[u64]| {
+            let p: Vec<_> = n[..corners]
+                .iter()
+                .filter_map(|n| at.get(n).copied())
+                .collect();
+            fem_mesh::flat_size(&p, false)
+        };
+        let e: &mut (usize, f64) = sizes[k as usize].entry(*g).or_default();
+        *e = (
+            e.0 + b.count,
+            e.1 + b.nodes.chunks_exact(*nodes).map(one).sum::<f64>(),
+        );
         let id = g.to_string();
         if let Some(name) = names[k as usize].remove(&id) {
             on[k as usize].insert(id, name);
@@ -149,14 +171,29 @@ fn preview(m: &Msh, dim: i32, unit: &str) -> Value {
     let smaller: serde_json::Map<String, Value> = (m.names.iter().filter(|(k, _)| below(k)))
         .map(|(k, name)| (name.clone(), json!(["point", "curve"][k.0.min(1) as usize])))
         .collect();
+    let [of_cells, of_facets] = sizes;
+    // The nodes of the cells were not read.
+    let of_cells = of_cells
+        .into_iter()
+        .map(|(g, s)| (g, json!({"count": s.0})));
+    let of_facets = of_facets.into_iter();
+    let of_facets = of_facets.map(|(g, s)| (g, json!({"count": s.0, "size": s.1})));
+    let tag_sizes = json!({
+        "cells": of_cells.collect::<BTreeMap<_, _>>(),
+        "facets": of_facets.collect::<BTreeMap<_, _>>(),
+    });
     let mut out = json!({
-        "dim": dim, "length_unit": unit, "cell_types": cells,
+        "dim": dim, "length_unit": unit, "cell_types": cells, "tag_sizes": tag_sizes,
         "tags": {"cells": cell, "facets": facet, "unused": unused, "smaller": smaller},
     });
     if !m.nodes.is_empty() {
         out["bounds"] = json!(bounds);
         // A point out of the plane may belong to no cell.
-        if (dim as usize..3).all(|a| bounds[0][a] == 0.0 && bounds[1][a] == 0.0) {
+        let size = (0..3)
+            .map(|a| bounds[1][a] - bounds[0][a])
+            .fold(0.0, f64::max);
+        let zero = |a: usize| bounds.iter().all(|b| b[a].abs() <= FLAT * size);
+        if (dim as usize..3).all(zero) {
             out["gdim"] = json!(dim);
         }
     }
@@ -253,7 +290,60 @@ fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(ErrorCode, String), stop: Sto
             ),
         );
     }
-    // Coordinates that are 0 everywhere do not count.
+    let left_out: Vec<i32> = (m.entities.iter().filter(|e| e.0 == dim))
+        .filter(|e| {
+            !m.blocks
+                .iter()
+                .any(|b| (b.dim, b.entity) == **e && b.count > 0)
+        })
+        .map(|e| e.1)
+        .collect();
+    if !left_out.is_empty() {
+        let grouped = left_out.iter().any(|e| m.groups.contains_key(&(dim, *e)));
+        let kind = ["point", "curve", "surface", "volume"][dim.clamp(0, 3) as usize];
+        let (s, is, has) = match left_out.len() {
+            1 => ("", "is", "has"),
+            _ => ("s", "are", "have"),
+        };
+        let list: Vec<String> = left_out.iter().map(i32::to_string).collect();
+        let why = match grouped || m.groups.is_empty() {
+            true => format!("{has} no cells"),
+            false => format!("{is} in no physical group and {has} no cells"),
+        };
+        warn(
+            NO_CELLS,
+            format!(
+                "{kind}{s} {} {why}: the mesh is only a part of the model. Once a file has a physical group, Gmsh saves only what is in one; add the {kind}{s} to a Physical {}",
+                list.join(", "),
+                ["Point", "Curve", "Surface", "Volume"][dim.clamp(0, 3) as usize],
+            ),
+        );
+    }
+    // Coordinates that are 0 everywhere do not count, nor what rounding
+    // leaves of a 0.
+    let range = |a: usize| {
+        let x = points.iter().skip(a).step_by(3);
+        x.fold((f64::INFINITY, f64::NEG_INFINITY), |r, x| {
+            (r.0.min(*x), r.1.max(*x))
+        })
+    };
+    let ranges = [0, 1, 2].map(range);
+    let size = ranges.iter().map(|r| r.1 - r.0).fold(0.0, f64::max);
+    for a in dim as usize..3 {
+        let (lo, hi) = ranges[a];
+        if lo.abs().max(hi.abs()) <= FLAT * size {
+            points.iter_mut().skip(a).step_by(3).for_each(|x| *x = 0.0);
+        } else if hi - lo <= FLAT * size {
+            let axis = ["x", "y", "z"][a];
+            warn(
+                OFF_PLANE,
+                format!(
+                    "all points have {axis} = {lo}, so this is a mesh of {dim}D cells in space, where a vector has {} components; move it to {axis} = 0 for a {dim}D problem",
+                    a + 1
+                ),
+            );
+        }
+    }
     let used = |a: usize| points.iter().skip(a).step_by(3).any(|x| *x != 0.0);
     let gdim = dim.max((0..3).rev().find(|a| used(*a)).map_or(1, |a| a as i32 + 1));
     let list = |b: &BTreeMap<i32, Block>| -> Vec<Value> {
@@ -294,6 +384,12 @@ fn build(m: &Msh, unit: &str, warn: &mut dyn FnMut(ErrorCode, String), stop: Sto
 const TWO_GROUPS: ErrorCode = ErrorCode("fem.ref.gmsh.two_groups");
 /// Parts that touch without common nodes.
 const APART: ErrorCode = ErrorCode("fem.ref.gmsh.apart");
+/// A part of the model without cells.
+const NO_CELLS: ErrorCode = ErrorCode("fem.ref.gmsh.no_cells");
+/// A flat mesh beside the plane.
+const OFF_PLANE: ErrorCode = ErrorCode("fem.ref.gmsh.off_plane");
+/// A coordinate smaller than this part of the mesh is 0.
+const FLAT: f64 = 1e-12;
 
 /// How many points lie on an earlier one, and where the first of them is.
 fn twice(points: &[f64]) -> Option<(usize, [f64; 3])> {
@@ -619,6 +715,9 @@ $EndElements
                 "dim": 2, "gdim": 2, "length_unit": "mm", "cell_types": ["tri"],
                 "tags": {"cells": {"1": "plate"},
                          "facets": {"1": "left", "2": "right side"}, "unused": {}, "smaller": {}},
+                "tag_sizes": {"cells": {"1": {"count": 2}},
+                              "facets": {"1": {"count": 1, "size": 1.0},
+                                         "2": {"count": 1, "size": 1.0}}},
                 "bounds": [[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
             });
             assert_eq!(r.json["mesh"], want);

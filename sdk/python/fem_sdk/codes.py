@@ -132,8 +132,6 @@ class mesh:
     cellmap_missing = Code("mesh.cellmap_missing", "invalid_output")
     #: Mesh fails stage-2 checks
     check = Code("mesh.check", "invalid_input")
-    #: Duplicate points
-    duplicate_vertex = Code("mesh.duplicate_vertex", "invalid_input")
     #: Tagged facet not in the mesh
     facet_not_found = Code("mesh.facet_not_found", "invalid_input")
     #: Cell with non-positive measure, with its id and location
@@ -142,6 +140,12 @@ class mesh:
     ordering_unknown = Code("mesh.ordering_unknown", "unsupported")
     #: Bad RefCell descriptor
     refcell_invalid = Code("mesh.refcell_invalid", "invalid_input")
+    #: Two cells have the same vertices
+    repeated_cell = Code("mesh.repeated_cell", "invalid_input")
+    #: A cell has the same point twice
+    repeated_vertex_in_cell = Code("mesh.repeated_vertex_in_cell", "invalid_input")
+    #: More than two cells meet at one side
+    shared_facet = Code("mesh.shared_facet", "invalid_input")
     #: Coordinates without units
     units = Code("mesh.units", "invalid_input")
     #: Cell type not registered
@@ -427,6 +431,11 @@ class warnings:
         tolerance = Code("adapt.tolerance", None)
 
 
+    class bc:
+        #: Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts
+        shared = Code("bc.shared", None)
+
+
     class form:
         #: Compiled kernel rejected; reference evaluator used
         compiler_fallback = Code("form.compiler_fallback", None)
@@ -452,6 +461,8 @@ class warnings:
     class linalg:
         #: A linalg module failed and its fallback took over
         fallback = Code("linalg.fallback", None)
+        #: A linear solver may stop with an error of 0.1 % or more
+        loose = Code("linalg.loose", None)
         #: A symmetric matrix is not positive definite, so the solver took a method for general matrices
         not_positive_definite = Code("linalg.not_positive_definite", None)
 
@@ -474,6 +485,8 @@ class warnings:
 
 
     class output:
+        #: A field has a higher degree than the mesh, and the files for ParaView show it at the mesh nodes only
+        nodes_only = Code("output.nodes_only", None)
         #: An output was written at the nearest step instead of the requested time
         snapped = Code("output.snapped", None)
 
@@ -509,6 +522,11 @@ class warnings:
         deprecated = Code("schema.deprecated", None)
         #: A message from a newer minor schema version has fields this kernel ignores
         newer_minor = Code("schema.newer_minor", None)
+
+
+    class step:
+        #: The last steps of a run turn around and grow, as when the time step is too large
+        suspect = Code("step.suspect", None)
 
 
     class store:
@@ -580,11 +598,13 @@ ALL = {
     "mesh.array": mesh.array,
     "mesh.cellmap_missing": mesh.cellmap_missing,
     "mesh.check": mesh.check,
-    "mesh.duplicate_vertex": mesh.duplicate_vertex,
     "mesh.facet_not_found": mesh.facet_not_found,
     "mesh.inverted_cell": mesh.inverted_cell,
     "mesh.ordering_unknown": mesh.ordering_unknown,
     "mesh.refcell_invalid": mesh.refcell_invalid,
+    "mesh.repeated_cell": mesh.repeated_cell,
+    "mesh.repeated_vertex_in_cell": mesh.repeated_vertex_in_cell,
+    "mesh.shared_facet": mesh.shared_facet,
     "mesh.units": mesh.units,
     "mesh.unknown_cell_type": mesh.unknown_cell_type,
     "mesher.geometry_invalid": mesher.geometry_invalid,

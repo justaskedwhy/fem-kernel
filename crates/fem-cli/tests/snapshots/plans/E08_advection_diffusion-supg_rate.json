@@ -8,25 +8,25 @@
         "time_system": {
           "atoms": [
             {
-              "form": "eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + h/2.8284271247461903*dot(b, grad(u))*dot(b, grad(v))*dx",
+              "form": "eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + cell_size/2.8284271247461903*dot(b, grad(u))*dot(b, grad(v))*dx",
               "order": 0.0,
               "terms": [0,1,2]
             }
           ],
           "densities": 0,
-          "rhs": "-(f*v)*dx + -(h/2.8284271247461903*f*dot(b, grad(v)))*dx"
+          "rhs": "-(f*v)*dx + -(cell_size/2.8284271247461903*f*dot(b, grad(v)))*dx"
         },
-        "weak_form": "eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + h/2.8284271247461903*dot(b, grad(u))*dot(b, grad(v))*dx + -(f*v)*dx + -(h/2.8284271247461903*f*dot(b, grad(v)))*dx"
+        "weak_form": "eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + cell_size/2.8284271247461903*dot(b, grad(u))*dot(b, grad(v))*dx + -(f*v)*dx + -(cell_size/2.8284271247461903*f*dot(b, grad(v)))*dx"
       }
     ],
     "jacobian": [
-      "eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + h/2.8284271247461903*dot(b, grad(u))*dot(b, grad(v))*dx"
+      "eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + cell_size/2.8284271247461903*dot(b, grad(u))*dot(b, grad(v))*dx"
     ],
     "linear": true,
     "nonlinear": false,
     "operators": [],
     "orders": [0.0],
-    "weak_form": "eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + h/2.8284271247461903*dot(b, grad(u))*dot(b, grad(v))*dx + -(f*v)*dx + -(h/2.8284271247461903*f*dot(b, grad(v)))*dx"
+    "weak_form": "eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + cell_size/2.8284271247461903*dot(b, grad(u))*dot(b, grad(v))*dx + -(f*v)*dx + -(cell_size/2.8284271247461903*f*dot(b, grad(v)))*dx"
   },
   "grants": {
     "cores": 4,

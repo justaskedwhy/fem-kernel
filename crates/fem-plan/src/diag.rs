@@ -1,9 +1,11 @@
 //! Plan-time diagnostics: every check reports here, with the place in the
 //! problem file, and the run stops only after all checks ran (D-091, L-48).
 
+use std::collections::BTreeMap;
+
 use fem_form::FormError;
 use fem_ids::{ErrorCode, codes};
-use fem_schema::diag::{Span, locate_in, span};
+use fem_schema::diag::{Span, locate, locate_in, span};
 use fem_schema::{Diagnostic, Diagnostics, ErrorObject, Severity, closest, is_cut, suggest};
 use fem_units::UnitTable;
 
@@ -14,8 +16,26 @@ pub struct Sources {
     /// Name and text: the problem file, then the ones it includes, each
     /// before those it includes itself.
     pub files: Vec<(String, String)>,
+    /// Where the `include` line of each is, as `file:line`; none for the
+    /// problem file.
+    pub by: Vec<Option<String>>,
+    /// Where the values of the merged problem came from, by their path in
+    /// it: every key that is not a table and every entry of a list of
+    /// tables. Empty for a problem of one file.
+    pub origins: BTreeMap<String, Origin>,
     /// `--set key=value`, in order.
     pub set: Vec<String>,
+    /// One line for every key that a file sets in place of one it includes.
+    pub replaced: Vec<String>,
+}
+
+/// The place of a value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    /// Which of the files.
+    pub file: usize,
+    /// Its path there.
+    pub path: String,
 }
 
 impl Sources {
@@ -23,8 +43,59 @@ impl Sources {
     pub fn one(file: &str, text: &str) -> Sources {
         Sources {
             files: vec![(file.into(), text.into())],
-            set: vec![],
+            ..Sources::default()
         }
+    }
+
+    /// Where the value at `path` of the merged problem was written.
+    pub fn origin(&self, path: &str) -> Option<Origin> {
+        let mut known = path;
+        loop {
+            if let Some(o) = self.origins.get(known) {
+                let rest = &path[known.len()..];
+                return Some(Origin {
+                    file: o.file,
+                    path: format!("{}{rest}", o.path),
+                });
+            }
+            known = &known[..known.rfind(['.', '['])?];
+        }
+    }
+
+    /// Where the value at `path` is from when that is not the problem file:
+    /// `--set`, or the place in an included file.
+    pub fn from(&self, path: &str) -> Option<String> {
+        if self.set(path).is_some() {
+            return Some("--set".into());
+        }
+        let o = self.origin(path).filter(|o| o.file > 0)?;
+        let (name, text) = &self.files[o.file];
+        let line = locate(name, text, &o.path, false).map(|s| format!(":{}", s.line));
+        Some(format!("{name}{}", line.unwrap_or_default()))
+    }
+
+    /// `file:line` of the value at `path`.
+    pub fn place_of(&self, path: &str) -> Option<String> {
+        let s = self.locate(path, false)?;
+        Some(format!("{}:{}", s.file, s.line))
+    }
+
+    /// The place of `path`: of its key when `key` is set, else of its value.
+    /// A path that is in no file gets the closest place around it.
+    fn locate(&self, path: &str, key: bool) -> Option<Span> {
+        if let Some(o) = self.origin(path) {
+            let (name, text) = &self.files[o.file];
+            return locate(name, text, &o.path, key);
+        }
+        locate_in(&self.files, path, key)
+    }
+
+    /// `base.toml is included by problem.toml:2`, for a place in an included
+    /// file.
+    fn included(&self, s: &Span) -> Option<String> {
+        let k = self.files.iter().position(|(name, _)| *name == s.file)?;
+        let by = self.by.get(k)?.as_ref()?;
+        Some(format!("{} is included by {by}", s.file))
     }
 
     /// The `--set` that gave the value at `path`.
@@ -48,6 +119,10 @@ pub struct Diags {
     pub allow: Vec<String>,
     /// The aliases messages about units use (D-067).
     pub units: UnitTable,
+    /// What the tags that the problem uses are in the mesh, a line each.
+    pub tags: Vec<String>,
+    /// The quadrature degree of each integral, a line each.
+    pub degrees: Vec<String>,
 }
 
 impl Diags {
@@ -55,6 +130,8 @@ impl Diags {
     pub fn new(sources: Sources) -> Diags {
         Diags {
             list: Diagnostics::default(),
+            tags: Vec::new(),
+            degrees: Vec::new(),
             sources,
             allow: vec![],
             units: UnitTable::default(),
@@ -70,7 +147,9 @@ impl Diags {
             return (None, vec![format!("from the command line: --set {o}")]);
         }
         let key = code == codes::SCHEMA_UNKNOWN_KEY;
-        (locate_in(&self.sources.files, path, key), vec![])
+        let span = self.sources.locate(path, key);
+        let by = span.as_ref().and_then(|s| self.sources.included(s));
+        (span, by.into_iter().collect())
     }
 
     fn push(

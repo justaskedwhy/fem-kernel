@@ -39,9 +39,9 @@ shows a complete problem with two fields.
 | Derivatives | `grad`, `div`, `curl`; in time `dt(u)`, `dt2(u)`, `dt_frac(u, 0.5)` (Caputo) |
 | Products | `*`, `inner(A, B)`, `dot(a, b)`, `outer`, `cross` |
 | Matrices | `tr`, `det`, `inv`, `transpose` or `A.T`, `sym`, `skew`, `dev`, `cofac`, `Identity(2)` |
-| Functions | `exp`, `log`, `sqrt`, `sin`, `cos`, `abs`, `min`, `max`, `pow` or `^`, `gamma`, `ifelse`, `indicator` |
+| Functions | `exp`, `log`, `sqrt`, `sin`, `cos`, `abs`, `min`, `max`, `pow` or `^`, `gamma`, `ifelse(c, a, b)` (a where c > 0, else b), `between(x, a, b)` (1 where x is from a to b, else 0) |
 | Between cells | `jump(u)`, `avg(u)`, `u('+')`, `u('-')` |
-| Known values | the coefficients, `x`, `t`, the normal `n` and the cell size `h` |
+| Known values | the coefficients, `x`, `t`, the normal `n` and the cell size `cell_size` |
 
 Some operators have a sign, for forms that look as they do on paper:
 
@@ -56,6 +56,32 @@ The form is checked before anything runs: shapes, units, and that every term has
 one test function. It may be nonlinear in the unknowns; the kernel derives the Jacobian
 itself.
 
+## How the integrals are computed
+
+Every integral is a sum over the points of a quadrature rule, which is exact for polynomials up to some degree. The kernel
+chooses that degree for each integral, and `fem check` prints it:
+
+```text
+quadrature of dx for u: degree 2 for the matrix, 3 for the vector
+```
+
+It is the degree of the test function plus that of the unknown, plus the highest one of what else stands in the integral.
+There a field counts with its degree, and a coefficient that is an expression, and `x` written in the form, with one more
+than the test function. Only the highest one counts: powers and products are not added up, so a form with `u^5`, or a
+coefficient that jumps or rises steeply inside a cell, is integrated only roughly. On coarse cells that can be seen in the answer.
+In a nonlinear problem the matrix has the degree of the residual, and equations that share a field all have the highest
+degree of any of them.
+
+To see whether it matters, set a higher degree for all integrals and compare:
+
+```toml
+[equations]
+weak_form = "..."
+quadrature_degree = 8
+```
+
+An integral that reads a `qp_state` field keeps the points of that field.
+
 ## Conventions
 
 - **`grad(u)[i, j]` is ∂u<sub>i</sub>/∂x<sub>j</sub>**: a row for each component, a column for each direction. So the
@@ -69,6 +95,10 @@ itself.
 - **`x` is the whole point in a form**, a vector with 2 or 3 components, and there is no `y` or `z`. In
   an `{ expr = "..." }` of the problem file it is different: there `x`, `y` and `z` are numbers.
   Put what depends on them into a [coefficient](values.md#expressions).
+- **`'+'` is the cell with the lower number**, and `n('+')` points out of it into the `'-'` cell; `jump(u)` is
+  `u('+') - u('-')`. The numbers come from the mesh, so which side is `'+'` can change along a line and from one mesh to the
+  next. Use only forms that do not change when the sides swap. `inner(avg(grad(u)), n('+'))*jump(v)*dS` is one: `n('+')`
+  and `jump(v)` both change their sign. `g*jump(v)*dS`, a load on the line between two parts, is not.
 - **There is no indexing.** `u[0]` is not in the language. Take a component with a constant vector,
   `ex = [1, 0]` in `[coefficients]` and `dot(u, ex)` in the form, and an entry of a matrix with
   `inner(grad(u), exy)`, where `exy = [[0, 1], [0, 0]]` picks ∂u<sub>x</sub>/∂y.
@@ -178,6 +208,13 @@ params = { component = 1 }      # only the second component
 kind = "periodic"
 pairs = [["left", "right"]]
 ```
+
+Two `[[bc]]` for the same component of a field on the same side are an error, also when one of them comes from an
+`include`. Where two sides meet, in a corner or along an edge, their values may differ. There **the first `[[bc]]`
+counts**, those of included files before those of the file itself, and the run warns with `bc.shared`, which names both
+tables. On a coarse mesh that choice can be seen in the answer: with a moving lid at 1 on a box with walls at 0, put
+the walls first when the lid must not reach into the corners. What a [bc module](../types/bc.md) or a `[[constraint]]` says
+must agree with the other conditions; if not, the run ends with `space.constraint_conflict`.
 
 A **given flux or force** is part of the form, as a `ds` term. Integrating by parts leaves an integral over
 the boundary on the left, and it goes to the right of the `=` sign with a plus. With `n` the outer

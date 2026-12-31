@@ -91,6 +91,7 @@ impl Lagrange {
         let spec = ElementSpec {
             family: "Lagrange".into(),
             order,
+            highest_degree: None,
             cell_type: name,
             value_shape: vec![],
             dofs_per_entity,

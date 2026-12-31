@@ -175,7 +175,8 @@ fn messages_of_a_problem_file() {
 /// `ELSEWHERE` with the test that sees it.
 #[test]
 fn every_warning_has_its_words() {
-    const ELSEWHERE: [(&str, &str); 17] = [
+    const ELSEWHERE: [(&str, &str); 20] = [
+        ("bc.shared", "review.rs"),
         ("form.compiler_fallback", "pipeline.rs"),
         ("form.finite_difference", "correctness.rs"),
         ("host.fallback", "correctness.rs"),
@@ -183,12 +184,14 @@ fn every_warning_has_its_words() {
         ("host.module_warning", "correctness.rs"),
         ("host.nesting_deep", "fem-host host.rs"),
         ("host.reload_lost", "sdk/python test_kernel.py"),
+        ("linalg.loose", "review.rs"),
         ("memory.high", "behaviour.rs"),
         ("nonlinear.round_off", "behaviour.rs"),
         ("registry.hash_changed", "tooling.rs"),
         ("registry.suite_outdated", "fem-host registry.rs"),
         ("schema.deprecated", "tooling.rs"),
         ("schema.newer_minor", "tooling.rs"),
+        ("step.suspect", "review.rs"),
         ("store.high_usage", "fem-store tests.rs"),
         ("store.state_not_saved", "sdk/python test_kernel.py"),
         ("time.coarse_dt", "coldtest.rs"),
@@ -342,7 +345,9 @@ fn a_run_ends_with_its_key_numbers() {
                  [expect]\n\"probe.u[0]\" = { value = 0.5, atol = 1e-9 }\n";
     std::fs::write(p.path().join("p.toml"), format!("{POISSON}{probe}")).unwrap();
     let said = ok(p.path(), &["run", "p.toml", "--out", "a"]);
-    let lines: Vec<&str> = said.lines().collect();
+    let mut lines = said.lines();
+    assert_eq!(lines.next(), Some("left: 4 facets, length 1"));
+    let lines: Vec<&str> = lines.collect();
     assert_eq!(
         lines[0],
         "expect pass probe.u[0]: 0.500000 (expected 0.5 within 1.00e-9)"

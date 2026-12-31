@@ -61,7 +61,7 @@ pub(crate) fn fold(op: &Op, v: &[f64]) -> Option<f64> {
                 *b
             }
         }
-        (Op::Indicator, [x, a, b]) => {
+        (Op::Between, [x, a, b]) => {
             if a <= x && x <= b {
                 1.0
             } else {
@@ -252,7 +252,7 @@ pub(crate) fn apply(op: &Op, args: &[(&[f64], Shape)]) -> Result<Val> {
         | Op::Min
         | Op::Max
         | Op::IfElse
-        | Op::Indicator => {
+        | Op::Between => {
             if *op == Op::IfElse {
                 return Ok(if sc(args[0].0) > 0.0 {
                     SmallVec::from_slice(args[1].0)

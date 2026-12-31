@@ -322,6 +322,8 @@ impl System {
                 key: (0, MeasureKind::Dx, vec![]),
                 trial: None,
                 form,
+                fields: Default::default(),
+                x: false,
                 kernel,
                 compiled: vec![],
             }],

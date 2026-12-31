@@ -1075,7 +1075,7 @@ fn e1_on(cells: u32, more: &str) -> String {
     let e1 = &e1[..e1.find("[expect.convergence]").unwrap()];
     format!(
         "{e1}[expect]\n\"error.l2\" = {{ value = 0.0, atol = 1.0 }}\n\
-         \"error.h1\" = {{ value = 0.0, atol = 1.0 }}\n{more}"
+         \"error.grad\" = {{ value = 0.0, atol = 1.0 }}\n{more}"
     )
 }
 

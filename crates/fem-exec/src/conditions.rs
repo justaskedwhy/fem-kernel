@@ -4,7 +4,8 @@
 //!
 //! The first row of a dof counts. A later one must say the same, else it
 //! is a conflict; only between the kernel's own Dirichlet values may a
-//! corner get two values, where the first condition of the file wins.
+//! corner get two values, where the first condition of the file wins and a
+//! warning says so ([`Conditions::shared`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -39,6 +40,8 @@ enum Values {
 
 /// Prescribed values, resolved to dofs.
 struct Dirichlet {
+    /// Which `[[bc]]` table they are from.
+    table: usize,
     field: usize,
     /// Constrained dofs of the field, ascending.
     dofs: Vec<i32>,
@@ -113,6 +116,21 @@ type RowFn<'a> = dyn FnMut(i32, &[(i32, f64)], Option<f64>, bool) + 'a;
 
 /// Field, point, given value, wanted value.
 type Mismatch = (usize, [f64; 3], f64, f64);
+
+/// Dofs for which two `[[bc]]` tables have different values.
+#[derive(Clone, Debug)]
+pub struct Shared {
+    /// The table that counts, and the other one.
+    pub tables: (usize, usize),
+    /// The field.
+    pub field: usize,
+    /// How many dofs.
+    pub dofs: usize,
+    /// The point of the first one.
+    pub at: [f64; 3],
+    /// What the two tables say there.
+    pub values: (f64, f64),
+}
 
 impl Conditions {
     /// Puts the conditions together and checks that they agree: two rows
@@ -220,7 +238,7 @@ impl Conditions {
             let of = |m: &BTreeMap<i32, f64>, k: &i32| m.get(k).copied().unwrap_or(0.0);
             if off(ga, gb) || keys.iter().any(|k| off(of(&a, k), of(&b, k))) {
                 let bs = f.space.dofmap().block_size();
-                let at = f.space.dofmap().dof_coords();
+                let at = f.space.dofmap().node_coords();
                 let at = at.map(|x| format!(" at {:?}", x[*dof as usize / bs]));
                 let m = format!(
                     "two conditions want different things of dof {dof} of {}{}: a value of {ga} from {} other dof(s), and {gb} from {}",
@@ -235,6 +253,52 @@ impl Conditions {
         Ok(())
     }
 
+    /// Where two tables of the problem file give a dof different values, as
+    /// on the corner of two sides: one entry for each pair of tables, with
+    /// the table that counts first.
+    pub fn shared(&self) -> Vec<Shared> {
+        let mut out: Vec<Shared> = Vec::new();
+        let mut first: HashMap<(usize, i32), (usize, usize)> = HashMap::new();
+        for (n, v) in self.values.iter().enumerate() {
+            let Values::Given(own) = &v.values else {
+                continue;
+            };
+            let of = |v: &[Val], dof: i32| v[dof as usize % v.len()].clone();
+            for (k, dof) in v.dofs.iter().enumerate() {
+                let (m, i) = *first.entry((v.field, *dof)).or_insert((n, k));
+                let Values::Given(other) = &self.values[m].values else {
+                    continue;
+                };
+                if m == n {
+                    continue;
+                }
+                let (a, b, x) = (of(other, *dof), of(own, *dof), self.values[m].points[i]);
+                // Two values that agree at the start may part later.
+                let times = [self.start, self.start + 0.37, self.start + 2.9];
+                let mut differ = times.into_iter().filter_map(|t| {
+                    let (a, b) = (a.at(&x, t), b.at(&x, t));
+                    let off = (a - b).abs() > 1e-9 * a.abs().max(b.abs());
+                    off.then_some((a, b))
+                });
+                let Some((a, b)) = differ.next() else {
+                    continue;
+                };
+                let tables = (self.values[m].table, v.table);
+                match out.iter_mut().find(|s| s.tables == tables) {
+                    Some(s) => s.dofs += 1,
+                    None => out.push(Shared {
+                        tables,
+                        field: v.field,
+                        dofs: 1,
+                        at: x,
+                        values: (a, b),
+                    }),
+                }
+            }
+        }
+        out
+    }
+
     /// True when some value changes in time.
     pub fn vary(&self) -> bool {
         let values = self.values.iter().any(|v| match &v.values {
@@ -246,15 +310,28 @@ impl Conditions {
     }
 
     /// The first boundary point where given values (`None` = not given)
-    /// differ from the prescribed ones at `t`.
-    pub fn mismatch(&self, given: &Given<'_>, t: f64) -> Res<Option<Mismatch>> {
-        for v in &self.values {
-            let wanted = v.at(t, 0)?;
+    /// differ from the prescribed ones at `t`. `size` is the largest value
+    /// given for a field.
+    pub fn mismatch(
+        &self,
+        given: &Given<'_>,
+        size: &dyn Fn(usize) -> f64,
+        t: f64,
+    ) -> Res<Option<Mismatch>> {
+        let wanted = self.values.iter().map(|v| v.at(t, 0));
+        let wanted = wanted.collect::<Res<Vec<_>>>()?;
+        let mut sizes: BTreeMap<usize, f64> = BTreeMap::new();
+        for (v, w) in self.values.iter().zip(&wanted) {
+            let s = sizes.entry(v.field).or_insert_with(|| size(v.field));
+            *s = w.iter().fold(*s, |s, b| s.max(b.abs()));
+        }
+        for (v, wanted) in self.values.iter().zip(wanted) {
+            let tol = 1e-9 * sizes[&v.field];
             for ((dof, x), b) in v.dofs.iter().zip(&v.points).zip(wanted) {
                 let Some(a) = given(v.field, *dof as usize, x) else {
                     continue;
                 };
-                if (a - b).abs() > 1e-9 * (1.0 + a.abs().max(b.abs())) {
+                if (a - b).abs() > tol {
                     return Ok(Some((v.field, *x, a, b)));
                 }
             }
@@ -527,6 +604,11 @@ pub fn module(
             m.values(clock.start, 0)?;
             let (dofs, points) = b.dofs(f.def.ncomp, None);
             c.values = Some(Dirichlet {
+                table: u
+                    .slot
+                    .trim_matches(|c: char| !c.is_ascii_digit())
+                    .parse()
+                    .unwrap_or(0),
                 field,
                 dofs,
                 points,
@@ -575,15 +657,16 @@ fn tags_of(mesh: &Mesh, on: &BcOn, p: &str, d: &mut Diags) -> Option<Vec<i32>> {
     }
 }
 
-/// A `[[bc]]` table without a module: Dirichlet values.
+/// The `[[bc]]` table number `table`, which has no module: Dirichlet values.
 pub fn given(
     ctx: &TaskCtx,
     mesh: &Mesh,
     fields: &[FieldSpace],
-    (bc, p): (&Bc, &str),
+    (bc, table): (&Bc, usize),
     ucx: &UnitCtx,
     d: &mut Diags,
 ) -> Option<Condition> {
+    let p = &format!("bc[{table}]");
     let i = field_of(fields, bc, p, d)?;
     let def = &fields[i].def;
     let Some(v) = &bc.value else {
@@ -626,6 +709,7 @@ pub fn given(
             let (dofs, points) = b.dofs(def.ncomp, comp);
             Some(Condition {
                 values: Some(Dirichlet {
+                    table,
                     field: i,
                     dofs,
                     points,
@@ -838,7 +922,7 @@ impl Boundary {
     fn new(ctx: &TaskCtx, space: &FunctionSpace, tags: &[i32]) -> Res<Boundary> {
         let mesh = space.mesh();
         let dm = space.dofmap();
-        let pts = dm.dof_coords().ok_or_else(|| {
+        let pts = dm.node_coords().ok_or_else(|| {
             ErrorObject::new(codes::PLAN_PROBLEM, "Dirichlet values need a nodal space")
         })?;
         let mut nodes: BTreeMap<i32, i32> = BTreeMap::new();

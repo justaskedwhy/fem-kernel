@@ -91,7 +91,10 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "mesh.array"                  = { category = "invalid_input", from = "D-077", meaning = "Mesh array invalid" }
 "mesh.bad_index"              = { retired = true, category = "invalid_input", from = "D-076", meaning = "Mesh index out of range" }
 "mesh.inverted_cell"          = { category = "invalid_input", from = "D-077", meaning = "Cell with non-positive measure, with its id and location" }
-"mesh.duplicate_vertex"       = { category = "invalid_input", from = "D-077", meaning = "Duplicate points" }
+"mesh.repeated_vertex_in_cell" = { category = "invalid_input", from = "D-170", meaning = "A cell has the same point twice" }
+"mesh.repeated_cell"          = { category = "invalid_input", from = "D-170", meaning = "Two cells have the same vertices" }
+"mesh.shared_facet"           = { category = "invalid_input", from = "D-170", meaning = "More than two cells meet at one side" }
+"mesh.duplicate_vertex"       = { retired = true, category = "invalid_input", from = "D-077", meaning = "Duplicate points" }
 "mesh.facet_not_found"        = { category = "invalid_input", from = "D-077", meaning = "Tagged facet not in the mesh" }
 "mesh.unknown_cell_type"      = { category = "invalid_input", from = "D-042", meaning = "Cell type not registered" }
 "mesh.refcell_invalid"        = { category = "invalid_input", from = "D-042", meaning = "Bad RefCell descriptor" }
@@ -229,6 +232,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "plan.initial_extra"          = { from = "D-036", meaning = "More initial-data entries than the time order needs" }
 "plan.output_dt_mismatch"     = { from = "D-103", meaning = "Fixed dt of a grid integrator does not divide the output interval" }
 "plan.free_motion"            = { from = "D-141", meaning = "Nothing holds a component of a field: the solution is not unique and the matrix is singular" }
+"bc.shared"                   = { from = "D-166", meaning = "Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts" }
 "nonlinear.unused"            = { from = "D-152", meaning = "[nonlinear] in a linear problem, which is solved once" }
 "nonlinear.round_off"         = { from = "D-152", meaning = "Newton stopped where round-off keeps the residual, above the tolerance asked for" }
 "plan.idle_params"            = { from = "D-141", meaning = "Params of a module that this problem never runs" }
@@ -237,6 +241,9 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "adapt.tolerance"             = { from = "D-136", meaning = "The meshes of [adapt] ran out before the error estimate was small enough" }
 "output.snapped"              = { from = "D-103", meaning = "An output was written at the nearest step instead of the requested time" }
 "linalg.not_positive_definite" = { from = "D-104", meaning = "A symmetric matrix is not positive definite, so the solver took a method for general matrices" }
+"linalg.loose"                = { from = "D-141", meaning = "A linear solver may stop with an error of 0.1 % or more" }
+"step.suspect"                = { from = "D-141", meaning = "The last steps of a run turn around and grow, as when the time step is too large" }
+"output.nodes_only"           = { level = "info", from = "D-141", meaning = "A field has a higher degree than the mesh, and the files for ParaView show it at the mesh nodes only" }
 "linalg.fallback"             = { from = "D-104", meaning = "A linalg module failed and its fallback took over" }
 "memory.high"                 = { from = "D-153", meaning = "The processes of a run hold more than 80 % of the memory budget" }
 "store.high_usage"            = { from = "D-066", meaning = "Memory use above the warning threshold, or growing like a leak" }
@@ -324,7 +331,7 @@ fix = "Start from a file that runs: `fem new problem DIR --kind static` writes o
 related = ["schema.invalid", "problem.include_missing"]
 
 [explain."problem.include_conflict"]
-causes = ["Two included files set the same key, and neither goes before the other"]
+causes = ["Two included files set the same key to different values, and neither goes before the other"]
 fix = "Set the key in the problem file itself, which wins over its includes, or take it out of one of the two files."
 related = ["problem.include_missing"]
 
@@ -568,11 +575,22 @@ fix = "In the mesher: compare the arrays with the Mesh type in `fem schema pxf`.
 [explain."mesh.inverted_cell"]
 causes = ["The nodes of a cell go round the wrong way; when it is a whole surface, its outline is drawn clockwise", "A curved or strongly stretched cell folds over itself", "Points that lie on each other"]
 fix = "Look at the cell and the place the message names. In Gmsh, turn a Curve Loop that goes round clockwise, or, for single cells, optimize the mesh or lower its order; in a mesher module, check the order of the nodes."
-related = ["mesh.duplicate_vertex"]
+related = ["mesh.repeated_vertex_in_cell"]
 
-[explain."mesh.duplicate_vertex"]
-causes = ["Parts of a geometry that were meshed one by one and not joined"]
-fix = "Merge the points: in Gmsh, `Coherence;` in the geometry or `Coherence Mesh;` after meshing."
+[explain."mesh.repeated_vertex_in_cell"]
+causes = ["A cell that lost a side: a triangle whose corners are the points 4, 7 and 7", "A mesher module that numbers the points of a cell wrongly", "Points that were merged with too large a tolerance"]
+fix = "Look at the cell the message names. In a mesher module, check the connectivity; for a mesh file, mesh again, and merge points with a smaller tolerance. Parts that touch without sharing their points are something else: the Gmsh reader warns about those."
+related = ["mesh.inverted_cell", "mesh.repeated_cell"]
+
+[explain."mesh.repeated_cell"]
+causes = ["A part that was meshed twice, or a file that was merged with itself", "Two surfaces or volumes on each other in the geometry", "A mesher module that returns some cells twice"]
+fix = "Take the second one out: in the kernel it would count twice in every integral. In Gmsh, look for surfaces on each other and use `Coherence;` before meshing."
+related = ["mesh.shared_facet"]
+
+[explain."mesh.shared_facet"]
+causes = ["Parts of the mesh that lie on each other", "A cell that is there twice, once split in another way", "A mesher module with a wrong connectivity"]
+fix = "Look at the cells the message names: in a mesh that fills its space, a side has a cell on each side of it, or one at the boundary."
+related = ["mesh.repeated_cell"]
 
 [explain."mesh.facet_not_found"]
 causes = ["A boundary mesh that does not fit the cells"]
@@ -611,7 +629,7 @@ related = ["units.mismatch"]
 
 [explain."space.dof_range"]
 causes = ["A function_space module numbered an unknown past the end"]
-fix = "In the module: numbers go from 0 to num_dofs - 1."
+fix = "In the module: the numbers in cell_nodes go from 0 to num_nodes - 1."
 
 [explain."space.dof_unused"]
 causes = ["A function_space module counted unknowns that no cell has"]
@@ -634,9 +652,9 @@ causes = ["A ties b and b ties a, often where two periodic pairs meet"]
 fix = "Give every unknown one master: leave a corner out of one of the pairs."
 related = ["space.constraint_conflict"]
 
-[explain."space.constraint_conflict"]
-causes = ["Two [[bc]] tables give different values on a shared edge or corner", "A boundary value on a periodic side"]
-fix = "Give both the same value there, or take the shared part out of one of them."
+[explain."bc.shared"]
+causes = ["Two sides of the domain meet in a corner or along an edge, and their [[bc]] have different values there"]
+fix = "Nothing, when it does not matter which value the corner has; the difference gets smaller on a finer mesh. Otherwise put the table that must count first, or let the values agree where the sides meet."
 before = '''
 [[bc]]
 field = "u"
@@ -656,6 +674,31 @@ value = 0
 field = "u"
 on = "top"
 value = { expr = "x" }
+'''
+related = ["space.constraint_conflict"]
+
+[explain."space.constraint_conflict"]
+causes = ["Two [[bc]] tables fix the same component of a field on the same part of the boundary; one of them may be in an included file", "A boundary value on a periodic side", "A bc module that gives other values than another condition on a shared edge or corner"]
+fix = "Take one of the two out, or let them say the same where they meet. Between two [[bc]] with a `value`, a corner is no error: the first one counts, and the warning bc.shared names both."
+before = '''
+[[bc]]
+field = "u"
+on = "left"
+value = 0
+[[bc]]
+field = "u"
+on = ["left", "top"]
+value = 1
+'''
+after = '''
+[[bc]]
+field = "u"
+on = "left"
+value = 0
+[[bc]]
+field = "u"
+on = "top"
+value = 1
 '''
 related = ["space.constraint_cycle"]
 
@@ -1077,7 +1120,7 @@ related = ["host.service_missing"]
 details = ["service: the service asked for"]
 
 [explain."plan.time_system"]
-causes = ["Time derivatives in the weak form and no [time_integrator]", "[time] without end or dt0", "The integrator cannot do this order of the time derivative"]
+causes = ["Time derivatives in the weak form and no [time_integrator]", "[time] without end or dt0", "A value that changes with t in a problem without [time]", "The integrator cannot do this order of the time derivative"]
 fix = "Fill [time] and [time_integrator]. fem.ref.bdf takes equations with dt(u), fem.ref.newmark those with dt2(u)."
 after = '''
 [time]
@@ -1399,6 +1442,30 @@ system = { length = "mm", stress = "MPa" }
 units = "mm"
 '''
 related = ["units.mismatch"]
+
+[explain."linalg.loose"]
+causes = ["An rtol above 1e-3 in the params of a linear solver"]
+fix = "Take 1e-6 or less. An error in the linear solution is an error in the result, and in a time problem it adds up from step to step."
+before = '''
+[linalg.default]
+use = "fem.ref.cg_amg@^1"
+params = { rtol = 0.1 }
+'''
+after = '''
+[linalg.default]
+use = "fem.ref.cg_amg@^1"
+params = { rtol = 1e-8 }
+'''
+related = ["linalg.residual"]
+
+[explain."step.suspect"]
+causes = ["A time step above the limit of an explicit integrator, in a run that ended before the kernel could be sure"]
+fix = "Do not trust the result. Take a smaller dt0, as the message says, or an implicit integrator, and compare."
+related = ["step.unstable", "time.coarse_dt"]
+
+[explain."output.nodes_only"]
+causes = ["A field of degree 2 or higher on a mesh of first-order cells"]
+fix = "Nothing is wrong with the results, and results.h5 has all of them. For a better picture take more cells, or cells of a higher order, such as order = 2 for the box mesher."
 
 [explain."linalg.fallback"]
 causes = ["The solver of the slot failed, and the one in its `fallback` solved the system"]

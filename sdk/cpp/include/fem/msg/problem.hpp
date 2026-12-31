@@ -164,7 +164,7 @@ struct MixedPart {
     std::optional<ModuleRef> element{};
     /// The module that numbers the unknowns; without one the kernel does it
     std::optional<ModuleRef> function_space{};
-    /// The module for the integration points; without one the kernel does it
+    /// The module for the integration points; without one the kernel does it. It is for the integrals tested with this field; a term that has two fields, such as a coupling term, takes for both rows the one of their rules that has more points
     std::optional<ModuleRef> quadrature{};
     /// Unit of this part; without it the field's `units`
     std::optional<std::string> units{};
@@ -309,7 +309,7 @@ struct Output {
     std::optional<std::vector<std::string>> fields{};
     /// Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes (D-017)
     std::optional<std::string> node_ordering{};
-    /// An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)
+    /// An output time between two steps: nearest_step takes the values of the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)
     std::optional<std::string> off_grid{};
     /// Output times; without them the start and the end only (D-103)
     std::optional<std::variant<OutputTimes1, OutputTimes2, OutputTimes3>> times{};
@@ -333,7 +333,7 @@ struct Rate {
 
 /// One more rate of the same convergence study
 struct RateCheck {
-    /// error.l2 or error.h1; .<field> picks a field
+    /// error.l2 or error.grad; .<field> picks a field
     std::string quantity{};
     /// The order to find
     Rate rate{};
@@ -347,7 +347,7 @@ struct RateCheck {
 struct Convergence {
     /// How many levels to run, the problem as written first. Not with vary = "adapt", where [adapt] says it
     std::optional<std::int64_t> levels{};
-    /// error.l2 or error.h1; .<field> picks a field
+    /// error.l2 or error.grad; .<field> picks a field
     std::string quantity{};
     /// The order to find
     Rate rate{};
@@ -401,7 +401,7 @@ struct Space {
     std::optional<ModuleRef> function_space{};
     /// Sub-spaces of a mixed space, e.g. Taylor-Hood
     std::optional<std::vector<MixedPart>> mixed{};
-    /// The module for the integration points; without one the kernel does it
+    /// The module for the integration points; without one the kernel does it. It is for the integrals tested with this field; a term that has two fields, such as a coupling term, takes for both rows the one of their rules that has more points
     std::optional<ModuleRef> quadrature{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -461,6 +461,8 @@ struct Equations {
     std::optional<std::vector<std::string>> define{};
     /// Module parameters; checked against the module's own schema at plan time
     std::optional<std::map<std::string, json>> params{};
+    /// Every integral of the weak form is exact for polynomials up to this degree. Without it the kernel chooses a degree for each integral, which `fem check` prints. An integral that reads a qp_state field keeps the points of that field
+    std::optional<std::int64_t> quadrature_degree{};
     std::optional<Timeout> timeout{};
     /// A formulation module, in place of weak_form
     std::optional<ModuleRef> use{};
@@ -657,6 +659,8 @@ struct Value5 {
     std::optional<std::string> dataset{};
     /// HDF5 or PXF file, relative to the problem file
     std::string file{};
+    /// What a row of the file belongs to: a node of the mesh, a cell, or a dof in the kernel's own order, as in a results.h5. Without it the number of rows says whether it is nodes or cells
+    std::optional<std::string> location{};
     std::optional<std::string> units{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -703,9 +707,9 @@ struct Initial {
 struct ProblemFileExpect {
     /// Runs the problem at several levels and checks how fast an error falls
     std::optional<Convergence> convergence{};
-    /// Exact solution per field, for error.l2 and error.h1
+    /// Exact solution per field, for error.l2 and error.grad
     std::optional<std::map<std::string, Value>> exact{};
-    /// error.l2 and error.h1 count only the points where this is positive, such as { expr = "0.75 - x" } to leave out a boundary layer
+    /// error.l2 and error.grad count only the points where this is positive, such as { expr = "0.75 - x" } to leave out a boundary layer
     std::optional<Value> where{};
     /// The other fields, by name.
     std::map<std::string, Expect> unknown{};
@@ -750,7 +754,7 @@ struct ProblemFile {
     std::optional<std::map<std::string, json>> geometry{};
     /// Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)
     std::optional<Hooks> hooks{};
-    /// Files merged into this one; the same key in two files is an error (D-104)
+    /// Files that come before this one: lists of tables such as [[bc]] add up, and for one key this file wins. See [Several files](overview.md#several-files) (D-104, D-166)
     std::optional<std::vector<std::string>> include{};
     /// Initial data per field (D-036)
     std::optional<std::map<std::string, Initial>> initial{};

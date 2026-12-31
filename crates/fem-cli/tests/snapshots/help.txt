@@ -271,6 +271,9 @@ Options:
       --project <PROJECT>
           Project folder (default: the problem file's folder)
 
+      --expanded
+          Print the problem with its `include` files and --set values in it, and where each of these is from; nothing is checked
+
   -h, --help
           Print help (see a summary with '-h')
 

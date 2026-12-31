@@ -96,10 +96,11 @@ class CsrMatrixMeta(Open):
 
 
 class DofMapMeta(Closed):
-    """Global dof numbers per cell (D-043, D-076, D-083). The schema checks the header's meta; x-pxf lists the arrays."""
+    """Global node numbers per cell (D-043, D-076, D-083). The schema checks the header's meta; x-pxf lists the arrays."""
 
-    block_size: Annotated[int, _F(ge=1, le=255)] = _F(description="Unknowns at one place: the components of the field")
-    num_dofs: Annotated[int, _F(ge=0)] = _F(description="How many unknowns the field has, all components counted")
+    block_size: Annotated[int, _F(ge=1, le=255)] = _F(description="Unknowns at one node: the components of the field")
+    num_dofs: Annotated[int, _F(ge=0)] = _F(description="How many unknowns the field has, all components counted: num_nodes * block_size")
+    num_nodes: Annotated[int, _F(ge=0)] = _F(description="How many nodes the field has. A node is a place that holds one unknown per component")
 
 
 class EigenResultMeta(Open):
@@ -117,8 +118,9 @@ class ElementSpecMeta(Closed):
     continuity: Literal["H1", "Hcurl", "Hdiv", "L2"] = _F(description="What neighbours share. H1: the values. L2: nothing")
     dofs_per_entity: ElementSpecMetaDofsPerEntity = _F(description="How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0")
     family: str = _F(description="A name, such as Lagrange")
+    highest_degree: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The degree of the highest polynomial in the element, when it is above order: 3 for linear functions with a cubic bubble. The kernel chooses the quadrature by it; without it, by order")
     mapping: Literal["identity", "covariant_piola", "contravariant_piola", "double_covariant_piola", "double_contravariant_piola"] | None = _F(default=None, description="How the functions go from the reference cell to the real one. identity: the values stay")
-    order: Annotated[int, _F(ge=0)] = _F(description="Polynomials up to this order are in the element")
+    order: Annotated[int, _F(ge=0)] = _F(description="Polynomials up to this order are in the element; the order that was asked for")
     value_shape: list[Annotated[int, _F(ge=1)]] = _F(description="[] for a scalar element, [2] for one whose functions are vectors in 2D")
 
 
@@ -286,6 +288,7 @@ class SpacePartsMeta(Open):
     block_size: Annotated[int, _F(ge=1, le=255)]
     extraction: Literal["none", "tensor", "table", "module"] | None = None
     num_dofs: Annotated[int, _F(ge=0)]
+    num_nodes: Annotated[int, _F(ge=0)]
     provides_geometry: bool | None = None
     units: str | None = None
 
@@ -298,9 +301,9 @@ class TimeSystemMeta(Open):
     constraints: TimeSystemMetaConstraints | None = _F(default=None, description="How many unknowns have a prescribed value, and whether these values change in time")
     densities: list[TimeSystemMetaDensitiesItem] = _F(description="Order ranges with a weight")
     field_split: list[TimeSystemMetaFieldSplitItem] | None = _F(default=None, description="The fields of the state vector (D-025)")
+    force: TimeSystemMetaForce | None = _F(default=None, description="F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none")
     initial: Annotated[int, _F(ge=0)] | None = _F(default=None, description="How many state vectors there are: u, u', ... up to ceil(max_order) - 1 (D-036)")
     max_order: Annotated[float, _F(ge=0)] = _F(description="The highest time derivative in the equation")
-    rhs: TimeSystemMetaRhs | None = _F(default=None, description="F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none")
 
 
 class TimeSystemMetaAtomsItem(Closed):
@@ -332,7 +335,7 @@ class TimeSystemMetaFieldSplitItem(Closed):
     units: str | None = None
 
 
-class TimeSystemMetaRhs(Closed):
+class TimeSystemMetaForce(Closed):
     """F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none"""
 
     form: str | None = _F(default=None, description="Its terms, as text, with the sign of the right-hand side")

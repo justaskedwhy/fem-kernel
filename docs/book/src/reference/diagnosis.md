@@ -31,6 +31,14 @@ fem diagnose runs/beam
 | `basic` | the default: every new solution is finite and does not blow up |
 | `strict` | also the residual of every linear solve, and compiled kernels against the reference evaluator on some cells of the run |
 
+The blow-up that `basic` looks for is that of a time step above the limit of an explicit integrator: the change per step
+turns around every time and grows. After eight such steps in a row the run stops. A run that ends earlier, after three of them and with a
+change 1000 times larger than before, ends with the warning `step.suspect`. A solution that grows slowly, or a run of
+one or two steps, is not caught: look at the numbers of short runs yourself.
+
+`strict` allows a linear solver ten times the residual that its `rtol` asks for, but never more than 1e-6 of the
+right-hand side, however loose `rtol` is. Any run warns with `linalg.loose` when an `rtol` is above 1e-3.
+
 `basic` costs next to nothing. `strict` is for a module that you do not trust yet. The search for
 the cause, such as the first coefficient that is not finite, starts only after something went
 wrong. The problem file can say it too:

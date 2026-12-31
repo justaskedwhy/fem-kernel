@@ -139,6 +139,9 @@ pub fn plan(
     let forms = forms?;
     let stepped = forms.stepped();
     let times = resolve::times(&problem.doc, ucx, stepped, d);
+    if problem.doc.time.is_none() && !stepped {
+        checks::no_time(&problem.doc, ucx, &forms, d);
+    }
     let bc_varies = problem.doc.bc.iter().any(|b| {
         b.value
             .as_ref()
@@ -159,7 +162,8 @@ pub fn plan(
         d,
     );
     checks::conditions(&problem.doc, ucx, &pipe, &forms, d);
-    facts.regions(&problem.doc, &pipe, &forms, d);
+    facts.regions(&problem.doc, &pipe, (&forms, ucx), d);
+    d.degrees = forms.degrees(facts.simplices());
     facts.points(&pipe, ucx, d);
     checks::unused_coefficients(&problem.doc, &pipe, &names, d);
     if let Some(t) = &times {

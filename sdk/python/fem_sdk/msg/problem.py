@@ -55,7 +55,7 @@ class Convergence(Open):
 
     __pydantic_extra__: dict[str, RateCheck]
     levels: Annotated[int, _F(ge=2)] | None = _F(default=None, description="How many levels to run, the problem as written first. Not with vary = \"adapt\", where [adapt] says it")
-    quantity: str = _F(description="error.l2 or error.h1; .<field> picks a field")
+    quantity: str = _F(description="error.l2 or error.grad; .<field> picks a field")
     rate: Rate = _F(description="The order to find")
     skip: Annotated[int, _F(ge=0)] | None = _F(default=None, description="How many of the first levels the rate leaves out, where the mesh is still too coarse to show it")
     vary: Literal["mesh.refine", "time.dt0", "adapt"] = _F(description="What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt]")
@@ -91,6 +91,7 @@ class Equations(Closed):
 
     define: list[str] | None = _F(default=None, description="\"name = expression\", evaluated in order (D-031)")
     params: dict[str, Any] | None = _F(default=None, description="Module parameters; checked against the module's own schema at plan time")
+    quadrature_degree: Annotated[int, _F(ge=0, le=100)] | None = _F(default=None, description="Every integral of the weak form is exact for polynomials up to this degree. Without it the kernel chooses a degree for each integral, which `fem check` prints. An integral that reads a qp_state field keeps the points of that field")
     timeout: Timeout | None = None
     use: ModuleRef | None = _F(default=None, description="A formulation module, in place of weak_form")
     weak_form: Union[str, dict[str, str]] | None = _F(default=None, description="Weak form; one per field for mixed problems (D-028)")
@@ -180,7 +181,7 @@ class MixedPart(Closed):
     degree: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Degree of the polynomials")
     element: ModuleRef | None = _F(default=None, description="The element module; without one Lagrange, built into the kernel")
     function_space: ModuleRef | None = _F(default=None, description="The module that numbers the unknowns; without one the kernel does it")
-    quadrature: ModuleRef | None = _F(default=None, description="The module for the integration points; without one the kernel does it")
+    quadrature: ModuleRef | None = _F(default=None, description="The module for the integration points; without one the kernel does it. It is for the integrals tested with this field; a term that has two fields, such as a coupling term, takes for both rows the one of their rules that has more points")
     units: str | None = _F(default=None, description="Unit of this part; without it the field's `units`")
 
 
@@ -207,7 +208,7 @@ class Output(Closed):
     compression: Annotated[int, _F(ge=0, le=9)] | None = _F(default=None, description="Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small")
     fields: list[str] | None = _F(default=None, description="Fields to write; without it all")
     node_ordering: str | None = _F(default=None, description="Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes (D-017)")
-    off_grid: Literal["snap", "interpolate"] | None = _F(default=None, description="An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)")
+    off_grid: Literal["nearest_step", "interpolate"] | None = _F(default=None, description="An output time between two steps: nearest_step takes the values of the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)")
     times: Union[OutputTimes1, OutputTimes2, OutputTimes3] | None = _F(default=None, description="Output times; without them the start and the end only (D-103)")
 
 
@@ -243,7 +244,7 @@ class ProblemFile(Closed):
     form_transform: list[Slot] | None = _F(default=None, description="Weak-form rewrites, run in order (D-028)")
     geometry: dict[str, Any] | None = _F(default=None, description="What the mesher needs to know about the shape; its keys are those of the mesher in use")
     hooks: Hooks | None = _F(default=None, description="Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)")
-    include: list[str] | None = _F(default=None, description="Files merged into this one; the same key in two files is an error (D-104)")
+    include: list[str] | None = _F(default=None, description="Files that come before this one: lists of tables such as [[bc]] add up, and for one key this file wins. See [Several files](overview.md#several-files) (D-104, D-166)")
     initial: dict[str, Initial] | None = _F(default=None, description="Initial data per field (D-036)")
     linalg: dict[str, Slot] | None = _F(default=None, description="The linear solvers, by name; [linalg.default] is needed when anything is solved (D-103, D-118)")
     macros: dict[str, str] | None = _F(default=None, description="Short names for expressions in weak forms: name = expression (D-032)")
@@ -281,8 +282,8 @@ class ProblemFileExpect(Open):
 
     __pydantic_extra__: dict[str, Expect]
     convergence: Convergence | None = _F(default=None, description="Runs the problem at several levels and checks how fast an error falls")
-    exact: dict[str, Value] | None = _F(default=None, description="Exact solution per field, for error.l2 and error.h1")
-    where: Value | None = _F(default=None, description="error.l2 and error.h1 count only the points where this is positive, such as { expr = \"0.75 - x\" } to leave out a boundary layer")
+    exact: dict[str, Value] | None = _F(default=None, description="Exact solution per field, for error.l2 and error.grad")
+    where: Value | None = _F(default=None, description="error.l2 and error.grad count only the points where this is positive, such as { expr = \"0.75 - x\" } to leave out a boundary layer")
 
 
 class Quantity3(Closed):
@@ -302,7 +303,7 @@ class Rate(Closed):
 class RateCheck(Closed):
     """One more rate of the same convergence study"""
 
-    quantity: str = _F(description="error.l2 or error.h1; .<field> picks a field")
+    quantity: str = _F(description="error.l2 or error.grad; .<field> picks a field")
     rate: Rate = _F(description="The order to find")
 
 
@@ -356,7 +357,7 @@ class Space(Closed):
     element: ModuleRef | None = _F(default=None, description="The element module; without one Lagrange, built into the kernel")
     function_space: ModuleRef | None = _F(default=None, description="The module that numbers the unknowns; without one the kernel does it")
     mixed: list[MixedPart] | None = _F(default=None, description="Sub-spaces of a mixed space, e.g. Taylor-Hood")
-    quadrature: ModuleRef | None = _F(default=None, description="The module for the integration points; without one the kernel does it")
+    quadrature: ModuleRef | None = _F(default=None, description="The module for the integration points; without one the kernel does it. It is for the integrals tested with this field; a term that has two fields, such as a coupling term, takes for both rows the one of their rules that has more points")
 
 
 class SpaceSettings(Closed):
@@ -425,6 +426,7 @@ class Value5(Closed):
 
     dataset: str | None = None
     file: str = _F(description="HDF5 or PXF file, relative to the problem file")
+    location: Literal["node", "cell", "dof"] | None = _F(default=None, description="What a row of the file belongs to: a node of the mesh, a cell, or a dof in the kernel's own order, as in a results.h5. Without it the number of rows says whether it is nodes or cells")
     units: str | None = None
 
 

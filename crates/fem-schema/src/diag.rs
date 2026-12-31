@@ -471,24 +471,20 @@ enum Seg {
 
 fn split_path(path: &str) -> Vec<Seg> {
     let mut out = Vec::new();
-    for part in path.split('.').filter(|p| !p.is_empty()) {
-        let mut rest = part;
-        if let Some(i) = rest.find('[') {
-            if i > 0 {
-                out.push(Seg::Key(rest[..i].to_string()));
-            }
-            rest = &rest[i..];
-            while let Some(stripped) = rest.strip_prefix('[') {
-                let Some(close) = stripped.find(']') else {
-                    break;
-                };
-                if let Ok(n) = stripped[..close].parse() {
-                    out.push(Seg::Index(n));
-                }
-                rest = &stripped[close + 1..];
-            }
+    let mut rest = path;
+    while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix('.') {
+            rest = r;
+        } else if let Some((key, r)) = rest.strip_prefix('"').and_then(|r| r.split_once('"')) {
+            out.push(Seg::Key(key.to_string()));
+            rest = r;
+        } else if let Some((n, r)) = rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
+            out.extend(n.parse().ok().map(Seg::Index));
+            rest = r;
         } else {
-            out.push(Seg::Key(rest.to_string()));
+            let end = rest[1..].find(['.', '[']).map_or(rest.len(), |i| i + 1);
+            out.push(Seg::Key(rest[..end].to_string()));
+            rest = &rest[end..];
         }
     }
     out

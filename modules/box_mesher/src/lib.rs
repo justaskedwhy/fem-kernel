@@ -248,7 +248,21 @@ impl Shape {
     }
 
     /// What `check` says of the mesh.
-    fn preview(&self, cell: CellTypeId) -> Value {
+    fn preview(&self, cell: CellTypeId, cells: [usize; 3]) -> Value {
+        // The facets of each name and their length or area.
+        let mut sizes: Map<String, Value> = Map::new();
+        for (k, name) in self.names().into_iter().enumerate() {
+            let (mut count, mut size) = (0, 0.0);
+            for (d, side) in self.sides.iter().enumerate() {
+                let n = side.iter().filter(|s| s.as_ref() == Some(name)).count();
+                let across = || (0..self.dim).filter(|a| *a != d);
+                // Tetrahedra split each square into two triangles.
+                let split = if cell == CellTypeId::TET { 2 } else { 1 };
+                count += n * split * across().map(|a| cells[a]).product::<usize>();
+                size += n as f64 * across().map(|a| self.size[a]).product::<f64>();
+            }
+            sizes.insert((k + 1).to_string(), json!({"count": count, "size": size}));
+        }
         let tags = self.names().into_iter().enumerate();
         let tags: Map<String, Value> = tags.map(|(k, n)| ((k + 1).to_string(), json!(n))).collect();
         let end = |d: usize| {
@@ -262,6 +276,7 @@ impl Shape {
             "dim": self.dim, "gdim": self.dim, "length_unit": self.unit.canonical(),
             "cell_types": [RefCellRegistry::builtin().get(cell).name],
             "tags": {"cells": {}, "facets": tags, "unused": {}},
+            "tag_sizes": {"facets": sizes},
             "bounds": [self.origin, [end(0), end(1), end(2)]],
         })
     }
@@ -561,8 +576,8 @@ impl Module for BoxMesher {
             }
             "check" => {
                 let e = match self.read(g) {
-                    Ok((shape, _, cell, _)) => {
-                        let mesh = shape.preview(cell);
+                    Ok((shape, cells, cell, _)) => {
+                        let mesh = shape.preview(cell, cells);
                         return Ok(Reply::new()
                             .value("problems", json!([]))
                             .value("mesh", mesh));

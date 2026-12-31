@@ -21,6 +21,7 @@ pub mod load;
 pub mod lower;
 mod mixed;
 pub mod plan;
+pub mod quadrature;
 pub mod resolve;
 pub mod rewrite;
 pub mod runfolder;

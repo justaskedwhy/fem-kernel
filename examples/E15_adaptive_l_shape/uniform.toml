@@ -36,7 +36,7 @@ use = "fem.ref.direct@^1"
 u = { expr = "(x^2 + y^2)^(1/3) * cos(2/3*atan2(-x - y, y - x))" }
 
 [expect.convergence]
-quantity = "error.h1"
+quantity = "error.grad"
 vary = "mesh.refine"
 levels = 5
 rate = { value = 0.667, tol = 0.05 }

@@ -124,8 +124,6 @@ inline constexpr Code array{"mesh.array", Category::invalid_input};
 inline constexpr Code cellmap_missing{"mesh.cellmap_missing", Category::invalid_output};
 /// Mesh fails stage-2 checks
 inline constexpr Code check{"mesh.check", Category::invalid_input};
-/// Duplicate points
-inline constexpr Code duplicate_vertex{"mesh.duplicate_vertex", Category::invalid_input};
 /// Tagged facet not in the mesh
 inline constexpr Code facet_not_found{"mesh.facet_not_found", Category::invalid_input};
 /// Cell with non-positive measure, with its id and location
@@ -134,6 +132,12 @@ inline constexpr Code inverted_cell{"mesh.inverted_cell", Category::invalid_inpu
 inline constexpr Code ordering_unknown{"mesh.ordering_unknown", Category::unsupported};
 /// Bad RefCell descriptor
 inline constexpr Code refcell_invalid{"mesh.refcell_invalid", Category::invalid_input};
+/// Two cells have the same vertices
+inline constexpr Code repeated_cell{"mesh.repeated_cell", Category::invalid_input};
+/// A cell has the same point twice
+inline constexpr Code repeated_vertex_in_cell{"mesh.repeated_vertex_in_cell", Category::invalid_input};
+/// More than two cells meet at one side
+inline constexpr Code shared_facet{"mesh.shared_facet", Category::invalid_input};
 /// Coordinates without units
 inline constexpr Code units{"mesh.units", Category::invalid_input};
 /// Cell type not registered
@@ -419,6 +423,11 @@ namespace adapt {
 inline constexpr Code tolerance{"adapt.tolerance"};
 }  // namespace adapt
 
+namespace bc {
+/// Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts
+inline constexpr Code shared{"bc.shared"};
+}  // namespace bc
+
 namespace form {
 /// Compiled kernel rejected; reference evaluator used
 inline constexpr Code compiler_fallback{"form.compiler_fallback"};
@@ -444,6 +453,8 @@ inline constexpr Code reload_lost{"host.reload_lost"};
 namespace linalg {
 /// A linalg module failed and its fallback took over
 inline constexpr Code fallback{"linalg.fallback"};
+/// A linear solver may stop with an error of 0.1 % or more
+inline constexpr Code loose{"linalg.loose"};
 /// A symmetric matrix is not positive definite, so the solver took a method for general matrices
 inline constexpr Code not_positive_definite{"linalg.not_positive_definite"};
 }  // namespace linalg
@@ -466,6 +477,8 @@ inline constexpr Code unused{"nonlinear.unused"};
 }  // namespace nonlinear
 
 namespace output {
+/// A field has a higher degree than the mesh, and the files for ParaView show it at the mesh nodes only
+inline constexpr Code nodes_only{"output.nodes_only"};
 /// An output was written at the nearest step instead of the requested time
 inline constexpr Code snapped{"output.snapped"};
 }  // namespace output
@@ -502,6 +515,11 @@ inline constexpr Code deprecated{"schema.deprecated"};
 /// A message from a newer minor schema version has fields this kernel ignores
 inline constexpr Code newer_minor{"schema.newer_minor"};
 }  // namespace schema
+
+namespace step {
+/// The last steps of a run turn around and grow, as when the time step is too large
+inline constexpr Code suspect{"step.suspect"};
+}  // namespace step
 
 namespace store {
 /// Memory use above the warning threshold, or growing like a leak

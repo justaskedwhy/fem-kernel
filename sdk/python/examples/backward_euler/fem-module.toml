@@ -16,7 +16,7 @@ tier = "T1"
 command = ["python3", "-m", "backward_euler"]
 
 [capabilities]
-accepts = { max_order = 1, densities = false, nonlinear_rhs = false, time_varying_constraints = true }
+accepts = { max_order = 1, densities = false, nonlinear_force = false, time_varying_constraints = true }
 adaptive_dt = true
 output = "exact"
 

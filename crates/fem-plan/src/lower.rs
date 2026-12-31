@@ -242,6 +242,8 @@ pub struct Forms {
     pub module: Option<ModuleForm>,
     /// The time operators (D-139), each once.
     pub time_operators: Vec<TimeOperator>,
+    /// The degree the user wants every integral to have.
+    pub quadrature_degree: Option<u8>,
 }
 
 /// A use of an operator on the history of a field, ready to be asked.
@@ -511,6 +513,11 @@ fn field_def(name: &str, f: &Field, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> F
         FieldComponents::String(FieldComponentsString::Vector) => gdim as usize,
         FieldComponents::String(_) => 1,
     });
+    if let Some((a, b)) = from_field.zip(from_space).filter(|(a, b)| a != b) {
+        let m = format!("{name} has {a} components here and {b} in its space");
+        d.error(codes::PLAN_BAD_VALUE, &format!("{p}.components"), m)
+            .help = Some("leave one of the two out".into());
+    }
     for (at, n) in [("space.components", from_space), ("components", from_field)] {
         if let Some(n) = n.filter(|n| *n as u64 > MOST_COMPONENTS) {
             let m = format!("{n} components are too many; at most {MOST_COMPONENTS} fit");
@@ -630,6 +637,20 @@ pub type Coeffs = BTreeMap<String, (Shape, Vec<Val>)>;
 /// Coefficients whose values come from a file.
 pub type Tables = BTreeMap<String, FileValues>;
 
+/// What a name already is in a weak form, if it is something.
+fn taken(name: &str, doc: &ProblemFile) -> Option<&'static str> {
+    Some(match name {
+        n if doc.fields.contains_key(n) => "an unknown of [fields]",
+        "n" => "the normal of the boundary",
+        "x" => "the position",
+        "t" => "the time",
+        "cell_size" => "the size of a cell",
+        "dx" | "ds" | "dS" => "an integral",
+        n if fem_form::is_operator(n) => "a function",
+        _ => return None,
+    })
+}
+
 /// Coefficient values from `[coefficients]`.
 pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> (Coeffs, Tables) {
     let mut out = BTreeMap::new();
@@ -638,6 +659,12 @@ pub fn coefficients(doc: &ProblemFile, ucx: &UnitCtx, d: &mut Diags) -> (Coeffs,
     names.sort();
     for n in names {
         let p = format!("coefficients.{n}");
+        if let Some(is) = taken(n, doc) {
+            let m = format!("`{n}` cannot be the name of a coefficient: in a weak form it is {is}");
+            d.error(codes::PLAN_BAD_VALUE, &p, m).help =
+                Some(format!("choose another name, such as {n}_0"));
+            continue;
+        }
         match &doc.coefficients[n] {
             ProblemFileCoefficientsValue::Value(v) if ucx.file(v).is_some() => match ucx.file(v) {
                 Some(Ok(f)) if f.place == Place::Points => {
@@ -974,7 +1001,9 @@ pub fn lower(
     if let ([f], Some(v)) = (fields, free.first()) {
         base.test(v, &f.name);
     }
+    let degree = doc.equations.as_ref().and_then(|e| e.quadrature_degree);
     Some(Forms {
+        quadrature_degree: degree.map(|n| n.clamp(0, 100) as u8),
         symbols: base,
         fields: all.unknowns,
         points: all.points,

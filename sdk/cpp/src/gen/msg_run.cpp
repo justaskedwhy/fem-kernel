@@ -153,23 +153,23 @@ json Note::to_json() const {
 }
 
 Output Output::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"hash", "path", "step", "t", "validated"}, true);
+    const Fields f(j, at, {"hash", "modules_tested", "path", "step", "t"}, true);
     Output o;
     f.maybe("hash", o.hash, [](const json& j, const std::string& at) { return get_text(j, at, "^[0-9a-f]{64}$"); });
+    f.maybe("modules_tested", o.modules_tested, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.need("path", o.path, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("step", o.step, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("t", o.t, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
-    f.maybe("validated", o.validated, [](const json& j, const std::string& at) { return get_bool(j, at); });
     return o;
 }
 
 json Output::to_json() const {
     json o = json::object();
     put(o, "hash", hash);
+    put(o, "modules_tested", modules_tested);
     put(o, "path", path);
     put(o, "step", step);
     put(o, "t", t);
-    put(o, "validated", validated);
     return o;
 }
 
@@ -248,7 +248,7 @@ json Setting::to_json() const {
 }
 
 RunRecord RunRecord::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"calls", "dev", "dry_run", "errors", "exit_code", "expect", "finished", "kernel", "memory", "modules", "outputs", "problem", "run_id", "run_version", "settings", "started", "status", "steps", "validated", "warnings"}, true);
+    const Fields f(j, at, {"calls", "dev", "dry_run", "errors", "exit_code", "expect", "finished", "kernel", "memory", "modules", "modules_tested", "outputs", "problem", "result_checks", "run_id", "run_version", "settings", "started", "status", "steps", "warnings"}, true);
     RunRecord o;
     f.maybe("calls", o.calls, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return CallRecord::parse(j, at); }); });
     f.maybe("dev", o.dev, [](const json& j, const std::string& at) { return get_bool(j, at); });
@@ -260,15 +260,16 @@ RunRecord RunRecord::parse(const json& j, const std::string& at) {
     f.need("kernel", o.kernel, [](const json& j, const std::string& at) { return RunRecordKernel::parse(j, at); });
     f.maybe("memory", o.memory, [](const json& j, const std::string& at) { return RunRecordMemory::parse(j, at); });
     f.maybe("modules", o.modules, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return ModuleUse::parse(j, at); }); });
+    f.maybe("modules_tested", o.modules_tested, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("outputs", o.outputs, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Output::parse(j, at); }); });
     f.need("problem", o.problem, [](const json& j, const std::string& at) { return RunRecordProblem::parse(j, at); });
+    f.maybe("result_checks", o.result_checks, [](const json& j, const std::string& at) { return get_choice(j, at, {"off", "basic", "strict"}); });
     f.need("run_id", o.run_id, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("run_version", o.run_version, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
     f.maybe("settings", o.settings, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Setting::parse(j, at); }); });
     f.maybe("started", o.started, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("status", o.status, [](const json& j, const std::string& at) { return get_choice(j, at, {"planned", "running", "ok", "plan_failed", "kernel_failed", "module_failed", "out_of_memory", "interrupted", "expect_failed"}); });
     f.maybe("steps", o.steps, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
-    f.maybe("validated", o.validated, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("warnings", o.warnings, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Note::parse(j, at); }); });
     return o;
 }
@@ -285,15 +286,16 @@ json RunRecord::to_json() const {
     put(o, "kernel", kernel);
     put(o, "memory", memory);
     put(o, "modules", modules);
+    put(o, "modules_tested", modules_tested);
     put(o, "outputs", outputs);
     put(o, "problem", problem);
+    put(o, "result_checks", result_checks);
     put(o, "run_id", run_id);
     put(o, "run_version", run_version);
     put(o, "settings", settings);
     put(o, "started", started);
     put(o, "status", status);
     put(o, "steps", steps);
-    put(o, "validated", validated);
     put(o, "warnings", warnings);
     return o;
 }

@@ -18,7 +18,7 @@ command = ["python3", "-m", "newmark"]
 # max_order = 2 means up to 2, so equations with dt(u) only are accepted here as well;
 # `init` refuses them.
 [capabilities]
-accepts = { max_order = 2, densities = false, nonlinear_rhs = true, time_varying_constraints = true }
+accepts = { max_order = 2, densities = false, nonlinear_force = true, time_varying_constraints = true }
 adaptive_dt = false
 output = "exact"
 
