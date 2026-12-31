@@ -36,7 +36,8 @@ shows a complete problem with two fields.
 | | |
 |---|---|
 | Integrals | `*dx` over the cells, `*ds` over the boundary, `*dS` over the facets between cells; each also over tagged parts only, as in `*ds("left", "top")` |
-| Derivatives | `grad`, `div`, `curl`; in time `dt(u)`, `dt2(u)`, `dt_frac(u, 0.5)` (Caputo) |
+| Derivatives | `grad`, `div`, `curl`; in time `dt(u)`, `dt2(u)` |
+| Fractional derivatives | `dt_frac(u, 0.5)` (Caputo): needs a time integrator module with `densities = true`; none is included yet |
 | Products | `*`, `inner(A, B)`, `dot(a, b)`, `outer`, `cross` |
 | Matrices | `tr`, `det`, `inv`, `transpose` or `A.T`, `sym`, `skew`, `dev`, `cofac`, `Identity(2)` |
 | Functions | `exp`, `log`, `sqrt`, `sin`, `cos`, `abs`, `min`, `max`, `pow` or `^`, `gamma`, `ifelse(c, a, b)` (a where c > 0, else b), `between(x, a, b)` (1 where x is from a to b, else 0) |
@@ -169,9 +170,12 @@ built-in ones:
 ```toml
 [equations]
 weak_form = "dt(u)*v*dx + q*past(u, c)*v*dx = f*v*dx"
+
+[[service_provider]]            # the module that computes it
+use = "mylab.memory@^1"
 ```
 
-Every operator has a class, which says what it acts on. An operator of the class `space` gets
+Without the table `fem check` refuses the form with `plan.service_missing`. Every operator has a class, which says what it acts on. An operator of the class `space` gets
 the values at the points of a cell. One of the class `time` gets the whole history of an
 unknown, which is its first argument, for equations with memory. More labels may follow, such as
 `time.memory.exponential`. `fem modules list --class time` lists the installed operators of a
@@ -202,7 +206,7 @@ value = { expr = "sin(pi*y)" }
 field = "d"
 on = "bottom"
 value = 0
-params = { component = 1 }      # only the second component
+params = { component = "y" }    # only the second component; 1 says the same
 
 [[constraint]]
 kind = "periodic"

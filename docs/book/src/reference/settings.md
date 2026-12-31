@@ -3,11 +3,23 @@
 How a run behaves can be said on the command line, in `~/.fem/config.toml` for all your
 problems, and in the problem file.
 
-For what belongs to the machine, the first of these that says something wins: the command
-line, `~/.fem/config.toml`, the problem file, the default. For what belongs to the problem
-(`[units] check` and `[dev] enabled`) the user's file is not asked: the command line, the
-problem file, the default. `run.json` lists every setting with its value and where it came
-from.
+The command line always wins: an option such as `--threads`, then `--set`. After it comes what the
+setting belongs to:
+
+| Belongs to | Settings | What wins |
+|---|---|---|
+| the machine | `runtime.threads`, `memory.budget` and the others of the table below | `~/.fem/config.toml`, then the problem file |
+| the results | `runtime.deterministic`, `modules.search_path`, `modules.update` | the problem file, then `~/.fem/config.toml` |
+| the problem | `units.check`, `dev.enabled` | the problem file; the user's file is not asked |
+
+So a file that asks for the same bits on every machine gets them, and one that asks for 64 threads does not
+get them on your laptop. When `~/.fem/config.toml` goes before a key that the problem file sets, one line says so:
+
+```text
+runtime.threads = 1 from ~/.fem/config.toml, not 3 from problem.toml:14
+```
+
+`run.json` lists every setting with its value and where it came from.
 
 | Setting | Default | |
 |---|---|---|

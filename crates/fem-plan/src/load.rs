@@ -458,7 +458,9 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
     // A direction by its letter is one by its number.
     for bc in doc.bc.iter_mut().filter(|bc| bc.use_.is_none()) {
         if let Some(c) = bc.params.get_mut("component") {
-            let n = c.as_str().and_then(|c| ["x", "y", "z"].iter().position(|x| *x == c));
+            let n = c
+                .as_str()
+                .and_then(|c| ["x", "y", "z"].iter().position(|x| *x == c));
             if let Some(n) = n {
                 *c = json!(n);
             }
@@ -1003,7 +1005,12 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
     let topology = pick("mesh.topology", None, Who::Problem, json!("declared"));
     let on_numerical = pick("failure.on_numerical", None, Who::Problem, json!("stop"));
     let validate = opts.validate.as_ref().map(|v| json!(v));
-    let validate = pick("diagnostics.validate", validate, Who::Problem, json!("basic"));
+    let validate = pick(
+        "diagnostics.validate",
+        validate,
+        Who::Problem,
+        json!("basic"),
+    );
     let keep = pick(
         "diagnostics.keep_intermediates",
         opts.keep_intermediates.then_some(json!(true)),

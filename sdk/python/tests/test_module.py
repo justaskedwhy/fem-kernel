@@ -375,7 +375,9 @@ def test_a_t0_module_that_keeps_state(module, tmp_path, monkeypatch):
     (tmp_path / "request.json").write_text('{"operation": "setup", "inputs": {}}')
     t0.write_object(tmp_path / "in" / "matrix.h5", "matrix", csr(A))
     mod = dense_solver(module)
-    with pytest.raises(FemError, match=r'setup left ctx\.state\["a"\].*starts the program anew') as e:
+    with pytest.raises(
+        FemError, match=r'setup left ctx\.state\["a"\].*starts the program anew'
+    ) as e:
         t0.answer(mod, tmp_path)
     assert "@mod.checkpoint" in e.value.hint
     mod.checkpoint(lambda ctx: {"a": ctx.state["a"]})
@@ -446,7 +448,7 @@ def test_a_retry_does_not_swallow_a_cancel_or_a_mistake(module):
     def careless(ctx, call):
         try:
             ctx.core.vector.norm(call.state.u)
-        except Exception:
+        except Exception:  # noqa: BLE001
             return reject(call.dt / 2)
 
     k = FakeKernel(integrator(module, careless), system=systems.scalar_decay())

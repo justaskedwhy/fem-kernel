@@ -39,7 +39,7 @@ def test_a_quantity_is_no_tuple():
         lambda: 1 - q,
         lambda: q * q,
         lambda: 2 / q,
-        lambda: q < q,
+        lambda: q < q,  # noqa: PLR0124
         lambda: float(q),
         lambda: np.ones(2) * q,
         lambda: q * np.ones(2),

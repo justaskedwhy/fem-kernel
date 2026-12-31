@@ -9,12 +9,12 @@ use fem_ids::ObjectId;
 use fem_plan::resolve::{INITIAL, time_tolerance};
 use fem_store::{StateSet, StepStage};
 
-use fem_schema::words::number;
 use super::*;
 use crate::engine::{Newton, NewtonStep};
 use crate::files::Data;
 use crate::sched::{Flow, Work};
 use crate::system::{At, StartValues};
+use fem_schema::words::number;
 
 /// The time loop between two of its nodes.
 pub(super) struct TimeLoop {
@@ -1284,7 +1284,11 @@ impl Run {
             return Err(wrong(m, codes::HOST_PORT_TYPE, e));
         }
         if let Some(k) = u.iter().position(|x| !x.is_finite()) {
-            let e = format!("output.interpolate gave {} in u[{k}] at t = {}", u[k], number(t));
+            let e = format!(
+                "output.interpolate gave {} in u[{k}] at t = {}",
+                u[k],
+                number(t)
+            );
             return Err(wrong(m, codes::STEP_NONFINITE, e));
         }
         Ok(u)

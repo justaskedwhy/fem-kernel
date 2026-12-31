@@ -6,9 +6,9 @@
 use fem_host::{CallOutput, InstanceId};
 use fem_plan::load::Validate;
 
-use fem_schema::words::number;
 use super::solve::no_loop;
 use super::*;
+use fem_schema::words::number;
 
 /// How many entries of a state stand for all of them.
 const SAMPLE: usize = 1 << 16;

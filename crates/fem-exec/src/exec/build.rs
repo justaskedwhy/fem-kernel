@@ -5,11 +5,11 @@ use fem_plan::facts::Facts;
 use fem_space::FunctionSpace;
 use fem_store::Reservation;
 
-use fem_schema::words::{counted, number};
 use super::*;
 use crate::conditions::{self, Clock, Condition, Conditions};
 use crate::sched::{Flow, Work};
 use crate::system::{self, FieldSpace, Operators, SpaceModules};
+use fem_schema::words::{counted, number};
 
 /// The system while its parts are made.
 #[derive(Default)]

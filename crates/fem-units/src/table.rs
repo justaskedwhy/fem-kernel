@@ -173,7 +173,9 @@ pub(crate) fn readable(u: Unit) -> Option<String> {
                 }
             }
         }
-        for per in ["Pa*s", "N*s/m", "W/K", "J/K", "J/(kg*K)", "Pa/K", "V/m", "A/m^2"] {
+        for per in [
+            "Pa*s", "N*s/m", "W/K", "J/K", "J/(kg*K)", "Pa/K", "V/m", "A/m^2",
+        ] {
             let t = format!("{size}{per}");
             if is(&t) {
                 return Some(t);

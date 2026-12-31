@@ -144,16 +144,27 @@ fn face_perms(
 /// The dofs on every vertex, edge, face and inside of the cell, in pxf-1:
 /// where an element has as many as a Lagrange element, those of its nodes;
 /// else entity by entity. And how many there are.
-fn entity_order(cell: &RefCell, per: [usize; 4]) -> ([Vec<Vec<u16>>; 4], u16) {
+fn entity_order(
+    cell: &RefCell,
+    per: [usize; 4],
+    faces: Option<[usize; 2]>,
+) -> ([Vec<Vec<u16>>; 4], u16) {
     let dim = cell.dim as usize;
     let on = |d: usize| if d == dim { 3 } else { d };
     let mut entity: [Vec<Vec<u16>>; 4] = Default::default();
     let mut next = 0u16;
     for (d, list) in entity.iter_mut().enumerate().take(dim + 1) {
         let n = if d == dim { 1 } else { cell.count(d as u8) };
-        for _ in 0..n {
-            list.push((next..next + per[on(d)] as u16).collect());
-            next += per[on(d)] as u16;
+        for i in 0..n {
+            let n = match faces {
+                Some([tri, quad]) if d == 2 && dim == 3 => {
+                    let triangle = cell.sub_entities(2)[i].len() == 3;
+                    if triangle { tri } else { quad }
+                }
+                _ => per[on(d)],
+            } as u16;
+            list.push((next..next + n).collect());
+            next += n;
         }
     }
     let order = per[on(1)] + 1;
@@ -248,11 +259,16 @@ impl ModuleElement {
             .ok_or_else(|| ErrorObject::new(codes::HOST_PORT_TYPE, "describe returned no spec"))?;
         let m = obj.meta();
         let dpe = &m["dofs_per_entity"];
+        let count = |v: &Value| v.as_u64().unwrap_or(0) as usize;
+        let on = &dpe["face"];
+        let faces = on
+            .is_object()
+            .then(|| [count(&on["tri"]), count(&on["quad"])]);
         let per = [
-            dpe["vertex"].as_u64().unwrap_or(0) as usize,
-            dpe["edge"].as_u64().unwrap_or(0) as usize,
-            dpe["face"].as_u64().unwrap_or(0) as usize,
-            dpe["cell"].as_u64().unwrap_or(0) as usize,
+            count(&dpe["vertex"]),
+            count(&dpe["edge"]),
+            faces.map_or(count(on), |[tri, quad]| tri.max(quad)),
+            count(&dpe["cell"]),
         ];
         let cell_type = m["cell_type"].as_str().unwrap_or_default().to_string();
         let reg = RefCellRegistry::builtin();
@@ -287,10 +303,11 @@ impl ModuleElement {
                 })
                 .unwrap_or_default(),
             dofs_per_entity: per,
+            faces,
             continuity: m["continuity"].as_str().unwrap_or("H1").to_string(),
             mapping: map_kind(m["mapping"].as_str().unwrap_or("identity")),
         };
-        let (entity, next) = entity_order(&refcell, per);
+        let (entity, next) = entity_order(&refcell, per, faces);
         let wrong = |m: String| {
             let id = host.instance(instance).map(|i| i.record.id.to_string());
             ErrorObject::new(codes::HOST_PORT_TYPE, format!("describe: {m}"))

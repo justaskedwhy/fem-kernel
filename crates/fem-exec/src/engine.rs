@@ -531,7 +531,10 @@ impl Engine {
         let method = report["method"].as_str().unwrap_or("the solver");
         let method = method.split(['(', ',']).next().unwrap_or(method).trim();
         let mut m = match report["iterations"].as_u64() {
-            Some(n) => format!("linalg.{slot}: {method} stopped after {n} iteration{}", if n == 1 { "" } else { "s" }),
+            Some(n) => format!(
+                "linalg.{slot}: {method} stopped after {n} iteration{}",
+                if n == 1 { "" } else { "s" }
+            ),
             None => format!("linalg.{slot}: {method} did not converge"),
         };
         let history = o.and_then(|o| o.array("residual_history").ok()?.to_vec::<f64>().ok());

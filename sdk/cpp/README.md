@@ -115,7 +115,8 @@ return fem::accept({.dt_taken = dt, .dt_next = in.dt()});
 This is a step of backward Euler. It solves for the change `d = u_new - x`, which is zero where
 values are prescribed: there the matrices have rows of the identity and the vectors zeros.
 
-A `Pending` has a `value()` when the batch is over. For a result that a later call of
+A `Pending` has a `value()` when the batch is over, which is also when `out.u_new()` is filled. A call of
+`ctx.core()` itself inside the batch is an error: it would run before everything that waits. For a result that a later call of
 the batch uses, ask for that with `b.keep(...)`.
 [`examples/backward_euler`](examples/backward_euler) is a complete time integrator.
 

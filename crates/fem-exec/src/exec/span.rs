@@ -1,7 +1,6 @@
 //! Modules that replace several stages in place (D-014). The kernel sees
 //! what goes in and what comes out, and checks that.
 
-use fem_schema::words::number;
 use super::build::{mesh_output, not_yet};
 use super::*;
 use crate::conditions::Conditions;
@@ -10,6 +9,7 @@ use crate::sched::Work;
 use crate::system::{FieldSpace, Operators};
 use fem_mesh::CellBlock;
 use fem_plan::resolve::SpanUse;
+use fem_schema::words::number;
 
 fn blame(s: &SpanUse, code: fem_ids::ErrorCode, m: String) -> ErrorObject {
     ErrorObject::new(code, m)

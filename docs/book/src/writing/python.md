@@ -37,11 +37,12 @@ def solve(ctx, call):
 | | |
 |---|---|
 | `call.inputs.<port>` | an array, or an object such as `Mesh` or `CsrMatrix`. Read-only, and valid during the call only |
-| `call.out.<port>` | an array to fill, in the kernel's memory |
+| `call.out.<port>` | an array to fill, in the kernel's memory. It starts as NaN, so an entry that you forget is found |
 | `call.params`, `call.<param>` | the params of the slot, and those of the call |
-| `ctx.state` | what you keep between calls |
+| `ctx.state` | what you keep between calls. In T0 nothing stays: see [Checkpoints](#checkpoints) |
 | `ctx.core.<object>.<verb>` | the kernel's [services](../reference/services.md) |
-| `ctx.batch()` | several services in one message |
+| `ctx.batch()` | several services in one message; its arrays are filled when the `with` block ends |
+| `ctx.core.cache` | what to keep from run to run; `put` says whether it was stored |
 | `ctx.check_cancel()` | for long loops: raises when the user stops the run |
 
 An input and the result of a service show memory of the kernel. Keep a copy, `np.array(x)`, in `ctx.state`: `--dev`
@@ -49,6 +50,11 @@ warns of an array that is still used after its call. An output belongs to the ke
 returned. Writing to it later is an error, "assignment destination is read-only"; through a view
 that you made before, such as `call.out.u_new[1:]`, it ends the module with a segmentation fault, and
 `transport.closed` shows the line that wrote.
+
+A param called `values`, `items`, `keys` or `get` is read as `call.params["values"]`, because
+`call.params.values` is the method of a dict. `call.quantity("dt")` has a `value` and a `unit`, and
+`.in_unit("ms")` gives the number in another unit. Quantities can be scaled, not added: use
+`.in_unit(...)` for the rest.
 
 The page of each [module type](../types/index.md) lists its operations with their inputs and
 outputs, and shows the code that `fem new` writes.
@@ -90,7 +96,41 @@ kernel's matrices and vectors give 0 for `d` where values are prescribed. A step
 `u_new` itself would put 0 there.
 
 Inside a batch, a result can go into the next call before it is there. The whole batch is
-one message, which matters when steps are short.
+one message, which matters when steps are short. Nothing is computed before the block ends:
+read a result after it, not inside. A call of `ctx.core` itself while a batch is open is an error.
+
+`constraints.apply` returns a new vector and leaves its argument alone. To write into an array of your
+own, or into an output, pass it: `out=call.out.u_new`. With `out=x` it changes `x` itself.
+
+### When a service fails
+
+A solve that does not converge raises `NumericalError`, a kind of `FemError`. Catch that one to try again
+with a smaller step, and leave the others, which are mistakes:
+
+```python
+from fem_sdk import NumericalError, accept, reject
+
+
+@mod.step
+def step(ctx, call):
+    dt = call.dt
+    guess = ctx.core.constraints.apply(call.state.u, call.t + dt)
+    b = ctx.core.assemble.combination([(-1 / dt, "M")], mode="action", x=call.state.u)
+    terms = [(1 / dt, "M"), (1.0, "K")]
+    try:
+        ctx.core.nonlinear.solve(guess, call.t + dt, terms=terms, b=b, out=call.out.u_new)
+    except NumericalError:
+        return reject(dt / 2)
+    return accept(dt_taken=dt, dt_next=dt)
+```
+
+Ctrl-C arrives as `Cancelled`, which `except Exception` does not catch.
+
+### What is kept from run to run
+
+`ctx.core.cache` and [cached services](manifest.md#service) are found again by the version of the module. After a
+change of the code, raise the version or run `fem cache clear`. With `--dev` the files of the module
+count as well, so nothing has to be done.
 
 ## Checkpoints
 
@@ -112,6 +152,10 @@ def restore(ctx, data):
 `restore` gets the same after `init`. Anything else, such as a function, cannot be saved: a warning
 names it and its type. Without the two functions, a run with `--resume` warns and names the keys of
 `ctx.state` that are lost. A solver needs neither, because it is set up again.
+
+In [T0](ladder.md) nothing stays in memory between calls: every call is a new start of the program. Write
+`@mod.checkpoint` and `@mod.restore`, or use T1. A module that leaves something in `ctx.state`
+without them is told so.
 
 ## Types
 

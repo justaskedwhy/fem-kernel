@@ -8,10 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use fem_form::{ExprId, NodeKind, Op, WeakForm, derivative};
 use fem_host::{CallSpec, Host, ModuleRecord};
 use fem_ids::{codes, warnings};
-use fem_schema::words::number;
 use fem_schema::generated::problem::{
     EquationsWeakForm, ProblemFile, ProblemFileCoefficientsValue,
 };
+use fem_schema::words::number;
 use fem_schema::{Diagnostic, Severity, check_value, is_cut, suggest};
 use serde_json::{Map, Value as Json};
 

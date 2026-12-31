@@ -2,13 +2,13 @@
 
 use std::path::PathBuf;
 
-use fem_schema::words::number;
 use super::solve::Start;
 use super::*;
 use crate::sched::Flow;
 use fem_host::checkpoints::last_checkpoint;
 use fem_plan::goon;
 use fem_plan::resolve::time_tolerance;
+use fem_schema::words::number;
 
 fn io_err(e: std::io::Error) -> ErrorObject {
     ErrorObject::new(codes::STORE_CHECKPOINT, e.to_string())

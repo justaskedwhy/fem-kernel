@@ -1639,7 +1639,11 @@ fn the_report_compares_the_memory_of_all() {
 fn units_have_names_in_messages() {
     let p = Project::new();
     let si = with(SQUARE, "nondimensional", "SI");
-    let si = with(&si, "degree = 1 }", "degree = 1, components = 1 }\nunits = \"K\"");
+    let si = with(
+        &si,
+        "degree = 1 }",
+        "degree = 1, components = 1 }\nunits = \"K\"",
+    );
     let si = with(&si, "inner(grad", "k*inner(grad");
     let si = |k: &str, f: &str| with(&si, "f = 1\n", &format!("k = {k}\nf = {f}\n"));
     wrong(
@@ -1662,7 +1666,11 @@ fn the_report_shows_plain_numbers_in_line() {
     let p = Project::new();
     let si = with(SQUARE, "nondimensional", "SI");
     let si = with(&si, "degree = 1 }", "degree = 1 }\nunits = \"Pa\"");
-    let si = with(&si, "inner(grad(u), grad(v))*dx = f*v*dx", "u*v*dx = f*v*dx");
+    let si = with(
+        &si,
+        "inner(grad(u), grad(v))*dx = f*v*dx",
+        "u*v*dx = f*v*dx",
+    );
     let si = with(&si, "f = 1\n", "f = \"3.92 Pa\"\n");
     let sides = "shape = \"square\"\nsize = \"1 m\"";
     let si = with(&si, "shape = \"square\"", sides);
@@ -1670,20 +1678,30 @@ fn the_report_shows_plain_numbers_in_line() {
     let si = si.replace(bc, "");
     let expect = "[expect]\n\"max.u\" = { value = \"3.9 Pa\", atol = \"0.1 Pa\" }\n";
     let s = said(&p, "a", &format!("{si}{expect}"));
-    has(&s, &["expect pass max.u: 3.920000 Pa (expected 3.9 Pa within"]);
+    has(
+        &s,
+        &["expect pass max.u: 3.920000 Pa (expected 3.9 Pa within"],
+    );
     let s = p.cli(&["report", "runs/a"]);
     has(&s, &["max.u, 3.92 Pa, expected 3.9 Pa, error 0.02 Pa"]);
     let rows = s.lines().skip_while(|l| !l.starts_with("modules"));
     let rows: Vec<&str> = rows.skip(1).take_while(|l| l.starts_with("  ")).collect();
     let tier = |l: &&str| l.rfind(" T").unwrap();
-    assert!(rows.len() > 1 && rows.iter().all(|l| tier(l) == tier(&rows[0])), "{s}");
+    assert!(
+        rows.len() > 1 && rows.iter().all(|l| tier(l) == tier(&rows[0])),
+        "{s}"
+    );
 }
 
 /// I19: small numbers, one component, and a mesh that is the user's.
 #[test]
 fn small_numbers_have_powers_of_ten() {
     let p = Project::new();
-    let off = with(WARMING, "on = \"left\"\nvalue = 0", "on = \"left\"\nvalue = -3e-10");
+    let off = with(
+        WARMING,
+        "on = \"left\"\nvalue = 0",
+        "on = \"left\"\nvalue = -3e-10",
+    );
     wrong(&p, &off, &["u is -3e-10 here at the start"]);
     let two = "space = { degree = 1, components = 2 }\ncomponents = 1";
     let two = with(SQUARE, "space = { degree = 1 }", two);

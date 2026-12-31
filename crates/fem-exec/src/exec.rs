@@ -1269,7 +1269,8 @@ impl Run {
             for (name, _) in g.iter().filter(|(_, s)| s.instance.is_none()) {
                 if !["default", "eigen"].contains(&name.as_str()) {
                     let m = fem_plan::checks::unused_solver(name);
-                    self.host.warn(ErrorObject::new(warnings::PLAN_UNUSED_TABLE, m));
+                    self.host
+                        .warn(ErrorObject::new(warnings::PLAN_UNUSED_TABLE, m));
                 }
             }
         }
@@ -1288,7 +1289,8 @@ impl Run {
             let n = plan.chain(run.filter(|c| is_warning(c))).count();
             if n > 0 {
                 let s = if n == 1 { "" } else { "s" };
-                let m = format!("the run gave {n} warning{s}, which --deny-warnings does not allow");
+                let m =
+                    format!("the run gave {n} warning{s}, which --deny-warnings does not allow");
                 let e = ErrorObject::new(codes::PLAN_PROBLEM, m);
                 self.errors
                     .push(e.with_hint("the results are written; [diagnostics] allow = [\"<code>\"] is for a warning that is fine"));

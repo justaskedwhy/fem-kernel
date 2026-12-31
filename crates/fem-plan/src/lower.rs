@@ -12,12 +12,12 @@ use fem_form::{
 };
 use fem_host::Registry;
 use fem_ids::{codes, warnings};
-use fem_schema::words::counted;
 use fem_schema::generated::manifest::{StorageDtype, StorageKind, StorageShapeItem};
 use fem_schema::generated::problem::{
     EquationsWeakForm, Field, FieldComponents, FieldComponentsString, FieldKind, ProblemFile,
     ProblemFileCoefficientsValue, SpaceComponents, SpaceComponentsString,
 };
+use fem_schema::words::counted;
 use fem_schema::{closest, suggest};
 use fem_units::Unit;
 use serde_json::{Value as Json, json};
@@ -529,7 +529,10 @@ fn field_def(name: &str, f: &Field, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> F
         FieldComponents::String(_) => 1,
     });
     if let Some((a, b)) = from_field.zip(from_space).filter(|(a, b)| a != b) {
-        let m = format!("{name} has {} here and {b} in its space", counted(a, "component"));
+        let m = format!(
+            "{name} has {} here and {b} in its space",
+            counted(a, "component")
+        );
         d.error(codes::PLAN_BAD_VALUE, &format!("{p}.components"), m)
             .help = Some("leave one of the two out".into());
     }

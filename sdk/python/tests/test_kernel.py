@@ -457,7 +457,7 @@ def test_the_sizes_of_a_step_are_checked(project, line, words):
 
 def test_a_stop_leaves_the_state_there(project):
     # The run ended without an output of the state it had stopped at.
-    answers(project, "    if t > 0.25:\n        return stop('steady')\n" + ANSWER)
+    answers(project, "    if t > 0.25:\n        return stop('steady', keep_step=True)\n" + ANSWER)
     source = project.path / "modules/lab.steps/lab_steps/__init__.py"
     edit(source, "import Module, accept", "import Module, accept, stop")
     said = project.run(HEAT + "[output]\ntimes = { every = 0.2 }\n", "a")
@@ -466,6 +466,55 @@ def test_a_stop_leaves_the_state_there(project):
     outputs = json.loads((project.path / "runs/a/run.json").read_text())["outputs"]
     assert [o["step"] for o in outputs] == [0, 2, 4]
     assert [o["t"] for o in outputs] == pytest.approx([0, 0.2, 0.4])
+    # Without keep_step the run ends at the state that the step began with.
+    edit(source, ", keep_step=True", "")
+    assert "stopped by lab.steps at t = 0.3 of 0.6: steady" in project.run(HEAT, "b")
+
+
+def test_an_output_that_was_never_filled_ends_the_run(project):
+    # The zeros of new memory went into the solution (review 03-2).
+    source = project.module("time_integrator", "steps")
+    edit(source, ", out=call.out.u_new)", ")\n        assert np.isnan(call.out.u_new).all()")
+    source.write_text("import numpy as np\n" + source.read_text())
+    said = project.run(HEAT, "a", ok=False)
+    assert "every entry of state_new" in said and "was it never filled?" in said, said
+
+
+def test_a_vector_with_its_constraints_is_a_new_one(project):
+    # Review 03-3: it changed its argument as well, here an input of the step.
+    source = project.module("time_integrator", "steps")
+    edit(
+        source,
+        "    x = ctx.core.constraints.apply(u, t + dt)\n",
+        "    w = ctx.alloc(len(u))\n    w[:] = 2 * u\n"
+        "    before = w.copy()\n    x = ctx.core.constraints.apply(w, t + dt)\n"
+        "    assert (w == before).all() and (x.values != before).any()\n"
+        "    ctx.core.constraints.apply(w, t + dt, out=w)\n"
+        "    assert (w == x.values).all()\n    x = ctx.core.constraints.apply(u, t + dt)\n",
+    )
+    problem = HEAT.replace("value = 0\n", "value = 1\n", 1)
+    project.run(problem.replace('expr = "x"', 'expr = "1 - x"'), "a")
+
+
+def test_the_cache_of_a_module_follows_its_code(project):
+    # Review 05-9: an entry of the old code came back after a change.
+    source = project.module("time_integrator", "steps")
+    manifest = source.parent.parent / "fem-module.toml"
+    edit(
+        manifest,
+        "[requires.services]\n",
+        '[requires.services]\n"core.cache.get" = "^1"\n"core.cache.put" = "^1"\n',
+    )
+    look = """    if t == 0:
+        found = ctx.core.cache.get("k") is not None
+        stored = [ctx.core.cache.put("k", u) for _ in range(2)]
+        ctx.log.info(f"found {found}, stored {stored}")
+"""
+    edit(source, STEP, STEP + look)
+    assert "found False, stored [True, False]" in project.run(HEAT, "a", "-v")
+    assert "found True, stored [False, False]" in project.run(HEAT, "b", "-v")
+    source.write_text(source.read_text() + "\n# changed\n")
+    assert "found False, stored [True, False]" in project.run(HEAT, "c", "-v")
 
 
 NEWTON = """    dt = min(call.dt, call.t_next_output - t)

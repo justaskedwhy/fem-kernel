@@ -1,9 +1,9 @@
 //! Outputs: into the store, to the postprocessors and to the writers.
 //! `results.rs` writes results.h5 from the store.
 
-use fem_schema::words::number;
 use super::*;
 use crate::sched::Flow;
+use fem_schema::words::number;
 
 /// A solution to write.
 pub(super) struct Due {

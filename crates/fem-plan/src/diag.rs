@@ -172,7 +172,11 @@ impl Diags {
                 for l in shown.lines() {
                     let help = l.starts_with("  = help: ");
                     all.push('\n');
-                    all += &if help { self.units.name_in(l) } else { l.into() };
+                    all += &if help {
+                        self.units.name_in(l)
+                    } else {
+                        l.into()
+                    };
                 }
                 all
             }

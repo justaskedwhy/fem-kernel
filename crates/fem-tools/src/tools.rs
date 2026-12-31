@@ -830,7 +830,9 @@ pub fn key_results(run: &Path) -> String {
         lines(
             all.filter_map(|(k, v)| {
                 let unit = stats["scalar_units"][k].as_str();
-                let unit = unit.map(|u| format!(" {}", readable(u))).unwrap_or_default();
+                let unit = unit
+                    .map(|u| format!(" {}", readable(u)))
+                    .unwrap_or_default();
                 Some(format!("{k} = {}{unit}{at}", number(v.as_f64()?)))
             })
             .collect(),

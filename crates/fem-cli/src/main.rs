@@ -626,10 +626,12 @@ fn plain_name(s: &str) -> Result<String, String> {
         return Ok(s.into());
     }
     let runs = s.trim_start_matches("./").strip_prefix("runs/");
-    Err(match runs.is_some_and(|r| r.trim_end_matches('/') == last) && !last.is_empty() {
-        true => format!("write --out {last}, without runs/"),
-        false => "give a plain name, such as --out fine: the folder is made in runs/".into(),
-    })
+    Err(
+        match runs.is_some_and(|r| r.trim_end_matches('/') == last) && !last.is_empty() {
+            true => format!("write --out {last}, without runs/"),
+            false => "give a plain name, such as --out fine: the folder is made in runs/".into(),
+        },
+    )
 }
 
 /// `32G`, `512M`, `64K`, `1T` (powers of 1024) or plain bytes.

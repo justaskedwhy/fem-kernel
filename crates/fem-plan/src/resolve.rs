@@ -8,11 +8,11 @@ use std::sync::Arc;
 use fem_host::{Host, ModuleRecord, fit};
 use fem_ids::{codes, warnings};
 use fem_mesh::{OrderingTable, Orderings, RefCell, RefCellRegistry};
-use fem_schema::words::number;
 use fem_schema::generated::problem::{
     ConstraintKind, ConvergenceVary, Eigen, HookSlot, HookSlotUse, ModuleRef, OutputTimes,
     ProblemFile, Slot,
 };
+use fem_schema::words::number;
 use fem_schema::{ErrorObject, Severity, closest, suggest};
 use serde_json::{Map, Value as Json, json};
 
@@ -1523,6 +1523,9 @@ pub fn check_forms(
                     codes::PLAN_TIME_SYSTEM,
                     "time_integrator.use",
                     format!("{lbl} does not accept {what}"),
+                )
+                .help = Some(
+                    "it needs a time integrator module with `densities = true` in its `accepts`; none is included yet".into(),
                 );
             }
             let own = u.record.capability("accepts");

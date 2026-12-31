@@ -405,7 +405,9 @@ fn an_installed_module_is_shown_and_updated() {
     // Changes made here are not undone.
     let f = p.path().join("modules").join(id).join("notes.txt");
     std::fs::write(&f, "mine").unwrap();
-    let o = p.command(&["modules", "update", "--allow", "major"]).output();
+    let o = p
+        .command(&["modules", "update", "--allow", "major"])
+        .output();
     let o = o.unwrap();
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     has(&text(&o), &["were changed since they were installed"]);

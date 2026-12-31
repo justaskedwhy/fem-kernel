@@ -236,12 +236,27 @@ json EigenResultMeta::to_json() const {
     return o;
 }
 
+ElementSpecMetaDofsPerEntityFace2 ElementSpecMetaDofsPerEntityFace2::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"quad", "tri"}, true);
+    ElementSpecMetaDofsPerEntityFace2 o;
+    f.need("quad", o.quad, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.need("tri", o.tri, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    return o;
+}
+
+json ElementSpecMetaDofsPerEntityFace2::to_json() const {
+    json o = json::object();
+    put(o, "quad", quad);
+    put(o, "tri", tri);
+    return o;
+}
+
 ElementSpecMetaDofsPerEntity ElementSpecMetaDofsPerEntity::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"cell", "edge", "face", "vertex"}, true);
     ElementSpecMetaDofsPerEntity o;
     f.need("cell", o.cell, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.need("edge", o.edge, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
-    f.need("face", o.face, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.need("face", o.face, [](const json& j, const std::string& at) { return get_union<std::variant<std::int64_t, ElementSpecMetaDofsPerEntityFace2>>(j, at, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); }, [](const json& j, const std::string& at) { return ElementSpecMetaDofsPerEntityFace2::parse(j, at); }); });
     f.need("vertex", o.vertex, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     return o;
 }

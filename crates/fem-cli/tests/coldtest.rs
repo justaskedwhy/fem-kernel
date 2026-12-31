@@ -327,6 +327,19 @@ fn a_nodal_basis_is_checked_at_its_points() {
     has(&text(&bad), &["conform.element.010", "tri"]);
 }
 
+/// The faces of a wedge do not all have the same dofs (I10).
+#[test]
+fn an_element_counts_the_dofs_of_each_kind_of_face() {
+    let takes = "[capabilities]\nmax_order = 3\ncell_types = [\"wedge\", \"pyramid\"]\n";
+    let p = Project::new().module("test.nodal", "element", takes);
+    let mut args = vec!["conform", "test.nodal", "--level", "strict"];
+    for only in ["conform.element.001", "conform.element.007"] {
+        args.extend(["--only", only]);
+    }
+    let o = p.command(&args).output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+}
+
 /// A value in another kind of unit was compared as a plain number (A7).
 #[test]
 fn an_expected_value_has_the_unit_of_its_quantity() {

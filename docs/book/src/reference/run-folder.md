@@ -18,7 +18,7 @@ folder instead, so `runs/` has only what ran or was asked to run. It says what r
 | `warp.py` | made by `fem view --warp` |
 | `running.json` | only while the run goes on: its process, where it is and what it holds, for `fem diagnose` when the system kills it |
 | `checkpoints/` | for `--resume` |
-| `calls/` | the files that T0 modules get and give |
+| `modules/` | for each module its messages, and for T0 the files it got and gave |
 | `objects/` | what went into and came out of every module call, with `--keep-intermediates` |
 | `bad/` | the call in which a module failed or returned something wrong, for `fem replay` |
 | `spill/` | memory that did not fit; empty after the run |

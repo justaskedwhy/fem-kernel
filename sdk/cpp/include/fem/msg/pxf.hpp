@@ -17,6 +17,7 @@ struct ConstraintsMeta;
 struct CsrMatrixMeta;
 struct DofMapMeta;
 struct EigenResultMeta;
+struct ElementSpecMetaDofsPerEntityFace2;
 struct ElementSpecMetaDofsPerEntity;
 struct ElementSpecMeta;
 struct ErrorIndicatorMeta;
@@ -228,11 +229,21 @@ struct EigenResultMeta {
     json to_json() const;
 };
 
-/// How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0
+struct ElementSpecMetaDofsPerEntityFace2 {
+    std::int64_t quad{};
+    std::int64_t tri{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static ElementSpecMetaDofsPerEntityFace2 parse(const json& j, const std::string& at = "ElementSpecMetaDofsPerEntityFace2");
+    json to_json() const;
+};
+
+/// How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0. On a wedge or a pyramid face may be { tri = 0, quad = 1 }
 struct ElementSpecMetaDofsPerEntity {
     std::int64_t cell{};
     std::int64_t edge{};
-    std::int64_t face{};
+    /// One number for every face, or { tri, quad } where a wedge or a pyramid has more dofs on its quadrilateral faces than on its triangles
+    std::variant<std::int64_t, ElementSpecMetaDofsPerEntityFace2> face{};
     std::int64_t vertex{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -246,7 +257,7 @@ struct ElementSpecMeta {
     std::string cell_type{};
     /// What neighbours share. H1: the values. L2: nothing
     std::string continuity{};
-    /// How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0
+    /// How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0. On a wedge or a pyramid face may be { tri = 0, quad = 1 }
     ElementSpecMetaDofsPerEntity dofs_per_entity{};
     /// A name, such as Lagrange
     std::string family{};

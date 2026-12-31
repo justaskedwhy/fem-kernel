@@ -55,7 +55,7 @@ def _steps() -> list[tuple[str, int, str]]:
 def test_the_steps_are_found() -> None:
     pages = [p for p, _, _ in _steps()]
     # Two parts of modules and the template on the page of the type.
-    assert pages == ["types/time_integrator.md"] * 3 + ["writing/python.md"]
+    assert pages == ["types/time_integrator.md"] * 3 + ["writing/python.md"] * 2
 
 
 @pytest.mark.parametrize(("page", "line", "code"), _steps())
