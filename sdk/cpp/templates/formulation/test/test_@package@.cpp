@@ -16,4 +16,11 @@ FEM_TEST(agrees_with_the_weak_form) {
     }
 }
 
+// Until eval_cells fills the rows of every component.
+FEM_TEST(refuses_a_vector_field) {
+    FakeKernel k(FEM_MODULE_FILE);
+    const auto batch = random_batch("tri", 2, /*seed=*/1, {}, /*block_size=*/2);
+    FEM_CHECK_ERROR(k.eval_cells(batch), fem::codes::module::not_implemented);
+}
+
 FEM_TEST_MAIN

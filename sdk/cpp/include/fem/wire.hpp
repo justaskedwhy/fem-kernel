@@ -224,9 +224,11 @@ struct Request {
         return *this;
     }
 
-    /// The params as JSON. `earlier` gives the JSON of a batch result, or of an
-    /// array that a call of the batch writes.
-    json encode(Wire& w, const std::function<json(const EntryRef*, const double*)>& earlier) const;
+    /// Gives the JSON of a batch result, or of an array (its start and bytes) that a
+    /// call of the batch writes; null for anything else.
+    using Earlier = std::function<json(const EntryRef*, const std::byte*, std::size_t)>;
+    /// The params as JSON.
+    json encode(Wire& w, const Earlier& earlier) const;
 };
 
 /// Reads a service result as a C++ value.

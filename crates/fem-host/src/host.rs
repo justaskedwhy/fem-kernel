@@ -763,6 +763,11 @@ impl Host {
         Ok(())
     }
 
+    /// Modules are being developed (`--dev`).
+    pub fn dev(&self) -> bool {
+        self.cfg.dev
+    }
+
     /// Warnings so far.
     pub fn warnings(&self) -> Vec<ErrorObject> {
         self.warnings

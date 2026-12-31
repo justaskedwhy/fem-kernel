@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from fem_sdk import FemError, accept, codes, pxf, reject, stop
+from fem_sdk import Cancelled, FemError, NumericalError, accept, codes, pxf, reject, stop
 from fem_sdk.interfaces import BY_TYPE
 from fem_sdk.testing import FakeKernel, ProtocolError, systems
 
@@ -226,11 +226,161 @@ def test_the_kernel_checks_the_sizes_too(module):
 
 def test_a_stop_with_a_state_of_a_shorter_step(module):
     def step(ctx, call):
-        return {"result": stop("done", dt_taken=0.25), "state_new": [np.full(1, 7.0)]}
+        call.out.u_new[:] = 7.0
+        return stop("done", keep_step=True, dt_taken=0.25)
 
     k = FakeKernel(integrator(module, step), system=systems.scalar_decay())
     run = k.integrate(t_end=1.0, dt0=1.0, u0=[1.0])
     assert (run.t, run.u[-1].tolist(), run.stopped) == ([0.0, 0.25], [7.0], "done")
+
+
+def test_a_stop_keeps_the_present_state(module):
+    def step(ctx, call):
+        new = call.out.u_new  # looked at, and maybe begun
+        if call.t > 0.15:
+            return stop("steady")
+        new[:] = call.state.u * 0.5
+        return accept(dt_taken=call.dt, dt_next=call.dt)
+
+    k = FakeKernel(integrator(module, step), system=systems.scalar_decay())
+    run = k.integrate(t_end=1.0, dt0=0.1, u0=[8.0])
+    assert run.u[-1].tolist() == [2.0] and run.t[-1] == pytest.approx(0.2)
+
+
+def test_a_stop_that_says_two_things(module):
+    def both(ctx, call):
+        return {"result": stop(), "u_new": np.ones(1)}
+
+    def neither(ctx, call):
+        return stop(keep_step=True)
+
+    for step, words in ((both, "keep_step=True"), (neither, "none was given")):
+        k = FakeKernel(integrator(module, step), system=systems.scalar_decay())
+        with pytest.raises(FemError, match=words) as e:
+            k.integrate(t_end=1.0, dt0=0.1, u0=[1.0])
+        assert e.value.code == codes.step.bad_status
+    with pytest.raises(FemError, match="keep_step=True"):
+        stop(dt_taken=0.1)
+
+
+def test_an_output_that_was_never_written(module):
+    def step(ctx, call):
+        assert np.isnan(call.out.u_new).all()
+        return accept(dt_taken=call.dt, dt_next=call.dt)
+
+    k = FakeKernel(integrator(module, step), system=systems.scalar_decay())
+    with pytest.raises(FemError, match="never written") as e:
+        k.integrate(t_end=1.0, dt0=0.1, u0=[1.0])
+    assert e.value.code == codes.step.nonfinite
+
+
+def test_constraints_leave_their_input_alone(module):
+    def step(ctx, call):
+        x = np.zeros(1)
+        y = ctx.core.constraints.apply(x, call.t)
+        seen.append((x[0], y[0]))
+        ctx.core.constraints.apply(x, call.t, out=x)
+        seen.append((x[0], y[0]))
+        return stop()
+
+    seen: list = []
+    system = systems.scalar_decay()
+    system.constraints[0] = 4.0
+    more = SERVICES + '"core.constraints.apply" = "^1"\n'
+    FakeKernel(integrator(module, step, more), system=system).integrate(1.0, 0.1, [1.0])
+    assert seen == [(0.0, 4.0), (4.0, 4.0)]
+
+
+def in_a_batch(module, f):
+    """Runs ``f(ctx, b)`` inside a batch; gives what it returns, by its values then."""
+    got = []
+
+    def step(ctx, call):
+        with ctx.batch() as b:
+            r = f(ctx, b)
+        got.append(np.array(r))
+        ctx.core.vector.norm(np.ones(1))  # allowed again
+        return stop()
+
+    FakeKernel(integrator(module, step), system=systems.scalar_decay()).integrate(1.0, 0.1, [1.0])
+    return got[0]
+
+
+def test_a_service_beside_an_open_batch(module):
+    with pytest.raises(RuntimeError, match=r"use b\.core\.vector\.norm"):
+        in_a_batch(module, lambda ctx, b: ctx.core.vector.norm(np.ones(1)))
+    with pytest.raises(RuntimeError, match="open already"):
+        in_a_batch(module, lambda ctx, b: ctx.batch().__enter__())
+
+
+def test_an_object_over_an_earlier_output(module):
+    def chain(wrap):
+        def f(ctx, b):
+            a, r = np.zeros(4), np.zeros(4)
+            b.core.vector.combine([(2.0, np.ones(4))], out=a)
+            b.core.vector.combine([(1.0, wrap(a))], out=r)
+            return r
+
+        return f
+
+    assert in_a_batch(module, chain(lambda a: a)).tolist() == [2.0] * 4
+    assert in_a_batch(module, chain(lambda a: pxf.Vector(a, units="1"))).tolist() == [2.0] * 4
+    for part in (lambda a: a[1:], lambda a: a[::2], lambda a: pxf.Vector(a[:2], units="1")):
+        with pytest.raises(ValueError, match="part of an array"):
+            in_a_batch(module, chain(part))
+
+
+def test_whole_numbers_act_as_an_array(module):
+    mod = module("bc")
+
+    @mod.values
+    def values(ctx, call):
+        tags = call.inputs.tags
+        assert np.asarray(tags).dtype.kind == "i" and len(tags) == 2 and tags[1] == 4
+        return {"values": np.where(tags == 3, 1.0, 0.0)}
+
+    r = FakeKernel(mod).call("values", points=np.zeros((2, 2)), tags=np.array([3, 4]), t=0.0)
+    assert r["values"].values.tolist() == [1.0, 0.0]
+
+
+def test_a_matrix_of_the_caller_stays(module):
+    from scipy.sparse import csr_matrix
+
+    a = csr_matrix((np.array([1.0, 2.0]), np.array([1, 0]), np.array([0, 2, 2])), shape=(2, 2))
+    b = pxf.CsrMatrix.from_scipy(a)
+    assert a.indices.tolist() == [1, 0] and b.indices.tolist() == [0, 1]
+    assert b.data.tolist() == [2.0, 1.0]
+
+
+def test_the_cache_says_whether_it_stored(module):
+    def step(ctx, call):
+        put = [ctx.core.cache.put("k", np.full(2, x)) for x in (1.0, 2.0)]
+        seen.append((put, ctx.core.cache.get("k").values.tolist()))
+        return stop()
+
+    seen: list = []
+    more = SERVICES + '"core.cache.put" = "^1"\n"core.cache.get" = "^1"\n'
+    k = FakeKernel(integrator(module, step, more), system=systems.scalar_decay())
+    k.integrate(1.0, 0.1, [1.0])
+    assert seen == [([True, False], [1.0, 1.0])]
+
+
+def test_a_t0_module_that_keeps_state(module, tmp_path, monkeypatch):
+    from fem_sdk import t0
+
+    pytest.importorskip("h5py")
+    monkeypatch.setenv("FEM_STATE_DIR", str(tmp_path))
+    (tmp_path / "in").mkdir()
+    (tmp_path / "out").mkdir()
+    (tmp_path / "request.json").write_text('{"operation": "setup", "inputs": {}}')
+    t0.write_object(tmp_path / "in" / "matrix.h5", "matrix", csr(A))
+    mod = dense_solver(module)
+    with pytest.raises(FemError, match=r'setup left ctx\.state\["a"\].*starts the program anew') as e:
+        t0.answer(mod, tmp_path)
+    assert "@mod.checkpoint" in e.value.hint
+    mod.checkpoint(lambda ctx: {"a": ctx.state["a"]})
+    t0.answer(mod, tmp_path)
+    assert (tmp_path / "state.json").exists()
 
 
 def test_history_rolls_back_with_a_rejected_step(module):
@@ -278,9 +428,31 @@ def test_cancel(module):
         raise AssertionError("the call went on")
 
     k = FakeKernel(integrator(module, step), system=systems.scalar_decay())
-    with pytest.raises(FemError) as e:
+    with pytest.raises(Cancelled):
         k.integrate(t_end=1.0, dt0=0.5, u0=[1.0])
-    assert e.value.code == codes.runtime.cancelled
+
+
+def test_a_retry_does_not_swallow_a_cancel_or_a_mistake(module):
+    def step(ctx, call):
+        try:
+            ctx.core.vector.combine([(1.0, np.ones(3)), (1.0, call.state.u)])
+        except NumericalError:
+            return reject(call.dt / 2)
+
+    k = FakeKernel(integrator(module, step), system=systems.scalar_decay())
+    with pytest.raises(FemError, match="different lengths"):
+        k.integrate(1.0, 0.1, [1.0])
+
+    def careless(ctx, call):
+        try:
+            ctx.core.vector.norm(call.state.u)
+        except Exception:
+            return reject(call.dt / 2)
+
+    k = FakeKernel(integrator(module, careless), system=systems.scalar_decay())
+    k.cancel = True
+    with pytest.raises(Cancelled):
+        k.call("step", state=[np.ones(1)], t=0.0, dt=0.1, t_end=1.0, t_next_output=1.0)
 
 
 def test_wrong_messages_are_found(module):

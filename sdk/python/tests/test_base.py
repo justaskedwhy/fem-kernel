@@ -3,7 +3,8 @@
 import numpy as np
 import pytest
 
-from fem_sdk import FemError, ServiceError, codes, helpers, units
+from fem_sdk import Cancelled, FemError, NumericalError, ServiceError, codes, helpers, units
+from fem_sdk.errors import service_error
 
 
 def test_units():
@@ -27,6 +28,28 @@ def test_quantity():
         q.in_unit("m")
     with pytest.raises(FemError):
         helpers.quantity("ten Pa")
+
+
+def test_a_quantity_is_no_tuple():
+    q = helpers.quantity("3 m")
+    assert (2 * q).in_unit("m") == 6 and (q * np.float64(2)).value == 6
+    assert (q / 2).value == 1.5 and (-q).value == -3 and q == helpers.Quantity(3.0, "m")
+    for f in (
+        lambda: q + q,
+        lambda: 1 - q,
+        lambda: q * q,
+        lambda: 2 / q,
+        lambda: q < q,
+        lambda: float(q),
+        lambda: np.ones(2) * q,
+        lambda: q * np.ones(2),
+        lambda: q[0],
+        lambda: tuple(q),
+    ):
+        with pytest.raises(TypeError, match=r"use \.in_unit\('m'\)"):
+            f()
+    with pytest.raises(AttributeError):
+        q.value = 1.0
 
 
 def test_error_objects():
@@ -58,6 +81,23 @@ def test_service_errors_show_the_reason():
     assert e.to_object() == outer
 
 
+def test_what_a_smaller_step_may_help():
+    def error(code, category, **more):
+        inner = {"code": code, "category": category, "message": "m", **more}
+        return service_error({**inner, "code": "host.service_failed", "cause": inner})
+
+    e = error("linalg.singular", "numerical")
+    assert isinstance(e, NumericalError) and isinstance(e, ServiceError)
+    assert e.code == codes.linalg.singular
+    assert not isinstance(error("batch.type_mismatch", "invalid_params"), NumericalError)
+    assert not isinstance(error("a.b", "numerical", recoverable=False), NumericalError)
+    assert isinstance(error("runtime.cancelled", "timeout_cancelled"), Cancelled)
+    assert not issubclass(Cancelled, Exception)
+    assert Cancelled().to_object()["code"] == "runtime.cancelled"
+    own = NumericalError("mylab.x.stiff", "too stiff")
+    assert own.category == "numerical" and own.to_object()["code"] == "mylab.x.stiff"
+
+
 @pytest.mark.parametrize("kind", [helpers.I, helpers.PI, helpers.PID])
 def test_controllers_find_the_step_size(kind):
     """With err = (dt / best)^2 the size settles just under the best one."""
@@ -78,7 +118,8 @@ def test_controller_limits():
 
 def test_error_estimates():
     assert helpers.wrms([1e-3, 1e-3], [1.0, 1.0], rtol=1e-3) == pytest.approx(1)
-    assert helpers.wrms([1.0], [0.0], rtol=1e-3) == float("inf")
+    # Where the tolerance is 0 the entry itself counts, as in core.vector.norm.
+    assert helpers.wrms([3.0, 1e-3], [0.0, 1.0], rtol=1e-3) == pytest.approx(5**0.5)
     e = helpers.embedded_error([[1.0], [3.0]], [0.5, 0.5], [1.0, 0.0], 0.1)
     assert e == pytest.approx([0.1])
 

@@ -375,6 +375,7 @@ fn answer_hint(a: &Answer) -> String {
             }
         }
         Answer::Scalar => "float".into(),
+        Answer::Flag => "bool".into(),
         Answer::Numbers => "np.ndarray".into(),
         Answer::Handle => "str".into(),
         Answer::Struct(n) => format!("m.{n}"),
@@ -455,13 +456,14 @@ fn services(s: &Schemas) -> String {
         "msg/services/core/1.0.json",
         "The kernel's core services, typed: `ctx.core.<object>.<verb>(...)`.\n\nIn a batch (`with ctx.batch() as b`) `b.core` has the same methods, and each\nreturns a placeholder until the block ends (D-100).\n",
     );
-    o.push_str("from __future__ import annotations\n\nfrom collections.abc import Callable, Mapping, Sequence\nfrom typing import Any, Literal, NamedTuple, Union, overload\n\nimport numpy as np\n\nfrom .msg import core as m\nfrom .pxf import CsrMatrix, EigenResult, PxfObject, Vector\n\n#: A kernel vector, an array inside kernel memory, or any other array (copied once).\nVectorLike = Union[Vector, np.ndarray]\n\n\nclass Service(NamedTuple):\n    \"\"\"How to check one service's params and read its answer.\"\"\"\n\n    params: Any\n    result: Any\n    #: nothing, object, maybe_object, scalar, numbers, handle or struct\n    answer: str\n    returns: str | None\n    #: argument = type of kernel object it takes\n    objects: Mapping[str, str]\n\n\nSERVICES: dict[str, Service] = {\n");
+    o.push_str("from __future__ import annotations\n\nfrom collections.abc import Callable, Mapping, Sequence\nfrom typing import Any, Literal, NamedTuple, Union, overload\n\nimport numpy as np\n\nfrom .msg import core as m\nfrom .pxf import CsrMatrix, EigenResult, PxfObject, Vector\n\n#: A kernel vector, an array inside kernel memory, or any other array (copied once).\nVectorLike = Union[Vector, np.ndarray]\n\n\nclass Service(NamedTuple):\n    \"\"\"How to check one service's params and read its answer.\"\"\"\n\n    params: Any\n    result: Any\n    #: nothing, object, maybe_object, scalar, flag, numbers, handle or struct\n    answer: str\n    returns: str | None\n    #: argument = type of kernel object it takes\n    objects: Mapping[str, str]\n\n\nSERVICES: dict[str, Service] = {\n");
     for v in &s.services {
         let (kind, returns) = match &v.answer {
             Answer::Nothing => ("nothing", None),
             Answer::Object { ty, maybe: false } => ("object", Some(ty.clone())),
             Answer::Object { ty, maybe: true } => ("maybe_object", Some(ty.clone())),
             Answer::Scalar => ("scalar", None),
+            Answer::Flag => ("flag", None),
             Answer::Numbers => ("numbers", None),
             Answer::Handle => ("handle", None),
             Answer::Struct(_) => ("struct", None),

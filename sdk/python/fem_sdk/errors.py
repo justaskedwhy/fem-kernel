@@ -80,7 +80,8 @@ class ServiceError(FemError):
         inner = error
         while inner.get("code") in _WRAPPERS and inner.get("cause"):
             inner = inner["cause"]
-        super().__init__(
+        FemError.__init__(
+            self,
             inner.get("code", "host.service_failed"),
             inner.get("message", "service failed"),
             category=inner.get("category", "internal"),
@@ -94,11 +95,57 @@ class ServiceError(FemError):
         return self.error
 
 
-class Cancelled(FemError):
-    """The kernel cancelled this call. Let it pass: the SDK answers for you."""
+class NumericalError(FemError):
+    """A failure where a smaller step may help: no convergence, a singular matrix,
+    numbers that are not finite. A service that fails that way raises one, so this
+    retries a step without hiding mistakes::
+
+        try:
+            x = ctx.core.linalg.solve(a, b)
+        except NumericalError:
+            return reject(call.dt / 2)
+
+    Your own takes a standard code or a code of your module, whose category is
+    numerical without ``category``.
+    """
+
+    def __init__(self, code: str, message: str = "", **more: Any) -> None:
+        if not isinstance(code, Code) and code not in codes.ALL:
+            more.setdefault("category", "numerical")
+        super().__init__(code, message, **more)
+        if self.recoverable is None and self.category != "numerical":
+            self.recoverable = True
+
+
+class NumericalServiceError(ServiceError, NumericalError):
+    """A service call failed, and a smaller step may help."""
+
+    def __init__(self, error: Mapping[str, Any]) -> None:
+        ServiceError.__init__(self, error)
+
+
+class Cancelled(BaseException):
+    """The kernel cancelled this call. Let it pass: the SDK answers for you.
+
+    Like ``KeyboardInterrupt`` it is no ``Exception``, so ``except FemError`` and
+    ``except Exception`` do not catch it."""
 
     def __init__(self, message: str = "the call was cancelled") -> None:
-        super().__init__(codes.runtime.cancelled, message)
+        super().__init__(message)
+        self.message = message
+
+    def to_object(self) -> dict[str, Any]:
+        """The error object of the wire."""
+        return FemError(codes.runtime.cancelled, self.message).to_object()
+
+
+def service_error(error: Mapping[str, Any]) -> BaseException:
+    """The exception for a service's error object."""
+    e = ServiceError(error)
+    if e.code == codes.runtime.cancelled:
+        return Cancelled(e.message)
+    may_help = e.category == "numerical" if e.recoverable is None else e.recoverable
+    return NumericalServiceError(error) if may_help else e
 
 
 class UnknownMethod(FemError):

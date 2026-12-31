@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from . import codes, pxf
+from . import _state, codes, pxf
 from .errors import FemError
 from .shm import NAMES, Segment, SegmentTable
 
@@ -135,7 +135,19 @@ def answer(module: Module, folder: Path | None = None) -> None:
     request["inputs"] = {
         p.stem: wire.put(read_object(p)) for p in sorted((folder / "in").glob("*.h5"))
     }
+    before = _state.prints(session.ctx.state)
     result = session.handle("run", request)
+    if "checkpoint" not in module._lifecycle:
+        lost = _state.changed(session.ctx.state, before)
+        if lost:
+            names = ", ".join(f'ctx.state["{k}"]' for k in lost)
+            raise FemError(
+                codes.module.not_implemented,
+                f"{request.get('operation')} left {names}, and nothing stays in memory between "
+                "the calls of a T0 module: every call starts the program anew",
+                hint="save it with @mod.checkpoint and @mod.restore, or use a driver with "
+                'tier = "T1"',
+            )
     for port, r in result.pop("outputs").items():
         write_object(folder / "out" / f"{port}.h5", port, wire.object(r["header"]))
     (folder / "response.json").write_text(json.dumps(result))

@@ -3,7 +3,7 @@
 
 class @class@ : public fem::Bc {
 public:
-    void configure(fem::Ctx&, const fem::Params& p) override { rate_ = p.get("rate", 1.0); }
+    void configure(fem::Ctx&, const fem::Params& p) override { rate_ = p.get<double>("rate", 1.0); }
 
     // The prescribed values.
     //

@@ -203,6 +203,7 @@ public:
 
 private:
     friend class Wire;
+    friend struct Request;
     void forget() noexcept {
         ref_.clear();
         header_ = nullptr;

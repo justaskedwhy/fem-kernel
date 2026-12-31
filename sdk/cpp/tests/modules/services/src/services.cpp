@@ -54,8 +54,33 @@ public:
         }
         if (mode_ == "singular") {
             ctx.batch([&](fem::Batch& b) {
-                b.core().linalg.solve(b.core().assemble.combination({{0.0, "M"}}), u);
+                (void)b.core().linalg.solve(b.core().assemble.combination({{0.0, "M"}}), u);
             });
+        }
+        if (mode_ == "constraints") {
+            // Only what is given as out is written.
+            const auto mine = ctx.alloc<double>({u.size()});
+            const fem::Vector y = ctx.core().constraints.apply(mine, in.t());
+            if (mine[0] != 0.0 || y[0] == 0.0) return fem::stop("x was changed");
+            ctx.core().constraints.apply(mine, in.t(), mine);
+            if (mine[0] != y[0]) return fem::stop("out was not written");
+            std::ranges::copy(mine.span(), out.u_new().begin());
+            return fem::accept({.dt_taken = dt, .dt_next = dt});
+        }
+        if (mode_.starts_with("batch_")) {
+            const auto a = ctx.alloc<double>({4}), r = ctx.alloc<double>({4});
+            const std::vector<double> ones(4, 1.0);
+            ctx.batch([&](fem::Batch& b) {
+                b.core().vector.combine({{2.0, ones}}, a);
+                if (mode_ == "batch_object") b.core().vector.combine({{1.0, fem::Vector(fem::Array(a))}}, r);
+                if (mode_ == "batch_part") b.core().vector.combine({{1.0, a.span().subspan(1)}}, r);
+                if (mode_ == "batch_part_of_out") b.core().vector.combine({{1.0, ones}}, a.span().first(3));
+                if (mode_ == "batch_beside") (void)ctx.core().vector.norm(a);
+                if (mode_ == "batch_inside") ctx.batch([](fem::Batch&) {});
+            });
+            (void)ctx.core().vector.norm(a);  // allowed again
+            out.u_new()[0] = r[3];
+            return fem::accept({.dt_taken = dt, .dt_next = dt});
         }
         if (mode_ == "too_early") ctx.batch([&](fem::Batch& b) { b.core().vector.norm(u).value(); });
         if (mode_ == "reject_and_stop") {
@@ -95,7 +120,7 @@ public:
             return fem::accept({.dt_taken = dt, .dt_next = dt});
         }
         if (mode_ == "inf_param") ctx.core().vector.combine({{std::numeric_limits<double>::infinity(), u}}, out.u_new());
-        if (mode_ == "no_time") ctx.core().assemble.force();
+        if (mode_ == "no_time") (void)ctx.core().assemble.force();
         if (mode_ == "too_long") {
             std::ranges::copy(u.values(), out.u_new().begin());
             return fem::accept({.dt_taken = 2 * dt, .dt_next = dt});

@@ -68,6 +68,10 @@ class CachePutParams(Closed):
     x: ObjId
 
 
+class CachePutResult(Closed):
+    stored: bool = _F(description="False: there was an entry under this key, which is kept")
+
+
 class ConstraintsApplyParams(Closed):
     derivative: Annotated[int, _F(ge=0, le=2)] | None = None
     homogeneous: bool | None = None

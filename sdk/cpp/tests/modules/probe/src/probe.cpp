@@ -36,7 +36,7 @@ public:
             return report(out);
         }
         if (mode_ == "cancel") {
-            for (int i = 0; i < 1000; ++i) ctx.check_cancel(), ctx.core().vector.norm(rhs);
+            for (int i = 0; i < 1000; ++i) ctx.check_cancel(), (void)ctx.core().vector.norm(rhs);
         }
         if (mode_ == "cancel_alone") {
             for (;;) ctx.check_cancel();  // no service call

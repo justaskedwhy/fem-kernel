@@ -8,8 +8,8 @@
 class BackwardEuler : public fem::TimeIntegrator {
 public:
     void configure(fem::Ctx&, const fem::Params& p) override {
-        rtol_ = p.get("rtol", 1e-4);
-        atol_ = p.get("atol", 1e-8);
+        rtol_ = p.get<double>("rtol", 1e-4);
+        atol_ = p.get<double>("atol", 1e-8);
     }
 
     void init(fem::Ctx&, const fem::time_integrator::InitIn&, fem::time_integrator::InitOut&) override { rate_.clear(); }

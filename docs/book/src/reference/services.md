@@ -28,13 +28,13 @@ The names are those of `M u'' + C u' + K u = F(t, u)`. A matrix has the terms th
 | Service | Arguments | |
 |---|---|---|
 | `core.cache.get` | `key` | Look up a cache entry |
-| `core.cache.put` | `key`, `x` | Store data under hash(module id, version, key inputs); never evicted automatically |
+| `core.cache.put` | `key`, `x` | Store data under hash(module id, version, key inputs), with --dev also its files; never evicted automatically. Says whether it was stored: an entry that is there already stays, so after a change of the code raise the version of the module or run `fem cache clear` |
 
 ## `core.constraints`
 
 | Service | Arguments | |
 |---|---|---|
-| `core.constraints.apply` | `x`, `t?`, `derivative?`, `homogeneous?`, `out?` | Write constraint values at t into a vector, or zeros (homogeneous) for a Newton increment |
+| `core.constraints.apply` | `x`, `t?`, `derivative?`, `homogeneous?`, `out?` | x with the constraint values at t in it, or zeros (homogeneous) for a Newton increment: a new vector. x itself never changes, unless it is given as out too |
 | `core.constraints.values` | `t?`, `derivative?` | Values of the constrained dofs at t; derivative order 0, 1 or 2 |
 
 ## `core.form`

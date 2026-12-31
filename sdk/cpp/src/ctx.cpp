@@ -19,6 +19,11 @@ void Params::wrong(const std::string& name, const std::string& why) {
     throw Error(codes::schema::invalid, "the param \"" + name + "\" is of another type: " + why);
 }
 
+void detail::lost(const json& v, const std::string& name, const char* why) {
+    throw Error(codes::schema::invalid, "the param \"" + name + "\" = " + v.dump() + " " + why)
+        .hint("in the module, name the type of the param: get<double>(\"" + name + "\", 1.0)");
+}
+
 void detail::check_finite(const json& v, const std::string& name) {
     if (v.is_number_float() && !std::isfinite(v.get<double>()))
         throw Error(codes::transport::bad_message,
@@ -40,20 +45,23 @@ Request Batch::ext_request(const std::string& method, const std::map<std::string
 }
 
 std::size_t Batch::add(const Request& r) {
-    const auto earlier = [&](const EntryRef* e, const double* p) -> json {
+    const auto earlier = [&](const EntryRef* e, const std::byte* p, std::size_t bytes) -> json {
         std::size_t n = 0;
         if (e != nullptr) {
             if (e->batch != this) return nullptr;
             n = e->entry;
         } else {
             // An array an earlier call writes is that call's result until the end.
-            const auto w = writers_.find(p);
-            if (w == writers_.end()) return nullptr;
-            n = w->second;
+            const auto w = writer(p, bytes, r.method);
+            if (!w) return nullptr;
+            n = *w;
         }
         entries_[n].used = true;
         return {{"$ref", "r" + std::to_string(n)}};
     };
+    std::optional<std::size_t> before;
+    const std::byte* const to = reinterpret_cast<const std::byte*>(r.out.span().data());
+    if (r.out.given()) before = writer(to, r.out.span().size_bytes(), r.method);
     const std::size_t n = entries_.size();
     json params = r.encode(wire_, earlier);
     detail::check_finite(params, r.method);
@@ -63,11 +71,22 @@ std::size_t Batch::add(const Request& r) {
     e.state = std::make_shared<detail::PendingState>();
     entries_.push_back(std::move(e));
     if (r.out.given()) {
-        const double* p = r.out.span().data();
-        if (const auto old = writers_.find(p); old != writers_.end()) entries_[old->second].out = {};
-        writers_[p] = n;
+        if (before) entries_[*before].out = {};
+        writers_[to] = {r.out.span().size_bytes(), n};
     }
     return n;
+}
+
+std::optional<std::size_t> Batch::writer(const std::byte* p, std::size_t bytes, const std::string& method) const {
+    if (bytes == 0) return std::nullopt;
+    for (const auto& [start, w] : writers_) {
+        if (start == p && w.first == bytes) return w.second;
+        if (p < start + w.first && start < p + bytes)
+            throw std::logic_error(method +
+                                   " in a batch uses a part of an array that an earlier call writes, which is filled "
+                                   "only when the batch has run: give the whole array, or make the call after the batch");
+    }
+    return std::nullopt;
 }
 
 void Batch::keep(EntryRef e) {
@@ -163,6 +182,10 @@ void HotPath::done() {
 
 json Ctx::send(const Request& r) {
     const detail::Uncounted sdk;
+    if (in_batch_)
+        throw std::logic_error(r.method +
+                               " inside a batch would run before the calls of the batch: use b.core() or b.ext(...), "
+                               "or move this call out of the batch");
     check_cancel();
     if (hot_ != nullptr) slow(r.method, "ask for it once, in configure, and keep the answer");
     try {

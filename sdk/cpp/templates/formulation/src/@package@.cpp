@@ -4,7 +4,7 @@
 
 class @class@ : public fem::Formulation {
 public:
-    void configure(fem::Ctx&, const fem::Params& p) override { k_ = p.get("k", 1.0); }
+    void configure(fem::Ctx&, const fem::Params& p) override { k_ = p.get<double>("k", 1.0); }
 
     // Element matrices and vectors of a batch of cells, for one test and one trial field. The
     // vector is the residual at the state u, everything on the left side of ... = 0; the
@@ -17,6 +17,12 @@ public:
     // solution (the step size), and b.step() the number of the step, from 0.
     // The kernel may call this from several threads at once, which is why it is const.
     void eval_cells(fem::Ctx&, const fem::CellBatch& b, fem::LocalOut& out) const override {
+        // TODO: for a field with components, such as a displacement, b.nrows() is
+        // b.nbasis() * b.block_size(), and dof i, component c has the row i * b.block_size() + c.
+        // Take this out when your loops fill all of them.
+        if (b.block_size() > 1 || b.block_size(b.trial_field()) > 1)
+            throw fem::Error(fem::codes::module::not_implemented, "this formulation is for a field with one component")
+                .hint("fill the rows of every component in eval_cells: b.block_size() of them for each of b.nbasis() dofs");
         const auto grad = b.grad_basis();  // [cell][point][dof][x, y, z]
         const auto w = b.weights_detj();   // [cell][point]
         // TODO: your integrals.

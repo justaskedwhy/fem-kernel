@@ -93,7 +93,7 @@ The same in C++, from `fem new --lang cpp bc mylab.my_bc`:
 
 class MyBc : public fem::Bc {
 public:
-    void configure(fem::Ctx&, const fem::Params& p) override { rate_ = p.get("rate", 1.0); }
+    void configure(fem::Ctx&, const fem::Params& p) override { rate_ = p.get<double>("rate", 1.0); }
 
     // The prescribed values.
     //

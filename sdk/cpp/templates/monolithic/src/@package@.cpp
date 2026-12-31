@@ -9,7 +9,7 @@ public:
     // span starts after it.
     // Set out.solution (one for each field), and out.mesh when this module made it.
     void run(fem::Ctx&, const fem::monolithic::RunIn& in, fem::monolithic::RunOut& out) override {
-        const int n = in.params().get("cells", 8);
+        const int n = in.params().get<int>("cells", 8);
         const double h = 1.0 / n;
         // TODO: your method. This one is linear finite elements: 2 on the diagonal and -1
         // next to it, over h, solved by elimination from left to right and back.

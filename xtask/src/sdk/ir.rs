@@ -118,6 +118,8 @@ pub enum Answer {
         maybe: bool,
     },
     Scalar,
+    /// Whether something was done; it may be ignored.
+    Flag,
     Numbers,
     Handle,
     /// The whole result struct.
@@ -725,6 +727,8 @@ fn services(core: &Value, modules: &[Module]) -> Result<Vec<Service>, String> {
             }
         } else if one("value") {
             Answer::Scalar
+        } else if one("stored") {
+            Answer::Flag
         } else if one("values") {
             Answer::Numbers
         } else if one("handle") {

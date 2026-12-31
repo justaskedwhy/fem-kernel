@@ -12,7 +12,7 @@ types of ``ctx`` and ``call``, for editors.
 from . import codes, helpers
 from ._version import SDK_VERSION as __version__
 from .ctx import Call, Ctx
-from .errors import Cancelled, FemError, ServiceError
+from .errors import Cancelled, FemError, NumericalError, ServiceError
 from .module import Module, accept, reject, stop
 
 __all__ = [
@@ -21,6 +21,7 @@ __all__ = [
     "Ctx",
     "FemError",
     "Module",
+    "NumericalError",
     "ServiceError",
     "__version__",
     "accept",

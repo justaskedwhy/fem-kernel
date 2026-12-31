@@ -1049,11 +1049,16 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
 
     // ------------------------------------------------------------ cache
     let key = |cx: &ServiceCtx<'_>, a: &Value| -> CacheKey {
-        let version = cx
-            .host
-            .instance(cx.instance)
-            .map(|i| i.record.version.to_string())
-            .unwrap_or_default();
+        // While a module is developed its version stays and its code does not.
+        let version = cx.host.instance(cx.instance).map(|i| {
+            let r = &i.record;
+            if cx.host.dev() {
+                format!("{} {}", r.version, r.hash.to_hex())
+            } else {
+                r.version.to_string()
+            }
+        });
+        let version = version.unwrap_or_default();
         CacheKey::new(&cx.module, &version, &a["key"])
     };
     add(
@@ -1061,8 +1066,8 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         Box::new(move |e, cx, a| {
             let o = cx.object(&a["x"])?;
             let k = key(cx, &a);
-            e.store().cache_put(&k, &o).map_err(store_err)?;
-            Ok(json!({}))
+            let stored = e.store().cache_put(&k, &o).map_err(store_err)?;
+            Ok(json!({"stored": stored}))
         }),
     )?;
     add(

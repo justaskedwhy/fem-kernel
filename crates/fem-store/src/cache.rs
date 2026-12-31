@@ -44,17 +44,18 @@ impl Store {
             .join(format!("{}.pxfb", key.hash.to_hex()))
     }
 
-    /// Stores an artifact under `key`. A file that is already there is kept.
-    pub fn cache_put(&mut self, key: &CacheKey, obj: &PxfObject) -> Result<()> {
+    /// Stores an artifact under `key`; false when there was one already, which
+    /// is kept.
+    pub fn cache_put(&mut self, key: &CacheKey, obj: &PxfObject) -> Result<bool> {
         std::fs::create_dir_all(&self.cfg.cache_dir)
             .map_err(|e| StoreError::spill_io(&self.cfg.cache_dir, e))?;
         let path = self.cache_path(key);
         if path.exists() {
-            return Ok(());
+            return Ok(false);
         }
         bin::write(obj, &path)?;
         tracing::debug!(target: "store.cache", key = %key.hash.to_hex(), "stored");
-        Ok(())
+        Ok(true)
     }
 
     /// Where a file that belongs to the artifact under `key` goes.
@@ -69,7 +70,7 @@ impl Store {
         if path.exists() {
             std::fs::remove_file(&path).map_err(|e| StoreError::spill_io(&path, e))?;
         }
-        self.cache_put(key, obj)
+        self.cache_put(key, obj).map(|_| ())
     }
 
     /// The artifact under `key`, if there is one. A file that fails its

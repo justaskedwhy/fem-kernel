@@ -669,6 +669,7 @@ fn variants(s: &Service) -> Vec<Variant<'_>> {
         Answer::Object { ty, maybe: true } => format!("std::optional<{}>", object(ty)),
         Answer::Object { ty, maybe: false } => object(ty),
         Answer::Scalar => "double".into(),
+        Answer::Flag => "bool".into(),
         Answer::Numbers => "std::vector<double>".into(),
         Answer::Handle => "std::string".into(),
         Answer::Struct(n) => format!("msg::core::{n}"),
@@ -790,11 +791,17 @@ fn services(s: &Schemas) -> String {
                     *s = s.trim_end_matches(" = {}").to_string();
                 }
             }
-            if v.args
+            let writes = v
+                .args
                 .iter()
-                .any(|a| a.field.name == "out" && a.object.is_some())
-            {
-                sig.push("const OutArg& out = {}".into());
+                .any(|a| a.field.name == "out" && a.object.is_some());
+            let (plain, given) = (sig.clone(), body.len());
+            if writes {
+                // The version without `out` below takes the calls that give none.
+                for s in &mut sig {
+                    *s = s.trim_end_matches(" = {}").to_string();
+                }
+                sig.push("const OutArg& out".into());
                 body.push(".add(out)".into());
             }
             let rare = named(v);
@@ -819,9 +826,31 @@ fn services(s: &Schemas) -> String {
             {
                 write!(d, "\n  {}: {}", safe(&a.field.name), a.field.doc).unwrap();
             }
+            // A result that is dropped is a mistake, unless it went into `out`.
+            let must = "[[nodiscard]] ";
+            if writes {
+                let names: String = body[..given].concat();
+                writeln!(
+                    h,
+                    "\n{}    {must}typename C::template result<{}> {}({}) const {{\n        const detail::Uncounted sdk;\n        Request r({});\n        r{names};\n        return c_->template call<{}>(r);\n    }}",
+                    doc("    ", &d),
+                    v.returns,
+                    v.name,
+                    plain.join(", "),
+                    quoted(&v.of.name),
+                    v.returns
+                )
+                .unwrap();
+                d = "The same, with the result written into `out`.".into();
+            }
+            let must = match v.of.answer {
+                Answer::Nothing | Answer::Flag => "",
+                _ if writes => "",
+                _ => must,
+            };
             writeln!(
                 h,
-                "\n{}    typename C::template result<{}> {}({}) const {{\n        const detail::Uncounted sdk;\n        Request r({});",
+                "\n{}    {must}typename C::template result<{}> {}({}) const {{\n        const detail::Uncounted sdk;\n        Request r({});",
                 doc("    ", &d),
                 v.returns,
                 v.name,

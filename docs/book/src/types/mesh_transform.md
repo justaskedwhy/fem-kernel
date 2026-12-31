@@ -82,7 +82,7 @@ The same in C++, from `fem new --lang cpp mesh_transform mylab.my_mesh_transform
 
 class MyMeshTransform : public fem::MeshTransform {
 public:
-    void configure(fem::Ctx&, const fem::Params& p) override { factor_ = p.get("factor", 1.0); }
+    void configure(fem::Ctx&, const fem::Params& p) override { factor_ = p.get<double>("factor", 1.0); }
 
     // Makes a new mesh from the one it gets.
     //

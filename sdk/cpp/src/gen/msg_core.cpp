@@ -18,6 +18,19 @@ json CacheGetParams::to_json() const {
     return o;
 }
 
+CachePutResult CachePutResult::parse(const json& j, const std::string& at) {
+    const Fields f(j, at, {"stored"}, true);
+    CachePutResult o;
+    f.need("stored", o.stored, [](const json& j, const std::string& at) { return get_bool(j, at); });
+    return o;
+}
+
+json CachePutResult::to_json() const {
+    json o = json::object();
+    put(o, "stored", stored);
+    return o;
+}
+
 Coef parse_Coef(const json& j, const std::string& at) {
     return get_number(j, at, {}, {});
 }

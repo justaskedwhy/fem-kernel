@@ -138,7 +138,7 @@ class Wire:
         r = dict(result or {})
         if svc.answer == "nothing":
             return None
-        if svc.answer in ("scalar", "handle"):
+        if svc.answer in ("scalar", "flag", "handle"):
             return next(iter(r.values()))
         if svc.answer == "numbers":
             return np.asarray(next(iter(r.values())))
@@ -290,13 +290,8 @@ def copy_out(result: Any, out: Any) -> None:
 
 
 def target(method: str, args: Mapping[str, Any]) -> Any:
-    """The array a service writes: ``out``, or the vector whose constrained
-    entries ``core.constraints.apply`` sets."""
+    """The array a service writes, ``out``."""
     out = args.get("out")
-    if out is None and method == "core.constraints.apply":
-        x = args.get("x")
-        if isinstance(x, np.ndarray) and x.flags.writeable:
-            out = x
     if out is None or isinstance(out, str):
         return None
     if not isinstance(out, np.ndarray) or not out.flags.writeable:
@@ -339,10 +334,19 @@ class Ctx:
         self.params = Params({})
         self.wire = Wire(link, self.log)
         self.core = Core(self.service)
+        #: a batch is open: a call that does not go through it would run before it
+        self._batch: Batch | None = None
         self._link = link
 
     def service(self, method: str, args: Mapping[str, Any]) -> Any:
         """Calls a service by its full name."""
+        if self._batch is not None:
+            name = method.partition(".")[2] if method.startswith("core.") else method
+            where = f"b.core.{name}" if method.startswith("core.") else "b.ext(...)"
+            raise RuntimeError(
+                f"{method} inside a batch would run before the calls of the batch: use {where}, "
+                "or move this call out of the block"
+            )
         self.check_cancel()
         out = target(method, args)
         args = {k: v for k, v in args.items() if not (k == "out" and out is not None)}
@@ -364,7 +368,8 @@ class Ctx:
         with ctx.batch() as b:
             A = b.core.assemble.matrix("K")
             b.core.linalg.solve(A, rhs, out=x)
-        """
+
+        The calls run when the block ends, so ``x`` has its values only after it."""
         return Batch(self)
 
     def alloc(
@@ -471,7 +476,8 @@ class Outputs:
     """The outputs of a call: ``call.out.<port>``.
 
     A vector that has the shape of an input (``u_new`` of a time step, ``solution``
-    of a solve) can be written in place: reading it allocates it in kernel memory.
+    of a solve) can be written in place: reading it allocates it in kernel memory,
+    full of NaN, so that the kernel finds the entries that were never written.
     Any output can be assigned: ``call.out.mesh = Mesh.build(...)``.
     """
 
@@ -503,7 +509,9 @@ class Outputs:
             if like is None:
                 raise AttributeError(f"output {name!r} is not set yet; assign it or return it")
             unit = like.units.get("values", "1")
-            self._values[port] = self._wire.alloc(like.values.shape, "f64", unit)
+            a = self._wire.alloc(like.values.shape, "f64", unit)
+            a.fill(np.nan)
+            self._values[port] = a
         return self._values[port]
 
     def _template(self, port: str) -> Any:

@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from . import codes
-from .errors import Cancelled, FemError, ServiceError, UnknownMethod, rpc_error
+from .errors import Cancelled, FemError, UnknownMethod, rpc_error, service_error
 from .shm import Segment, SegmentTable
 
 log = logging.getLogger("fem_sdk.transport")
@@ -133,7 +133,7 @@ class Connection:
         if answer is _END:
             raise Cancelled()
         if "error" in answer:
-            raise ServiceError(_error_object(answer["error"]))
+            raise service_error(_error_object(answer["error"]))
         return answer.get("result")
 
     def notify(self, method: str, params: Mapping[str, Any]) -> None:
@@ -160,7 +160,7 @@ class Connection:
                     raise Cancelled()
                 reply["result"] = handlers(method, m.get("params") or {})
                 frame = encode_frame(reply)
-            except Exception as e:  # noqa: BLE001 - every failure is an answer
+            except (Exception, Cancelled) as e:  # noqa: BLE001 - every failure is an answer
                 reply.pop("result", None)
                 number = METHOD_NOT_FOUND if isinstance(e, UnknownMethod) else None
                 reply["error"] = rpc_error(error_object(e), number)
@@ -278,7 +278,7 @@ def _error_object(e: Mapping[str, Any]) -> Mapping[str, Any]:
 
 def error_object(e: BaseException) -> dict[str, Any]:
     """What the kernel is told about an exception (D-106, D-108)."""
-    if isinstance(e, FemError):
+    if isinstance(e, (FemError, Cancelled)):
         return e.to_object()
     if isinstance(e, MemoryError):
         return FemError(codes.module.out_of_memory, str(e) or "out of memory").to_object()

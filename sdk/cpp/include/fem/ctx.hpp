@@ -1,10 +1,14 @@
 #pragma once
 /// What a module's functions get: the context `ctx`.
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include <fem/allocs.hpp>
@@ -16,6 +20,49 @@ namespace fem {
 
 class Ctx;
 
+namespace detail {
+[[noreturn]] void lost(const json& value, const std::string& name, const char* why);
+
+template <class T>
+struct is_vector : std::false_type {};
+template <class T, class A>
+struct is_vector<std::vector<T, A>> : std::true_type {};
+
+/// Throws when `T` cannot hold the number `v` as it is.
+template <class T>
+void check_number(const json& v, const std::string& name) {
+    if constexpr (is_vector<T>::value) {
+        if (v.is_array())
+            for (std::size_t i = 0; i < v.size(); ++i)
+                check_number<typename T::value_type>(v[i], name + "[" + std::to_string(i) + "]");
+    } else if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>) {
+        if (v.is_boolean()) lost(v, name, "is true or false, and the module reads a number");
+        if (!v.is_number()) return;
+        if constexpr (std::is_integral_v<T>) {
+            constexpr const char* range = "is out of the range of the integer that the module reads";
+            const auto fits = [&](auto x) {
+                using L = std::numeric_limits<T>;
+                if constexpr (std::is_signed_v<decltype(x)>) {
+                    if (x < 0) return std::is_signed_v<T> && x >= static_cast<std::int64_t>(L::min());
+                }
+                return static_cast<std::uint64_t>(x) <= static_cast<std::uint64_t>(L::max());
+            };
+            if (v.is_number_float()) {
+                const double x = v.get<double>();
+                if (x != std::trunc(x)) lost(v, name, "has a fraction, and the module reads an integer");
+                if (!(std::abs(x) < 9.2e18) || !fits(static_cast<std::int64_t>(x))) lost(v, name, range);
+            } else if (v.is_number_unsigned() ? !fits(v.get<std::uint64_t>()) : !fits(v.get<std::int64_t>())) {
+                lost(v, name, range);
+            }
+        } else if (std::isfinite(v.get<double>()) && !std::isfinite(v.get<T>())) {
+            lost(v, name, "is out of the range of the type that the module reads");
+        } else if (v.is_number_integer() && std::abs(v.get<double>()) > 9007199254740992.0) {
+            lost(v, name, "has more digits than a double can hold");
+        }
+    }
+}
+}  // namespace detail
+
 /// A slot's params, as a problem file gives them.
 class Params {
 public:
@@ -26,16 +73,19 @@ public:
     }
 
     bool has(const std::string& name) const { return values_.contains(name); }
-    /// The param, or `fallback` when it is not given.
+    /// The param, or `fallback` when it is not given. Name the type, as in
+    /// `get<double>("tol", 1.0)`: without it the fallback decides, and `1` asks for an int.
     template <class T>
     T get(const std::string& name, T fallback) const {
         return has(name) ? get<T>(name) : fallback;
     }
-    /// The param, or `schema.invalid` when it is missing or of another type.
+    /// The param, or `schema.invalid` when it is missing, of another type, or a number
+    /// that a `T` cannot hold: one with a fraction for an int, a negative one for a size.
     template <class T>
     T get(const std::string& name) const {
         const auto i = values_.find(name);
         if (i == values_.end()) missing(name);
+        detail::check_number<T>(*i, name);
         try {
             return i->template get<T>();
         } catch (const json::exception& e) {
@@ -81,7 +131,8 @@ private:
 };
 
 /// Several service calls in one round trip (D-100). They run in order when the
-/// function given to `ctx.batch` returns, and stop at the first failure.
+/// function given to `ctx.batch` returns, and stop at the first failure. An array given
+/// as `out` has its values only then; until then it stands for the result in later calls.
 class Batch {
 public:
     template <class T>
@@ -126,13 +177,15 @@ private:
     static Request ext_request(const std::string& method, const std::map<std::string, Arg>& objects,
                                const json& params);
     std::size_t add(const Request& r);
+    /// The entry that writes these numbers last, if any; throws for a part of them.
+    std::optional<std::size_t> writer(const std::byte* p, std::size_t bytes, const std::string& method) const;
     void keep(EntryRef e);
     void run();
 
     Wire& wire_;
     std::vector<Entry> entries_;
-    /// Array = the entry that writes it last.
-    std::map<const double*, std::size_t> writers_;
+    /// Start of an array = its bytes and the entry that writes it last.
+    std::map<const std::byte*, std::pair<std::size_t, std::size_t>> writers_;
 };
 
 /// How serious a log line is.
@@ -167,16 +220,22 @@ public:
     ///         b.core().linalg.solve(A, rhs, x);
     ///     });
     ///
+    /// The calls run when the function returns, so `x` has its values only after the batch.
+    /// Inside it `ctx.core()` is refused, because its calls would run before the batch.
     /// Returns what the function returns; a `Pending` in it has its value then.
     template <class F>
     auto batch(F&& build) {
         check_cancel();
+        if (in_batch_) throw std::logic_error("a batch inside a batch would run before it: use the outer one");
         Batch b(wire_);
+        const OpenBatch open(in_batch_);
         if constexpr (std::is_void_v<std::invoke_result_t<F&, Batch&>>) {
             build(b);
+            in_batch_ = false;
             run(b);
         } else {
             auto r = build(b);
+            in_batch_ = false;
             run(b);
             return r;
         }
@@ -257,6 +316,15 @@ private:
     Link& link_;
     int threads_ = 1;
     bool dev_ = false;
+    /// The function given to `batch` runs.
+    bool in_batch_ = false;
+    struct OpenBatch {
+        explicit OpenBatch(bool& open) : open_(open) { open_ = true; }
+        ~OpenBatch() { open_ = false; }
+        OpenBatch(const OpenBatch&) = delete;
+        OpenBatch& operator=(const OpenBatch&) = delete;
+        bool& open_;
+    };
     /// In dev mode, the function of a formulation that runs.
     const char* hot_ = nullptr;
     /// The run and the name the module has in it.
