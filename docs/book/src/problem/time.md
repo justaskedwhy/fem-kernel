@@ -119,7 +119,8 @@ instead, at most `max_rejects` times in a row:
 on_numerical = "retry_smaller_dt"
 ```
 
-The steps after it grow back: twice as long after every four good ones, until they are `dt0` again. The summary counts
+The steps after it grow back: twice as long after four good ones or a few more, so that they come back to the grid of
+`dt0`, until they are `dt0` again. The summary counts
 what happened: `6 steps rejected, smallest dt 0.0015625`.
 
 An integrator that takes a step in several parts asks for smaller steps on its own as well.
