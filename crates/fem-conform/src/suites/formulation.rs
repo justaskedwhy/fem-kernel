@@ -131,12 +131,16 @@ fn of_case(cx: &Ctx, case: &Case) -> R<Table> {
 /// `p` with the module as its equation. The qp_state fields are then the
 /// module's own.
 fn formulated(cx: &Ctx, case: &Case, p: &Table) -> R<Table> {
-    let mut p = bare(p);
+    Ok(answering(cx, case, bare(p)))
+}
+
+/// The same with all that the problem says.
+pub(super) fn answering(cx: &Ctx, case: &Case, mut p: Table) -> Table {
     problems::fill(&mut p, "formulation", &cx.reference(), &case.params, "");
     if let Some(f) = p.get_mut("fields").and_then(Value::as_table_mut) {
         stored(cx).iter().for_each(|n| drop(f.remove(n)));
     }
-    Ok(p)
+    p
 }
 
 fn size(rig: &Rig) -> R<usize> {
@@ -155,6 +159,13 @@ fn lacks<T>(cx: &Ctx, case: &Case, r: R<T>) -> R<T> {
              was tested on Laplace's equation with one unknown. If it has another one, {HINT}"
         ));
         return Err(Stop::Fail(e));
+    }
+    if case.dt_name.is_none() && e.code.as_str() == codes::CONFORMANCE_ACCURACY.0 {
+        e.message.push_str(&format!(
+            "\nthe module was called with dt = {}. If it uses it, name it in the case, for example \
+             dt_name = \"step\", and write the weak form and qp_state with that name",
+            case.dt
+        ));
     }
     let Ok(p) = cx.problem(case) else {
         return Err(Stop::Fail(e));
@@ -183,29 +194,44 @@ fn lacks<T>(cx: &Ctx, case: &Case, r: R<T>) -> R<T> {
     Err(Stop::Fail(e))
 }
 
-/// The module's system for every case, assembled at `state`.
-fn each(cx: &mut Ctx, mut f: impl FnMut(&mut Ctx, &Case, &Rig, Assembled) -> R) -> R {
+/// The times to compare at: a load that is wrong only later, or missing only
+/// at 0, does not show at 0.
+const TIMES: [f64; 2] = [0.0, 0.37];
+
+/// Tells the module that the step of the case is being computed at `t`.
+fn step(rig: &Rig, case: &Case, t: f64) {
+    let dt = case.dt;
+    rig.host
+        .set_step(Some(fem_host::TimeStep { t, dt, step: 1 }));
+}
+
+/// The module's system for every case, assembled at `state` at each of the
+/// times.
+fn each(cx: &mut Ctx, mut f: impl FnMut(&mut Ctx, &Case, &Rig, f64, Assembled) -> R) -> R {
     for case in cx.cases.clone() {
         let p = of_case(cx, &case)?;
         let p = formulated(cx, &case, &p)?;
         let r = cx.prepared(&p);
         let rig = lacks(cx, &case, r)?;
-        let a = assemble(&rig, 0.0, &state(size(&rig)?));
-        let a = lacks(cx, &case, a)?;
-        let r = f(cx, &case, &rig, a);
-        lacks(cx, &case, r)?;
+        for t in TIMES {
+            step(&rig, &case, t);
+            let a = assemble(&rig, t, &state(size(&rig)?));
+            let a = lacks(cx, &case, a)?;
+            let r = f(cx, &case, &rig, t, a);
+            lacks(cx, &case, r)?;
+        }
         cx.done(rig);
     }
     Ok(())
 }
 
 fn sample(cx: &mut Ctx) -> R {
-    each(cx, |_, _, _, _| Ok(()))
+    each(cx, |_, _, _, _, _| Ok(()))
 }
 
 fn shapes(cx: &mut Ctx) -> R {
     // The kernel checks what each call returns.
-    each(cx, |cx, _, _, a| {
+    each(cx, |cx, _, _, _, a| {
         let zero = a.matrices.values().all(|m| largest(&m.data) == 0.0);
         ensure(!zero, || "every matrix is zero".into())?;
         let calls = cx.calls();
@@ -219,8 +245,8 @@ fn shapes(cx: &mut Ctx) -> R {
 }
 
 fn symmetry(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-12);
-    each(cx, |_, _, _, a| {
+    let tol = cx.tol(1e-12, 1e-10);
+    each(cx, |_, _, _, _, a| {
         for (n, m) in &a.matrices {
             within(skewness(m), tol, || format!("{n} against its transpose"))?;
         }
@@ -241,15 +267,15 @@ fn by_kernel(cx: &mut Ctx, case: &Case) -> R<Option<Rig>> {
 }
 
 fn reference(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-10);
+    let tol = cx.tol(1e-10, 1e-8);
     let mut seen = 0;
-    each(cx, |cx, case, _, a| {
+    each(cx, |cx, case, _, t, a| {
         let Some(kernel) = by_kernel(cx, case)? else {
             return Ok(());
         };
-        let b = assemble(&kernel, 0.0, &state(size(&kernel)?))?;
+        let b = assemble(&kernel, t, &state(size(&kernel)?))?;
         seen += 1;
-        same(&a, &b, tol, "against the weak form")
+        same(&a, &b, tol, &format!("against the weak form at t = {t}"))
     })?;
     // A form of the pack fits every mesh.
     for case in cx.cases.clone() {
@@ -264,12 +290,15 @@ fn reference(cx: &mut Ctx) -> R {
             };
             let kernel = cx.reference_rig(&bare(&p))?;
             let u = state(size(&kernel)?);
-            let (a, b) = match assemble(&rig, 0.0, &u) {
-                Err(Stop::Fail(e)) if refusal(&e) => continue,
-                a => (a?, assemble(&kernel, 0.0, &u)?),
-            };
-            let what = format!("{} on {cell} with order {degree}", form.name);
-            same(&a, &b, tol, &what)?;
+            for t in TIMES {
+                step(&rig, &case, t);
+                let (a, b) = match assemble(&rig, t, &u) {
+                    Err(Stop::Fail(e)) if refusal(&e) => break,
+                    a => (a?, assemble(&kernel, t, &u)?),
+                };
+                let what = format!("{} on {cell} with order {degree} at t = {t}", form.name);
+                same(&a, &b, tol, &what)?;
+            }
             cx.done(rig);
             cx.done(kernel);
         }
@@ -278,9 +307,9 @@ fn reference(cx: &mut Ctx) -> R {
 }
 
 fn points(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-10);
+    let tol = cx.tol(1e-10, 1e-8);
     let mut left = stored(cx);
-    each(cx, |cx, case, rig, _| {
+    each(cx, |cx, case, rig, t, _| {
         if case.qp_state.is_empty() {
             return Ok(());
         }
@@ -290,7 +319,7 @@ fn points(cx: &mut Ctx) -> R {
         let u = state(size(&kernel)?);
         let (sys, at) = (rig.engine.system()?, u.clone());
         crate::systems::fill_points(rig, &sys)?;
-        let new = rig.par(move |ctx| sys.new_points(ctx, At::state(0.0, &at)))?;
+        let new = rig.par(move |ctx| sys.new_points(ctx, At::state(t, &at)))?;
         for (name, expr) in &case.qp_state {
             let Some((_, new)) = new.iter().find(|(n, _)| n == name) else {
                 return contract(format!("no new values of {name} were asked for"));
@@ -298,7 +327,7 @@ fn points(cx: &mut Ctx) -> R {
             let sys = kernel.engine.system()?;
             crate::systems::fill_points(&kernel, &sys)?;
             let (n, e, at) = (name.clone(), expr.clone(), u.clone());
-            let want = kernel.par(move |ctx| sys.point_values(ctx, &n, &e, At::state(0.0, &at)))?;
+            let want = kernel.par(move |ctx| sys.point_values(ctx, &n, &e, At::state(t, &at)))?;
             ensure(want.len() == new.len(), || {
                 format!(
                     "{name} has {} numbers, in the weak form's problem {}: give [fields.{name}] \
@@ -310,7 +339,7 @@ fn points(cx: &mut Ctx) -> R {
             within(
                 difference(new, &want) / largest(&want).max(1.0),
                 tol,
-                || format!("the new {name} against {expr}"),
+                || format!("the new {name} against {expr} at t = {t}"),
             )?;
             left.retain(|n| n != name);
         }
@@ -327,8 +356,8 @@ fn points(cx: &mut Ctx) -> R {
 }
 
 fn action(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-12);
-    each(cx, |_, _, rig, a| {
+    let tol = cx.tol(1e-12, 1e-10);
+    each(cx, |_, _, rig, t, a| {
         let sys = rig.engine.system()?;
         let n = sys.n();
         let u = state(n);
@@ -347,7 +376,7 @@ fn action(cx: &mut Ctx) -> R {
                 }
                 false => vec![(1.0, &sys.jacobian)],
             };
-            sys.action(ctx, &terms, &x, At::state(0.0, &u))
+            sys.action(ctx, &terms, &x, At::state(t, &u))
         })?;
         let scale = largest(&want).max(f64::MIN_POSITIVE);
         within(difference(&got, &want) / scale, tol, || {
@@ -357,7 +386,7 @@ fn action(cx: &mut Ctx) -> R {
 }
 
 fn patch(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-10);
+    let tol = cx.tol(1e-10, 1e-8);
     let mut why = None;
     for case in cx.cases.clone() {
         let own = of_case(cx, &case)?;
@@ -375,6 +404,7 @@ fn patch(cx: &mut Ctx) -> R {
             continue;
         };
         let u = affine(&kernel)?;
+        step(&rig, &case, 0.0);
         let (a, b) = (assemble(&rig, 0.0, &u)?, assemble(&kernel, 0.0, &u)?);
         let sys = kernel.engine.system()?;
         let mut inner = Vec::new();
@@ -422,14 +452,14 @@ fn affine(rig: &Rig) -> R<Vec<f64>> {
 }
 
 fn tangent(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-6);
+    let tol = cx.tol(1e-6, 1e-5);
     const H: f64 = 1e-4;
-    each(cx, |_, _, rig, a| {
+    each(cx, |_, _, rig, t, a| {
         let u = state(size(rig)?);
         let dir = numbers(u.len());
         let at = |h: f64| -> R<Assembled> {
             let v: Vec<f64> = u.iter().zip(&dir).map(|(u, d)| u + h * 0.01 * d).collect();
-            assemble(rig, 0.0, &v)
+            assemble(rig, t, &v)
         };
         let (up, down) = (at(H)?, at(-H)?);
         for (n, (up, down)) in up

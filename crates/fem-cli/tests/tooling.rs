@@ -50,6 +50,7 @@ fn trust(p: &Project, id: &str) {
         .unwrap()
         .insert("conformance".into(), passed.into());
     std::fs::write(path, toml::to_string(&all).unwrap()).unwrap();
+    p.cli(&["modules", "trust", id]);
 }
 
 /// `fem run` as a user does it, without `--dev`.

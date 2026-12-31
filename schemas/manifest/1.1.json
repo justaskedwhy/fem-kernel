@@ -174,7 +174,7 @@
       "properties": {
         "tolerances": {
           "type": "object",
-          "description": "Test id = its tolerance, when the method cannot meet the default; at most 100 times the default",
+          "description": "Test id = its tolerance, when the method cannot meet the default. Each test has the most that it allows (0.5 for an order); the summary and modules.lock count the loosened ones",
           "additionalProperties": { "type": "number", "exclusiveMinimum": 0 }
         },
         "not_for": {
@@ -338,7 +338,7 @@
         },
         "form": {
           "type": "string",
-          "enum": ["mass", "laplace", "elasticity", "advection", "neo_hookean", "fractional"],
+          "enum": ["mass", "laplace", "elasticity", "advection", "neo_hookean", "fractional", "load_in_time"],
           "description": "For formulations, in the place of a problem: the form of the common test problems that the module computes, which it is then compared with on several cells and orders"
         },
         "measure": {
@@ -360,7 +360,17 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "For formulations: field = its new value as an expression of the unknowns and the old values, e.g. \"alpha + u*u\""
+          "description": "For formulations: field = its new value as an expression of the unknowns, the old values and the time step (dt_name), e.g. \"alpha + u*u\""
+        },
+        "dt": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "For formulations: the time step that the tests give as block.meta dt, in the unit of time of the problem (default 0.1)"
+        },
+        "dt_name": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "For formulations: the name of that time step in the weak form of the case and in qp_state, e.g. \"step\". A module that uses dt needs it"
         }
       },
       "additionalProperties": false

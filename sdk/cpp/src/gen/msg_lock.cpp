@@ -6,11 +6,12 @@ namespace fem::msg::lock {
 using namespace detail;
 
 LockedModuleConformance LockedModuleConformance::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"attested_by", "kernel_api", "level", "passed", "report_hash", "suite", "tree_hash"}, true);
+    const Fields f(j, at, {"attested_by", "kernel_api", "level", "loosened", "passed", "report_hash", "suite", "tree_hash"}, true);
     LockedModuleConformance o;
     f.maybe("attested_by", o.attested_by, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("kernel_api", o.kernel_api, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("level", o.level, [](const json& j, const std::string& at) { return get_choice(j, at, {"basic", "strict", "perf"}); });
+    f.maybe("loosened", o.loosened, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("passed", o.passed, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("report_hash", o.report_hash, [](const json& j, const std::string& at) { return get_text(j, at, "^[0-9a-f]{64}$"); });
     f.maybe("suite", o.suite, [](const json& j, const std::string& at) { return get_text(j, at); });
@@ -23,6 +24,7 @@ json LockedModuleConformance::to_json() const {
     put(o, "attested_by", attested_by);
     put(o, "kernel_api", kernel_api);
     put(o, "level", level);
+    put(o, "loosened", loosened);
     put(o, "passed", passed);
     put(o, "report_hash", report_hash);
     put(o, "suite", suite);

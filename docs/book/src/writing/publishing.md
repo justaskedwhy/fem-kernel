@@ -29,18 +29,59 @@ everybody who runs the project uses the same modules, or hears that they do not.
 What `fem modules add` builds is not part of the hash, because two compilers do not give the
 same bytes: the lock of a module with source is the same on every machine. The hashes of the
 built files are kept next to them, in `.fem/build.json` of the module's folder, and a built file
-that somebody changes no longer matches the lock. When the project has `modules/` without the
-built files, `fem modules add` with the same source builds them again.
+that somebody changes no longer matches the lock. Only the files that the manifest names and the
+shared libraries beside them can be left out like this, and `fem modules verify` lists them as
+"built here, not pinned". When the project has `modules/` without the built files,
+`fem modules add` with the same source builds them again.
+
+After a change of the source, the library that is there is the old one. Such a module does not run
+(`host.build_stale`) until `fem modules build <id>` has built it again; that pins and tests it too.
+
+Python keeps what it compiles in `~/.fem/pycache` and not in the module's folder, where the hash
+would leave it out. A `library` in the manifest has to lie in the module's folder.
 
 | Command | |
 |---|---|
 | `fem modules list` | what is installed, and whether it matches the lock |
-| `fem modules verify` | fails when something changed |
+| `fem modules verify` | fails when something changed or is not pinned |
 | `fem modules lock` | pins what is there now |
+| `fem modules trust <id>` | lets a module that came with a project run on this computer |
+| `fem modules build <id>` | builds a C++ module again after a change of its source |
 | `fem modules diff <a> <b>` | what differs between two copies |
 
+### A project from somebody else
+
 A module from somebody else is a program that runs with your rights. The tests check that it
-works, not that it means well.
+works, not that it means well. So a project with modules in it is a program too, and `fem check` starts
+its modules as much as `fem run` does.
+
+Its `modules.lock` says that the modules passed the tests, but whoever made the project wrote that
+file. Your computer has its own list, `~/.fem/known-modules`, with the hash of every content that was tested or
+accepted on it. When a project brings a module that is not there, `fem check` and `fem run` stop:
+
+```text
+error[host.not_trusted]: this project brings 1 module that has not run here: mylab.my_solver
+```
+
+Look where the module is from and what is in its folder, then accept it:
+
+```sh
+fem modules trust mylab.my_solver
+```
+
+`fem conform` and `fem modules add` put a module on the list when it passes, and so does a
+[signed result](#a-signed-test-result) that you trust. The kernel's own modules are never asked about, nor is
+a module that you run with `--dev`. When a file of the module changes, it is another content and
+the question comes again. A script that sets up a computer, such as a CI job, calls
+`fem modules trust` or `fem conform` after the checkout.
+
+### One version, one content
+
+The same file remembers which content a version had when it was first added. `fem modules add`
+refuses other files under the same id and version (`registry.version_reused`): raise the version when
+you publish a change. While you work on a module, do not add it after every change. Run it from
+its own folder with `fem run problem.toml --module-dir ../my_solver --dev`. `fem modules add` with
+`--module-dir` naming that folder adds it whatever the version.
 
 ## A signed test result
 

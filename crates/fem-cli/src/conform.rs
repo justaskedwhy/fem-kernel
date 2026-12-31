@@ -162,7 +162,7 @@ fn test(con: &Console, s: &ScopeArgs, o: &Options) -> i32 {
         Ok(r) => r,
         Err(e) => return fail(con, &[e]),
     };
-    let recorded = match tools::record_conformance(&scope(s), &report) {
+    let recorded = match tools::record_conformance(&scope(s), &o.module, &report) {
         Ok(r) => r,
         Err(e) => return fail(con, &[e]),
     };
@@ -177,18 +177,19 @@ fn test(con: &Console, s: &ScopeArgs, o: &Options) -> i32 {
     if con.json {
         println!(
             "{}",
-            json!({"module": label, "level": report.level, "passed": report.passed, "report": recorded.report, "recorded": recorded.level})
+            json!({"module": label, "level": report.level, "passed": report.passed, "report": recorded.report, "recorded": recorded.level, "loosened": recorded.loosened})
         );
     } else {
         let verdict = if report.passed { "passed" } else { "failed" };
         println!(
             "{label} {verdict} {}: {} passed, {} failed, {} skipped: {file}",
-            report.level,
+            tools::level_text(&report.level.to_string(), recorded.loosened as u64),
             count("pass"),
             count("fail"),
             count("skip"),
         );
         if let Some(l) = recorded.level {
+            let l = tools::level_text(l, recorded.loosened as u64);
             println!("modules.lock: {l}");
         }
     }
@@ -416,7 +417,8 @@ fn failures(project: &Path) -> PathBuf {
 pub fn installed(con: &Console, s: &ScopeArgs, label: &str) -> i32 {
     let id = label.split('@').next().unwrap_or(label);
     match tools::accept_attestation(&scope(s), id) {
-        Ok(tools::Attested::Trusted(name, level)) => {
+        Ok(tools::Attested::Trusted(name, level, loosened)) => {
+            let level = tools::level_text(&level, loosened);
             println!("modules.lock: {level}, as {name} attests; the tests did not run here");
             return 0;
         }
@@ -432,7 +434,11 @@ pub fn installed(con: &Console, s: &ScopeArgs, label: &str) -> i32 {
         Ok(tools::Attested::None) => {}
         Err(e) => return fail(con, &[e]),
     }
-    let folder = s.project.join("modules").join(id);
+    basic(con, s, s.project.join("modules").join(id))
+}
+
+/// The basic tests of a module in the project.
+pub fn basic(con: &Console, s: &ScopeArgs, folder: PathBuf) -> i32 {
     let mut o = Options::new(folder, Level::Basic);
     o.program = worker();
     test(con, s, &o)

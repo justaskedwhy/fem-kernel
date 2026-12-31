@@ -12,6 +12,14 @@
 #define SCALE 1.0
 #endif
 
+/* A module of another ABI: its version, and bytes missing in its table. */
+#ifndef ABI
+#define ABI FEM_ABI_VERSION
+#endif
+#ifndef SHORT
+#define SHORT 0
+#endif
+
 static long num_after(const char *s, const char *key) {
     const char *p = strstr(s, key);
     return p ? strtol(p + strlen(key), NULL, 10) : -1;
@@ -116,7 +124,8 @@ static void free_result(void *state, fem_result *r) {
 static void close_module(void *state) { (void)state; }
 
 int fem_module_open_v1(fem_module_v1 *out) {
-    out->abi_version = FEM_ABI_VERSION;
+    out->abi_version = ABI;
+    out->struct_size = sizeof *out - SHORT;
     out->state = NULL;
     out->call = call;
     out->free_result = free_result;

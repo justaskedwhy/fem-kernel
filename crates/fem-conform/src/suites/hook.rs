@@ -165,7 +165,7 @@ fn signature(cx: &mut Ctx) -> R {
 }
 
 fn near(cx: &mut Ctx, shares: &[f64], what: &str) -> R {
-    let tol = cx.tol(1e-12);
+    let tol = cx.tol(1e-12, 1e-10);
     for share in shares {
         each(cx, *share, &mut |t, u| {
             let off = difference(&values(u)?, &exact(t).0);

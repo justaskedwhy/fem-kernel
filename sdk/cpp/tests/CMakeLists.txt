@@ -33,6 +33,7 @@ endfunction()
 
 add_both(probe modules/probe)
 add_both(services modules/services)
+fem_add_module_test(test_abi SOURCES test_abi.cpp MODULE probe_T2)
 add_both(history modules/history)
 add_both(slow modules/slow)
 add_both(between modules/between)

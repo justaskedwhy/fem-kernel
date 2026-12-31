@@ -12,6 +12,7 @@
     "tree_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The files that were tested (D-105)" },
     "suite": { "type": "string", "description": "Version of the conformance suites that passed" },
     "level": { "type": "string", "enum": ["basic", "strict"], "description": "The highest level that passed" },
+    "loosened": { "type": "integer", "minimum": 0, "description": "How many tests passed with a tolerance that the manifest of the module loosened" },
     "signer": { "type": "string", "minLength": 1, "description": "Who signs, for people; the key decides who is trusted" },
     "signed": { "type": "string", "description": "RFC 3339 UTC" },
     "key": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Ed25519 public key, hex" },

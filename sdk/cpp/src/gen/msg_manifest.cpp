@@ -29,10 +29,12 @@ json AuthorError::to_json() const {
 }
 
 ConformanceCase ConformanceCase::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"a_stable", "form", "measure", "order", "params", "problem", "qp_state"}, true);
+    const Fields f(j, at, {"a_stable", "dt", "dt_name", "form", "measure", "order", "params", "problem", "qp_state"}, true);
     ConformanceCase o;
     f.maybe("a_stable", o.a_stable, [](const json& j, const std::string& at) { return get_bool(j, at); });
-    f.maybe("form", o.form, [](const json& j, const std::string& at) { return get_choice(j, at, {"mass", "laplace", "elasticity", "advection", "neo_hookean", "fractional"}); });
+    f.maybe("dt", o.dt, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
+    f.maybe("dt_name", o.dt_name, [](const json& j, const std::string& at) { return get_text(j, at, "^[A-Za-z_][A-Za-z0-9_]*$"); });
+    f.maybe("form", o.form, [](const json& j, const std::string& at) { return get_choice(j, at, {"mass", "laplace", "elasticity", "advection", "neo_hookean", "fractional", "load_in_time"}); });
     f.maybe("measure", o.measure, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     f.maybe("order", o.order, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
@@ -44,6 +46,8 @@ ConformanceCase ConformanceCase::parse(const json& j, const std::string& at) {
 json ConformanceCase::to_json() const {
     json o = json::object();
     put(o, "a_stable", a_stable);
+    put(o, "dt", dt);
+    put(o, "dt_name", dt_name);
     put(o, "form", form);
     put(o, "measure", measure);
     put(o, "order", order);

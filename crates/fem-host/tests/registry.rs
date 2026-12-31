@@ -155,29 +155,102 @@ fn the_lock_pins_versions_and_hashes_under_the_update_policy() {
 }
 
 #[test]
-fn tofu_refuses_the_same_version_with_other_content() {
+fn the_list_of_this_computer_knows_what_was_tested_and_added() {
     let t = tempfile::tempdir().unwrap();
     module(t.path(), "a", "org.x.solver", "1.0.0");
-    let scan = || {
-        Registry::scan(&SearchPath::only(
-            &[t.path().to_path_buf()],
-            Origin::Project,
-        ))
-        .unwrap()
-    };
-    let idx = t.path().join("index");
-    let mut tofu = TofuIndex::load(&idx).unwrap();
-    let rec = scan().resolve("org.x.solver@1").unwrap().clone();
-    assert!(tofu.check_and_record(&rec).unwrap());
-    tofu.save().unwrap();
+    let load = || load_module(&t.path().join("a"), Origin::Project).unwrap();
+    let file = t.path().join("home/known");
+    let mut known = KnownModules::load(&file);
+    let rec = load();
+    known.check_version(&rec).unwrap();
+    known.record_version(&rec).unwrap();
+    assert!(!known.trusts(&rec), "added is not tested");
+    known.trust(&rec, Trust::Tested).unwrap();
+    // Twice is one line.
+    KnownModules::load(&file)
+        .trust(&rec, Trust::Accepted)
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 2);
+
     std::fs::write(t.path().join("a/solver.py"), "changed\n").unwrap();
-    let rec2 = scan().resolve("org.x.solver@1").unwrap().clone();
-    let mut tofu = TofuIndex::load(&idx).unwrap();
-    assert!(!tofu.check_and_record(&rec).unwrap());
-    assert_eq!(
-        tofu.check_and_record(&rec2).unwrap_err().code.as_str(),
-        "registry.version_reused"
-    );
+    let new = load();
+    let known = KnownModules::load(&file);
+    assert!(known.trusts(&rec) && !known.trusts(&new));
+    known.check_version(&rec).unwrap();
+    let e = known.check_version(&new).unwrap_err();
+    assert_eq!(e.code.as_str(), "registry.version_reused");
+    // The first content stays the one of that version.
+    let mut known = known;
+    known.record_version(&new).unwrap();
+    assert!(KnownModules::load(&file).check_version(&new).is_err());
+}
+
+/// `.fem/build.json` is a file of the folder like any other: whatever it
+/// lists was left out of the hash.
+#[test]
+fn only_what_a_build_makes_is_left_out_of_the_hash() {
+    let t = tempfile::tempdir().unwrap();
+    module(t.path(), "a", "org.x.solver", "1.0.0");
+    let dir = t.path().join("a");
+    let m = std::fs::read_to_string(dir.join(MANIFEST_FILE)).unwrap();
+    let m = m.replace("[\"run\"]", "[\"build/run\"]");
+    std::fs::write(dir.join(MANIFEST_FILE), m).unwrap();
+    let before = tree_hash(&dir).unwrap();
+    let load = || load_module(&dir, Origin::Project).unwrap();
+    std::fs::create_dir_all(dir.join("build")).unwrap();
+    for f in ["build/run", "build/libpart.so.2"] {
+        std::fs::write(dir.join(f), "made here").unwrap();
+    }
+    let files = ["build/run", "build/libpart.so.2"].map(std::path::PathBuf::from);
+    registry::record_built(&dir, &files).unwrap();
+    let rec = load();
+    assert_eq!(rec.hash, before);
+    assert_eq!(rec.built, ["build/libpart.so.2", "build/run"]);
+    rec.check_build().unwrap();
+
+    // What was accepted here is the build too.
+    let mut known = KnownModules::load(&t.path().join("known"));
+    known.trust(&rec, Trust::Accepted).unwrap();
+    std::fs::write(dir.join("build/run"), "made elsewhere").unwrap();
+    assert_ne!(load().hash, before);
+    registry::record_built(&dir, &files).unwrap();
+    assert_eq!(load().hash, before);
+    assert!(!known.trusts(&load()));
+
+    // Any other file counts, listed or not.
+    std::fs::write(dir.join("extra.py"), "print(1)").unwrap();
+    let with = tree_hash(&dir).unwrap();
+    assert_ne!(with, before);
+    let mut more = files.to_vec();
+    more.push("extra.py".into());
+    registry::record_built(&dir, &more).unwrap();
+    assert_eq!(tree_hash(&dir).unwrap(), with);
+    std::fs::remove_file(dir.join("extra.py")).unwrap();
+
+    // The build is older than the source.
+    registry::record_built(&dir, &files).unwrap();
+    std::fs::write(dir.join("solver.py"), "changed").unwrap();
+    let e = load().check_build().unwrap_err();
+    assert_eq!(e.code.as_str(), "host.build_stale");
+    assert!(e.hint.unwrap().contains("fem modules build org.x.solver"));
+}
+
+#[test]
+fn a_library_outside_of_the_folder_is_refused() {
+    let t = tempfile::tempdir().unwrap();
+    module(t.path(), "a", "org.x.solver", "1.0.0");
+    let file = t.path().join("a").join(MANIFEST_FILE);
+    let m = std::fs::read_to_string(&file).unwrap();
+    for lib in ["../lib.so", "/usr/lib/lib.so", "build/../../lib.so"] {
+        let new = format!("tier = \"T2\"\nlibrary = \"{lib}\"");
+        let new = m.replace("tier = \"T1\"\ncommand = [\"run\"]", &new);
+        std::fs::write(&file, new).unwrap();
+        let e = load_module(&t.path().join("a"), Origin::Project).unwrap_err();
+        assert!(
+            e.message.contains("outside of the module's folder"),
+            "{e:?}"
+        );
+    }
 }
 
 #[test]

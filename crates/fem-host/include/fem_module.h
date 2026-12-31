@@ -14,6 +14,14 @@
  * kernel hands it back with free_result. A fem_result filled by the kernel
  * (service, batch) is valid until the module calls host->free_result or
  * the module call ends.
+ *
+ * Versions: both tables begin with abi_version and struct_size, at the same
+ * place in every version, so each side can tell a table of another version
+ * before it reads the rest. Any change of a struct or a function here is a
+ * new FEM_ABI_VERSION. Before the kernel calls fem_module_open_v1 it writes
+ * its own version and size into the module's table; a module of another
+ * version writes only its abi_version there and returns 0, and the kernel
+ * says what does not fit.
  */
 #ifndef FEM_MODULE_H
 #define FEM_MODULE_H
@@ -25,7 +33,7 @@
 extern "C" {
 #endif
 
-#define FEM_ABI_VERSION 1u
+#define FEM_ABI_VERSION 2u
 
 typedef struct fem_buffer {
     const char *name;   /* segment name, as in shm:// references */
@@ -36,13 +44,17 @@ typedef struct fem_buffer {
 
 typedef struct fem_result {
     const char       *json;
-    const fem_buffer *bufs;   /* segments the JSON refers to */
+    /* From the kernel: the segments the JSON refers to. The kernel does not
+     * read those of a module: what a module returns is in buffers of
+     * host->alloc, or in its inputs, and the JSON names them. Leave it NULL. */
+    const fem_buffer *bufs;
     size_t            nbufs;
     void             *owner;  /* for whoever filled it */
 } fem_result;
 
 typedef struct fem_host_api {
-    uint32_t abi_version;
+    uint32_t abi_version;     /* = FEM_ABI_VERSION */
+    uint32_t struct_size;     /* = sizeof(fem_host_api) */
     void    *cx;              /* pass back unchanged */
     int  (*service)(void *cx, const char *name, const char *args_json, fem_result *out);
     int  (*batch)(void *cx, const char *batch_json, fem_result *out);
@@ -59,6 +71,7 @@ typedef struct fem_host_api {
 
 typedef struct fem_module_v1 {
     uint32_t abi_version;     /* = FEM_ABI_VERSION */
+    uint32_t struct_size;     /* = sizeof(fem_module_v1) */
     void    *state;
     int  (*call)(void *state, const fem_host_api *host, const char *method,
                  const char *params_json, const fem_buffer *bufs, size_t nbufs,

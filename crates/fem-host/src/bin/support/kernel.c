@@ -95,6 +95,7 @@ static void close_module(void *state) { (void)state; }
 
 int fem_module_open_v1(fem_module_v1 *out) {
     out->abi_version = FEM_ABI_VERSION;
+    out->struct_size = sizeof *out;
     out->state = NULL;
     out->call = call;
     out->free_result = free_result;

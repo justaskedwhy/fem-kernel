@@ -55,9 +55,11 @@ type = "number"
 exclusiveMinimum = 0
 default = 0.5
 
-# The same equation as a weak form, for `fem conform`. It has no [time], so nothing relaxes: the
-# new viscous strain is the old one. tests/ and problem.toml check how it changes in time.
+# The same equation as a weak form, for `fem conform`. It calls the module with a step of 0.1; the
+# weak form and the new viscous strain below call that step "step".
 [[conformance.cases]]
 problem = "conformance/problem.toml"
 params = { lambda = 1.0, mu = 1.0, mu1 = 2.0, tau = 0.5 }
-qp_state = { ev = "ev" }
+dt_name = "step"
+[conformance.cases.qp_state]
+ev = "(ev + step/tau*(inner(grad(u), m0)*c0 + inner(grad(u), m1)*c1 + inner(grad(u), m2)*c2))/(1 + step/tau)"

@@ -63,4 +63,4 @@ u = { expr = [
 ] }
 
 [expect]
-"error.l2" = { value = 0, atol = 1e-3 }
+"error.l2" = { value = 0, atol = 5e-5 }

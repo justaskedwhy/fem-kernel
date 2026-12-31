@@ -78,6 +78,7 @@ A code without a category takes the one of the error that caused it.
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
 | `host.abi_version` | `unsupported` | T2 ABI too old or new | Build the module again with the SDK of this kernel; `fem version` shows its ABI. |
+| `host.build_stale` | `invalid_input` | The source of a module changed after its library was built | Run `fem modules build <id>`, which builds, pins and tests the module as it is now, or put the files back. |
 | `host.input_modified` | `invalid_output` | A module changed a shared input; caught by the hash check where memory seals are not available | In the module: copy the array before changing it. |
 | `host.lock_mismatch` | `invalid_input` | Installed folder hash differs from modules.lock | If the change is wanted, run `fem conform` on the module, or `fem modules lock` to pin it as it is; else install the pinned version again. `fem modules diff` shows what changed between two copies. |
 | `host.manifest` | `invalid_params` | Module manifest invalid | Correct the manifest at the place the message names; the guide has a page on the keys. |
@@ -85,6 +86,7 @@ A code without a category takes the one of the error that caused it.
 | `host.nesting_depth` | `invalid_params` | Service nesting over the limit, with the call chain | Flatten the calls, or raise max_service_depth in [runtime] if they are meant to be this deep. |
 | `host.no_tier` | `unsupported` | No usable tier | Build the module as its README says, then look again with `fem modules list`. |
 | `host.not_conformant` | `invalid_input` | Module has no passing conformance record in modules.lock; allowed only in dev mode | Run `fem conform <folder or id>`; it records the result in modules.lock. While you write the module, use --dev: the results are then marked as unverified. |
+| `host.not_trusted` | `invalid_input` | The project brings a module that was neither tested nor accepted on this computer | Look where the modules are from: they are programs that run with your rights. Then accept them with `fem modules trust <id>`, or test them here with `fem conform <id>`. In a script that sets up a computer, run one of the two after the checkout. |
 | `host.port_type` | `invalid_input` | Port connection type mismatch | In the module: compare its outputs with the page of its type in the guide. `fem conform` tests this. |
 | `host.port_units` | `invalid_input` | Port connection units mismatch | In the module: convert the values, or name the unit they are in. |
 | `host.service_cycle` | `invalid_params` | Service calls form a cycle | Compute the inner part in the module, or take it from a third one. |
@@ -104,7 +106,7 @@ A code without a category takes the one of the error that caused it.
 | `linalg.breakdown` | `numerical` | Krylov breakdown | Use a solver for general matrices, such as fem.ref.direct. |
 | `linalg.eigen_not_converged` | `numerical` | Fewer eigenpairs converged than requested; details give how many | Ask for fewer in `nev` of [eigen], or raise the iterations of the solver. |
 | `linalg.not_converged` | `numerical` | Iterative linear solve hit its limit | Raise max_iterations in the params of the solver, or use a direct solver such as fem.ref.direct. |
-| `linalg.residual` | `invalid_output` | With --validate strict: the solution of a linear solver does not solve the system | Give an iterative solver a smaller rtol, or try fem.ref.direct. As the author of the solver: run `fem conform` on it. |
+| `linalg.residual` | `invalid_output` | With --validate strict: the solution of a linear solver does not solve the system, or a mode not its eigenvalue problem | Give an iterative solver a smaller rtol, or try fem.ref.direct. As the author of the solver: run `fem conform` on it. |
 | `linalg.singular` | `numerical` | Matrix singular or factorization broke down | Hold every component of the field with a [[bc]], over a side or on two places so that the body cannot turn. Check that the dx terms cover every region, that parts which touch share their nodes (`Coherence;` in Gmsh), and that no coefficient is zero. |
 
 ## `mesh`
@@ -205,7 +207,7 @@ A code without a category takes the one of the error that caused it.
 | `registry.id_duplicate` | `invalid_params` | Two installed modules with one id | Remove one of the two folders the message names. |
 | `registry.id_reserved` | `invalid_params` | Id uses fem. or ext. without permission | Choose an id of the form &lt;publisher>.&lt;name>, such as mylab.my_solver. |
 | `registry.update_blocked` | `invalid_params` | Update not allowed by [modules] update | Run `fem modules lock <id>` to accept the new version, or allow such steps with update = "patch", "minor" or "major" in [modules]. |
-| `registry.version_reused` | `invalid_input` | Same id@version, different content hash | In the module: raise the version when you publish a change. |
+| `registry.version_reused` | `invalid_input` | Same id@version, different content hash | In the module: raise the version when you publish a change. While you work on a module, run it from its own folder with `--module-dir <folder> --dev` instead of adding it. The list of what was added is ~/.fem/known-modules, a line for each. |
 
 ## `replay`
 

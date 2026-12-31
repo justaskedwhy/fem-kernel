@@ -16,7 +16,12 @@ use serde_json::{Map, Value, json};
 use crate::{Cx, ErrorObject, Module, Obj, Res, codes, fail};
 
 /// The ABI version the modules speak.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
+
+/// `sizeof`, as the tables have it.
+pub(crate) const fn size<T>() -> u32 {
+    size_of::<T>() as u32
+}
 
 /// `fem_buffer`.
 #[repr(C)]
@@ -54,6 +59,7 @@ impl FemResult {
 #[derive(Debug)]
 pub struct FemHostApi {
     pub(crate) abi_version: u32,
+    pub(crate) struct_size: u32,
     pub(crate) cx: *mut c_void,
     pub(crate) service:
         unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, *mut FemResult) -> i32,
@@ -79,6 +85,7 @@ pub(crate) type CallFn = unsafe extern "C" fn(
 #[derive(Debug)]
 pub struct FemModuleV1 {
     pub(crate) abi_version: u32,
+    pub(crate) struct_size: u32,
     pub(crate) state: *mut c_void,
     pub(crate) call: Option<CallFn>,
     pub(crate) free_result: Option<unsafe extern "C" fn(*mut c_void, *mut FemResult)>,
@@ -382,6 +389,15 @@ unsafe extern "C" fn call<M: Module>(
     out: *mut FemResult,
 ) -> i32 {
     let r = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: both are at the start of the table in every version.
+        let theirs = unsafe { ((*api).abi_version, (*api).struct_size) };
+        if theirs != (ABI_VERSION, size::<FemHostApi>()) {
+            let m = format!(
+                "the kernel has version {} of the module ABI, this module version {ABI_VERSION}",
+                theirs.0
+            );
+            return Err(fail(codes::HOST_ABI_VERSION, m));
+        }
         // SAFETY: the kernel passes valid pointers that outlive the call
         // and makes one call at a time (D-087).
         let (m, api, method, params, bufs) = unsafe {
@@ -454,6 +470,13 @@ pub unsafe fn open<M: Module>(out: *mut FemModuleV1, manifest: &'static str) -> 
     if out.is_null() {
         return 1;
     }
+    // SAFETY: both are at the start of the table in every version.
+    let theirs = unsafe { ((*out).abi_version, (*out).struct_size) };
+    if theirs != (ABI_VERSION, size::<FemModuleV1>()) {
+        // SAFETY: as above; the rest of the table may be shorter than ours.
+        unsafe { (*out).abi_version = ABI_VERSION };
+        return 0;
+    }
     let Ok(m) = catch_unwind(|| M::default()) else {
         return 1;
     };
@@ -466,6 +489,7 @@ pub unsafe fn open<M: Module>(out: *mut FemModuleV1, manifest: &'static str) -> 
     unsafe {
         out.write(FemModuleV1 {
             abi_version: ABI_VERSION,
+            struct_size: size::<FemModuleV1>(),
             state: Box::into_raw(m).cast(),
             call: Some(call::<M>),
             free_result: Some(free_result),

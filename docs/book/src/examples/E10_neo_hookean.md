@@ -13,7 +13,9 @@ one.
 | `problem.toml` | Q2 on quadrilaterals |
 
 **Check.** At t = 1 the error falls with order 3 in the L2 norm and order 2 in
-the gradient, within 0.1.
+the gradient, within 0.1. Newton's method needs at most 6 iterations in a load
+step (the exact tangent takes 4): with a tangent that is a little wrong, the
+answer is still right and only this number shows it.
 
 **Source.** J. Bonet and R. D. Wood, *Nonlinear Continuum Mechanics for Finite
 Element Analysis*, 2nd ed., Cambridge University Press, 2008, for the
@@ -83,6 +85,10 @@ dt0 = 0.25
 
 [linalg.default]
 use = "fem.ref.direct@^1"
+
+[expect]
+# At most 6 in a load step: a tangent that is a little wrong still finds the answer, later.
+"newton.iterations" = { value = 3, atol = 3 }
 
 [expect.exact]
 u = { expr = ["0.1*t*sin(pi*x)*sin(pi*y)", "0.05*t*sin(pi*x)*sin(pi*y)"] }

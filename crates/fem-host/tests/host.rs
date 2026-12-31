@@ -117,13 +117,15 @@ impl Env {
     fn host(&self, dev: bool, tweak: impl FnOnce(&mut HostConfig)) -> Arc<Host> {
         let reg = Registry::scan(&SearchPath::only(&[self.modules()], Origin::Project)).unwrap();
         let mut lock = ModulesLock::empty();
+        let mut cfg = HostConfig::new(self.root.join("run"));
+        cfg.known = KnownModules::load(&self.root.join("known"));
         if !dev {
             for r in reg.modules() {
                 lock.pin(r);
                 lock.set_conformance(&r.id, passed(r));
+                cfg.known.trust(r, Trust::Tested).unwrap();
             }
         }
-        let mut cfg = HostConfig::new(self.root.join("run"));
         cfg.dev = dev;
         cfg.lock = Some(lock);
         tweak(&mut cfg);
@@ -132,14 +134,21 @@ impl Env {
 }
 
 fn t2_library(dir: &Path, scale: &str) -> PathBuf {
+    t2_with(dir, "SCALE", scale)
+}
+
+fn t2_with(dir: &Path, define: &str, value: &str) -> PathBuf {
     let inc = Path::new(env!("CARGO_MANIFEST_DIR")).join("include");
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/t2/test_t2.c");
-    let out = dir.join(format!("libtest_t2_{}.so", scale.replace('.', "_")));
+    let out = dir.join(format!(
+        "libtest_t2_{define}_{}.so",
+        value.replace('.', "_")
+    ));
     let mut cmd = std::process::Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()));
     cmd.args(["-shared", "-fPIC", "-O1", "-o"])
         .arg(&out)
         .arg(format!("-I{}", inc.display()))
-        .arg(format!("-DSCALE={scale}"))
+        .arg(format!("-D{define}={value}"))
         .arg(&src);
     if cfg!(target_os = "macos") {
         cmd.args(["-undefined", "dynamic_lookup"]);
@@ -752,6 +761,71 @@ fn a_hash_mismatch_blocks_the_run_and_dev_mode_runs_it_with_a_warning() {
             .as_str(),
         "host.not_conformant"
     );
+}
+
+/// The lock comes with the project, so it alone lets nothing run (D-169).
+#[test]
+fn a_lock_that_says_passed_needs_the_word_of_this_computer() {
+    let env = Env::new();
+    for id in ["test.a", "test.b"] {
+        write_module(
+            &env.modules(),
+            &Mod {
+                id,
+                ..Mod::default()
+            },
+            None,
+        );
+    }
+    let nothing = env.root.join("nothing");
+    let host = env.host(false, |c| c.known = KnownModules::load(&nothing));
+    let e = host.start("test.a@0.1", "a", json!({})).unwrap_err();
+    assert_eq!(e.code.as_str(), "host.not_trusted");
+    let m = "this project brings 2 modules that have not run here: test.a, test.b";
+    assert_eq!(e.message, m);
+    assert!(e.hint.unwrap().contains("fem modules trust test.a test.b"));
+    // One word for one of them.
+    let host = env.host(false, |c| {
+        let reg = Registry::scan(&SearchPath::only(&[env.modules()], Origin::Project)).unwrap();
+        c.known = KnownModules::load(&nothing);
+        let a = reg.resolve("test.a@0.1").unwrap();
+        c.known.trust(a, Trust::Accepted).unwrap();
+    });
+    host.start("test.a@0.1", "a", json!({})).unwrap();
+    let e = host.start("test.b@0.1", "b", json!({})).unwrap_err();
+    assert!(
+        e.message
+            .ends_with("1 module that has not run here: test.b")
+    );
+}
+
+#[test]
+fn a_library_of_another_abi_is_refused_before_it_is_called() {
+    let env = Env::new();
+    let m = Mod {
+        id: "test.t2",
+        tier: "T2",
+        ..Mod::default()
+    };
+    for (define, value, says) in [
+        ("ABI", "1", "was built for version 1 of the module ABI"),
+        ("SHORT", "8", "gives a fem_module_v1 of"),
+    ] {
+        let lib = t2_with(&env.root, define, value);
+        write_module(&env.modules(), &m, Some(&lib));
+        let host = env.host(false, |_| {});
+        let e = host.start("test.t2@0.1", "t2", json!({})).unwrap_err();
+        assert_eq!(e.code.as_str(), "host.abi_version");
+        assert!(e.message.contains(says), "{}", e.message);
+    }
+    // Nor is one that is only a link in the module's folder.
+    let lib = t2_library(&env.root, "1.0");
+    let dir = write_module(&env.modules(), &m, Some(&lib));
+    std::fs::remove_file(dir.join("libtest_t2.so")).unwrap();
+    std::os::unix::fs::symlink(&lib, dir.join("libtest_t2.so")).unwrap();
+    let host = env.host(false, |_| {});
+    let e = host.start("test.t2@0.1", "t2", json!({})).unwrap_err();
+    assert!(e.message.contains("is a link to a file outside"), "{e:?}");
 }
 
 #[test]

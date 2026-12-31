@@ -64,6 +64,8 @@
   - [E16: the Laplace–Beltrami operator on the unit sphere](examples/E16_sphere.md)
   - [E18: flux, Robin and free sides](examples/E18_flux_and_robin.md)
   - [E19: a vibrating cantilever](examples/E19_vibrating_cantilever.md)
+  - [E20: a wall of two materials](examples/E20_layered_wall.md)
+  - [E21: a damped oscillation](examples/E21_damped_slab.md)
 
 # Reference
 

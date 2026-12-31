@@ -104,7 +104,7 @@ pub fn innermost(e: &ErrorObject) -> &ErrorObject {
 }
 
 /// Settings to test the module with (`[[conformance.cases]]`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Case {
     /// Params of its slot.
     pub params: Map<String, Value>,
@@ -120,6 +120,29 @@ pub struct Case {
     pub a_stable: bool,
     /// New values of qp_state fields, as expressions.
     pub qp_state: BTreeMap<String, String>,
+    /// The time step that a formulation is called with.
+    pub dt: f64,
+    /// Its name in the weak form and in `qp_state`.
+    pub dt_name: Option<String>,
+}
+
+/// The time step of a case that names none.
+const CASE_DT: f64 = 0.1;
+
+impl Default for Case {
+    fn default() -> Case {
+        Case {
+            params: Map::new(),
+            problem: None,
+            form: None,
+            measure: None,
+            order: None,
+            a_stable: false,
+            qp_state: BTreeMap::new(),
+            dt: CASE_DT,
+            dt_name: None,
+        }
+    }
 }
 
 /// One recorded call to the module, with its own copies of the objects.
@@ -397,6 +420,8 @@ impl Ctx {
             order: c.order,
             a_stable: c.a_stable.unwrap_or(false),
             qp_state: c.qp_state.clone().into_iter().collect(),
+            dt: c.dt.unwrap_or(CASE_DT),
+            dt_name: c.dt_name.as_ref().map(|n| n.to_string()),
         });
         let mut cases: Vec<Case> = cases.collect();
         if cases.is_empty() {
@@ -440,18 +465,23 @@ impl Ctx {
     }
 
     /// The tolerance of the running test: `default`, or what the manifest
-    /// says, at most 100 times as much (D-116).
-    pub fn tol(&mut self, default: f64) -> f64 {
+    /// says, at most `cap`. Every test has its own cap: beyond it, a pass
+    /// would no longer say what the test is about (D-116, D-169).
+    pub fn tol(&mut self, default: f64, cap: f64) -> f64 {
         let c = self.module.manifest.conformance.as_ref();
         let Some(&asked) = c.and_then(|c| c.tolerances.get(&self.test)) else {
             return default;
         };
-        let used = asked.min(100.0 * default);
+        let used = asked.min(cap);
         if used < asked {
-            let w = format!("the tolerance {asked:e} is over 100 times the default; {used:e} used");
+            let w = format!(
+                "the tolerance {asked:e} is over {cap:e}, the most that this test allows; {used:e} used"
+            );
             self.warnings.push(w);
         }
-        self.loosened = Some((default, used));
+        if used > default {
+            self.loosened = Some((default, used));
+        }
         used
     }
 
@@ -637,6 +667,22 @@ impl Ctx {
         };
         absolute(p.get_mut("include"));
         absolute(p.get_mut("geometry").and_then(|g| g.get_mut("files")));
+        if let Some(name) = &case.dt_name {
+            let units = p.get("units").cloned();
+            let units = units.map(|u| u.try_into::<fem_schema::generated::problem::Units>());
+            let units = units.transpose().map_err(|e| bad(e.to_string()))?;
+            let units = fem_plan::units::UnitCtx::new(units.as_ref());
+            let unit = units.map_or("1".into(), |u| u.time_unit().to_string());
+            let mut step = Table::new();
+            step.insert("value".into(), case.dt.into());
+            step.insert("units".into(), unit.into());
+            let all = crate::problems::at(&mut p, &["coefficients"]);
+            if all.insert(name.clone(), step.into()).is_some() {
+                return contract(format!(
+                    "dt_name = {name:?}: the problem of the case has a coefficient of that name"
+                ));
+            }
+        }
         Ok(p)
     }
 

@@ -1,0 +1,10 @@
+# E21 with central differences: the scheme keeps its order 2 with damping.
+schema = "fem.problem/1.0"
+include = ["problem.toml"]
+
+[meta]
+name = "E21 damped slab, central differences"
+
+[time_integrator]
+use = "fem.ref.newmark@^1"
+params = { method = "central_difference" }

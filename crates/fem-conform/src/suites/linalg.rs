@@ -271,7 +271,7 @@ fn sample(cx: &mut Ctx) -> R {
 }
 
 fn honest(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-8);
+    let tol = cx.tol(1e-8, 1e-6);
     let check = |rig: &Rig, s: &Linear| {
         let (x, converged) = solve(rig, &s.rhs)?;
         match converged {
@@ -285,7 +285,7 @@ fn honest(cx: &mut Ctx) -> R {
 }
 
 fn reuse(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-8);
+    let tol = cx.tol(1e-8, 1e-6);
     each_solvable(cx, &mut |rig, s| {
         for round in 0..3 {
             let x: Vec<f64> = (0..s.rhs.len()).map(|i| (i * round + 1) as f64).collect();
@@ -300,7 +300,7 @@ fn reuse(cx: &mut Ctx) -> R {
 }
 
 fn solutions(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-7);
+    let tol = cx.tol(1e-7, 1e-5);
     each_solvable(cx, &mut |rig, s| {
         let (x, converged) = solve(rig, &s.rhs)?;
         if !converged {
@@ -474,12 +474,12 @@ fn each(cx: &mut Ctx, f: &mut dyn FnMut(&Eigen, &Pairs) -> R) -> R {
 }
 
 fn pairs(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-7);
+    let tol = cx.tol(1e-7, 1e-5);
     each(cx, &mut |e, p| check_pairs(e, p, tol))
 }
 
 fn normalised(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-8);
+    let tol = cx.tol(1e-8, 1e-6);
     each(cx, &mut |e, p| {
         for (k, x) in p.vectors.iter().enumerate() {
             let n = inner(x, &times(e.m.as_ref(), x))[0].abs().sqrt();
@@ -492,7 +492,7 @@ fn normalised(cx: &mut Ctx) -> R {
 }
 
 fn orthogonal(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-8);
+    let tol = cx.tol(1e-8, 1e-6);
     each(cx, &mut |e, p| {
         if !e.symmetric {
             return Ok(());
@@ -541,7 +541,7 @@ fn same(e: &Eigen, have: &[[f64; 2]], want: &[[f64; 2]], tol: f64) -> R {
 }
 
 fn spectra(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-8);
+    let tol = cx.tol(1e-8, 1e-6);
     let which: BTreeSet<String> = cx.list("eigen_which").into_iter().collect();
     let rig = rig(cx)?;
     for e in problems(cx).filter(|e| e.symmetric) {
@@ -557,7 +557,7 @@ fn spectra(cx: &mut Ctx) -> R {
 }
 
 fn complex(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-8);
+    let tol = cx.tol(1e-8, 1e-6);
     let rig = rig(cx)?;
     for e in problems(cx).filter(|e| !e.symmetric) {
         // All of them: which one of a pair would be the smaller is open.
@@ -570,7 +570,7 @@ fn complex(cx: &mut Ctx) -> R {
 }
 
 fn target(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-8);
+    let tol = cx.tol(1e-8, 1e-6);
     let rig = rig(cx)?;
     for e in problems(cx).filter(|e| e.symmetric) {
         // Just beside a value in the middle, so that none are as near.
@@ -603,7 +603,7 @@ fn target(cx: &mut Ctx) -> R {
 
 /// A search between `setup` and `solve` leaves the factors of `setup`.
 fn between(cx: &mut Ctx, rig: &Rig) -> R {
-    let tol = cx.tol(1e-8);
+    let tol = cx.tol(1e-8, 1e-6);
     let mut pairs = problems(cx).filter(|e| e.symmetric);
     let Some(e) = pairs.next() else {
         return Ok(());

@@ -60,6 +60,10 @@ dt0 = 0.25
 [linalg.default]
 use = "fem.ref.direct@^1"
 
+[expect]
+# At most 6 in a load step: a tangent that is a little wrong still finds the answer, later.
+"newton.iterations" = { value = 3, atol = 3 }
+
 [expect.exact]
 u = { expr = ["0.1*t*sin(pi*x)*sin(pi*y)", "0.05*t*sin(pi*x)*sin(pi*y)"] }
 

@@ -1,10 +1,14 @@
 """Modules of this SDK in runs of the real kernel: needs ``fem`` on the PATH and the
 reference modules (FEM_BUILTIN_MODULES)."""
 
+import importlib.util
 import json
+import os
+import py_compile
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -46,10 +50,15 @@ params = { points = [[1.0, 1.0]] }
 class Project:
     def __init__(self, path: Path) -> None:
         self.path = path
+        # One folder for all tests, or each would compile numpy again.
+        self.env = {"PYTHONPYCACHEPREFIX": str(Path(tempfile.gettempdir()) / "fem-tests-pycache")}
 
     def fem(self, *args: str, ok: bool = True) -> str:
         command = ["fem", *args]
-        r = subprocess.run(command, cwd=self.path, capture_output=True, text=True, check=False)
+        env = {**os.environ, "HOME": str(self.path / "home"), **self.env}
+        r = subprocess.run(
+            command, cwd=self.path, env=env, capture_output=True, text=True, check=False
+        )
         said = r.stdout + r.stderr
         assert (r.returncode == 0) == ok, said
         return said
@@ -504,3 +513,116 @@ def test_states_of_an_integrator_are_the_kernels(project):
     edit(manifest, "[requires.services]\n", '[requires.services]\n"core.output.emit" = "^1"\n')
     edit(source, STEP, STEP + "    ctx.core.output.emit(t + 7.0, u)\n")
     assert "replaces the solve" in project.run(HEAT, "a", ok=False)
+
+
+EXAMPLES = Path(__file__).parents[1] / "examples"
+
+
+def conform(project: Project, example: str, only: str, *edits: tuple[str, str]) -> str:
+    """What one strict test says of an example of this SDK, which fails it after ``edits``."""
+    folder = project.path / example
+    shutil.copytree(EXAMPLES / example, folder)
+    args = ("conform", str(folder), "--level", "strict", "--only", only)
+    project.fem(*args)
+    for old, new in edits:
+        edit(folder / example / "__init__.py", old, new)
+    return project.fem(*args, ok=False)
+
+
+FORCE = "parts.append((1.0, b.core.assemble.force(t1)))"
+
+
+@pytest.mark.parametrize(
+    ("only", "old", "new"),
+    [
+        ("010", FORCE, FORCE.replace("1.0", "-1.0", 1)),
+        ("010", FORCE, FORCE.replace("1.0", "0.0", 1)),
+        ("010", 'for atom in meta["atoms"]]', 'for atom in meta["atoms"] if atom["order"] != 1]'),
+        ("011", "constraints.apply(u, t1)", "constraints.apply(u, t)"),
+    ],
+    ids=["flipped force", "no force", "no damping", "old boundary"],
+)
+def test_an_integrator_that_is_wrong_fails(project, only, old, new):
+    said = conform(project, "newmark", f"conform.time_integrator.{only}", (old, new))
+    assert "conformance." in said
+
+
+def test_a_load_that_grows_in_time_fails(project):
+    # At t = 0 it is not there (review 09, item 8).
+    line = 'return {"vectors": np.einsum("cq,cqsi,cqs->ci", w, B, sigma)}'
+    wrong = line.replace("sigma)}", 'sigma) + 1e6 * b.meta["time"]}')
+    said = conform(project, "standard_solid", "conform.formulation.003", (line, wrong))
+    assert "t = 0.37" in said
+
+
+MODES = '''
+
+@mod.eigen
+def eigen(ctx, call):
+    from scipy.linalg import eigh
+
+    n = call.nev
+    values, x = eigh(call.inputs.a.to_scipy().toarray(), call.inputs.b.to_scipy().toarray())
+    values, x = values[:n].astype(complex), x[:, :n].astype(complex)
+    done = n
+    HERE
+    result = pxf.EigenResult(
+        {"values": values, "vectors": x}, {"nev": n, "converged": done}, "1"
+    )
+    return {"result": result, "report": {"converged": done == n, "iterations": 1}}
+'''
+
+
+@pytest.mark.parametrize(
+    ("line", "strict", "words"),
+    [
+        ("pass", True, None),
+        ("done = 1", False, "linalg.eigen_not_converged"),
+        ("x[3, 1] = np.nan", False, "not a finite number"),
+        ("values[2] *= 1.01", False, None),
+        ("values[2] *= 1.01", True, "mode 3 of linalg.eigen"),
+    ],
+)
+def test_the_modes_of_a_solver_are_checked(project, line, strict, words):
+    # The kernel never looked (review 09, item 3).
+    pytest.importorskip("scipy")
+    source = project.module("linalg", "modes")
+    source.write_text(source.read_text() + "\nfrom fem_sdk import pxf\n" + MODES.replace("HERE", line))
+    manifest = source.parents[1] / "fem-module.toml"
+    edit(manifest, 'ops = ["solve"]', 'eigen_which = ["smallest"]\nops = ["solve", "eigen"]')
+    head = HEAT[: HEAT.index("[equations]")]
+    problem = head + """[eigen]
+a = "inner(grad(u), grad(v))*dx"
+b = "u*v*dx"
+nev = 3
+[[bc]]
+field = "u"
+on = "left"
+value = 0
+[linalg.default]
+use = "fem.ref.direct@^1"
+[linalg.eigen]
+use = "lab.modes@^0.1"
+"""
+    more = ("--validate", "strict") if strict else ()
+    said = project.run(problem, "modes", *more, ok=words is None)
+    assert words is None or words in said, said
+
+
+def test_a_changed_cache_does_not_run(project):
+    # Review 12-8: a compiled file in __pycache__, which the hash leaves out, ran in
+    # place of the pinned source.
+    source = project.module("time_integrator", "steps")
+    edit(source, STEP, STEP + '    ctx.log.info("from the source")\n')
+    text = source.read_text()
+    source.write_text(text.replace("from the source", "from the cache!"))
+    py_compile.compile(
+        str(source),
+        cfile=importlib.util.cache_from_source(str(source)),
+        invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
+    )
+    source.write_text(text)
+    del project.env["PYTHONPYCACHEPREFIX"]
+    said = project.run(HEAT, "a", "-v")
+    assert "from the source" in said and "from the cache" not in said
+    assert (project.path / "home/.fem/pycache").is_dir()

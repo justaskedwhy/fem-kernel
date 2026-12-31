@@ -520,6 +520,45 @@ fn neutral(v: &mut Value) {
     }
 }
 
+#[test]
+fn e20_layered_wall() {
+    example("E20_layered_wall");
+}
+
+#[test]
+fn e21_damped_slab() {
+    example("E21_damped_slab");
+}
+
+/// P2 displacements alone passed the only check of the example about locking
+/// (review 11, item 5).
+#[test]
+fn the_coarse_mesh_of_e3_tells_locking() {
+    let dir = tempfile::tempdir().unwrap();
+    copy_dir(&root().join("examples/E03_cooks_membrane"), dir.path());
+    let mixed = std::fs::read_to_string(dir.path().join("nearly_incompressible.toml")).unwrap();
+    let alone = mixed
+        .replace("- p*div(v)*dx", "+ lambda*div(u)*div(v)*dx")
+        .replace(
+            "-q*div(u)*dx - p*q/lambda*dx",
+            "p*q*dx + lambda*div(u)*q*dx",
+        );
+    std::fs::write(dir.path().join("nearly_incompressible.toml"), alone).unwrap();
+    let run = |file: &str| {
+        let o = Command::new(env!("CARGO_BIN_EXE_fem"))
+            .env("FEM_BUILTIN_MODULES", modules())
+            .args(["run", "--project"])
+            .arg(dir.path())
+            .arg(dir.path().join(file))
+            .output()
+            .unwrap();
+        (o.status.code(), text(&o))
+    };
+    assert_eq!(run("nearly_incompressible.toml").0, Some(0));
+    let (code, said) = run("nearly_incompressible_coarse.toml");
+    assert_eq!(code, Some(5), "{said}");
+}
+
 /// The plan of every example is the one in `snapshots/plans`: what runs, in
 /// which order, with which operators and settings.
 #[test]

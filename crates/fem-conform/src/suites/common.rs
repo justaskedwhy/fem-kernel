@@ -1,4 +1,4 @@
-//! The nine tests every module takes (D-116).
+//! The ten tests every module takes (D-116).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -12,8 +12,10 @@ use fem_schema::{ErrorObject, iface};
 use fem_units::Unit;
 use serde_json::{Map, Value, json};
 
-use crate::ctx::{Ctx, R, Record, Rig, Sample, contract, ensure, fail, innermost, is_leak, skip};
-use crate::{Level, Test, always};
+use crate::ctx::{
+    Case, Ctx, R, Record, Rig, Sample, contract, ensure, fail, innermost, is_leak, skip,
+};
+use crate::{Level, Test, always, problems};
 
 /// `conform.common.*`.
 pub const TESTS: &[Test] = &[
@@ -98,7 +100,57 @@ pub const TESTS: &[Test] = &[
         causes: "A service call was added without its line in the manifest.",
         run: services,
     },
+    Test {
+        id: "conform.common.010",
+        purpose: "The case's problem has its known answer",
+        level: Level::Strict,
+        needs: answer_here,
+        expects: codes::EXPECT_FAILED,
+        causes: "A result that keeps to the interface and is wrong; or [expect] in the problem of [[conformance.cases]] has the wrong value.",
+        run: answer,
+    },
 ];
+
+fn answer_here(cx: &Ctx) -> Result<(), String> {
+    match cx.module.module_type().as_str() {
+        ty @ ("postprocessor" | "monolithic" | "bc") => {
+            Err(format!("a test of the type {ty} does this"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The problem of a case with the module in its slot.
+fn own_problem(cx: &Ctx, case: &Case) -> R<Option<toml::Table>> {
+    if case.problem.is_none() {
+        return Ok(None);
+    }
+    let ty = cx.module.module_type();
+    let mut p = cx.problem(case)?;
+    if !p.contains_key("expect") {
+        return Ok(None);
+    }
+    if ty == "formulation" {
+        return Ok(Some(super::formulation::answering(cx, case, p)));
+    }
+    let op = if p.contains_key("eigen") {
+        "eigen"
+    } else {
+        "solve"
+    };
+    let module = cx.reference();
+    match problems::fill(&mut p, &ty, &module, &case.params, op) {
+        true => Ok(Some(p)),
+        false => contract(format!(
+            "[expect] in the problem of the case cannot be checked: the problem has no place for \
+             a module of type {ty}"
+        )),
+    }
+}
+
+fn answer(cx: &mut Ctx) -> R {
+    super::answers(cx, own_problem)
+}
 
 /// A program of tier T0 knows no protocol: it runs one operation, and its exit
 /// code says whether it could.

@@ -34,6 +34,7 @@ pub mod fit;
 pub mod formulation;
 pub mod handle;
 pub mod host;
+pub mod known;
 pub mod negotiate;
 pub mod plugs;
 pub mod record;
@@ -53,9 +54,10 @@ pub use host::{
     CallLog, CallOutput, CallSpec, Called, Host, HostConfig, Instance, InstanceId, KERNEL_API,
     Observer, TimeStep, UnitsCheck,
 };
+pub use known::{KNOWN_MODULES, KnownModules, Trust};
 pub use registry::{
     CONFORMANCE_SUITE, DiffLine, GivenModule, LOCK_FILE, LockState, MANIFEST_FILE, ModuleRecord,
-    ModulesLock, OpenModule, Origin, Registry, SearchPath, TofuIndex, UpdatePolicy, check_lock,
+    ModulesLock, OpenModule, Origin, Registry, SearchPath, UpdatePolicy, check_lock,
     check_module_id, diff, load_module, tree_files, tree_hash,
 };
 pub use services::{FnService, ObjTable, ServiceCtx, ServiceProvider, ServiceSet, ServiceTable};

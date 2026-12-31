@@ -41,11 +41,11 @@ const TESTS: &[Test] = &[
     },
     Test {
         id: "conform.quadrature.003",
-        purpose: "Every rule integrates all monomials up to its degree exactly",
+        purpose: "Every rule integrates all monomials up to its degree exactly, on quads and hexes with every exponent up to it",
         level: Level::Strict,
         needs: always,
         expects: codes::CONFORMANCE_ACCURACY,
-        causes: "The number of points is chosen for a lower degree, or digits are missing in a table of weights.",
+        causes: "The number of points is chosen for a lower degree, or for the total degree on a quad, a hex or along a wedge, where x^d y^d has to be exact too; or digits are missing in a table of weights.",
         run: exact,
     },
     super::perf("conform.quadrature.004"),
@@ -189,7 +189,7 @@ fn sum(r: &Rule, e: [i32; 3]) -> f64 {
 }
 
 fn weights(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-12);
+    let tol = cx.tol(1e-12, 1e-10);
     each(cx, &mut |_, cell, d, r| {
         let want = integral(cell, [0; 3]);
         let s: f64 = r.weights.iter().sum();
@@ -220,28 +220,51 @@ fn points(cx: &mut Ctx) -> R {
     })
 }
 
-fn exact(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-12);
-    each(cx, &mut |cx, cell, d, r| {
-        let n = i32::from(d);
-        let on = |axis: u8| if cell.dim > axis { n } else { 0 };
-        for i in 0..=n {
-            for j in 0..=on(1).min(n - i) {
-                for k in 0..=on(2).min(n - i - j) {
-                    let e = [i, j, k];
-                    let want = integral(cell, e);
-                    within(
-                        (sum(r, e) - want).abs() / integral(cell, [0; 3]),
-                        tol,
-                        || {
-                            format!(
-                                "x^{i} y^{j} z^{k} on {} with the rule for degree {d}",
-                                cell.name
-                            )
-                        },
-                    )?;
+/// The monomials that a rule for `degree` has to integrate. The basis of a
+/// quad has x^d y^d, so there every exponent goes up to the degree by itself,
+/// as along the axis of a wedge; on the others their sum does. Above 8 only
+/// the two highest of those exponents are taken: the lower ones follow.
+fn monomials(cell: &RefCell, degree: u8) -> Vec<[i32; 3]> {
+    let n = i32::from(degree);
+    let own = |axis: usize| match cell.shape() {
+        "quad" | "hex" => true,
+        "wedge" => axis == 2,
+        _ => false,
+    };
+    let exponents = |axis: usize| -> Vec<i32> {
+        match (axis < cell.dim as usize, own(axis)) {
+            (false, _) => vec![0],
+            (true, true) => (0..=n).filter(|e| *e <= 8 || *e + 1 >= n).collect(),
+            (true, false) => (0..=n).collect(),
+        }
+    };
+    let mut all = Vec::new();
+    for i in exponents(0) {
+        for j in exponents(1) {
+            for k in exponents(2) {
+                let e = [i, j, k];
+                let sum: i32 = (0..3).filter(|a| !own(*a)).map(|a| e[a]).sum();
+                if sum <= n {
+                    all.push(e);
                 }
             }
+        }
+    }
+    all
+}
+
+fn exact(cx: &mut Ctx) -> R {
+    let tol = cx.tol(1e-12, 1e-10);
+    each(cx, &mut |cx, cell, d, r| {
+        for e in monomials(cell, d) {
+            let off = (sum(r, e) - integral(cell, e)).abs() / integral(cell, [0; 3]);
+            within(off, tol, || {
+                let [i, j, k] = e;
+                format!(
+                    "x^{i} y^{j} z^{k} on {} with the rule for degree {d}",
+                    cell.name
+                )
+            })?;
         }
         if r.weights.iter().any(|w| *w < 0.0) {
             let w = format!(
@@ -252,4 +275,42 @@ fn exact(cx: &mut Ctx) -> R {
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Three points on the square that are exact for x^i y^j with i + j <= 2
+    /// but not for x^2 y^2 passed (review 07, item 5).
+    #[test]
+    fn a_quad_rule_is_asked_for_each_direction() {
+        let reg = RefCellRegistry::builtin();
+        let of = |name: &str, d: u8| {
+            let (id, _, _) = reg.resolve(name).unwrap();
+            monomials(reg.get(id), d)
+        };
+        assert!(of("quad", 2).contains(&[2, 2, 0]));
+        assert!(of("hex", 12).contains(&[12, 12, 12]));
+        assert!(of("wedge", 2).contains(&[1, 1, 2]));
+        assert!(!of("wedge", 2).contains(&[2, 1, 0]));
+        assert!(!of("tri", 2).contains(&[2, 1, 0]));
+        let a = (2.0f64 / 3.0).sqrt() / 2.0;
+        let points = (0..3).map(|k| {
+            let w = std::f64::consts::TAU * f64::from(k) / 3.0;
+            [0.5 + a * w.cos(), 0.5 + a * w.sin(), 0.0]
+        });
+        let r = Rule {
+            points: points.collect(),
+            weights: vec![1.0 / 3.0; 3],
+        };
+        let (id, _, _) = reg.resolve("quad").unwrap();
+        let off = |e| (sum(&r, e) - integral(reg.get(id), e)).abs();
+        assert!(
+            [[1, 0, 0], [2, 0, 0], [1, 1, 0], [0, 2, 0]]
+                .iter()
+                .all(|e| off(*e) < 1e-14)
+        );
+        assert!(off([2, 2, 0]) > 1e-3);
+    }
 }

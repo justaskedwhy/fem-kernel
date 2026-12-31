@@ -7,11 +7,13 @@ fem conform .                    # basic
 fem conform . --level strict
 ```
 
-runs the module with the real kernel, over its real tier. Nine tests are the same for every
+runs the module with the real kernel, over its real tier. Ten tests are the same for every
 module: does it answer, refuse what it does not know, give errors from the catalog, stop when
-asked, give back its memory, and give the same bytes twice. The others depend on the type:
+asked, give back its memory, give the same bytes twice, and find the known answer of the problem
+in its case. The others depend on the type:
 a quadrature rule must be exact up to its degree, a solver must find the known solutions, an
-integrator must show the order it claims.
+integrator must show the order it claims, also with a load and with boundary values that change in
+time.
 
 What a module does not claim is not tested: a test whose capability is not in the manifest is
 skipped, and says why with `-v`.
@@ -51,7 +53,7 @@ The tests need to know what to expect:
 
 ```toml
 [conformance.tolerances]
-"conform.mesher.007" = 1e-3        # curved cells: at most 100 times the usual one
+"conform.mesher.007" = 1e-3        # curved cells
 
 [[conformance.cases]]              # an integrator: its order with these params
 params = { order = 2 }
@@ -66,12 +68,19 @@ problem = "conformance/problem.toml"
 E04_stokes = "needs a matrix without zeros on the diagonal"
 ```
 
-Every case is tested on its own. For a formulation module, the weak form in `problem` is what
+A test takes a looser tolerance only up to a limit of its own: 0.5 for an order of convergence, for
+most others 100 times the usual one. `fem conform --explain` names the tests, and one that runs into
+its limit says so. The last line, `modules.lock` and an attestation count them: "strict, 2 tolerances
+loosened".
+
+Every case is tested on its own. When its `problem` has an `[expect]`, the strict tests run it with the
+module in its slot and check the answer. That works for every type; a problem that has no slot for
+the module is refused. For a formulation module, the weak form in `problem` is what
 its matrices and vectors are compared with, entry by entry. When the module computes one of the
 common equations, `form = "laplace"` instead of a problem compares it on triangles, quadrilaterals,
-tetrahedra and hexahedra; `mass`, `elasticity`, `advection`, `neo_hookean` and `fractional` are the
+tetrahedra and hexahedra; `mass`, `elasticity`, `advection`, `neo_hookean`, `fractional` and `load_in_time` are the
 others. [The manifest](manifest.md) lists
-all keys. A formulation with memory adds `qp_state` to its case; [its page](../types/formulation.md#its-conformance-case) shows how.
+all keys. A formulation with memory adds `qp_state` to its case, and `dt_name` when it uses the time step; [its page](../types/formulation.md#its-conformance-case) shows how.
 
 Tests of your own can run with them: `extra` in [`[tests]`](manifest.md#tests) names programs that
 `fem test --conformance` starts after the suite.

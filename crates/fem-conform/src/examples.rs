@@ -27,10 +27,10 @@ macro_rules! examples {
 examples! {
     "E01_poisson": "p1_quad.toml" "p2_quad.toml" "p2_tri.toml" "problem.toml";
     "E02_poisson_3d": "p2_tet.toml" "problem.toml";
-    "E03_cooks_membrane": "cook.geo" "cook.msh" "nearly_incompressible.toml" "problem.toml";
+    "E03_cooks_membrane": "cook.geo" "cook.msh" "cook_coarse.msh" "nearly_incompressible.toml" "nearly_incompressible_coarse.toml" "problem.toml";
     "E04_stokes": "problem.toml";
     "E06_heat": "bdf2.toml" "problem.toml";
-    "E07_elastic_wave": "central_difference.toml" "central_difference_rate.toml" "problem.toml";
+    "E07_elastic_wave": "central_difference.toml" "central_difference_mesh.toml" "central_difference_rate.toml" "problem.toml";
     "E08_advection_diffusion": "dg.toml" "dg_rate.toml" "problem.toml" "supg_rate.toml";
     "E09_nonlinear_diffusion": "p1.toml" "problem.toml";
     "E10_neo_hookean": "problem.toml";
@@ -41,6 +41,8 @@ examples! {
     "E16_sphere": "p2.toml" "problem.toml" "sphere.msh" "sphere_p2.msh";
     "E18_flux_and_robin": "problem.toml" "wall.toml";
     "E19_vibrating_cantilever": "problem.toml";
+    "E20_layered_wall": "problem.toml" "wall.geo" "wall.msh";
+    "E21_damped_slab": "central_difference.toml" "problem.toml";
 }
 
 /// The names of the standard examples: `E01_poisson`, ...

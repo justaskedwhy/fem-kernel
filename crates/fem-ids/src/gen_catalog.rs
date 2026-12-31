@@ -55,6 +55,8 @@ pub mod codes {
     pub const FORM_UNSUPPORTED: ErrorCode = ErrorCode("form.unsupported");
     /// T2 ABI too old or new
     pub const HOST_ABI_VERSION: ErrorCode = ErrorCode("host.abi_version");
+    /// The source of a module changed after its library was built
+    pub const HOST_BUILD_STALE: ErrorCode = ErrorCode("host.build_stale");
     /// A module changed a shared input; caught by the hash check where memory seals are not available
     pub const HOST_INPUT_MODIFIED: ErrorCode = ErrorCode("host.input_modified");
     /// Installed folder hash differs from modules.lock
@@ -69,6 +71,8 @@ pub mod codes {
     pub const HOST_NO_TIER: ErrorCode = ErrorCode("host.no_tier");
     /// Module has no passing conformance record in modules.lock; allowed only in dev mode
     pub const HOST_NOT_CONFORMANT: ErrorCode = ErrorCode("host.not_conformant");
+    /// The project brings a module that was neither tested nor accepted on this computer
+    pub const HOST_NOT_TRUSTED: ErrorCode = ErrorCode("host.not_trusted");
     /// Port connection type mismatch
     pub const HOST_PORT_TYPE: ErrorCode = ErrorCode("host.port_type");
     /// Port connection units mismatch
@@ -87,7 +91,7 @@ pub mod codes {
     pub const LINALG_EIGEN_NOT_CONVERGED: ErrorCode = ErrorCode("linalg.eigen_not_converged");
     /// Iterative linear solve hit its limit
     pub const LINALG_NOT_CONVERGED: ErrorCode = ErrorCode("linalg.not_converged");
-    /// With --validate strict: the solution of a linear solver does not solve the system
+    /// With --validate strict: the solution of a linear solver does not solve the system, or a mode not its eigenvalue problem
     pub const LINALG_RESIDUAL: ErrorCode = ErrorCode("linalg.residual");
     /// Matrix singular or factorization broke down
     pub const LINALG_SINGULAR: ErrorCode = ErrorCode("linalg.singular");
@@ -729,6 +733,23 @@ pub const ERRORS: &[CatalogEntry] = &[
         },
     },
     CatalogEntry {
+        code: codes::HOST_BUILD_STALE,
+        category: Some(Category::InvalidInput),
+        meaning: "The source of a module changed after its library was built",
+        from: "D-169",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "Files of an installed C++ module were edited, and the library that `fem modules add` built is still the old one",
+            ],
+            fix: "Run `fem modules build <id>`, which builds, pins and tests the module as it is now, or put the files back.",
+            before: "",
+            after: "",
+            related: &["host.lock_mismatch", "host.not_trusted"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
         code: codes::HOST_INPUT_MODIFIED,
         category: Some(Category::InvalidOutput),
         meaning: "A module changed a shared input; caught by the hash check where memory seals are not available",
@@ -844,6 +865,24 @@ pub const ERRORS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &["registry.unpinned", "host.lock_mismatch"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::HOST_NOT_TRUSTED,
+        category: Some(Category::InvalidInput),
+        meaning: "The project brings a module that was neither tested nor accepted on this computer",
+        from: "D-169",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "The project comes from somebody else, or from another computer of yours, with its modules/ and modules.lock",
+                "A module that was accepted here changed since then",
+            ],
+            fix: "Look where the modules are from: they are programs that run with your rights. Then accept them with `fem modules trust <id>`, or test them here with `fem conform <id>`. In a script that sets up a computer, run one of the two after the checkout.",
+            before: "",
+            after: "",
+            related: &["host.not_conformant", "host.lock_mismatch"],
             details: &[],
         },
     },
@@ -970,6 +1009,7 @@ pub const ERRORS: &[CatalogEntry] = &[
             causes: &[
                 "More eigenvalues asked for than the mesh can show",
                 "Eigenvalues that lie very close together",
+                "The solver gave a mode that is not a finite number",
             ],
             fix: "Ask for fewer in `nev` of [eigen], or raise the iterations of the solver.",
             before: "",
@@ -999,7 +1039,7 @@ pub const ERRORS: &[CatalogEntry] = &[
     CatalogEntry {
         code: codes::LINALG_RESIDUAL,
         category: Some(Category::InvalidOutput),
-        meaning: "With --validate strict: the solution of a linear solver does not solve the system",
+        meaning: "With --validate strict: the solution of a linear solver does not solve the system, or a mode not its eigenvalue problem",
         from: "D-137",
         level: Level::Error,
         explain: Explain {
@@ -2060,8 +2100,11 @@ pub const ERRORS: &[CatalogEntry] = &[
         from: "D-105",
         level: Level::Error,
         explain: Explain {
-            causes: &["The files of a module changed and its version did not"],
-            fix: "In the module: raise the version when you publish a change.",
+            causes: &[
+                "The files of a module changed and its version did not",
+                "Two modules have the same id and version",
+            ],
+            fix: "In the module: raise the version when you publish a change. While you work on a module, run it from its own folder with `--module-dir <folder> --dev` instead of adding it. The list of what was added is ~/.fem/known-modules, a line for each.",
             before: "",
             after: "",
             related: &["host.lock_mismatch"],

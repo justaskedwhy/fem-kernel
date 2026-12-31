@@ -318,7 +318,7 @@ fn hanging(cx: &mut Ctx) -> R {
 }
 
 fn volume(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-12);
+    let tol = cx.tol(1e-12, 1e-10);
     for t in turned(cx)? {
         let (a, b) = (Geo::new(&t.old)?, Geo::new(&t.new)?);
         let want = a.measure()?;
@@ -428,7 +428,7 @@ fn moved(
 }
 
 fn field(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-10);
+    let tol = cx.tol(1e-10, 1e-8);
     let all = turned(cx)?;
     let params = cx.cases[0].params.clone();
     let rig = cx.rig(&params)?;

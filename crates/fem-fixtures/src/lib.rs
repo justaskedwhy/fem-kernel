@@ -33,7 +33,7 @@ use fem_pxf::{PxfObject, Result, bin};
 use fem_shm::Allocator;
 
 /// Version of the pack (semver): the conformance reports record it.
-pub const VERSION: &str = "1.0.0";
+pub const VERSION: &str = "1.1.0";
 
 /// One mesh of the pack.
 #[derive(Copy, Clone, Debug)]

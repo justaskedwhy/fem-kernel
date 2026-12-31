@@ -1034,3 +1034,43 @@ fn a_mesh_far_from_the_origin_adapts_like_one_at_it() {
     };
     assert_eq!(solves("near", "0"), solves("far", "1000.1"));
 }
+
+/// `check = "warn"` said the first term that does not match and no other
+/// (review 09, item 9).
+#[test]
+fn every_term_with_a_wrong_unit_is_named() {
+    let p = Project::new();
+    let t = r#"schema = "fem.problem/1.0"
+[units]
+check = "warn"
+[geometry]
+shape = "rectangle"
+size = ["1 m", "1 m"]
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 2 }
+[fields.T]
+space = { degree = 1 }
+units = "K"
+[coefficients]
+k = "3 W*m^-1*K^-1"
+f = "10 W*m^-2"
+g = "5 s"
+h = "2 Pa"
+[equations]
+define = ["odd = k + g"]
+weak_form = '''
+k*inner(grad(T), grad(v))*dx = f*v*dx + g*v*ds("right") + h*v*ds("top")
+  + (T + g)*v*dx + odd*v*dx'''
+[[bc]]
+field = "T"
+on = "left"
+value = "300 K"
+[linalg.default]
+use = "fem.ref.direct@^1"
+"#;
+    let s = said(&p, "warn", t);
+    assert_eq!(s.matches("warning[units.mismatch]").count(), 5, "{s}");
+    // With "error" the first one is enough.
+    wrong(&p, &with(t, "check = \"warn\"\n", ""), &["1 error"]);
+}

@@ -332,7 +332,12 @@ fn slot(
                     return None;
                 }
                 if let Err(e) = host.admit(&rec) {
-                    d.object(&e, &format!("{name}.use"));
+                    // This one names every module of the project at once.
+                    let all = e.code.as_str() == codes::HOST_NOT_TRUSTED.as_str();
+                    let mut said = d.list.0.iter();
+                    if !(all && said.any(|x| x.code.as_str() == e.code.as_str())) {
+                        d.object(&e, &format!("{name}.use"));
+                    }
                 }
                 for e in host.services().check_requires(&rec) {
                     d.object(&e, &format!("{name}.use"));

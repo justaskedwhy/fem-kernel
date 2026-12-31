@@ -1450,6 +1450,19 @@ impl System {
         })
     }
 
+    /// The sum of each row of an operator at time 0; a constrained entry is
+    /// one. The rows count what couples a free dof with the constrained ones,
+    /// as HRZ does: an explicit scheme has no other place for the mass that
+    /// moves with a prescribed side.
+    pub fn row_sums(&self, ctx: &TaskCtx, op: &Op) -> Res<Vec<f64>> {
+        let ones = vec![1.0; self.n()];
+        let mut d = self.action(ctx, &[(1.0, op)], &ones, At::time(0.0))?;
+        for i in self.constrained()? {
+            d[i as usize] = 1.0;
+        }
+        Ok(d)
+    }
+
     /// `y = sum c_k op_k x`, unfolded, then folded (constrained entries 0).
     pub fn action(
         &self,

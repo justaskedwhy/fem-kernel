@@ -11,8 +11,14 @@ mod support;
 use support::{copy_dir, modules, root, text};
 
 fn fem(dir: &Path, args: &[&str]) -> Output {
+    fem_of(&dir.join("home"), dir, args)
+}
+
+/// `fem` of somebody with this home folder.
+fn fem_of(home: &Path, dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_fem"))
         .current_dir(dir)
+        .env("HOME", home)
         .env("FEM_BUILTIN_MODULES", modules())
         .args(args)
         .output()
@@ -151,6 +157,118 @@ fn installing_a_module_tests_it() {
     code(&run_e1(project, &[]), 0);
 }
 
+/// `passed = true` in a lock that comes with a project let its modules run
+/// (review 12-7): `fem check` of somebody else's project ran their program.
+#[test]
+fn a_project_from_elsewhere_asks_before_its_modules_run() {
+    let (there, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let project = project.path();
+    let src = third_party(there.path(), "direct", "");
+    let add = ["modules", "add", src.to_str().unwrap()];
+    code(&fem(project, &add), 0);
+    code(&run_e1(project, &[]), 0);
+
+    // The same folder on another computer.
+    let home = there.path().join("other");
+    let here = |args: &[&str]| fem_of(&home, project, args);
+    let solver = ["--set", "linalg.default.use=mylab.a.direct@^1"];
+    for what in ["check", "run"] {
+        let o = here(&[&[what, "problem.toml"][..], &solver].concat());
+        code(&o, 1);
+        let s = text(&o);
+        assert!(s.contains("host.not_trusted"), "{s}");
+        assert!(
+            s.contains("this project brings 1 module that has not run here: mylab.a.direct"),
+            "{s}"
+        );
+        assert!(s.contains("`fem modules trust mylab.a.direct`"), "{s}");
+    }
+    let s = text(&here(&["modules", "list"]));
+    assert!(s.contains("ok, not accepted on this computer"), "{s}");
+    let s = text(&here(&["modules", "info", "mylab.a.direct"]));
+    assert!(s.contains("not accepted on this computer"), "{s}");
+    // Who works on a module is not asked.
+    code(
+        &here(&[&["check", "problem.toml", "--dev"][..], &solver].concat()),
+        0,
+    );
+
+    let o = here(&["modules", "trust", "mylab.a.direct"]);
+    code(&o, 0);
+    assert!(
+        text(&o).contains("mylab.a.direct@1.0.0 may run"),
+        "{}",
+        text(&o)
+    );
+    code(&here(&[&["run", "problem.toml"][..], &solver].concat()), 0);
+    code(&here(&["modules", "trust", "mylab.a.nothing"]), 1);
+    code(&here(&["modules", "trust", "fem.ref.direct"]), 1);
+
+    // It is the content that was accepted, not the name.
+    std::fs::write(project.join("modules/mylab.a.direct/notes.txt"), "new").unwrap();
+    let lock = project.join("modules.lock");
+    let old = std::fs::read_to_string(&lock).unwrap();
+    let hash = |d: &Path| fem_host::tree_hash(d).unwrap().to_hex();
+    let new = old.replace(&hash(&src), &hash(&project.join("modules/mylab.a.direct")));
+    std::fs::write(&lock, new).unwrap();
+    let o = here(&[&["check", "problem.toml"][..], &solver].concat());
+    assert!(text(&o).contains("host.not_trusted"), "{}", text(&o));
+}
+
+/// Two modules with the same id and version went unnoticed (review 12-9).
+#[test]
+fn the_same_version_with_other_content_is_not_added() {
+    let there = tempfile::tempdir().unwrap();
+    let src = third_party(there.path(), "direct", "");
+    let home = there.path().join("home");
+    let project = |name: &str| {
+        let dir = there.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    };
+    let (a, b) = (project("a"), project("b"));
+    let add = ["modules", "add", src.to_str().unwrap()];
+    code(&fem_of(&home, &a, &add), 0);
+    code(&fem_of(&home, &b, &add), 0);
+    std::fs::remove_dir_all(b.join("modules")).unwrap();
+    std::fs::write(src.join("notes.txt"), "new").unwrap();
+    let o = fem_of(&home, &b, &add);
+    code(&o, 1);
+    let s = text(&o);
+    assert!(
+        s.contains("registry.version_reused") && s.contains("--module-dir"),
+        "{s}"
+    );
+    assert!(!b.join("modules/mylab.a.direct").exists());
+    // Its author names the folder it is written in.
+    let own = [&add[..], &["--module-dir", src.to_str().unwrap()]].concat();
+    code(&fem_of(&home, &b, &own), 0);
+}
+
+/// Loosened tolerances, one of them further than its test allows, said
+/// nothing in the summary or the lock (review 09-6).
+#[test]
+fn a_pass_says_how_many_tolerances_were_loosened() {
+    let (there, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let project = project.path();
+    let more =
+        "\n[conformance.tolerances]\n\"conform.linalg.002\" = 1e-7\n\"conform.linalg.005\" = 1.0\n";
+    let src = third_party(there.path(), "direct", more);
+    copy_dir(&src, &project.join("modules/mylab.a.direct"));
+    let o = fem(project, &["conform", "mylab.a.direct", "--level", "strict"]);
+    code(&o, 0);
+    let s = text(&o);
+    assert!(s.contains("passed strict, 2 tolerances loosened:"), "{s}");
+    assert!(
+        s.contains("modules.lock: strict, 2 tolerances loosened"),
+        "{s}"
+    );
+    assert!(s.contains("the most that this test allows"), "{s}");
+    let record = &lock(project)["conformance"];
+    assert_eq!(record["level"], "strict");
+    assert_eq!(record["loosened"], 2);
+}
+
 #[test]
 fn a_module_that_fails_has_an_exit_code_and_kept_calls() {
     let (there, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -203,7 +321,7 @@ fn fem_test_runs_what_the_ci_of_a_module_does() {
     let o = test("--examples");
     code(&o, 0);
     let s = text(&o);
-    assert!(s.contains("4 passed, 0 failed"), "{s}");
+    assert!(s.contains("7 passed, 0 failed"), "{s}");
     assert!(s.contains("skip E01_poisson/problem"), "{s}");
 
     // E7 measures the order that the manifest claims.
@@ -246,7 +364,7 @@ fn examples_that_show_nothing_are_no_pass() {
     });
     let s = text(&none);
     code(&none, 3);
-    assert!(s.contains("0 passed, 0 failed, 35 skipped"), "{s}");
+    assert!(s.contains("0 passed, 0 failed, 40 skipped"), "{s}");
     assert!(s.contains("no example ran, so nothing was tested"), "{s}");
     // It has no param `cell`, so its mesh is not the one of the example.
     let other = test(&|t| {

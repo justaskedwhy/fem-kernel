@@ -21,6 +21,7 @@ use crate::arbiter::ModuleArbiter;
 use crate::batch::{BatchExecutor, DEFAULT_MAX_ENTRIES};
 use crate::dev::{Stamp, Trace};
 use crate::handle::{CallbackReply, Callbacks, ModuleHandle, Request, T0Handle, T1Handle, Tier};
+use crate::known::KnownModules;
 use crate::record::{Answers, Asked, Kept, Recorder};
 use crate::registry::{
     GivenModule, LockState, ModuleRecord, ModulesLock, Origin, Registry, UpdatePolicy, check_lock,
@@ -64,6 +65,9 @@ pub struct HostConfig {
     /// The lock to admit modules against; `None` admits only built-ins
     /// (and anything in dev mode).
     pub lock: Option<ModulesLock>,
+    /// What may run on this computer (D-169): the lock comes with the
+    /// project, this list does not. The user's own at first.
+    pub known: KnownModules,
     /// `[modules] update`.
     pub update: UpdatePolicy,
     /// Nesting limit (D-098).
@@ -136,6 +140,7 @@ impl HostConfig {
             run_dir: run_dir.into(),
             dev: false,
             lock: None,
+            known: KnownModules::user(),
             update: UpdatePolicy::Locked,
             max_depth: DEFAULT_MAX_DEPTH,
             batch_max_entries: DEFAULT_MAX_ENTRIES,
@@ -836,9 +841,11 @@ impl Host {
         if rec.origin == Origin::Builtin {
             return Ok(());
         }
+        rec.check_build()?;
         let lock = self.cfg.lock.clone().unwrap_or_else(ModulesLock::empty);
         let state = check_lock(&lock, rec, self.cfg.update);
         let problem = match state {
+            Ok(LockState::Ok) if !self.cfg.known.trusts(rec) => self.not_known(&lock),
             Ok(LockState::Ok) => {
                 if let Some(old) = lock.outdated_suite(&rec.id) {
                     let m = format!(
@@ -886,6 +893,29 @@ impl Host {
         } else {
             Err(problem)
         }
+    }
+
+    /// What the project brings along that this computer has not seen: all of
+    /// it at once, since it is accepted at once.
+    fn not_known(&self, lock: &ModulesLock) -> ErrorObject {
+        let new = self.registry.modules().filter(|m| {
+            m.origin != Origin::Builtin
+                && !self.cfg.known.trusts(m)
+                && check_lock(lock, m, self.cfg.update) == Ok(LockState::Ok)
+        });
+        let ids: Vec<String> = new.map(|m| m.id.to_string()).collect();
+        let what = match ids.len() {
+            1 => "1 module that has".to_string(),
+            n => format!("{n} modules that have"),
+        };
+        let m = format!(
+            "this project brings {what} not run here: {}",
+            ids.join(", ")
+        );
+        ErrorObject::new(codes::HOST_NOT_TRUSTED, m).with_hint(format!(
+            "a module is a program that runs with your rights; if you trust where it is from, accept with `fem modules trust {}`",
+            ids.join(" ")
+        ))
     }
 
     // ------------------------------------------------------ lifecycle
@@ -1156,6 +1186,7 @@ impl Host {
         name: &str,
         want: Option<Tier>,
     ) -> Result<Box<dyn ModuleHandle>, ErrorObject> {
+        rec.check_build()?;
         let given = self.cfg.given.iter().find(|g| g.record.id == rec.id);
         if let Some(open) = given.and_then(|g| g.open.as_ref()) {
             return Ok(open());
@@ -1183,6 +1214,21 @@ impl Host {
                     if !path.exists() {
                         continue;
                     }
+                    // A link may lead out of the folder too.
+                    let real = |p: &Path| p.canonicalize().ok();
+                    let inside = match (real(&path), real(&rec.root)) {
+                        (Some(p), Some(r)) => p.starts_with(r),
+                        _ => true,
+                    };
+                    if !inside && rec.origin != Origin::Builtin {
+                        let m = format!(
+                            "{}: {lib} is a link to a file outside of the module's folder; the hash in modules.lock does not cover it",
+                            rec.label()
+                        );
+                        return Err(ErrorObject::new(codes::HOST_MANIFEST, m)
+                            .with_module(rec.id.as_str())
+                            .with_hint("copy the library into the folder"));
+                    }
                     let sym = d.symbol.as_deref().unwrap_or("fem_module_open_v1");
                     let t2 = T2Handle::load(rec.id.clone(), &path, sym)?;
                     return Ok(Box::new(t2.with_cancel(self.cfg.cancel.clone())));
@@ -1194,6 +1240,7 @@ impl Host {
                     let command = resolve_command(&rec.root, &d.command);
                     let mut env = vec![("FEM_MODULE_ROOT".into(), root.display().to_string())];
                     env.extend(python_path(&rec.root, &d.command));
+                    env.extend(python_cache());
                     if tier == Tier::T1 {
                         let grace =
                             cap_secs(rec, "cancel_grace_s").unwrap_or(self.cfg.cancel_grace);
@@ -2346,6 +2393,17 @@ fn python_path(root: &Path, cmd: &[String]) -> Option<(String, String)> {
         .chain(std::env::split_paths(&old).filter(|p| !p.as_os_str().is_empty()));
     let joined = std::env::join_paths(dirs).ok()?;
     Some(("PYTHONPATH".into(), joined.into_string().ok()?))
+}
+
+/// Where Python keeps what it compiled. In the module's folder a changed
+/// `__pycache__` would run in place of the source that the lock pins.
+fn python_cache() -> Option<(String, String)> {
+    let name = "PYTHONPYCACHEPREFIX";
+    if std::env::var_os(name).is_some_and(|v| !v.is_empty()) {
+        return None;
+    }
+    let dir = crate::registry::home_dir()?.join(".fem").join("pycache");
+    Some((name.into(), dir.into_os_string().into_string().ok()?))
 }
 
 fn cb_objects(objects: &Arc<Mutex<ObjTable>>, id: &str) -> Option<Arc<PxfObject>> {

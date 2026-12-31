@@ -1,4 +1,4 @@
-//! The tests: nine for every module, one file per module type, and the
+//! The tests: ten for every module, one file per module type, and the
 //! hooks and services a module provides.
 
 pub mod bc;
@@ -20,9 +20,10 @@ pub mod time_integrator;
 pub mod writer;
 
 use fem_ids::codes;
+use toml::Table;
 
 use crate::Test;
-use crate::ctx::{Ctx, R, fail};
+use crate::ctx::{Case, Ctx, R, contract, fail, skip};
 
 /// The tests of a module type and the calls its common tests look at.
 #[derive(Clone, Copy, Debug)]
@@ -107,6 +108,29 @@ pub(crate) fn expected(o: &fem_exec::Outcome) -> R<bool> {
     match bad.is_empty() {
         true => Ok(!o.expect.is_empty()),
         false => fail(codes::EXPECT_FAILED, bad.join("; ")),
+    }
+}
+
+/// Runs the problem that `make` gives for each case, and checks its
+/// `[expect]`; skips when no case has one.
+pub(crate) fn answers(cx: &mut Ctx, make: fn(&Ctx, &Case) -> R<Option<Table>>) -> R {
+    let mut any = false;
+    for case in cx.cases.clone() {
+        let Some(p) = make(cx, &case)? else { continue };
+        if p.get("expect")
+            .and_then(toml::Value::as_table)
+            .is_none_or(Table::is_empty)
+        {
+            continue;
+        }
+        if !expected(&cx.run(&p)?)? {
+            return contract("the run measured nothing for the [expect] of the case's problem");
+        }
+        any = true;
+    }
+    match any {
+        true => Ok(()),
+        false => skip("no case has a problem with [expect]"),
     }
 }
 

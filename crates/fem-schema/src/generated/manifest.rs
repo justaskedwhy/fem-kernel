@@ -129,6 +129,20 @@ pub struct ConformanceCase {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub a_stable: ::std::option::Option<bool>,
+    #[doc = "For formulations: the time step that the tests give as block.meta dt, in the unit of time of the problem (default 0.1)"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub dt: ::std::option::Option<f64>,
+    #[doc = "For formulations: the name of that time step in the weak form of the case and in qp_state, e.g. \"step\". A module that uses dt needs it"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub dt_name: ::std::option::Option<ConformanceCaseDtName>,
     #[doc = "For formulations, in the place of a problem: the form of the common test problems that the module computes, which it is then compared with on several cells and orders"]
     #[serde(
         default,
@@ -160,9 +174,67 @@ pub struct ConformanceCase {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub problem: ::std::option::Option<::std::string::String>,
-    #[doc = "For formulations: field = its new value as an expression of the unknowns and the old values, e.g. \"alpha + u*u\""]
+    #[doc = "For formulations: field = its new value as an expression of the unknowns, the old values and the time step (dt_name), e.g. \"alpha + u*u\""]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub qp_state: ::std::collections::HashMap<::std::string::String, ::std::string::String>,
+}
+#[doc = "For formulations: the name of that time step in the weak form of the case and in qp_state, e.g. \"step\". A module that uses dt needs it"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct ConformanceCaseDtName(::std::string::String);
+impl ::std::ops::Deref for ConformanceCaseDtName {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<ConformanceCaseDtName> for ::std::string::String {
+    fn from(value: ConformanceCaseDtName) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for ConformanceCaseDtName {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[A-Za-z_][A-Za-z0-9_]*$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[A-Za-z_][A-Za-z0-9_]*$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ConformanceCaseDtName {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for ConformanceCaseDtName {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for ConformanceCaseDtName {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ConformanceCaseDtName {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "For formulations, in the place of a problem: the form of the common test problems that the module computes, which it is then compared with on several cells and orders"]
 #[derive(
@@ -190,6 +262,8 @@ pub enum ConformanceCaseForm {
     NeoHookean,
     #[serde(rename = "fractional")]
     Fractional,
+    #[serde(rename = "load_in_time")]
+    LoadInTime,
 }
 impl ::std::convert::TryFrom<&str> for ConformanceCaseForm {
     type Error = self::error::ConversionError;
@@ -214,6 +288,7 @@ impl ::std::fmt::Display for ConformanceCaseForm {
             Self::Advection => f.write_str("advection"),
             Self::NeoHookean => f.write_str("neo_hookean"),
             Self::Fractional => f.write_str("fractional"),
+            Self::LoadInTime => f.write_str("load_in_time"),
         }
     }
 }
@@ -227,6 +302,7 @@ impl ::std::str::FromStr for ConformanceCaseForm {
             "advection" => Ok(Self::Advection),
             "neo_hookean" => Ok(Self::NeoHookean),
             "fractional" => Ok(Self::Fractional),
+            "load_in_time" => Ok(Self::LoadInTime),
             _ => Err("invalid value".into()),
         }
     }
@@ -477,7 +553,7 @@ pub struct ManifestConformance {
     #[doc = "Standard example = why the module does not claim to solve it; `fem test --examples` skips it. A folder such as E04_stokes, or one problem file such as E03_cooks_membrane/problem"]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub not_for: ::std::collections::HashMap<::std::string::String, ManifestConformanceNotForValue>,
-    #[doc = "Test id = its tolerance, when the method cannot meet the default; at most 100 times the default"]
+    #[doc = "Test id = its tolerance, when the method cannot meet the default. Each test has the most that it allows (0.5 for an order); the summary and modules.lock count the loosened ones"]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub tolerances: ::std::collections::HashMap<::std::string::String, f64>,
 }

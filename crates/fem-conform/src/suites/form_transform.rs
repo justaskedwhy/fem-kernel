@@ -144,16 +144,20 @@ fn checks(cx: &mut Ctx) -> R {
 }
 
 fn preserved(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-12);
+    let tol = cx.tol(1e-12, 1e-10);
     each(cx, "form_transform", |cx, name, p, rig| {
         let kernel = cx.reference_rig(p)?;
         let u = state(kernel.engine.system()?.n());
-        same(
-            &assemble(rig, 0.0, &u)?,
-            &assemble(&kernel, 0.0, &u)?,
-            tol,
-            name,
-        )
+        for t in [0.0, 0.37] {
+            let what = format!("{name} at t = {t}");
+            same(
+                &assemble(rig, t, &u)?,
+                &assemble(&kernel, t, &u)?,
+                tol,
+                &what,
+            )?;
+        }
+        Ok(())
     })
 }
 
