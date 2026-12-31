@@ -152,6 +152,12 @@ pub(crate) fn set_pre_exec(cmd: &mut tokio::process::Command, sock: RawFd) {
     }
 }
 
+/// Sends SIGKILL to every process of a group.
+pub(crate) fn kill_group(id: i32) {
+    // SAFETY: plain system call on a number. A group that is gone is ESRCH.
+    unsafe { libc::kill(-id, libc::SIGKILL) };
+}
+
 /// Wraps descriptor 3 as the module's control socket (module side).
 ///
 /// # Safety

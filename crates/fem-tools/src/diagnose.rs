@@ -14,6 +14,9 @@ use crate::tools::{Res, read_json};
 
 /// How many lines of the log to show.
 const LOG_LINES: usize = 8;
+/// The share of its budget from which the memory is the likely cause when a
+/// run was killed.
+const NEAR: f64 = 0.7;
 /// How many failures to show in full.
 const ERRORS: usize = 5;
 
@@ -124,6 +127,9 @@ pub fn diagnose(run: &Path) -> Res<Diagnosis> {
         !said.into_iter().any(|m| l.contains(&first(m)))
     });
     expectations(run, list("expect"), &mut d);
+    if d.status == "interrupted" {
+        go_on(run, &mut d);
+    }
     if d.failures.is_empty() && !d.warnings.is_empty() {
         d.next.push("read the warnings: fem explain <code> says more on each; [diagnostics] allow = [\"<code>\"] is for those that are fine".into());
     }
@@ -157,6 +163,28 @@ fn unfinished(run: &Path, d: &mut Diagnosis) -> Res<()> {
             d.summary = format!("the run still goes on: it is {held}");
             return Ok(());
         }
+        // Far from the limit it was something else.
+        Some(false) if mib("held") < NEAR * mib("budget") => {
+            d.summary = "the run was killed, or crashed, before it could write its report".into();
+            let who = match text(&left, "library") {
+                "" => "no module ran inside the kernel then".to_string(),
+                m => format!("{m} was at work, whose library runs inside the kernel: a crash in it takes the run down"),
+            };
+            d.failures = vec![vec![format!("the run was last seen {held}"), who]];
+            d.causes = vec![
+                "A module of tier T2, which runs inside the kernel, crashed and took it down".into(),
+                "It was killed by hand or by a batch system".into(),
+                "Another program needed the memory of this machine (`dmesg | grep -i oom` shows this on Linux)".into(),
+            ];
+            d.next = vec!["the last lines of the log above say in which stage it was".into()];
+            if let m @ [_, ..] = text(&left, "library").as_bytes() {
+                let id = String::from_utf8_lossy(m);
+                let id = id.split('@').next().unwrap_or_default();
+                d.next.push(format!("test the module on its own: fem conform {id}"));
+            }
+            go_on(run, d);
+            return Ok(());
+        }
         Some(false) => {
             d.summary = "the run was killed before it could write its report: probably out of memory".into();
             d.failures = vec![vec![
@@ -176,13 +204,15 @@ fn unfinished(run: &Path, d: &mut Diagnosis) -> Res<()> {
             .into(),
         "the last lines of the log above say in which stage it was".into(),
     ];
-    if run.join("checkpoints").is_dir() {
-        d.next.push(format!(
-            "go on from the last checkpoint: fem run <problem> --resume {}",
-            run.display()
-        ));
-    }
+    go_on(run, d);
     Ok(())
+}
+
+/// The command to go on, where there is something to go on from.
+fn go_on(run: &Path, d: &mut Diagnosis) {
+    if let Some(c) = fem_host::checkpoints::resume_command(run) {
+        d.next.push(format!("go on from the last checkpoint: {c}"));
+    }
 }
 
 /// Whether the process still runs.

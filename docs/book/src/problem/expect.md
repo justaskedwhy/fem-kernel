@@ -22,6 +22,10 @@ exit code 5 when something is off, so an example is also a test.
 | `energy.drift` | how much the energy changes over a run, relative to its start |
 | `eigen.value[k]`, `error.eigen` | an eigenvalue, and the largest relative error of those in `[expect.exact]` |
 
+`energy.drift` is for problems without a load and without damping, such as a free vibration: only there
+does the energy stay the same. It needs a start that has some energy; one at rest is refused. After `--resume` it
+is still measured from the very start.
+
 `max` and `min` look at the points where the field has its unknowns, which are the mesh nodes and, with
 quadratic elements, points in between. A peak between them is missed. For an element whose unknowns are
 not values at points, they look at the points of a quadrature rule instead.

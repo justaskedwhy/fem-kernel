@@ -68,12 +68,26 @@ develop.
 
 | | |
 |---|---|
-| `in.<port>()`, `in.<param>()` | the inputs. Read-only, and valid during the call only |
+| `in.<port>()`, `in.<param>()` | the inputs. Read-only, and valid during the call only; `.copy()` gives one to keep |
 | `out.<port>()` | memory to fill; `out.<port>(object)` takes an object that you made |
 | `ctx.core().<object>.<verb>(...)` | the kernel's [services](../reference/services.md) |
 | `ctx.batch(...)` | several services in one message |
 | `ctx.check_cancel()` | for long loops: throws when the user stops the run. Nothing else can stop a T2 module |
 | `throw fem::Error(fem::codes::linalg::singular, "...")` | what went wrong, with a [code](../reference/errors.md) |
+
+Three rules about memory and threads:
+
+- An input, or the result of a service, ends with its call. `matrix_ = in.matrix()` does not copy it, and
+  reading `matrix_` in a later call throws `module.ended_input`. Write `matrix_ = in.matrix().copy()`. A `std::span` or a view
+  that you keep cannot be checked.
+- An output belongs to the kernel once the call has returned. Writing to it later ends a T1 module; for a T2 module,
+  `--dev` and `--validate strict` find it at its next call (`host.output_modified`).
+- Only the thread that runs the call may ask the kernel for something: `ctx.alloc`, `ctx.log`, `ctx.core()`, `ctx.batch`.
+  Threads of your own, OpenMP's too, compute only. In T2 the call fails with `host.wrong_thread` otherwise.
+  `ctx.check_cancel()` is safe from any thread.
+
+A `Debug` build checks the indices of views: `K(c, i, j)` with a wrong one throws `pxf.index_range`, "index 3 on
+axis 1, which has 2 entries". Other builds do not check.
 
 What a T1 or T2 module keeps in its members is gone when a run goes on from a checkpoint. Override
 `json checkpoint(fem::Ctx&)`, which returns what to keep, and `void restore(fem::Ctx&, const json&)`,

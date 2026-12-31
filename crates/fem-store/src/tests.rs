@@ -129,6 +129,35 @@ fn reservations_fail_early_and_return_bytes() {
     );
 }
 
+/// Bytes that fit before spilling starts.
+fn room(s: &Store) -> u64 {
+    s.budget().spill_at() - s.budget().used()
+}
+
+/// [10-1]: spilling started at the limit, where the run is stopped.
+#[test]
+fn spilling_starts_well_below_the_limit() {
+    with_ctx(1, |ctx| {
+        let (_d, mut s) = store(100_000);
+        let ids: Vec<_> = (0..9)
+            .map(|i| {
+                let v = vector(&s, &vec![i as f64; 1000]);
+                s.put(v, Owner::Kernel("mesh")).unwrap()
+            })
+            .collect();
+        assert_eq!(s.budget().used(), 72_000);
+        // 80 % would be in use; it goes below 70 %.
+        s.make_room(ctx, 8_000).unwrap();
+        assert_eq!(s.budget().used(), 56_000);
+        let on_disk = |i: &&fem_ids::ObjectId| s.info(**i).unwrap().residence != Residence::Ram;
+        assert_eq!(ids.iter().filter(on_disk).count(), 2);
+        // What cannot go to disk may fill the budget to its limit.
+        let _held: Vec<_> = ids.iter().map(|i| s.get(ctx, *i).unwrap()).collect();
+        s.make_room(ctx, 40_000).unwrap();
+        assert!(s.make_room(ctx, 50_000).is_err());
+    });
+}
+
 #[test]
 fn spill_and_reload_keep_the_hash_and_follow_next_use() {
     with_ctx(2, |ctx| {
@@ -145,7 +174,7 @@ fn spill_and_reload_keep_the_hash_and_follow_next_use() {
         s.hint_next_use(ids[2], Some(StageTick(1)));
         // ids[3] has no known next use: it goes first, then the furthest.
         s.set_tick(StageTick(1));
-        let free = s.budget().free();
+        let free = room(&s);
         s.make_room(ctx, free + 10_000).unwrap();
         assert!(matches!(
             s.info(ids[3]).unwrap().residence,
@@ -185,7 +214,7 @@ fn without_a_known_next_use_the_least_recently_used_goes_first() {
         let v = vector(&s, &vec![1.0; 1000]);
         s.put(v, Owner::Kernel("mesh")).unwrap(); // ids[1] again
         let gone = |s: &mut Store| {
-            let free = s.budget().free();
+            let free = room(s);
             s.make_room(ctx, free + 1).unwrap();
             let on_disk = |i: &fem_ids::ObjectId| s.info(*i).unwrap().residence != Residence::Ram;
             ids.iter().filter(|i| on_disk(i)).count()
@@ -355,7 +384,7 @@ fn combine_run(cores: usize, mode: SumMode) -> (Vec<f64>, Vec<f64>) {
             entries.push(e);
         }
         // Spill the older chunks: reads come back from disk.
-        let free = s.budget().free();
+        let free = room(&s);
         s.make_room(ctx, free + 1).ok();
         let w: Vec<f64> = (0..20).map(|k| 1.0 / (1.0 + k as f64)).collect();
         let a = s.history_combine(ctx, h, &w, mode).unwrap();
@@ -560,7 +589,8 @@ fn checkpoint_restore_round_trip() {
             .as_mut_slice::<f64>()
             .unwrap()[0] = 3.5;
         let ck = d.path().join("ck1");
-        s.checkpoint(ctx, &ck, &[a], &[h]).unwrap();
+        // Twice the same object: two parts of the state that are equal.
+        s.checkpoint(ctx, &ck, &[a, a], &[h]).unwrap();
         let w = vec![0.5, 0.25, 0.125];
         let want = vals(s.history_combine(ctx, h, &w, SumMode::Kahan).unwrap());
 

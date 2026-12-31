@@ -65,6 +65,8 @@ std::pair<std::string, std::size_t> Link::alloc(std::size_t bytes) {
     return {r.at("segment").get<std::string>(), r.value("offset", std::size_t{0})};
 }
 
+void Link::hand_over(const std::string&) {}
+
 void Link::cancel() {
     const std::scoped_lock g(stop_lock_);
     stop_.request_stop();
@@ -90,9 +92,6 @@ void service_failed(json error) {
 
 // ----------------------------------------------------------------- wire
 
-namespace {
-
-/// Splits `shm://<segment>/<offset>`.
 std::pair<std::string, std::size_t> parse_ref(const std::string& ref) {
     const auto slash = ref.rfind('/');
     if (ref.starts_with("shm://") && slash > 6 && slash + 1 < ref.size() &&
@@ -100,6 +99,8 @@ std::pair<std::string, std::size_t> parse_ref(const std::string& ref) {
         return {ref.substr(6, slash - 6), std::stoull(ref.substr(slash + 1))};
     throw Error(codes::pxf::bad_ref, "\"" + ref + "\" is not shm://<segment>/<offset>");
 }
+
+namespace {
 
 std::size_t padded(std::size_t n) { return (n + alignment - 1) / alignment * alignment; }
 
@@ -120,6 +121,7 @@ Object Wire::object(const json& header, std::string ref, json info) const {
                 throw Error(codes::shm::bad_view, path + ": " + std::to_string(a.nbytes()) + " bytes at " +
                                                       std::to_string(offset) + " lie outside segment " + name +
                                                       " of " + std::to_string(s.size) + " bytes");
+            a.ended_ = ended_;
             units_[a.data()] = std::move(unit);
             o.arrays_.emplace(path, std::move(a));
         }
@@ -138,7 +140,15 @@ std::optional<Object> Wire::answer(const json& r) const {
     return object(r["header"], r.value("ref", ""), std::move(info));
 }
 
+void Wire::end_call() {
+    units_.clear();
+    *ended_ = true;
+    ended_ = std::make_shared<bool>(false);
+}
+
 json Wire::put(const Object& o) {
+    // Its name may be that of another object by now.
+    for (const auto& [_, a] : o.arrays_) a.check_life();
     if (!o.ref_.empty()) return {{"ref", o.ref_}};
     if (o.header_.is_object()) return {{"type", o.type_}, {"header", o.header_}};
     o.check();

@@ -5,7 +5,7 @@
 //! Methods: `initialize`, `echo` (returns params), `sum` (adds up the f64s
 //! of a shared segment), `ask` (calls the kernel's `core.test.double` and
 //! returns its answer), `spam` (prints a lot to stdout and stderr), `crash`
-//! (exits with code 3), `hang` (never answers), `fd_count`, `shutdown`.
+//! (exits with code 3), `odd_output`, `start_other`, `deaf`, `hang` (never answers), `fd_count`, `shutdown`.
 
 #![allow(unsafe_code)]
 
@@ -139,6 +139,31 @@ fn main() {
                         }
                         out.flush().unwrap();
                         Ok(json!({"done": true}))
+                    }
+                    // One line that is not UTF-8, one without an end for long.
+                    "odd_output" => {
+                        let mut err = std::io::stderr().lock();
+                        err.write_all(b"L\xe4nge = 3\n").unwrap();
+                        err.write_all(&vec![b'.'; 1 << 20]).unwrap();
+                        err.write_all(b"\nafter\n").unwrap();
+                        Ok(json!({}))
+                    }
+                    // A program that outlives the call and the module.
+                    "start_other" => {
+                        let c = std::process::Command::new("sleep").arg("300").spawn();
+                        #[allow(clippy::zombie_processes)]
+                        let pid = c.unwrap().id();
+                        Ok(json!({"pid": pid}))
+                    }
+                    // Answers, and then reads nothing for a while.
+                    "deaf" => {
+                        let ms = params["ms"].as_u64().unwrap();
+                        c.send(&Message::Response {
+                            id,
+                            result: Ok(json!({})),
+                        });
+                        std::thread::sleep(std::time::Duration::from_millis(ms));
+                        continue;
                     }
                     "crash" => {
                         eprintln!("about to crash");

@@ -96,6 +96,11 @@ void check_range(const std::string& path, std::span<const T> v, std::size_t limi
 
 }  // namespace
 
+void detail::bad_index(long long i, std::size_t axis, std::size_t extent) {
+    throw Error(codes::pxf::index_range, "index " + std::to_string(i) + " on axis " + std::to_string(axis) + ", which has " +
+                                             std::to_string(extent) + (extent == 1 ? " entry" : " entries"));
+}
+
 std::string_view name(DType d) noexcept { return dtypes[static_cast<std::size_t>(d)].name; }
 std::size_t size_of(DType d) noexcept { return dtypes[static_cast<std::size_t>(d)].size; }
 
@@ -111,6 +116,12 @@ std::size_t Array::size() const noexcept {
     std::size_t n = 1;
     for (auto s : shape_) n *= s;
     return n;
+}
+
+void Array::ended() {
+    throw Error(codes::module::ended_input,
+                "this input ended with the call it came from: its memory belongs to the kernel")
+        .hint("keep a copy for later calls, with .copy()");
 }
 
 void Array::check_size(std::size_t n) const {
@@ -131,6 +142,7 @@ void Array::check_rank(std::size_t n) const {
 }
 
 Array Array::copy() const {
+    check_life();
     // new[] of max_align_t, so that any element type is aligned.
     const std::size_t n = (nbytes() + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t);
     auto keep = std::shared_ptr<std::max_align_t[]>(new std::max_align_t[n > 0 ? n : 1]);
@@ -138,6 +150,7 @@ Array Array::copy() const {
     Array a = *this;
     a.data_ = reinterpret_cast<const std::byte*>(keep.get());
     a.keep_ = std::move(keep);
+    a.ended_.reset();
     return a;
 }
 

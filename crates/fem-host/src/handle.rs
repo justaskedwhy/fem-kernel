@@ -441,17 +441,20 @@ impl ModuleHandle for T1Handle {
             if let Some(pid) = p.pid() {
                 let _ = std::fs::write(format!("/proc/{pid}/clear_refs"), "5");
             }
-            for s in &share {
-                if let Err(e) = p.share(s).await {
-                    return (Err(transport_error(module, &e)), true);
-                }
-            }
             let mut bridge = T1Bridge { cb: &mut *cb };
-            let call = p.call(req.method, Value::Object(params), req.deadline, &mut bridge);
+            let params = Value::Object(params);
+            let call = p.call_with(&share, req.method, params, req.deadline, &mut bridge);
             let stopped = match unless_interrupted(&self.ctrl_c, call).await {
                 Some(Ok(Ok(v))) => return (Ok(v), true),
                 Some(Ok(Err(e))) => return (Err(module_error(module, &e)), true),
                 Some(Err(e @ TransportError::Timeout { .. })) => transport_error(module, &e),
+                // Nothing went wrong with the process: a segment that cannot
+                // be shared, a message that is too large.
+                Some(Err(
+                    e @ (TransportError::FdPass(_) | TransportError::FrameTooLarge { .. }),
+                )) if !p.is_waiting() => {
+                    return (Err(transport_error(module, &e)), true);
+                }
                 Some(Err(e)) => return (Err(transport_error(module, &e)), false),
                 None => interrupted_error(module, req.method),
             };

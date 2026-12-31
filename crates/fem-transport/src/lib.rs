@@ -15,7 +15,8 @@
 //! run log, tagged with its id, and never interfere with the protocol.
 //!
 //! The module finds its socket at descriptor 3 (`FEM_SOCKET_FD=3`) and its
-//! core grant in `FEM_THREADS`.
+//! core grant in `FEM_THREADS`. Each module leads a process group of its own,
+//! and the whole group ends with it.
 
 // This crate is one of the two places where `unsafe` code is allowed (D-019):
 // descriptor passing and the child-process setup, all in `fdpass`.
@@ -24,13 +25,15 @@
 mod error;
 pub mod fdpass;
 pub mod frame;
+mod group;
 mod message;
 mod process;
 pub mod t0;
 
 pub use error::{Result, TransportError};
+pub use group::end_all;
 pub use message::{Id, Message, RpcError};
-pub use process::{Handler, ModuleProcess, NoServices, Reply, STDERR_TAIL, SpawnSpec};
+pub use process::{Handler, MAX_LINE, ModuleProcess, NoServices, Reply, STDERR_TAIL, SpawnSpec};
 pub use t0::{T0Call, T0Output};
 
 #[cfg(test)]

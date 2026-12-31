@@ -292,6 +292,7 @@
       "matrices": 1011136,
       "mesh": 17796,
       "nnz": 63196,
+      "outputs": 0,
       "per_kept_step": null,
       "points": 0,
       "program": 15728640,

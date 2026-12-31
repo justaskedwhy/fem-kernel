@@ -77,6 +77,10 @@ struct Shared {
     ended: Condvar,
 }
 
+/// The node that runs, its stage, and the module whose library is at work in
+/// this process.
+type Seen = (String, &'static str, Option<String>);
+
 #[derive(Default)]
 struct State {
     /// The node that runs, and its stage.
@@ -87,7 +91,7 @@ struct State {
     /// What they held at the last look.
     held: u64,
     /// When [`RUNNING`] was written, and what it said.
-    noted: Option<(Instant, (String, &'static str), u64)>,
+    noted: Option<(Instant, Seen, u64)>,
     /// Heap of the kernel's process at the last look, and how much of it
     /// came while a library was at work.
     heap: u64,
@@ -265,19 +269,20 @@ impl Shared {
     /// kills it: nothing can be written then.
     fn note(&self, st: &mut State) {
         // Once a second is enough where nothing changes.
-        let (at, held) = (&st.at, st.held);
+        let (node, stage) = st.at.clone();
+        let (at, held) = ((node, stage, self.run.host.activity().library()), st.held);
         let same = st.noted.as_ref().is_some_and(|(t, a, h)| {
-            t.elapsed() < SAY_AGAIN && a == at && held.abs_diff(*h) < held / 10
+            t.elapsed() < SAY_AGAIN && *a == at && held.abs_diff(*h) < held / 10
         });
         if same {
             return;
         }
         let v = json!({
             "pid": std::process::id(), "node": at.0, "stage": at.1,
-            "held": held, "budget": self.run.budget.limit(),
+            "held": held, "budget": self.run.budget.limit(), "library": at.2,
         });
         let _ = self.run.folder.write(RUNNING, v.to_string().as_bytes());
-        st.noted = Some((Instant::now(), at.clone(), held));
+        st.noted = Some((Instant::now(), at, held));
     }
 
     fn say(&self, st: &State, held: &Held, code: fem_ids::ErrorCode, verb: &str) -> ErrorObject {

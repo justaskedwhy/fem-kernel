@@ -25,6 +25,8 @@ use fem_shm::Allocator;
 use serde_json::Value;
 use tokio::process::Command;
 
+use crate::group::Group;
+use crate::process::{Tail, capture, join_logs};
 use crate::{Result, TransportError};
 
 /// One T0 call.
@@ -114,7 +116,12 @@ pub async fn run(call: &T0Call, alloc: &Allocator) -> Result<T0Output> {
         code: None,
         stderr: vec!["empty command".into()],
     })?;
-    let out = Command::new(program)
+    let spawn_err = |e: std::io::Error| TransportError::Spawn {
+        module: call.module.clone(),
+        command: argv.clone(),
+        msg: e.to_string(),
+    };
+    let mut child = Command::new(program)
         .args(args)
         .current_dir(&call.dir)
         .envs(call.env.iter().map(|(k, v)| (k, v)))
@@ -122,27 +129,29 @@ pub async fn run(call: &T0Call, alloc: &Allocator) -> Result<T0Output> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .output()
-        .await
-        .map_err(|e| TransportError::Spawn {
-            module: call.module.clone(),
-            command: argv.clone(),
-            msg: e.to_string(),
-        })?;
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        tracing::info!(target: "module", stream = "stdout", "{line}");
+        .process_group(0)
+        .spawn()
+        .map_err(spawn_err)?;
+    // Ends what the module started, also when the call is given up.
+    let mut group = Group::of(child.id());
+    let tail = Tail::default();
+    let mut logs = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        logs.push(capture(call.module.clone(), "stdout", out, None));
     }
-    let stderr_text = String::from_utf8_lossy(&out.stderr);
-    for line in stderr_text.lines() {
-        tracing::info!(target: "module", stream = "stderr", "{line}");
+    if let Some(err) = child.stderr.take() {
+        let tail = Some(tail.clone());
+        logs.push(capture(call.module.clone(), "stderr", err, tail));
     }
-    if !out.status.success() {
-        let lines: Vec<String> = stderr_text.lines().map(str::to_string).collect();
-        let start = lines.len().saturating_sub(crate::process::STDERR_TAIL);
+    let status = child.wait().await.map_err(spawn_err)?;
+    group.end();
+    join_logs(&mut logs).await;
+    if !status.success() {
+        let tail = tail.lock().unwrap_or_else(|p| p.into_inner());
         return Err(TransportError::T0Failed {
             command: argv,
-            code: out.status.code(),
-            stderr: lines[start..].to_vec(),
+            code: status.code(),
+            stderr: tail.iter().cloned().collect(),
         });
     }
     let mut outputs = Vec::new();

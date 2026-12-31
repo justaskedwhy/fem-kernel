@@ -120,7 +120,7 @@ void free_result(void*, fem_result* r) {
 void close(void* state) {
     auto* me = static_cast<Instance*>(state);
     try {
-        me->session.module().shutdown(me->session.ctx());
+        me->session.shutdown();
     } catch (...) {  // nobody is left to tell
     }
     delete me;

@@ -37,6 +37,13 @@ def address(a: np.ndarray) -> int:
     return int(a.__array_interface__["data"][0])
 
 
+def root(a: np.ndarray) -> np.ndarray:
+    """The array that ``a`` and all views of it hold."""
+    while isinstance(a.base, np.ndarray):
+        a = a.base
+    return a
+
+
 class Segment:
     """One mapped piece of kernel memory."""
 
@@ -86,7 +93,9 @@ class Segment:
         if size == 0:
             a = np.empty(shape, dt)
         else:
-            a = np.ndarray(shape, dt, buffer=self._mem, offset=offset)
+            # Unlike np.ndarray(buffer=...), this holds the memory: it cannot be
+            # unmapped under an array that is still used.
+            a = np.frombuffer(self._mem, dt, size // dt.itemsize, offset).reshape(shape)
         if not writeable:
             a.flags.writeable = False
         return a

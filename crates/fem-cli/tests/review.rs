@@ -1074,3 +1074,354 @@ use = "fem.ref.direct@^1"
     // With "error" the first one is enough.
     wrong(&p, &with(t, "check = \"warn\"\n", ""), &["1 error"]);
 }
+
+/// Heat in a square; `u` grows from 0. One output a step.
+const WARMING: &str = r#"schema = "fem.problem/1.0"
+[units]
+system = "nondimensional"
+[geometry]
+shape = "square"
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = 4 }
+[fields.u]
+space = { degree = 1 }
+[equations]
+weak_form = 'dt(u)*v*dx + inner(grad(u), grad(v))*dx = v*dx'
+[initial.u]
+value = 0
+[time]
+end = 1
+dt0 = 0.05
+[time_integrator]
+use = "fem.ref.bdf@^1"
+[output]
+times = { every = 0.05 }
+[linalg.default]
+use = "fem.ref.direct@^1"
+[[bc]]
+field = "u"
+on = "left"
+value = 0
+"#;
+
+const EVERY_TWO: &str = "[checkpoint]\nevery = { every_steps = 2 }\n";
+
+fn folder(p: &Project, run: &str) -> std::path::PathBuf {
+    p.path().join("runs").join(run)
+}
+
+fn json_of(p: &Project, run: &str, file: &str) -> Value {
+    let f = folder(p, run).join(file);
+    serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap()
+}
+
+/// Every output of `u` in a run.
+fn outputs(p: &Project, run: &str) -> Vec<(String, Vec<f64>)> {
+    let path = folder(p, run).join("results.h5");
+    let a = fem_shm::Allocator::new(std::sync::Arc::new(fem_shm::NoopHook));
+    let names = fem_pxf::hdf5::names(&path).unwrap();
+    let read = |n: String| {
+        let o = fem_pxf::hdf5::read_named(&path, Some(&n), &a).unwrap();
+        (n, o.array("values").unwrap().to_vec().unwrap())
+    };
+    let own = names
+        .into_iter()
+        .filter(|n| n.starts_with("u_") && !n.contains("nodes"));
+    own.map(read).collect()
+}
+
+/// H1: what a run had at its last checkpoint outlives a kill, and the run
+/// that goes on from it has all outputs.
+#[test]
+fn a_killed_run_keeps_its_results_up_to_the_checkpoint() {
+    let p = Project::new();
+    let long = with(WARMING, "end = 1\n", "end = 5000\n");
+    let long = with(&long, "every = 0.05 }", "every = 0.05 }") + EVERY_TWO;
+    file(&p, "a.toml", &long);
+    let mut c = p.command(&["run", "a.toml", "--dev", "--out", "a"]);
+    let mut run = c.stdout(std::process::Stdio::null()).spawn().unwrap();
+    let last = || fem_host::checkpoints::last_checkpoint(&folder(&p, "a"));
+    let t0 = std::time::Instant::now();
+    while last().is_none_or(|(_, l)| l["step"].as_u64() < Some(10)) {
+        assert!(t0.elapsed().as_secs() < 60, "no checkpoint came");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    run.kill().unwrap();
+    run.wait().unwrap();
+    let step = last().unwrap().1["step"].as_u64().unwrap();
+    let kept = outputs(&p, "a").len() as u64;
+    assert!(kept > step, "{kept} outputs of {step} steps");
+    // No run.json: diagnose has the command to go on.
+    let said = p.cli(&["diagnose", "runs/a"]);
+    has(&said, &["fem run a.toml --dev --resume runs/a"]);
+    assert!(!said.contains("probably out of memory"), "{said}");
+
+    // Not to 5000 this time: the end is free to change.
+    let end = (step + 5) as f64 * 0.05;
+    let short = with(&long, "end = 5000", &format!("end = {end}"));
+    let said = said_by(&p, "b", &short, &["--resume", "a"]);
+    has(&said, &["run ok"]);
+    let (old, new) = (outputs(&p, "a"), outputs(&p, "b"));
+    assert_eq!(new.len() as u64, step + 6);
+    assert_eq!(old[..=step as usize], new[..=step as usize]);
+    let whole = with(&short, EVERY_TWO, "");
+    p.run("whole", &whole);
+    let whole = outputs(&p, "whole");
+    let near = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-12);
+    for ((n, a), (m, b)) in new.iter().zip(&whole) {
+        assert_eq!(n, m);
+        assert!(near(a, b), "{n}");
+    }
+}
+
+fn said_by(p: &Project, name: &str, problem: &str, args: &[&str]) -> String {
+    let o = p.fem(name, problem, args);
+    assert!(o.status.success(), "{name}:\n{}", text(&o));
+    text(&o)
+}
+
+/// Ends with an error; what it said.
+fn refused(p: &Project, name: &str, problem: &str, args: &[&str]) -> (Option<i32>, String) {
+    let o = p.fem(name, problem, args);
+    assert!(!o.status.success(), "{name} ran:\n{}", text(&o));
+    (o.status.code(), text(&o))
+}
+
+/// H4
+#[test]
+fn a_field_cannot_take_the_name_of_values_at_the_nodes() {
+    let p = Project::new();
+    let two = SQUARE.replace(
+        "[coefficients]",
+        "[fields.u_nodes]\nspace = { degree = 1 }\n[coefficients]",
+    );
+    let two = with(&two, "= f*v*dx'", "+ u_nodes*v_u_nodes*dx = f*v*dx'");
+    wrong(&p, &two, &["the name u_nodes is taken", "another name"]);
+}
+
+/// H5: the size of the log and of run.json does not follow the steps.
+#[test]
+fn a_long_run_has_a_short_log() {
+    let p = Project::new();
+    let run = |name: &str, end: &str, args: &[&str]| {
+        file(&p, "a.toml", &with(WARMING, "end = 1\n", end));
+        let mut all = vec!["run", "a.toml", "--out", name];
+        all.extend(args);
+        p.cli(&all);
+        let size = |f: &str| folder(&p, name).join(f).metadata().unwrap().len();
+        (size("log.jsonl"), json_of(&p, name, "run.json"))
+    };
+    let short = run("short", "end = 5\n", &[]);
+    let long = run("long", "end = 20\n", &[]);
+    let all = run("all", "end = 20\n", &["--keep-intermediates", "-v"]);
+    assert!(long.0 < 2 * short.0, "{} and {} bytes", long.0, short.0);
+    assert!(all.0 > 20 * long.0, "{} and {} bytes", all.0, long.0);
+    let calls = |r: &Value| r["calls"].as_array().unwrap().len() as u64;
+    assert_eq!(calls(&long.1), 100);
+    assert!(calls(&all.1) > 800);
+    let left = long.1["calls_left_out"].as_u64().unwrap();
+    assert_eq!(left + 100, calls(&all.1));
+    let sum = |k: &str| {
+        let m = long.1["module_calls"].as_array().unwrap();
+        m.iter().map(|m| m[k].as_u64().unwrap()).sum::<u64>()
+    };
+    assert_eq!(sum("calls") + sum("services"), left + 100);
+    let said = p.cli(&["report", "runs/long"]);
+    has(&said, &[&format!("calls    {}", left + 100)]);
+}
+
+/// H6, H7: what may change between a run and the one that goes on from it.
+#[test]
+fn only_the_same_problem_goes_on() {
+    let p = Project::new();
+    let on_table = with(WARMING, "= v*dx'", "= g*v*dx'")
+        + "[coefficients]\ng = { file = \"g.h5\", dataset = \"a\", units = \"1\" }\n"
+        + EVERY_TWO;
+    numbers(&p, "g.h5", &[1.0; 25]);
+    let first = p.fem("a", &on_table, &[]);
+    assert!(first.status.success(), "{}", text(&first));
+    has(&p.cli(&["report", "runs/a"]), &["inputs   g.h5 "]);
+
+    // Another value: refused by name, with what it was.
+    let other = with(&on_table, "dt0 = 0.05", "dt0 = 0.1");
+    for from in [&["--resume", "a"][..], &["--resume"]] {
+        let name = format!("b{}", from.len());
+        // The problem file keeps its name in this project.
+        std::fs::write(p.path().join("a.toml"), &other).unwrap();
+        let mut c = p.command(&["run", "a.toml", "--dev", "--out", &name]);
+        let o = c.args(from).output().unwrap();
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        has(
+            &text(&o),
+            &["resume.problem_changed", "time.dt0 was 0.05, is 0.1"],
+        );
+    }
+    // A comment, the output, the checkpoints and a later end are fine.
+    let free = with(&on_table, "end = 1\n", "end = 1.5\n");
+    let free = with(&free, "every = 0.05 }", "every = 0.25 }");
+    let free = with(&free, "every_steps = 2", "every_steps = 3") + "# more\n";
+    said_by(&p, "c", &free, &["--resume", "a"]);
+    let r = json_of(&p, "c", "run.json");
+    let t = |o: &Value| o["t"].as_f64().unwrap();
+    let ts: Vec<f64> = r["outputs"].as_array().unwrap().iter().map(t).collect();
+    assert!((ts.last().unwrap() - 1.5).abs() < 1e-12);
+    let after = ts.iter().filter(|t| **t > 1.0 + 1e-9).count();
+    assert_eq!(after, 2, "{ts:?}");
+    // An end before the checkpoint.
+    let early = with(&on_table, "end = 1\n", "end = 0.5\n");
+    let (_, said) = refused(&p, "d", &early, &["--resume", "a"]);
+    has(
+        &said,
+        &[
+            "time.end = 0.5 is before the last checkpoint",
+            "give an end after",
+        ],
+    );
+    // A file with other values.
+    numbers(&p, "g.h5", &[2.0; 25]);
+    let (code, said) = refused(&p, "e", &on_table, &["--resume", "a"]);
+    assert_eq!(code, Some(1));
+    has(
+        &said,
+        &["resume.problem_changed", "g.h5 has changed since that run"],
+    );
+}
+
+/// H8: two parts of the state that are equal are one object in the
+/// checkpoint.
+#[test]
+fn a_structure_at_rest_goes_on() {
+    let p = Project::new();
+    let rest = with(WARMING, "dt(u)*v*dx", "dt2(u)*v*dx");
+    let rest = with(&rest, "= v*dx'", "= max(0, t - 0.5)*v*dx'");
+    let rest = with(&rest, "value = 0\n[time]", "value = 0\nrate = 0\n[time]");
+    let rest = with(&rest, "fem.ref.bdf@^1\"", "fem.ref.newmark@^1\"") + EVERY_TWO + "keep = 50\n";
+    p.run("a", &rest);
+    let cps = folder(&p, "a").join("checkpoints");
+    for e in std::fs::read_dir(&cps).unwrap().flatten() {
+        if e.file_name().to_string_lossy().as_ref() > "step_000004" {
+            std::fs::remove_dir_all(e.path()).unwrap();
+        }
+    }
+    said_by(&p, "b", &rest, &["--resume", "a"]);
+    assert_eq!(outputs(&p, "a"), outputs(&p, "b"));
+}
+
+/// H7: a checkpoint that never comes, and the energy at the start.
+#[test]
+fn a_checkpoint_after_the_end_warns() {
+    let p = Project::new();
+    let o = p.check(&(WARMING.to_string() + "[checkpoint]\nevery = 100\n"));
+    assert!(o.status.success(), "{}", text(&o));
+    has(
+        &text(&o),
+        &[
+            "checkpoint.never_due",
+            "every = 100 is longer than the whole run",
+            "every_steps = 100",
+        ],
+    );
+}
+
+const DRIFT: &str = "[expect]\n\"energy.drift\" = { value = 0, atol = 0.5 }\n\"newton.iterations\" = { value = 1, atol = 1 }\n";
+
+#[test]
+fn the_energy_is_that_of_the_very_start() {
+    let p = Project::new();
+    let free = with(WARMING, "dt(u)*v*dx", "dt2(u)*v*dx");
+    let free = with(&free, "= v*dx'", "= 0'");
+    let free = with(&free, "fem.ref.bdf@^1\"", "fem.ref.newmark@^1\"") + EVERY_TWO;
+    let drift = &DRIFT[..DRIFT.find("\"newton").unwrap()];
+    // At rest there is no energy to compare with.
+    let still = with(&free, "value = 0\n[time]", "value = 0\nrate = 0\n[time]") + drift;
+    let (code, said) = refused(&p, "still", &still, &[]);
+    assert_eq!(code, Some(1), "{said}");
+    has(
+        &said,
+        &["the energy at the start is 0", "without load or damping"],
+    );
+    // A damped scheme: its loss counts from the first start.
+    let lossy = with(
+        &free,
+        "newmark@^1\"",
+        "newmark@^1\"\nparams = { gamma = 0.9 }",
+    );
+    let moving = with(
+        &lossy,
+        "value = 0\n[time]",
+        "value = { expr = \"x\" }\nrate = 0\n[time]",
+    ) + drift;
+    let of = |r: &str| {
+        json_of(&p, r, "report.json")["stats"]["energy_drift"]
+            .as_f64()
+            .unwrap()
+    };
+    p.fem("a", &moving, &[]);
+    p.fem("b", &moving, &["--resume", "a"]);
+    assert!(of("a") > 1e-3, "{}", of("a"));
+    assert!(
+        (of("a") - of("b")).abs() < 1e-9,
+        "{} and {}",
+        of("a"),
+        of("b")
+    );
+}
+
+/// H15: the memory is named first only when it was nearly full.
+#[test]
+fn a_crash_far_from_the_budget_is_not_out_of_memory() {
+    let p = Project::new();
+    p.run("a", WARMING);
+    let killed = folder(&p, "killed");
+    std::fs::create_dir(&killed).unwrap();
+    std::fs::copy(folder(&p, "a").join("log.jsonl"), killed.join("log.jsonl")).unwrap();
+    let left = r#"{"pid": 4194305, "node": "step", "stage": "solve", "held": 6291456, "budget": 4294967296, "library": "mylab.fast@1.0.0"}"#;
+    std::fs::write(killed.join("running.json"), left).unwrap();
+    let said = p.cli(&["diagnose", "runs/killed"]);
+    has(
+        &said,
+        &[
+            "last seen in \"step\", with 6 MiB",
+            "mylab.fast@1.0.0 was at work",
+            "fem conform mylab.fast",
+        ],
+    );
+    assert!(!said.contains("probably out of memory"), "{said}");
+    // It has no checkpoint: no command that would fail.
+    assert!(!said.contains("--resume"), "{said}");
+}
+
+/// H17: who stops a run twice is not told that a module failed. H7: and how
+/// to go on after stopping it once.
+#[test]
+fn a_hard_stop_is_not_the_fault_of_a_module() {
+    let p = Project::new();
+    let long = with(WARMING, "end = 1\n", "end = 5000\n");
+    let long = with(&long, "cells = 4", "cells = 60");
+    file(&p, "a.toml", &(long + EVERY_TWO));
+    for (name, times) in [("once", 1), ("twice", 2)] {
+        let mut c = p.command(&["run", "a.toml", "--dev", "--out", name]);
+        let c = c.stdout(std::process::Stdio::piped());
+        let run = c.stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let t0 = std::time::Instant::now();
+        while fem_host::checkpoints::last_checkpoint(&folder(&p, name)).is_none() {
+            assert!(t0.elapsed().as_secs() < 60, "no checkpoint came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        for _ in 0..times {
+            let pid = run.id().to_string();
+            let mut kill = std::process::Command::new("kill");
+            assert!(kill.args(["-INT", &pid]).status().unwrap().success());
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        let o = run.wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(130), "{}", text(&o));
+        let r = json_of(&p, name, "run.json");
+        assert_eq!(r["status"], "interrupted");
+        assert_eq!(r["errors"].as_array().unwrap().len(), 0, "{}", r["errors"]);
+        let (c, dir) = ("fem run a.toml --dev --resume ", format!("runs/{name}\n"));
+        has(&text(&o), &[c, &dir]);
+        has(&p.cli(&["diagnose", dir.trim()]), &[&format!("{c}{dir}")]);
+    }
+}

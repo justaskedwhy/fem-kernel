@@ -605,7 +605,7 @@ impl Store {
         }
         cands.sort();
         for (serial, id, ci) in cands {
-            if self.budget.fits(bytes) {
+            if self.budget.excess(bytes) == 0 {
                 break;
             }
             let path = self

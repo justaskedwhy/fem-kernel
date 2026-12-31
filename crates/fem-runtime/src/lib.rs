@@ -35,12 +35,14 @@
 mod budget;
 mod config;
 mod io;
+mod panics;
 mod pool;
 mod reduce;
 mod task;
 
 pub use config::{Affinity, DEFAULT_CHUNK, Determinism, RuntimeConfig};
 pub use io::{IoHandle, IoTask};
+pub use panics::{panic_text, quiet_panics};
 pub use task::{TaskCtx, TaskError, TaskHandle, TaskMode, TaskSpec};
 
 use std::sync::Arc;

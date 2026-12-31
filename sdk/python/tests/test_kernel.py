@@ -631,3 +631,57 @@ def test_a_changed_cache_does_not_run(project):
     said = project.run(HEAT, "a", "-v")
     assert "from the source" in said and "from the cache" not in said
     assert (project.path / "home/.fem/pycache").is_dir()
+
+
+#: The step keeps something of the call without a copy.
+KEEPS = "    return accept(dt_taken=dt, dt_next=call.dt)"
+
+
+def test_an_array_kept_after_the_call_does_not_crash(project):
+    # Review 03-1: signal 11, because the memory was unmapped under the array.
+    source = project.module("time_integrator", "steps")
+    edit(source, STEP, "    seen = float(sum(a.sum() for a in ctx.state.values()))\n" + STEP)
+    edit(
+        source,
+        KEEPS,
+        '    ctx.state["u"] = u\n    ctx.state["f"] = ctx.core.assemble.force(t).values\n'
+        '    ctx.log.info(f"seen {seen}")\n' + KEEPS,
+    )
+    said = project.run(HEAT, "a", "-v")
+    assert said.count("seen ") == 6, said
+    for kept in ("input state/values", "the result of core.assemble.force"):
+        assert f"{kept} is still used after the call" in said, said
+
+
+def test_an_output_cannot_be_written_later(project):
+    # Review 12-1: the module went on writing, and the results changed with "run ok".
+    source = project.module("time_integrator", "steps")
+    edit(source, STEP, '    if "old" in ctx.state:\n        ctx.state["old"][-1] = 7.0\n' + STEP)
+    edit(source, KEEPS, '    ctx.state["old"] = call.out.u_new\n' + KEEPS)
+    assert "assignment destination is read-only" in project.run(HEAT, "a", ok=False)
+
+
+def test_an_output_that_changes_later_ends_the_run(project):
+    # The same through a view made before, which stays writable. The mesher has no next
+    # call, so the end of the run finds it.
+    source = project.module("mesher", "grid")
+    edit(
+        source,
+        "    points = np.column_stack([x0 + x.ravel(), y0 + y.ravel()])\n",
+        """    points = ctx.alloc((len(x.ravel()), 3), units=unit)
+    points[:, 0], points[:, 1] = x0 + x.ravel(), y0 + y.ravel()
+    z = points[:, 2]
+
+    def late():
+        while True:
+            __import__("time").sleep(0.001)
+            z[0] += 1e-12
+
+    __import__("threading").Thread(target=late, daemon=True).start()
+""",
+    )
+    problem = HEAT.replace("fem.ref.box_mesher@^1", "lab.grid@^0.1")
+    problem = problem.replace("lab.steps@^0.1", "fem.ref.bdf@^1")
+    said = project.run(problem, "a", ok=False)
+    assert "host.output_modified" in said, said
+    assert "changed the output mesh of generate after it had returned it" in said, said

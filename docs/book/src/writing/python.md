@@ -44,6 +44,11 @@ def solve(ctx, call):
 | `ctx.batch()` | several services in one message |
 | `ctx.check_cancel()` | for long loops: raises when the user stops the run |
 
+An input and the result of a service show memory of the kernel. Keep a copy, `np.array(x)`, in `ctx.state`: `--dev`
+warns of an array that is still used after its call. An output belongs to the kernel once the function has
+returned. Writing to it later is an error, "assignment destination is read-only"; through a view
+that you made before, such as `call.out.u_new[1:]`, only `--dev` and `--validate strict` find it (`host.output_modified`).
+
 The page of each [module type](../types/index.md) lists its operations with their inputs and
 outputs, and shows the code that `fem new` writes.
 

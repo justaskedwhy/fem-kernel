@@ -29,6 +29,8 @@ pub mod abi;
 pub mod activity;
 pub mod arbiter;
 pub mod batch;
+pub mod calls;
+pub mod checkpoints;
 pub mod dev;
 pub mod fit;
 pub mod formulation;
@@ -46,13 +48,15 @@ pub mod usage;
 pub use abi::{ABI_VERSION, T2Handle};
 pub use arbiter::ModuleArbiter;
 pub use batch::{BatchExecutor, EntryResult};
+pub use calls::{CallLog, ModuleTotal};
+pub use fem_transport::end_all as end_all_modules;
 pub use handle::{
     CallbackReply, Callbacks, ModuleHandle, NoCallbacks, Request, Response, T0Handle, T1Handle,
     Tier, list_item,
 };
 pub use host::{
-    CallLog, CallOutput, CallSpec, Called, Host, HostConfig, Instance, InstanceId, KERNEL_API,
-    Observer, TimeStep, UnitsCheck,
+    CallOutput, CallSpec, Called, Host, HostConfig, Instance, InstanceId, KERNEL_API, Observer,
+    TimeStep, UnitsCheck,
 };
 pub use known::{KNOWN_MODULES, KnownModules, Trust};
 pub use registry::{

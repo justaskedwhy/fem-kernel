@@ -26,6 +26,7 @@ from .interfaces import BY_TYPE, Interface
 from .interfaces._base import Operation, Port
 from .msg import manifest as manifest_types
 from .msg._base import StepResult
+from .shm import root
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -337,6 +338,7 @@ class Session:
         self.ctx.metrics = {}
         logs.current_call = params.get("call")
         call = Call(self.ctx, op, params)
+        self.ctx.wire.begin()
         try:
             result = self._result(op, call, fn(self.ctx, call))
         finally:
@@ -353,7 +355,10 @@ class Session:
         for port, made in call.inputs._made.items():
             for o in made if isinstance(made, list) else [made]:
                 if isinstance(o, pxf.PxfObject):
-                    views += [(f"{port}/{p}", weakref.ref(a)) for p, a in o.arrays.items()]
+                    views += [
+                        (f"input {port}/{p}", weakref.ref(root(a))) for p, a in o.arrays.items()
+                    ]
+        views += self.ctx.wire.given
         made = o = None
         call.inputs._made.clear()
         call.out._values.clear()
@@ -362,7 +367,7 @@ class Session:
         for path, r in views:
             if r() is not None:
                 self.ctx.log.warning(
-                    "input %s is still used after the call; keep a copy, np.array(x), "
+                    "%s is still used after the call; keep a copy, np.array(x), "
                     "because its memory is the kernel's",
                     path,
                 )
@@ -420,6 +425,7 @@ class Session:
             if status == "rejected" or (p.list and p.name != "state_new"):
                 continue
             raise FemError(codes.host.port_type, f"{op.name} returned no {p.name}")
+        self.ctx.wire.hand_over(outputs)
         result["outputs"] = outputs
         if self.ctx.metrics:
             result["metrics"] = pxf._json(self.ctx.metrics)

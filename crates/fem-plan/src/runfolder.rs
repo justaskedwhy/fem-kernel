@@ -72,6 +72,17 @@ fn stamp() -> String {
     format!("{y:04}{mo:02}{d:02}T{h:02}{mi:02}{s:02}Z")
 }
 
+/// The error for a file that could not be written: with its path, and what
+/// to do when the disk is full.
+pub fn cannot_write(path: &Path, why: &str) -> ErrorObject {
+    let m = format!("cannot write {}: {why}", path.display());
+    let e = ErrorObject::new(codes::PXF_IO, m);
+    if !why.contains("No space left") && !why.contains("quota") {
+        return e;
+    }
+    e.with_hint("make room on that disk; `runs` may also be a link to a folder on another one")
+}
+
 impl RunFolder {
     /// Creates `<runs>/<name>` (`--out NAME`) or `<runs>/<timestamp>_<hash>`.
     /// An existing folder is never reused: a timestamped name gets a
@@ -143,16 +154,44 @@ impl RunFolder {
         self.path("log.jsonl")
     }
 
-    /// Writes a file, reporting failures as errors.
+    /// Writes a file, reporting failures as errors. It appears all at once,
+    /// under another name until it is complete: a run that is killed, or a
+    /// full disk, leaves the old file or none, never half of one.
     pub fn write(&self, name: &str, bytes: &[u8]) -> Result<(), ErrorObject> {
         let p = self.path(name);
-        std::fs::write(&p, bytes)
-            .map_err(|e| ErrorObject::new(codes::PXF_IO, format!("{}: {e}", p.display())))
+        let new = self.path(&format!(".{name}.new"));
+        std::fs::write(&new, bytes)
+            .and_then(|()| std::fs::rename(&new, &p))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&new);
+                cannot_write(&p, &e.to_string())
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_file_is_replaced_all_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = super::RunFolder {
+            root: dir.path().into(),
+            id: "x".into(),
+        };
+        folder.write("run.json", b"old").unwrap();
+        folder.write("run.json", b"new").unwrap();
+        let all = std::fs::read_dir(dir.path()).unwrap();
+        let all: Vec<_> = all.map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(all, ["run.json"]);
+        assert_eq!(std::fs::read(folder.path("run.json")).unwrap(), b"new");
+        // What cannot be written leaves the old file, and the error its path.
+        std::fs::create_dir(folder.path(".run.json.new")).unwrap();
+        let e = folder.write("run.json", b"newer").unwrap_err();
+        assert!(e.message.contains("cannot write"), "{}", e.message);
+        assert!(e.message.contains("run.json"), "{}", e.message);
+        assert_eq!(std::fs::read(folder.path("run.json")).unwrap(), b"new");
+    }
+
     #[test]
     fn civil_dates() {
         assert_eq!(super::civil(0), (1970, 1, 1, 0, 0, 0));

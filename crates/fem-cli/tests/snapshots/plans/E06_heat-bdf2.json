@@ -421,11 +421,12 @@
       "matrices": 1474560,
       "mesh": 2968,
       "nnz": 36864,
+      "outputs": 87120,
       "per_kept_step": 8712,
       "points": 0,
       "program": 15728640,
       "solver": {"bytes":1027732,"module":"fem.ref.direct"},
-      "total": 18303596,
+      "total": 18390716,
       "vectors": 69696
     },
     "shared": []

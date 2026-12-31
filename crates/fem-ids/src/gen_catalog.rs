@@ -73,6 +73,8 @@ pub mod codes {
     pub const HOST_NOT_CONFORMANT: ErrorCode = ErrorCode("host.not_conformant");
     /// The project brings a module that was neither tested nor accepted on this computer
     pub const HOST_NOT_TRUSTED: ErrorCode = ErrorCode("host.not_trusted");
+    /// A module changed an output after it had handed it over; caught by the hash check of --dev and --validate strict
+    pub const HOST_OUTPUT_MODIFIED: ErrorCode = ErrorCode("host.output_modified");
     /// Port connection type mismatch
     pub const HOST_PORT_TYPE: ErrorCode = ErrorCode("host.port_type");
     /// Port connection units mismatch
@@ -83,6 +85,8 @@ pub mod codes {
     pub const HOST_SERVICE_FAILED: ErrorCode = ErrorCode("host.service_failed");
     /// Module asked for a service no one provides
     pub const HOST_SERVICE_MISSING: ErrorCode = ErrorCode("host.service_missing");
+    /// A thread of a library module asked the kernel for something; only the thread of the call may
+    pub const HOST_WRONG_THREAD: ErrorCode = ErrorCode("host.wrong_thread");
     /// Integrator gives up on a step (it may still reject first)
     pub const INTEGRATOR_STEP_FAILED: ErrorCode = ErrorCode("integrator.step_failed");
     /// Krylov breakdown
@@ -121,6 +125,8 @@ pub mod codes {
     pub const MESH_UNKNOWN_CELL_TYPE: ErrorCode = ErrorCode("mesh.unknown_cell_type");
     /// [geometry] cannot be meshed
     pub const MESHER_GEOMETRY_INVALID: ErrorCode = ErrorCode("mesher.geometry_invalid");
+    /// An object of an earlier call was read; its memory ended with that call
+    pub const MODULE_ENDED_INPUT: ErrorCode = ErrorCode("module.ended_input");
     /// Optional operation not implemented
     pub const MODULE_NOT_IMPLEMENTED: ErrorCode = ErrorCode("module.not_implemented");
     /// Module ran out of its own memory
@@ -217,6 +223,8 @@ pub mod codes {
     pub const REGISTRY_VERSION_REUSED: ErrorCode = ErrorCode("registry.version_reused");
     /// A replayed call does something else than it did in the run
     pub const REPLAY_DIFFERS: ErrorCode = ErrorCode("replay.differs");
+    /// The problem or one of its files is not what it was in the run to go on from
+    pub const RESUME_PROBLEM_CHANGED: ErrorCode = ErrorCode("resume.problem_changed");
     /// The processes of a run held more than the memory budget; the run was stopped (exit 4)
     pub const RUN_MEMORY_EXCEEDED: ErrorCode = ErrorCode("run.memory_exceeded");
     /// A task asked for more cores than the budget holds
@@ -887,6 +895,27 @@ pub const ERRORS: &[CatalogEntry] = &[
         },
     },
     CatalogEntry {
+        code: codes::HOST_OUTPUT_MODIFIED,
+        category: Some(Category::InvalidOutput),
+        meaning: "A module changed an output after it had handed it over; caught by the hash check of --dev and --validate strict",
+        from: "D-065",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "A module keeps the array of an output and uses it again as working memory",
+                "A thread of the module goes on writing after the call",
+            ],
+            fix: "In the module: give every output memory of its own (`ctx.alloc`, or a new array), and copy what is to be changed later.",
+            before: "",
+            after: "",
+            related: &["host.input_modified"],
+            details: &[
+                "port: the output that changed",
+                "operation: the call that returned it",
+            ],
+        },
+    },
+    CatalogEntry {
         code: codes::HOST_PORT_TYPE,
         category: Some(Category::InvalidInput),
         meaning: "Port connection type mismatch",
@@ -967,6 +996,23 @@ pub const ERRORS: &[CatalogEntry] = &[
             after: "",
             related: &["plan.service_missing"],
             details: &["service: the service asked for"],
+        },
+    },
+    CatalogEntry {
+        code: codes::HOST_WRONG_THREAD,
+        category: Some(Category::InvalidParams),
+        meaning: "A thread of a library module asked the kernel for something; only the thread of the call may",
+        from: "D-088",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "A module in C++ or C calls `ctx.log`, `ctx.alloc` or a service from a `std::thread`, or in an OpenMP loop",
+            ],
+            fix: "In the module: let the threads compute only. Ask the kernel before they start or after they ended. `ctx.check_cancel()` is safe from any thread.",
+            before: "",
+            after: "",
+            related: &["host.service_failed"],
+            details: &[],
         },
     },
     CatalogEntry {
@@ -1298,6 +1344,23 @@ pub const ERRORS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &[],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::MODULE_ENDED_INPUT,
+        category: Some(Category::InvalidParams),
+        meaning: "An object of an earlier call was read; its memory ended with that call",
+        from: "D-064",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "A C++ module keeps an input or the result of a service in a member, such as `matrix_ = in.matrix()`, and reads it in a later call",
+            ],
+            fix: "In the module: keep a copy, `matrix_ = in.matrix().copy()`. The memory of an input belongs to the kernel and is used for something else after the call.",
+            before: "",
+            after: "",
+            related: &["pxf.bad_ref"],
             details: &[],
         },
     },
@@ -2127,6 +2190,25 @@ pub const ERRORS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &[],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::RESUME_PROBLEM_CHANGED,
+        category: Some(Category::InvalidInput),
+        meaning: "The problem or one of its files is not what it was in the run to go on from",
+        from: "D-167",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "The problem file was edited since the run that `--resume` goes on from",
+                "A mesh or another file that the problem reads was written again",
+                "The run had `--set` values that are missing now, or the other way round",
+            ],
+            fix: "Put back what the message names and resume again, or start a new run without `--resume`. Free to change are `end` in [time], [output], [checkpoint], [expect] and [runtime]; `--mem` gives another budget.",
+            before: "",
+            after: "",
+            related: &["store.checkpoint"],
             details: &[],
         },
     },
@@ -3160,6 +3242,8 @@ pub mod warnings {
     pub const ADAPT_TOLERANCE: ErrorCode = ErrorCode("adapt.tolerance");
     /// Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts
     pub const BC_SHARED: ErrorCode = ErrorCode("bc.shared");
+    /// [checkpoint] every is longer than the run, so that there is no checkpoint
+    pub const CHECKPOINT_NEVER_DUE: ErrorCode = ErrorCode("checkpoint.never_due");
     /// Compiled kernel rejected; reference evaluator used
     pub const FORM_COMPILER_FALLBACK: ErrorCode = ErrorCode("form.compiler_fallback");
     /// An opaque operator's derivative uses finite differences
@@ -3222,7 +3306,7 @@ pub mod warnings {
     pub const STEP_SUSPECT: ErrorCode = ErrorCode("step.suspect");
     /// Memory use above the warning threshold, or growing like a leak
     pub const STORE_HIGH_USAGE: ErrorCode = ErrorCode("store.high_usage");
-    /// The run resumed from has no results.h5; its earlier outputs are missing in the new run
+    /// The run resumed from has no results.h5 that can be read; its earlier outputs are missing in the new run
     pub const STORE_RESUME_OUTPUTS: ErrorCode = ErrorCode("store.resume_outputs");
     /// Objects are being spilled to disk
     pub const STORE_SPILLING: ErrorCode = ErrorCode("store.spilling");
@@ -3288,6 +3372,23 @@ pub const WARNINGS: &[CatalogEntry] = &[
             before: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n[[bc]]\nfield = \"u\"\non = \"top\"\nvalue = 1",
             after: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n[[bc]]\nfield = \"u\"\non = \"top\"\nvalue = { expr = \"x\" }",
             related: &["space.constraint_conflict"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::CHECKPOINT_NEVER_DUE,
+        category: None,
+        meaning: "[checkpoint] every is longer than the run, so that there is no checkpoint",
+        from: "D-099",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "`every` in [checkpoint] is meant as a number of steps, but is a time of the problem",
+            ],
+            fix: "Give a time shorter than the run, or count steps.",
+            before: "[checkpoint]\nevery = \"1000 s\"",
+            after: "[checkpoint]\nevery = { every_steps = 1000 }",
+            related: &[],
             details: &[],
         },
     },
@@ -3804,11 +3905,14 @@ pub const WARNINGS: &[CatalogEntry] = &[
     CatalogEntry {
         code: warnings::STORE_RESUME_OUTPUTS,
         category: None,
-        meaning: "The run resumed from has no results.h5; its earlier outputs are missing in the new run",
+        meaning: "The run resumed from has no results.h5 that can be read; its earlier outputs are missing in the new run",
         from: "D-102",
         level: Level::Warning,
         explain: Explain {
-            causes: &["The run that is resumed was killed before it wrote its results"],
+            causes: &[
+                "The run that is resumed was killed in the moment in which it wrote its results",
+                "Its results.h5 was removed or moved",
+            ],
             fix: "Its earlier outputs cannot be had back; the new run has those from the checkpoint on.",
             before: "",
             after: "",

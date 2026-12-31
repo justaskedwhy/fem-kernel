@@ -291,11 +291,16 @@ fn resume_goes_on_from_the_last_checkpoint() {
         assert_eq!(rec(out)["steps"], rec("a")["steps"]);
         assert_eq!(rec(out)["expect"], rec("a")["expect"]);
         // Only the 50 steps after step 200 were computed.
-        let steps = |r: &serde_json::Value| {
-            let calls = r["calls"].as_array().expect("calls").iter();
-            calls.filter(|c| c["method"] == "run:step").count()
+        let calls = |r: &serde_json::Value| {
+            let all = r["module_calls"].as_array().expect("module_calls");
+            let of = |m: &str| m.starts_with("fem.ref.newmark@");
+            let one = all.iter().find(|m| m["module"].as_str().is_some_and(of));
+            one.expect("the integrator")["calls"].as_i64().unwrap()
         };
-        assert_eq!((steps(&rec("a")), steps(&rec(out))), (250, 50));
+        // And a few calls that begin and end the module, or save its state.
+        let (whole, rest) = (calls(&rec("a")), calls(&rec(out)));
+        assert!((250..=258).contains(&whole), "{whole}");
+        assert!((50..=58).contains(&rest), "{rest}");
     }
 }
 

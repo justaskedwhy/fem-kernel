@@ -7,6 +7,7 @@ namespace fem::msg::run {
 
 struct CallRecord;
 struct ExpectResult;
+struct ModuleTotal;
 struct ModuleUse;
 struct NotePlace;
 struct Note;
@@ -66,6 +67,23 @@ struct ExpectResult {
 
     /// Reads and checks it; throws `schema.invalid`.
     static ExpectResult parse(const json& j, const std::string& at = "ExpectResult");
+    json to_json() const;
+};
+
+struct ModuleTotal {
+    /// Of these, what the kernel took around the module
+    std::optional<double> around_s{};
+    std::optional<std::int64_t> bytes_in{};
+    std::optional<std::int64_t> bytes_out{};
+    std::int64_t calls{};
+    std::string module{};
+    std::optional<std::int64_t> peak_memory{};
+    std::optional<double> seconds{};
+    /// Services of the kernel that it asked for
+    std::optional<std::int64_t> services{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static ModuleTotal parse(const json& j, const std::string& at = "ModuleTotal");
     json to_json() const;
 };
 
@@ -189,7 +207,10 @@ struct Setting {
 
 /// run.json: the record of one run in its run folder runs/<timestamp>_<hash>/ (D-061, D-091). Written by fem-exec at the start of execution and rewritten at the end; `fem report` reads it. Enough to replay any call: module versions and hashes, parameters, input hashes (spec, Determinism).
 struct RunRecord {
+    /// The first and the last calls; all of them with --keep-intermediates
     std::optional<std::vector<CallRecord>> calls{};
+    /// Calls between those that the list does not have
+    std::optional<std::int64_t> calls_left_out{};
     /// Dev mode was on (D-023)
     std::optional<bool> dev{};
     /// true for fem check (D-091)
@@ -200,8 +221,12 @@ struct RunRecord {
     std::optional<std::vector<ExpectResult>> expect{};
     /// RFC 3339 UTC
     std::optional<std::string> finished{};
+    /// The files the problem reads, such as its mesh, as it names them, with the BLAKE3 of their content; `fem run --resume` compares them
+    std::optional<std::map<std::string, std::string>> inputs{};
     RunRecordKernel kernel{};
     std::optional<RunRecordMemory> memory{};
+    /// What each module cost, every call counted
+    std::optional<std::vector<ModuleTotal>> module_calls{};
     std::optional<std::vector<ModuleUse>> modules{};
     /// Every module that took part has passed fem conform. false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)
     std::optional<bool> modules_tested{};

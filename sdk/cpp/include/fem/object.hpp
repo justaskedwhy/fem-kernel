@@ -2,7 +2,8 @@
 /// The objects modules exchange (PXF): a type, a small JSON `meta`, and arrays.
 ///
 /// An object that came from the kernel points into the kernel's memory. It is
-/// read-only and valid until the call ends; `Array::copy()` keeps one longer.
+/// read-only and valid until the call ends; reading it in a later call throws
+/// `module.ended_input`. `copy()` keeps one longer.
 #include <complex>
 #include <cstdint>
 #include <initializer_list>
@@ -111,19 +112,24 @@ public:
     const std::vector<std::size_t>& shape() const noexcept { return shape_; }
     /// Empty when no unit was given.
     const std::string& unit() const noexcept { return unit_; }
-    const std::byte* data() const noexcept { return data_; }
+    const std::byte* data() const {
+        check_life();
+        return data_;
+    }
     std::size_t size() const noexcept;
     std::size_t nbytes() const noexcept { return size() * size_of(dtype_); }
 
     /// The values in row-major order.
     template <class T>
     std::span<const T> span() const {
+        check_life();
         check_type(dtype_of<T>());
         return {reinterpret_cast<const T*>(data_), size()};
     }
     /// The values with N axes.
     template <class T, std::size_t N>
     fem::view<const T, N> view() const {
+        check_life();
         check_type(dtype_of<T>());
         check_rank(N);
         std::array<std::size_t, N> e;
@@ -140,6 +146,11 @@ public:
     }
 
 private:
+    friend class Wire;
+    void check_life() const {
+        if (ended_ && *ended_) ended();
+    }
+    [[noreturn]] static void ended();
     void check_size(std::size_t n) const;
     void check_type(DType want) const;
     void check_rank(std::size_t n) const;
@@ -149,6 +160,8 @@ private:
     std::string unit_;
     const std::byte* data_ = nullptr;
     std::shared_ptr<const void> keep_;
+    /// Of kernel memory: whether the call it belongs to is over.
+    std::shared_ptr<const bool> ended_;
 };
 
 /// One kernel object. The generated types (`Mesh`, `CsrMatrix`, `Vector`, ...)

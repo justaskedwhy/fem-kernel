@@ -294,7 +294,7 @@ fn an_integrator_may_use_terms_and_expressions() {
 }
 
 #[test]
-fn tiny_budget_spills_and_gives_identical_results() {
+fn a_tiny_budget_writes_outputs_early_and_gives_identical_results() {
     let p = Project::new();
     let f = p.problem("heat.toml", &heat_many());
     let full = fem_exec::run(p.opts(&f));
@@ -304,22 +304,14 @@ fn tiny_budget_spills_and_gives_identical_results() {
     let peak = record(full.run_dir.as_ref().unwrap())["memory"]["peak"]
         .as_u64()
         .unwrap();
-    // Shrink the budget below the first run's peak until the run spills.
-    let mut spilled_run = None;
-    for pct in [90u64, 80, 70, 60, 50, 40, 30] {
-        let mut o = p.opts(&f);
-        o.mem = Some(peak * pct / 100);
-        let out = fem_exec::run(o);
-        if out.status != Status::Ok {
-            break;
-        }
-        let rec = record(out.run_dir.as_ref().unwrap());
-        if rec["memory"]["spilled"].as_u64().unwrap_or(0) > 0 {
-            spilled_run = Some(out);
-            break;
-        }
-    }
-    let out = spilled_run.expect("some budget below the peak spills and still runs");
+    let written = |dir: &Path| report(dir)["results_written"].as_u64().unwrap();
+    assert_eq!(written(full.run_dir.as_ref().unwrap()), 1);
+    // The outputs leave the memory for results.h5 (D-167).
+    let mut o = p.opts(&f);
+    o.mem = Some(peak * 7 / 10);
+    let out = fem_exec::run(o);
+    assert_eq!(out.status, Status::Ok, "{}", out.render());
+    assert!(written(out.run_dir.as_ref().unwrap()) > 1);
     let got = results(out.run_dir.as_ref().unwrap());
     assert_eq!(got.len(), want.len());
     for ((n1, a), (n2, b)) in want.iter().zip(&got) {
@@ -337,11 +329,10 @@ fn report(dir: &Path) -> serde_json::Value {
     serde_json::from_slice(&std::fs::read(dir.join("report.json")).unwrap()).unwrap()
 }
 
-/// What is needed last spills first (D-079): old outputs wait for the
-/// report, the mesh the writer gets goes into every output. By age alone
-/// the mesh, one of the first objects, would go before most outputs.
+/// Outputs leave the memory for results.h5 (D-167), the mesh the writer gets
+/// goes into every output and stays.
 #[test]
-fn spilling_follows_the_next_use_in_the_graph() {
+fn outputs_leave_the_memory_and_the_mesh_of_the_writer_stays() {
     let p = Project::new();
     module(&p.root, "test.writer", "writer", "T1", &[], "");
     let text = heat_many() + "\n[[writer]]\nuse = \"test.writer@^0.1\"\n";
@@ -354,13 +345,9 @@ fn spilling_follows_the_next_use_in_the_graph() {
     let out = fem_exec::run(o);
     assert_eq!(out.status, Status::Ok, "{}", out.render());
     let r = report(out.run_dir.as_ref().unwrap());
+    assert!(r["results_written"].as_u64() > Some(1), "{r}");
     let spills = r["memory"]["spills"].as_array().unwrap();
-    let spills: Vec<&str> = spills.iter().map(|s| s.as_str().unwrap()).collect();
-    assert!(spills.len() > 10, "{spills:?}");
-    assert!(!spills.contains(&"mesh_vtk"), "{spills:?}");
-    // Among outputs the older goes first.
-    let numbers = spills.iter().map(|s| s.rsplit('_').next().unwrap());
-    assert!(numbers.is_sorted(), "{spills:?}");
+    assert!(!spills.contains(&"mesh_vtk".into()), "{spills:?}");
 }
 
 /// The graph in plan.json is what runs: every box shows up in the report,

@@ -104,10 +104,14 @@ fn tokenize(text: &str) -> Result<Vec<Token>, UnitsError> {
     Ok(out)
 }
 
+const MOST_OPEN: usize = 100;
+
 struct Parser<'a> {
     toks: Vec<Token>,
     i: usize,
     end: usize,
+    /// Open parentheses.
+    open: usize,
     resolve: Resolve<'a>,
 }
 
@@ -214,7 +218,16 @@ impl Parser<'_> {
                 scale: Scale::new(0, 0, n, 1)?,
             }),
             Tok::LParen => {
+                // Each takes a part of the stack.
+                if self.open == MOST_OPEN {
+                    return Err(UnitsError::Syntax {
+                        pos,
+                        expected: "at most 100 parentheses inside each other",
+                    });
+                }
+                self.open += 1;
                 let inner = self.product()?;
+                self.open -= 1;
                 match self.peek() {
                     Some(Token {
                         tok: Tok::RParen, ..
@@ -241,6 +254,7 @@ pub(crate) fn parse(text: &str, resolve: Resolve<'_>) -> Result<Unit, UnitsError
     let mut p = Parser {
         toks,
         i: 0,
+        open: 0,
         end: text.len(),
         resolve,
     };

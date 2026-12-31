@@ -48,6 +48,7 @@ public:
 
     json request(const std::string& method, const json& params) override;
     void notify(const std::string& method, const json& params) override;
+    void hand_over(const std::string& segment) override;
 
     /// Answers requests, one at a time, until `shutdown` or the end of the kernel.
     void serve(const std::function<json(const std::string&, const json&)>& handler);

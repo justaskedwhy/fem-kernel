@@ -35,7 +35,7 @@ class Bc(Closed):
 class Checkpoint(Closed):
     """Checkpoints (D-035)"""
 
-    every: Union[Quantity, CheckpointEvery2] | None = _F(default=None, description="How often: a time such as \"10 s\", or { every_steps = 100 }")
+    every: Union[Quantity, CheckpointEvery2] | None = _F(default=None, description="How often: a time of the problem such as \"10 s\", not of the clock, or { every_steps = 100 }. Each checkpoint also writes the outputs so far to results.h5, which a killed run keeps")
     keep: Annotated[int, _F(ge=1)] | None = _F(default=None, description="How many to retain")
 
 

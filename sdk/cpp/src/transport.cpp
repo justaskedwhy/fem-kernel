@@ -183,6 +183,12 @@ void Connection::notify(const std::string& method, const json& params) {
     send(encode_frame({{"jsonrpc", "2.0"}, {"method", method}, {"params", params}}));
 }
 
+void Connection::hand_over(const std::string& segment) {
+    if (!segments.has(segment)) return;
+    const Segment s = segments.get(segment);
+    if (s.data != nullptr) ::mprotect(s.data, std::max<std::size_t>(s.size, 1), PROT_READ);
+}
+
 void Connection::serve(const std::function<json(const std::string&, const json&)>& handler) {
     for (;;) {
         json m;

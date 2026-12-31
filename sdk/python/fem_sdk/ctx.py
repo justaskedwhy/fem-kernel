@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import weakref
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any, Protocol
 
@@ -16,7 +17,7 @@ from .errors import Cancelled, FemError
 from .helpers.values import Quantity
 from .interfaces._base import Operation, Port
 from .services import SERVICES, Core
-from .shm import ALIGN, DTYPES, NAMES, SegmentTable, address, parse_ref
+from .shm import ALIGN, DTYPES, NAMES, SegmentTable, address, parse_ref, root
 
 #: Copies into kernel memory above this size get a hint in dev mode (D-109).
 BIG_COPY = 64 * 1024 * 1024
@@ -71,6 +72,10 @@ class Wire:
         self.link = link
         self.log = log
         self.dev = False
+        #: with --dev, what services gave during this call: name, array
+        self.given: list[tuple[str, weakref.ref[np.ndarray]]] = []
+        #: the memory made during this call: segment, array
+        self.made: list[tuple[str, weakref.ref[np.ndarray]]] = []
 
     # ------------------------------------------------ from the kernel
 
@@ -94,8 +99,36 @@ class Wire:
                 units[path] = unit
         return pxf.PxfObject._received(arrays, units, header, ref, info or {})
 
+    def begin(self) -> None:
+        """A new call: what the last one had is no longer looked at."""
+        self.given.clear()
+        self.made.clear()
+
+    def hand_over(self, outputs: Mapping[str, Any]) -> None:
+        """What a call returned belongs to the kernel now: writing to it later is
+        an error at the line that does it."""
+        names = {
+            parse_ref(h["ref"])[0]
+            for o in outputs.values()
+            for h in (o.get("header") or {}).get("arrays", {}).values()
+        }
+        for name, r in self.made:
+            a = r()
+            if a is not None and name in names:
+                a.flags.writeable = False
+
     def answer(self, method: str, result: Any) -> Any:
         """A service's result as the module sees it."""
+        value = self._answer(method, result)
+        if self.dev:
+            for x in value if isinstance(value, list) else [value]:
+                if isinstance(x, pxf.PxfObject):
+                    self.given += [
+                        (f"the result of {method}", weakref.ref(root(a))) for a in x.arrays.values()
+                    ]
+        return value
+
+    def _answer(self, method: str, result: Any) -> Any:
         svc = SERVICES.get(method)
         if svc is None:
             return self.free_answer(result)
@@ -131,7 +164,9 @@ class Wire:
         nbytes = int(np.prod(shape, dtype=np.int64)) * dt.itemsize
         seg, offset = self._segment(nbytes)
         seg.units[offset] = unit
-        return seg.view(dtype, shape, offset, writeable=True)
+        a = seg.view(dtype, shape, offset, writeable=True)
+        self.made += [(seg.name, weakref.ref(x)) for x in {id(a): a, id(root(a)): root(a)}.values()]
+        return a
 
     def _segment(self, nbytes: int) -> tuple[Any, int]:
         r = self.link.request("core.memory.alloc", {"bytes": max(nbytes, ALIGN)})

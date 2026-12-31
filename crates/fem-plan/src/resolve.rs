@@ -1297,6 +1297,14 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
         } else if let Ok(q) = serde_json::from_value::<fem_schema::generated::problem::Quantity>(v)
         {
             checkpoint_every = time(Some(&q), "checkpoint.every", d);
+            if let Some(e) = checkpoint_every.filter(|e| *e > end - start + tol) {
+                let m = format!(
+                    "no checkpoint will be made: every = {e} is longer than the whole run, which takes {}",
+                    end - start
+                );
+                d.warn(warnings::CHECKPOINT_NEVER_DUE, "checkpoint.every", m).help =
+                    Some("`every` is a time of the problem, not a number of steps; for that write every = { every_steps = 100 }".into());
+            }
         }
     }
     let unit = t_unit.unwrap_or(second);

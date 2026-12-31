@@ -43,7 +43,7 @@ pub(super) struct TimeLoop {
     method: Option<String>,
     /// The energy at the start and its largest relative change, when asked
     /// for.
-    energy: Option<(f64, f64)>,
+    pub energy: Option<(f64, f64)>,
     /// When and with how many steps the loop began.
     began: (f64, u64),
     /// Of the state with the largest `u^T M u` so far: that, and the square
@@ -85,6 +85,9 @@ pub(super) struct Start {
     pub t: f64,
     pub dt: f64,
     pub next_out: usize,
+    /// The energy at the very start and its largest change up to here, from
+    /// a checkpoint.
+    pub energy: Option<(f64, f64)>,
 }
 
 pub(super) fn no_loop() -> ErrorObject {
@@ -659,6 +662,7 @@ impl Run {
             t,
             dt: times.dt0,
             next_out: 1,
+            energy: None,
         })
     }
 
@@ -679,9 +683,20 @@ impl Run {
             Engine::write_slot(slot, u)?;
         }
         let energy = match self.expect.measures(&Quantity::EnergyDrift) {
-            true => Some((self.energy(&sys, &s.states)?, 0.0)),
+            true => Some(match s.energy {
+                Some(e) => e,
+                None => (self.energy(&sys, &s.states)?, 0.0),
+            }),
             false => None,
         };
+        if let Some((e0, drift)) = energy {
+            if e0 == 0.0 {
+                let m = "[expect] energy.drift: the energy at the start is 0, and the drift is the change over it";
+                let e = ErrorObject::new(codes::PLAN_BAD_VALUE, m).with_stage("solve");
+                return Err(e.with_hint("energy.drift is for a body that moves freely from [initial] values, without load or damping; for others compare something else, such as max(u)"));
+            }
+            self.stats.insert("energy_drift", json!(drift));
+        }
         self.time = Some(TimeLoop {
             state,
             t: s.t,

@@ -255,6 +255,11 @@ pub fn outcome(con: &Console, out: &Outcome, all: bool) {
                 false => println!("{line}"),
             }
         }
+        let stopped = out.run_dir.as_ref();
+        let stopped = stopped.filter(|_| out.status == Status::Interrupted);
+        if let Some(c) = stopped.and_then(|d| fem_exec::resume_command(d)) {
+            println!("to go on from here: {c}");
+        }
         // Last, for scripts: the run folder ends it.
         if !nothing || errors == 0 {
             println!("{summary}");

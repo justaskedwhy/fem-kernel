@@ -134,6 +134,23 @@ fn every_operator_parses_with_its_precedence() {
 }
 
 #[test]
+fn long_and_deep_forms_have_a_limit() {
+    let sym = heat();
+    // On the stack of a worker thread, not that of the program.
+    let sum = |n: usize| vec!["k*u*v*dx"; n].join(" + ");
+    parse_form(&sum(1900), &sym).unwrap();
+    let nested = |n: usize| format!("{}k*u*v*dx{}", "(".repeat(n), ")".repeat(n));
+    parse_form(&nested(190), &sym).unwrap();
+    let say = |s: &str| err(s, &sym).to_string();
+    assert!(say(&sum(100_000)).contains("too long"));
+    assert!(say(&nested(100_000)).contains("inside each other"));
+    assert!(say(&"exp(".repeat(100_000)).contains("inside each other"));
+    assert!(say(&format!("u{}", ".T".repeat(100_000))).contains("too long"));
+    // The message shows only the part of the line that matters.
+    assert!(say(&sum(100_000)).len() < 1000);
+}
+
+#[test]
 fn parse_errors_word_for_word() {
     let sym = heat();
     assert_eq!(

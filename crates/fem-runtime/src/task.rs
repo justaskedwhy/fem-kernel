@@ -42,7 +42,7 @@ pub enum TaskError {
     #[error("task cancelled")]
     Cancelled,
     /// The task panicked: a kernel bug. The pool keeps working.
-    #[error("task panicked: {message}")]
+    #[error("this is a bug in fem, not in your file: {message}")]
     Panicked {
         /// The panic message.
         message: String,
@@ -258,7 +258,7 @@ where
         let result = match catch_unwind(AssertUnwindSafe(|| f(&ctx))) {
             Ok(r) => r,
             Err(payload) => {
-                let message = panic_message(&payload);
+                let message = crate::panics::panic_text(&*payload);
                 tracing::error!(target: "runtime.task", id = spec.id.0, name = spec.name, %message, "task panicked");
                 Err(TaskError::Panicked { message })
             }
@@ -272,15 +272,5 @@ where
         rx,
         cancel,
         done: None,
-    }
-}
-
-fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
-    if let Some(s) = payload.downcast_ref::<&str>() {
-        (*s).to_string()
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.clone()
-    } else {
-        "unknown panic".to_string()
     }
 }

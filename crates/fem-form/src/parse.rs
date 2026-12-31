@@ -269,7 +269,19 @@ struct Parser<'s> {
     src: &'s str,
     toks: Vec<(Tok, Span)>,
     pos: usize,
+    /// Calls of `expr` that are open.
+    open: usize,
 }
+
+/// The levels of an [`Ast`] are walked by functions that call themselves;
+/// more would overflow the stack. A sum of n terms has n levels.
+const MOST_LEVELS: usize = 2000;
+/// And as deep as this in parentheses and functions, which cost the parser
+/// more.
+const MOST_OPEN: usize = 200;
+
+/// An expression and its levels.
+type Deep = (Ast, usize);
 
 impl Parser<'_> {
     fn peek(&self) -> &Tok {
@@ -307,12 +319,15 @@ impl Parser<'_> {
         }
     }
 
-    fn args(&mut self) -> Result<(Vec<Ast>, Span)> {
+    /// Arguments, their levels, and the closing parenthesis.
+    fn args(&mut self) -> Result<(Vec<Ast>, usize, Span)> {
         self.expect(Tok::LParen)?;
-        let mut args = Vec::new();
+        let (mut args, mut levels) = (Vec::new(), 0);
         if *self.peek() != Tok::RParen {
             loop {
-                args.push(self.expr(0)?);
+                let (a, n) = self.expr(0)?;
+                args.push(a);
+                levels = levels.max(n);
                 if *self.peek() == Tok::Comma {
                     self.next();
                 } else {
@@ -321,12 +336,13 @@ impl Parser<'_> {
             }
         }
         let end = self.expect(Tok::RParen)?;
-        Ok((args, end))
+        Ok((args, levels, end))
     }
 
-    fn primary(&mut self) -> Result<Ast> {
+    fn primary(&mut self) -> Result<Deep> {
         let (tok, span) = self.next();
-        Ok(match tok {
+        let mut levels = 0;
+        let ast = match tok {
             Tok::Num(x) => Ast {
                 kind: AstKind::Num(x),
                 span,
@@ -337,7 +353,8 @@ impl Parser<'_> {
             },
             Tok::Name(name) => {
                 if *self.peek() == Tok::LParen {
-                    let (args, end) = self.args()?;
+                    let (args, n, end) = self.args()?;
+                    levels = n;
                     Ast {
                         kind: AstKind::Call {
                             name,
@@ -354,13 +371,14 @@ impl Parser<'_> {
                 }
             }
             Tok::Prefix(name) => {
-                let (args, end) = if *self.peek() == Tok::LParen {
+                let (args, n, end) = if *self.peek() == Tok::LParen {
                     self.args()?
                 } else {
-                    let arg = self.expr(51)?;
+                    let (arg, n) = self.expr(51)?;
                     let end = arg.span;
-                    (vec![arg], end)
+                    (vec![arg], n, end)
                 };
+                levels = n;
                 Ast {
                     kind: AstKind::Call {
                         name,
@@ -371,7 +389,8 @@ impl Parser<'_> {
                 }
             }
             Tok::LParen => {
-                let inner = self.expr(0)?;
+                let (inner, n) = self.expr(0)?;
+                levels = n - 1;
                 let end = self.expect(Tok::RParen)?;
                 Ast {
                     kind: inner.kind,
@@ -379,25 +398,50 @@ impl Parser<'_> {
                 }
             }
             Tok::Minus => {
-                let arg = self.expr(30)?;
+                let (arg, n) = self.expr(30)?;
+                levels = n;
                 let s = span.to(arg.span);
                 Ast {
                     kind: AstKind::Neg(Box::new(arg)),
                     span: s,
                 }
             }
-            Tok::Plus => self.expr(30)?,
+            Tok::Plus => return self.expr(30),
             other => {
                 return Err(self.err(
                     span,
                     &format!("expected an expression but found {}", describe(&other)),
                 ));
             }
-        })
+        };
+        Ok((ast, self.fits(levels + 1)?))
     }
 
-    fn expr(&mut self, min_bp: u8) -> Result<Ast> {
-        let mut lhs = self.primary()?;
+    /// `levels` of an expression, unless they are too many.
+    fn fits(&self, levels: usize) -> Result<usize> {
+        if levels > MOST_LEVELS {
+            let m =
+                format!("the expression is too long: {MOST_LEVELS} terms or levels are the most");
+            return Err(self.err(self.span(), &m));
+        }
+        Ok(levels)
+    }
+
+    fn expr(&mut self, min_bp: u8) -> Result<Deep> {
+        if self.open == MOST_OPEN {
+            let m = format!(
+                "too many parentheses or functions inside each other: {MOST_OPEN} are the most"
+            );
+            return Err(self.err(self.span(), &m));
+        }
+        self.open += 1;
+        let r = self.expr_in(min_bp);
+        self.open -= 1;
+        r
+    }
+
+    fn expr_in(&mut self, min_bp: u8) -> Result<Deep> {
+        let (mut lhs, mut levels) = self.primary()?;
         loop {
             let tok = self.peek().clone();
             // Postfix: .T and a call on an expression.
@@ -406,6 +450,7 @@ impl Parser<'_> {
                 match self.next() {
                     (Tok::Name(n), s) if n == "T" => {
                         let sp = lhs.span.to(s);
+                        levels = self.fits(levels + 1)?;
                         lhs = Ast {
                             kind: AstKind::Transpose(Box::new(lhs)),
                             span: sp,
@@ -421,7 +466,8 @@ impl Parser<'_> {
                 }
             }
             if tok == Tok::LParen && 50 >= min_bp {
-                let (args, end) = self.args()?;
+                let (args, n, end) = self.args()?;
+                levels = self.fits(levels.max(n) + 1)?;
                 let sp = lhs.span.to(end);
                 lhs = Ast {
                     kind: AstKind::Apply(Box::new(lhs), args),
@@ -434,7 +480,8 @@ impl Parser<'_> {
                     break;
                 }
                 let at = self.next().1;
-                let rhs = self.expr(21)?;
+                let (rhs, n) = self.expr(21)?;
+                levels = self.fits(levels.max(n) + 1)?;
                 let sp = lhs.span.to(rhs.span);
                 lhs = Ast {
                     kind: AstKind::Call {
@@ -458,14 +505,15 @@ impl Parser<'_> {
                 break;
             }
             self.next();
-            let rhs = self.expr(rbp)?;
+            let (rhs, n) = self.expr(rbp)?;
+            levels = self.fits(levels.max(n) + 1)?;
             let sp = lhs.span.to(rhs.span);
             lhs = Ast {
                 kind: AstKind::Bin(op, Box::new(lhs), Box::new(rhs)),
                 span: sp,
             };
         }
-        Ok(lhs)
+        Ok((lhs, levels))
     }
 }
 
@@ -473,14 +521,19 @@ impl Parser<'_> {
 /// (`... = 0`, or `lhs = rhs`, read as `lhs - rhs`).
 pub fn parse(src: &str) -> Result<Ast> {
     let toks = lex(src)?;
-    let mut p = Parser { src, toks, pos: 0 };
+    let mut p = Parser {
+        src,
+        toks,
+        pos: 0,
+        open: 0,
+    };
     if *p.peek() == Tok::Eof {
         return Err(p.err(p.span(), "the weak form is empty"));
     }
-    let lhs = p.expr(0)?;
+    let (lhs, _) = p.expr(0)?;
     let ast = if *p.peek() == Tok::Eq {
         p.next();
-        let rhs = p.expr(0)?;
+        let (rhs, _) = p.expr(0)?;
         let sp = lhs.span.to(rhs.span);
         Ast {
             kind: AstKind::Equation(Box::new(lhs), Box::new(rhs)),

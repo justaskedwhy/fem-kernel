@@ -457,3 +457,23 @@ mod os_backed {
         }
     }
 }
+
+/// A module that shrinks the memory it was given would crash the kernel,
+/// which has it mapped.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_shared_segment_cannot_be_resized() {
+    use std::os::fd::AsRawFd;
+    let alloc = Allocator::new(Arc::new(NoopHook));
+    let spec = SegmentSpec {
+        bytes: 100_000,
+        backing: Backing::Shared,
+    };
+    let seg = alloc.alloc(spec).unwrap();
+    let fd = seg.share_fd().unwrap().as_raw_fd();
+    for len in [0, 1 << 20] {
+        // SAFETY: a valid descriptor and a length.
+        assert_ne!(unsafe { libc::ftruncate(fd, len) }, 0, "{len}");
+    }
+    assert!(seg.try_read().unwrap().bytes().iter().all(|b| *b == 0));
+}

@@ -15,6 +15,12 @@
  * (service, batch) is valid until the module calls host->free_result or
  * the module call ends.
  *
+ * Threads: only the thread that runs `call` may use the functions of
+ * fem_host_api, except is_cancelled. The kernel refuses any other thread
+ * (service, batch and alloc return an error) and the call then fails with
+ * host.wrong_thread. What a module returned belongs to the kernel: it must
+ * not write to it after `call` has returned.
+ *
  * Versions: both tables begin with abi_version and struct_size, at the same
  * place in every version, so each side can tell a table of another version
  * before it reads the rest. Any change of a struct or a function here is a

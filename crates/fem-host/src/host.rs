@@ -1,10 +1,10 @@
 //! The host: module instances, the call sequence and the broker for a
 //! module's requests (LLD 11, "One module call, step by step").
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use fem_ids::{CallId, LeaseId, ModuleId, StageId, codes, warnings};
@@ -19,6 +19,7 @@ use crate::abi::T2Handle;
 use crate::activity::Activity;
 use crate::arbiter::ModuleArbiter;
 use crate::batch::{BatchExecutor, DEFAULT_MAX_ENTRIES};
+use crate::calls::{CallBook, CallLog, ModuleTotal};
 use crate::dev::{Stamp, Trace};
 use crate::handle::{CallbackReply, Callbacks, ModuleHandle, Request, T0Handle, T1Handle, Tier};
 use crate::known::KnownModules;
@@ -85,6 +86,10 @@ pub struct HostConfig {
     /// Re-hash shared inputs that are not OS-sealed after every call
     /// (D-065). On by default; on Linux memfd seals make it a no-op.
     pub hash_check: bool,
+    /// Hash what a module returned and compare at its next call: a process
+    /// keeps write access to memory it made, and no seal takes that away.
+    /// Set by --dev and --validate strict.
+    pub hash_outputs: bool,
     /// D-015.
     pub units_check: UnitsCheck,
     /// The aliases messages about units use (D-067).
@@ -102,6 +107,9 @@ pub struct HostConfig {
     pub allow: Vec<String>,
     /// Keep every call in `objects/` of the run folder.
     pub keep: bool,
+    /// How many calls the log keeps, the first and the last ones; `None` for
+    /// all of them.
+    pub calls_kept: Option<usize>,
     /// Answers for services instead of the kernel's own (`fem replay`).
     pub replay: Option<Arc<Answers>>,
 }
@@ -148,6 +156,7 @@ impl HostConfig {
             cancel: None,
             shutdown_grace: Duration::from_secs(5),
             hash_check: true,
+            hash_outputs: false,
             units_check: UnitsCheck::Error,
             units: fem_units::UnitTable::default(),
             time_unit: "1".into(),
@@ -156,6 +165,7 @@ impl HostConfig {
             observer: None,
             allow: Vec::new(),
             keep: false,
+            calls_kept: None,
             replay: None,
         }
     }
@@ -191,7 +201,22 @@ pub struct Instance {
     begun: Mutex<Option<CallSpec>>,
     /// Being started in the place of another one.
     settling: AtomicBool,
+    /// What its last calls returned ([`HostConfig::hash_outputs`]).
+    returned: Mutex<VecDeque<Vec<Returned>>>,
 }
+
+/// An output as it was when the module handed it over.
+#[derive(Debug)]
+struct Returned {
+    operation: String,
+    port: String,
+    object: Weak<PxfObject>,
+    hash: blake3::Hash,
+}
+
+/// The outputs of how many calls are compared: a module may use two or three
+/// arrays in turn.
+const CALLS_COMPARED: usize = 4;
 
 /// What [`Host::save_state`] found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -329,45 +354,6 @@ impl CallOutput {
     }
 }
 
-/// One entry of the call log, for `run.json` (D-091).
-#[derive(Clone, Debug, PartialEq)]
-pub struct CallLog {
-    /// The call (module calls) or the request (service calls).
-    pub call: CallId,
-    /// The module that ran, or that asked for the service.
-    pub module: String,
-    /// `run:<operation>`, a lifecycle method, or a service name.
-    pub method: String,
-    /// Stage.
-    pub stage: Option<String>,
-    /// The call this one was nested in.
-    pub parent: Option<CallId>,
-    /// Inputs: port = content hash.
-    pub inputs: Vec<(String, String)>,
-    /// Manifest of the module that ran, or asked for the service.
-    pub manifest: String,
-    /// Of a service: its version and who provides it, `kernel` or a module.
-    pub service: Option<(String, String)>,
-    /// Params; long ones as hash and size.
-    pub params: Map<String, Value>,
-    /// The seeds of random numbers among the params of the call and of the
-    /// slot.
-    pub seeds: Map<String, Value>,
-    /// Size of the inputs and outputs.
-    pub bytes: (u64, u64),
-    /// Most memory the module's process held during the call.
-    pub peak_memory: Option<u64>,
-    /// Seconds.
-    pub duration_s: f64,
-    /// Of these, what the kernel took around the module: checks, leases,
-    /// and copies into shared memory.
-    pub around_s: f64,
-    /// What the module measured itself (`metrics` of its result).
-    pub metrics: Map<String, Value>,
-    /// Succeeded.
-    pub ok: bool,
-}
-
 /// The host (LLD 11).
 pub struct Host {
     cfg: HostConfig,
@@ -381,7 +367,7 @@ pub struct Host {
     arbiter: ModuleArbiter,
     batch: BatchExecutor,
     next_call: AtomicU64,
-    log: Mutex<Vec<CallLog>>,
+    log: Mutex<CallBook>,
     /// Bytes in the inputs and the outputs of all calls so far.
     moved: (AtomicU64, AtomicU64),
     warnings: Mutex<Vec<ErrorObject>>,
@@ -586,6 +572,7 @@ impl Host {
             max_entries: cfg.batch_max_entries,
         };
         let kept = cfg.keep.then(|| Recorder::new(cfg.run_dir.join("objects")));
+        let log = Mutex::new(CallBook::new(cfg.calls_kept));
         Host {
             cfg,
             registry,
@@ -597,7 +584,7 @@ impl Host {
             arbiter: ModuleArbiter::default(),
             batch,
             next_call: AtomicU64::new(1),
-            log: Mutex::new(Vec::new()),
+            log,
             moved: Default::default(),
             warnings: Mutex::new(Vec::new()),
             unverified: Mutex::new(BTreeSet::new()),
@@ -808,9 +795,21 @@ impl Host {
         }
     }
 
-    /// The call log so far.
+    /// The calls so far: all of them, or the first and the last ones
+    /// ([`HostConfig::calls_kept`]).
     pub fn call_log(&self) -> Vec<CallLog> {
-        self.log.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.call_book().list()
+    }
+
+    /// What each module cost so far, every call counted; and how many calls
+    /// [`Host::call_log`] leaves out.
+    pub fn call_totals(&self) -> (std::collections::BTreeMap<String, ModuleTotal>, u64) {
+        let b = self.call_book();
+        (b.totals.clone(), b.left_out)
+    }
+
+    fn call_book(&self) -> std::sync::MutexGuard<'_, CallBook> {
+        self.log.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Bytes that went to modules and came back, all calls so far.
@@ -1013,6 +1012,7 @@ impl Host {
             operations: OnceLock::new(),
             dev,
             begun: Mutex::default(),
+            returned: Mutex::default(),
             settling: AtomicBool::new(false),
         }
     }
@@ -1712,9 +1712,12 @@ impl Host {
         if r.is_ok() {
             if let Err(e) = self.check_hashes(&inst, &spec.inputs, &hashes) {
                 r = Err(e);
+            } else if let Err(e) = self.compare_returned(&inst) {
+                r = Err(e);
             }
         }
         let mut metrics = Map::new();
+        let mut hashes_out = Vec::new();
         let out = r.and_then(|(mut result, mut outs)| {
             // An output may name a kernel object the module got from a
             // service during this call (`{"ref": "obj:<n>"}`), so a result
@@ -1753,6 +1756,10 @@ impl Host {
                     l.iter().for_each(|w| self.module_warning(&inst, w));
                 }
             }
+            // As they came: a module that goes on writing does it at once.
+            if self.cfg.hash_outputs && inst.tier() != Tier::T0 {
+                hashes_out = outs.iter().map(|(_, o)| hash_values(o)).collect();
+            }
             let outputs = self.check_outputs(&inst, &spec, outs)?;
             Ok(CallOutput {
                 call,
@@ -1763,6 +1770,7 @@ impl Host {
         if let Ok(o) = &out {
             let op = spec.operation.as_deref().unwrap_or(&spec.method);
             self.look_at(&format!("{op} of {}", inst.record.label()), &o.outputs);
+            note_returned(&inst, op, &o.outputs, hashes_out);
         }
         let out = out.map_err(|e| {
             let e = if e.module.is_none() {
@@ -1793,39 +1801,36 @@ impl Host {
                 undeclared: &undeclared,
             });
         }
-        self.log
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(CallLog {
-                call,
-                module: inst.record.label(),
-                method: match &spec.operation {
-                    Some(op) => format!("{}:{op}", spec.method),
-                    None => spec.method.clone(),
-                },
-                stage: spec.stage.as_ref().map(|s| s.as_str().to_string()),
-                parent: tree.parent,
-                inputs: spec
-                    .inputs
-                    .iter()
-                    .map(|(p, o)| (p.clone(), o.content_hash().to_hex()))
-                    .collect(),
-                manifest: inst.record.manifest_hash.to_hex(),
-                service: None,
-                params: brief(&spec.params),
-                seeds: inst
-                    .seeds
-                    .clone()
-                    .into_iter()
-                    .chain(seeds(&spec.params))
-                    .collect(),
-                bytes: (bytes_in, bytes_out),
-                peak_memory: inst.handle.peak_memory(),
-                duration_s: seconds,
-                around_s: (seconds - away).max(0.0),
-                metrics,
-                ok: out.is_ok(),
-            });
+        self.call_book().push(CallLog {
+            call,
+            module: inst.record.label(),
+            method: match &spec.operation {
+                Some(op) => format!("{}:{op}", spec.method),
+                None => spec.method.clone(),
+            },
+            stage: spec.stage.as_ref().map(|s| s.as_str().to_string()),
+            parent: tree.parent,
+            inputs: spec
+                .inputs
+                .iter()
+                .map(|(p, o)| (p.clone(), o.content_hash().to_hex()))
+                .collect(),
+            manifest: inst.record.manifest_hash.to_hex(),
+            service: None,
+            params: brief(&spec.params),
+            seeds: inst
+                .seeds
+                .clone()
+                .into_iter()
+                .chain(seeds(&spec.params))
+                .collect(),
+            bytes: (bytes_in, bytes_out),
+            peak_memory: inst.handle.peak_memory(),
+            duration_s: seconds,
+            around_s: (seconds - away).max(0.0),
+            metrics,
+            ok: out.is_ok(),
+        });
         out
     }
 
@@ -2264,6 +2269,43 @@ impl Host {
         Ok(leases)
     }
 
+    /// The outputs of its last calls that are still in use have the values
+    /// they had.
+    fn compare_returned(&self, inst: &Instance) -> Result<(), ErrorObject> {
+        let mut all = inst.returned.lock().unwrap_or_else(|e| e.into_inner());
+        for r in all.iter().flatten() {
+            let Some(now) = r.object.upgrade().and_then(|o| hash_values(&o)) else {
+                continue;
+            };
+            if now != r.hash {
+                let e = ErrorObject::new(
+                    codes::HOST_OUTPUT_MODIFIED,
+                    format!(
+                        "{} changed the output {} of {} after it had returned it",
+                        inst.name, r.port, r.operation
+                    ),
+                )
+                .with_module(inst.record.id.as_str())
+                .with_detail("port", r.port.clone())
+                .with_detail("operation", r.operation.clone())
+                .with_hint(
+                    "give each output memory of its own, and copy what the module works on later",
+                );
+                all.clear();
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// The comparison for every module, for the end of a run: a module may
+    /// have no next call.
+    pub fn compare_outputs(&self) -> Result<(), ErrorObject> {
+        self.instances()
+            .iter()
+            .try_for_each(|i| self.compare_returned(i))
+    }
+
     fn check_hashes(
         &self,
         inst: &Instance,
@@ -2290,6 +2332,39 @@ impl Host {
         }
         Ok(())
     }
+}
+
+/// Remembers what a call returned, for [`Host::compare_outputs`].
+fn note_returned(
+    inst: &Instance,
+    op: &str,
+    outputs: &[(String, Arc<PxfObject>)],
+    hashes: Vec<Option<blake3::Hash>>,
+) {
+    let made = outputs.iter().zip(hashes).filter_map(|((port, o), hash)| {
+        Some(Returned {
+            operation: op.to_string(),
+            port: port.clone(),
+            object: Arc::downgrade(o),
+            hash: hash?,
+        })
+    });
+    let made: Vec<_> = made.collect();
+    if made.is_empty() {
+        return;
+    }
+    let mut all = inst.returned.lock().unwrap_or_else(|e| e.into_inner());
+    all.push_front(made);
+    all.truncate(CALLS_COMPARED);
+}
+
+/// Of the values of an object, or `None` while somebody writes them.
+fn hash_values(o: &PxfObject) -> Option<blake3::Hash> {
+    let mut h = blake3::Hasher::new();
+    for a in o.arrays().values() {
+        h.update(a.read().ok()?.bytes());
+    }
+    Some(h.finalize())
 }
 
 /// A copy of `obj` in one shared, sealed segment.
@@ -2718,33 +2793,29 @@ impl HostCallbacks<'_> {
                 .collect()
         };
         let size = |l: &[(String, Arc<PxfObject>)]| l.iter().map(|(_, o)| o.nbytes() as u64).sum();
-        self.host
-            .log
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(CallLog {
-                call: self.call,
-                module: self.inst.record.label(),
-                method: method.to_string(),
-                stage: self.stage.as_ref().map(|s| s.as_str().to_string()),
-                parent: Some(self.call),
-                // Hashes cost a pass over the data: only for a run that is
-                // meant to be made again.
-                inputs: match self.host.kept {
-                    Some(_) => hashes(&sent),
-                    None => vec![],
-                },
-                manifest: self.inst.record.manifest_hash.to_hex(),
-                service: Some((by.0.unwrap_or_default(), by.1.unwrap_or("kernel".into()))),
-                params: asked,
-                seeds: Map::new(),
-                bytes: (size(&sent), size(&got)),
-                peak_memory: None,
-                duration_s: t0.elapsed().as_secs_f64(),
-                around_s: 0.0,
-                metrics: Map::new(),
-                ok: r.is_ok(),
-            });
+        self.host.call_book().push(CallLog {
+            call: self.call,
+            module: self.inst.record.label(),
+            method: method.to_string(),
+            stage: self.stage.as_ref().map(|s| s.as_str().to_string()),
+            parent: Some(self.call),
+            // Hashes cost a pass over the data: only for a run that is
+            // meant to be made again.
+            inputs: match self.host.kept {
+                Some(_) => hashes(&sent),
+                None => vec![],
+            },
+            manifest: self.inst.record.manifest_hash.to_hex(),
+            service: Some((by.0.unwrap_or_default(), by.1.unwrap_or("kernel".into()))),
+            params: asked,
+            seeds: Map::new(),
+            bytes: (size(&sent), size(&got)),
+            peak_memory: None,
+            duration_s: t0.elapsed().as_secs_f64(),
+            around_s: 0.0,
+            metrics: Map::new(),
+            ok: r.is_ok(),
+        });
         r.map_err(|inner| {
             let c = inner.code.as_str();
             if c == codes::HOST_NESTING_DEPTH.0

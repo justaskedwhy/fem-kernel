@@ -10,9 +10,9 @@ folder instead, so `runs/` has only what ran or was asked to run. It says what r
 | `modules.lock` | the lock of the project, when it has one. `run.json` has the versions and hashes in any case |
 | `plan.json` | the plan: the equations as the kernel read them, the tasks, and an estimate of the memory |
 | `run.json` | how it went: status, settings, module calls, steps, `[expect]`, errors with their `place` in the problem file, memory |
-| `log.jsonl` | the log, one JSON object per line: the findings of the plan, what the modules print, and a span for each stage, module call and service call |
+| `log.jsonl` | the log, one JSON object per line: the findings of the plan, what the modules print, and the main events. With `-v` or `--dev` also a span for each stage, module call and service call |
 | `protocol.jsonl` | every message between the kernel and the modules, with `--dev` |
-| `results.h5` | the solution at each output time |
+| `results.h5` | the solution at each output time so far, written at every checkpoint and at the end |
 | `output/` | what the writer made, such as `solution_000000.vtkhdf`; `fem view` opens it, and `fem view --warp u` as the [deformed shape](cli.md#fem-view) |
 | `report.json` | where the time and the memory went, and which methods the solvers used; `fem report` prints it |
 | `warp.py` | made by `fem view --warp` |
@@ -23,12 +23,35 @@ folder instead, so `runs/` has only what ran or was asked to run. It says what r
 | `bad/` | the call in which a module failed or returned something wrong, for `fem replay` |
 | `spill/` | memory that did not fit; empty after the run |
 
-`calls` in `run.json` has one entry per call of a module: which one, its version and manifest,
-the params and seeds it got, the hashes of its inputs, how long it took, and how many bytes went
-in and out. `peak_memory` is the most its process has held so far.
+`calls` in `run.json` has the first 50 and the last 50 calls: which module, its version and
+manifest, the params and seeds it got, the hashes of its inputs, how long it took, and how many bytes
+went in and out. `peak_memory` is the most its process has held so far. `calls_left_out` counts the
+calls between them, and `module_calls` has the totals of each module over the whole run. With
+`--keep-intermediates` every call is there.
 
-Calls of modules to services of the kernel are there too, each with the version of the service
+Calls of modules to services of the kernel are among them, each with the version of the service
 and who provided it.
+
+`inputs` in `run.json` has the hash of the mesh and of every other file that the problem read, by its
+path. `fem report` prints them.
+
+## What a stopped run keeps
+
+A run that is killed, by the system or by a power cut, does not write its last files. What is there then:
+
+| | with `[checkpoint]` | without |
+|---|---|---|
+| `results.h5` | the outputs up to the last checkpoint | nothing, or what was written when the [memory got short](memory.md) |
+| `checkpoints/` | the last ones, so `--resume` goes on from there | nothing |
+| `log.jsonl` | everything up to the end | the same |
+| `run.json`, `report.json` | missing: the run writes them at its end | missing |
+
+The file is closed after each time, so it can be read while the run goes on, by h5py too. Only a kill in
+the very moment of writing can leave a file that HDF5 does not open; a run that goes on from
+such a one says so and begins a new `results.h5`.
+
+A run that you stop with Ctrl-C, or that fails, writes all its files. `fem diagnose runs/<name>`
+says what happened to any run, and gives the command that goes on from it when there is a checkpoint.
 
 ## Where time and memory went
 
