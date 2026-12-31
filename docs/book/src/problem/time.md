@@ -24,8 +24,9 @@ times = { every = 0.1 }     # or { at = [0.1, 0.5] }, or { every_steps = 10 }
 every = 0.1
 ```
 
-`fem.ref.bdf` is for `dt(u)`, with order 1 or 2 and fixed or adaptive steps;
-`fem.ref.newmark` for `dt2(u)`. Both **shorten a step to end on an output time**. So with `dt0 = "3 ms"`
+`fem.ref.bdf` is for `dt(u)`, with fixed or adaptive steps. It is BDF2, of order 2; `params = { order = 1 }` makes it
+backward Euler, which damps more and is less exact. `fem.ref.newmark` is for `dt2(u)`. The summary of a run says which
+method it was and its steps: `time: BDF2, dt = 0.005 s, 20 steps`. Both **shorten a step to end on an output time**. So with `dt0 = "3 ms"`
 and `times = { every = "1 ms" }` every step is 1 ms, and with `dt0 = "0.3 ms"` they go 0.3, 0.3, 0.3, 0.1.
 Choose a `dt0` that divides the output times, or say that the steps stay as they are:
 
@@ -35,7 +36,8 @@ use = "fem.ref.newmark@^1"
 params = { output = "grid" }
 ```
 
-With `"grid"` an output time between two steps takes the values of the nearest step, and a warning says so.
+With `"grid"` an output time between two steps takes the values of the nearest step, and a warning says so. The output has the
+time and number of that step, and in `run.json` the time that was asked for as `t_requested`.
 With `off_grid = "interpolate"` in `[output]` a module gives the values in between, through the
 [hook](../reference/hooks.md) `output.interpolate`: the time integrator when it answers the
 hook, else `fem.ref.interp`. That one lays a cubic between the steps, with the slopes `u'` that
@@ -94,7 +96,14 @@ gives 120 steps. When in doubt, halve `dt0` and compare: with a method of order 
 four times smaller each time.
 
 For heat and other equations with `dt(u)` nothing swings, and the step follows from how fast the answer changes. Let
-`fem.ref.bdf` find it, with `params = { order = 2, adaptive = true }`.
+`fem.ref.bdf` find it, with `params = { adaptive = true, atol = 1e-6 }`. `atol` is the error of a step that is always
+allowed, in the unit of the field: 1e-3 of the values you expect is a good start.
+
+`fem.ref.newmark` also has the explicit central differences, `params = { method = "central_difference" }`, for waves and
+impacts. The step must be below a limit that the smallest cell sets, and a run beyond it blows up. Its mass matrix is a diagonal, which
+costs accuracy: the order is that of the elements for degree 1, and for degree 2 on quadrilaterals and hexahedra
+with `lumping = "hrz"`. In other cases it is about 2, and a warning says so. Damping keeps the order 2 in time, but lowers
+the limit of the step.
 
 A step of `dt(u)` or `dt2(u)` that is too long gives a smooth curve that is wrong. For an equation with
 `dt2(u)` the run looks at how fast the solution swings, and warns with `time.coarse_dt` when a
@@ -109,6 +118,10 @@ instead, at most `max_rejects` times in a row:
 [failure]
 on_numerical = "retry_smaller_dt"
 ```
+
+The steps after it grow back: twice as long after four good ones or a few more, so that they come back to the grid of
+`dt0`, until they are `dt0` again. The summary counts
+what happened: `6 steps rejected, smallest dt 0.0015625`.
 
 An integrator that takes a step in several parts asks for smaller steps on its own as well.
 This needs a `[time_integrator]`. In a problem with [load steps](#load-steps), which has none, `retry_smaller_dt`

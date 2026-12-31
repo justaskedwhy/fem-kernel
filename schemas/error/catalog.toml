@@ -191,7 +191,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "step.rejected_too_often"     = { category = "numerical", from = "D-099", meaning = "More than [time] max_rejects rejections in a row" }
 "step.past_end"               = { category = "invalid_output", from = "D-103", meaning = "Integrator stepped past t_end" }
 "step.output_time_missed"     = { category = "invalid_output", from = "D-103", meaning = "An exact integrator did not land on a requested output time" }
-"step.bad_status"             = { category = "invalid_output", from = "D-101", meaning = "Step result status not accepted, rejected or stop" }
+"step.bad_status"             = { category = "invalid_output", from = "D-101", meaning = "Step result with a wrong status, dt_taken or dt_next" }
 "step.nonfinite"              = { category = "numerical", from = "D-141", meaning = "A new solution has NaN or infinity in it; says who gave it first" }
 "step.unstable"               = { category = "numerical", from = "D-141", meaning = "The solution blows up because the time step is too large for the integrator" }
 "linalg.residual"             = { category = "invalid_output", from = "D-137", meaning = "With --validate strict: the solution of a linear solver does not solve the system" }
@@ -239,6 +239,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "plan.unchecked_params"       = { from = "D-141", meaning = "A module's manifest says nothing of the params it was given" }
 "plan.state_kept"             = { from = "D-141", meaning = "A formulation module has qp_state fields that nothing updates" }
 "adapt.tolerance"             = { from = "D-136", meaning = "The meshes of [adapt] ran out before the error estimate was small enough" }
+"adapt.first_guess"           = { from = "D-097", meaning = "The solution could not be moved to the next mesh of [adapt], whose solve starts from the initial values" }
 "output.snapped"              = { from = "D-103", meaning = "An output was written at the nearest step instead of the requested time" }
 "linalg.not_positive_definite" = { from = "D-104", meaning = "A symmetric matrix is not positive definite, so the solver took a method for general matrices" }
 "linalg.loose"                = { from = "D-141", meaning = "A linear solver may stop with an error of 0.1 % or more" }
@@ -1165,8 +1166,8 @@ fix = "In the module: shorten the step before an output time, or declare output 
 related = ["output.snapped"]
 
 [explain."step.bad_status"]
-causes = ["An integrator returned a status that is none of accepted, rejected and stop"]
-fix = "In the module: return one of the three."
+causes = ["An integrator returned a status that is none of accepted, rejected and stop", "It accepted a step without dt_taken, or with one that is not above zero, or is above the dt it was given", "dt_next is missing, zero, negative or not finite"]
+fix = "In the module: return accept(dt_taken=dt, dt_next=...) with the length that the step had, or reject(dt_next) with a smaller one."
 
 [explain."step.nonfinite"]
 causes = ["A division by zero, a root of a negative number or an overflow in the weak form, a coefficient or a module", "The time step is so large that the solution blew up"]
@@ -1378,6 +1379,10 @@ after = '''
 levels = 12
 tolerance = 0.02
 '''
+
+[explain."adapt.first_guess"]
+causes = ["The parent map of the mesh transform names a cell that does not hold the new one", "The transform moved points far from the cells they come from"]
+fix = "The answer does not depend on it when the solver converges, so nothing for a linear problem. In a transform of your own, compare the parent map with the cells: fem conform tests it."
 
 [explain."output.snapped"]
 causes = ["No step ended at the requested time, so the output is that of the nearest step"]

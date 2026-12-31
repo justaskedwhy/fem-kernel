@@ -706,9 +706,10 @@ json TimeSystemMetaDensitiesItem::to_json() const {
 }
 
 TimeSystemMetaFieldSplitItem TimeSystemMetaFieldSplitItem::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"block_size", "field", "size", "start", "units"}, true);
+    const Fields f(j, at, {"block_size", "degree", "field", "size", "start", "units"}, true);
     TimeSystemMetaFieldSplitItem o;
     f.maybe("block_size", o.block_size, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
+    f.maybe("degree", o.degree, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.need("field", o.field, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("size", o.size, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.need("start", o.start, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
@@ -719,6 +720,7 @@ TimeSystemMetaFieldSplitItem TimeSystemMetaFieldSplitItem::parse(const json& j, 
 json TimeSystemMetaFieldSplitItem::to_json() const {
     json o = json::object();
     put(o, "block_size", block_size);
+    put(o, "degree", degree);
     put(o, "field", field);
     put(o, "size", size);
     put(o, "start", start);
@@ -742,9 +744,10 @@ json TimeSystemMetaForce::to_json() const {
 }
 
 TimeSystemMeta TimeSystemMeta::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"atoms", "classical", "constraints", "densities", "field_split", "force", "initial", "max_order"}, false);
+    const Fields f(j, at, {"atoms", "cell_types", "classical", "constraints", "densities", "field_split", "force", "initial", "max_order"}, false);
     TimeSystemMeta o;
     f.need("atoms", o.atoms, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return TimeSystemMetaAtomsItem::parse(j, at); }); });
+    f.maybe("cell_types", o.cell_types, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.need("classical", o.classical, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("constraints", o.constraints, [](const json& j, const std::string& at) { return TimeSystemMetaConstraints::parse(j, at); });
     f.need("densities", o.densities, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return TimeSystemMetaDensitiesItem::parse(j, at); }); });
@@ -759,6 +762,7 @@ TimeSystemMeta TimeSystemMeta::parse(const json& j, const std::string& at) {
 json TimeSystemMeta::to_json() const {
     json o = write(unknown);
     put(o, "atoms", atoms);
+    put(o, "cell_types", cell_types);
     put(o, "classical", classical);
     put(o, "constraints", constraints);
     put(o, "densities", densities);

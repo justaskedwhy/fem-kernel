@@ -265,7 +265,7 @@ pub mod codes {
     pub const SPACE_SHARE_MISMATCH: ErrorCode = ErrorCode("space.share_mismatch");
     /// Function space unit problem
     pub const SPACE_UNITS: ErrorCode = ErrorCode("space.units");
-    /// Step result status not accepted, rejected or stop
+    /// Step result with a wrong status, dt_taken or dt_next
     pub const STEP_BAD_STATUS: ErrorCode = ErrorCode("step.bad_status");
     /// A new solution has NaN or infinity in it; says who gave it first
     pub const STEP_NONFINITE: ErrorCode = ErrorCode("step.nonfinite");
@@ -2521,14 +2521,16 @@ pub const ERRORS: &[CatalogEntry] = &[
     CatalogEntry {
         code: codes::STEP_BAD_STATUS,
         category: Some(Category::InvalidOutput),
-        meaning: "Step result status not accepted, rejected or stop",
+        meaning: "Step result with a wrong status, dt_taken or dt_next",
         from: "D-101",
         level: Level::Error,
         explain: Explain {
             causes: &[
                 "An integrator returned a status that is none of accepted, rejected and stop",
+                "It accepted a step without dt_taken, or with one that is not above zero, or is above the dt it was given",
+                "dt_next is missing, zero, negative or not finite",
             ],
-            fix: "In the module: return one of the three.",
+            fix: "In the module: return accept(dt_taken=dt, dt_next=...) with the length that the step had, or reject(dt_next) with a smaller one.",
             before: "",
             after: "",
             related: &[],
@@ -3109,6 +3111,8 @@ pub const ERRORS: &[CatalogEntry] = &[
 pub mod warnings {
     use crate::ErrorCode;
 
+    /// The solution could not be moved to the next mesh of [adapt], whose solve starts from the initial values
+    pub const ADAPT_FIRST_GUESS: ErrorCode = ErrorCode("adapt.first_guess");
     /// The meshes of [adapt] ran out before the error estimate was small enough
     pub const ADAPT_TOLERANCE: ErrorCode = ErrorCode("adapt.tolerance");
     /// Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts
@@ -3191,6 +3195,24 @@ pub mod warnings {
 
 /// Every warnings entry, sorted by code.
 pub const WARNINGS: &[CatalogEntry] = &[
+    CatalogEntry {
+        code: warnings::ADAPT_FIRST_GUESS,
+        category: None,
+        meaning: "The solution could not be moved to the next mesh of [adapt], whose solve starts from the initial values",
+        from: "D-097",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "The parent map of the mesh transform names a cell that does not hold the new one",
+                "The transform moved points far from the cells they come from",
+            ],
+            fix: "The answer does not depend on it when the solver converges, so nothing for a linear problem. In a transform of your own, compare the parent map with the cells: fem conform tests it.",
+            before: "",
+            after: "",
+            related: &[],
+            details: &[],
+        },
+    },
     CatalogEntry {
         code: warnings::ADAPT_TOLERANCE,
         category: None,

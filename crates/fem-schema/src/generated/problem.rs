@@ -33,7 +33,7 @@ pub struct Adapt {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub max_cells: ::std::option::Option<::std::num::NonZeroU64>,
-    #[doc = "The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out"]
+    #[doc = "The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out, whose new points lie on the sides of the old cells: splitting does not improve a curved boundary, unless its param sphere says which circle, cylinder or sphere it is"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -298,12 +298,12 @@ pub struct Convergence {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub skip: ::std::option::Option<u64>,
-    #[doc = "What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt]"]
+    #[doc = "What changes from level to level. mesh.refine: every cell is split, which does not improve a curved boundary, because new points lie on the sides of the old cells: a disc of 8 triangles stays an octagon. Make finer meshes with Gmsh, use a curved mesh, or give the param sphere of fem.ref.refine. time.dt0: the time step is halved. adapt: the meshes of [adapt]"]
     pub vary: ConvergenceVary,
     #[serde(flatten)]
     pub extra: ::std::collections::HashMap<::std::string::String, RateCheck>,
 }
-#[doc = "What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt]"]
+#[doc = "What changes from level to level. mesh.refine: every cell is split, which does not improve a curved boundary, because new points lie on the sides of the old cells: a disc of 8 triangles stays an octagon. Make finer meshes with Gmsh, use a curved mesh, or give the param sphere of fem.ref.refine. time.dt0: the time step is halved. adapt: the meshes of [adapt]"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,

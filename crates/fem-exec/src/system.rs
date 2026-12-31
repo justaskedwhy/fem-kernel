@@ -15,8 +15,8 @@ use fem_assembly::{
     apply_action, assemble_matrix, assemble_vector, facet_needs, fold_vector, system_sparsity,
 };
 use fem_form::{
-    CoefSource, ExprId, GeomNeeds, Graph, LocalKernel, MeasureKind, NodeKind, OutKind, RefKernel,
-    WeakForm, derivative,
+    CoefSource, ExprId, GeomNeeds, GeomQty, Graph, LocalKernel, MeasureKind, NodeKind, OutKind,
+    RefKernel, WeakForm, derivative,
 };
 use fem_host::formulation::{FormulationInfo, ModuleKernel};
 use fem_ids::codes;
@@ -1148,6 +1148,21 @@ impl System {
             OutKind::Matrix => split.matrix([&form]),
             _ => split.vector([&form]),
         }
+    }
+
+    /// What makes `op` depend on the time: `t` itself, or the name of a
+    /// coefficient of the problem.
+    pub fn time_in(&self, op: &Op) -> Option<String> {
+        let nodes = op.parts.iter().flat_map(|p| p.form.graph.nodes());
+        let varies = |n: &String| {
+            let c = self.forms.coeffs.get(n);
+            c.is_some_and(|(_, v)| v.iter().any(Val::depends_on_t))
+        };
+        nodes.into_iter().find_map(|n| match &n.kind {
+            NodeKind::Geom(GeomQty::T) => Some("t".to_string()),
+            NodeKind::Coef(c) if varies(c) => Some(c.clone()),
+            _ => None,
+        })
     }
 
     /// Plans for the parts of `op` that no operator of the problem has.

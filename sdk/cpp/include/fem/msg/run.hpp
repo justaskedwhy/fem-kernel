@@ -129,7 +129,10 @@ struct Output {
     /// Relative to the run folder
     std::string path{};
     std::optional<std::int64_t> step{};
+    /// The time of the solution in it
     std::optional<double> t{};
+    /// The output time asked for, when no step ended on it: `t` is then that of the nearest step
+    std::optional<double> t_requested{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static Output parse(const json& j, const std::string& at = "Output");

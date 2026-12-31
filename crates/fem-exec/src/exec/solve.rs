@@ -35,6 +35,12 @@ pub(super) struct TimeLoop {
     step: Option<(StepStage, CallOutput)>,
     /// The integrator ended the run.
     stopped: bool,
+    /// Steps rejected in all, by the integrator or after a failure.
+    rejected: u64,
+    /// The smallest and the largest step taken.
+    sizes: Option<(f64, f64)>,
+    /// What the integrator calls its scheme.
+    method: Option<String>,
     /// The energy at the start and its largest relative change, when asked
     /// for.
     energy: Option<(f64, f64)>,
@@ -93,6 +99,43 @@ fn may_retry(e: &ErrorObject) -> bool {
         (Some(r), _) => r,
         (None, Some(c)) => may_retry(c),
         (None, None) => e.category == fem_schema::generated::error::Category::Numerical,
+    }
+}
+
+/// `(dt_taken, dt_next)` of a step that was asked for `dt`, or what is wrong
+/// with them. One that is rejected takes no time; one that stops the run
+/// may, and has no next step.
+fn check_result(r: &Value, dt: f64, tol: f64) -> Result<(f64, f64), String> {
+    let status = r["status"].as_str().unwrap_or_default();
+    // JSON has no NaN: it arrives as null.
+    let number = |k: &str| r[k].as_f64().filter(|x| x.is_finite());
+    let is = |k: &str| match &r[k] {
+        Value::Null => "is missing or not a number".to_string(),
+        x => format!("= {x}"),
+    };
+    let next = number("dt_next").filter(|x| *x > 0.0);
+    let next = || match next {
+        Some(x) => Ok(x),
+        None => Err(format!(
+            "returned {status}, and dt_next {}: give the size of the next step, above zero",
+            is("dt_next")
+        )),
+    };
+    let taken = |least: f64| {
+        let t = number("dt_taken").filter(|t| *t >= least && *t <= dt * (1.0 + 1e-9) + tol);
+        t.ok_or_else(|| {
+            format!(
+                "returned {status}, and dt_taken {}: give the size of the step it took, above zero and at most dt = {dt}",
+                is("dt_taken")
+            )
+        })
+    };
+    match status {
+        "accepted" => Ok((taken(f64::MIN_POSITIVE)?, next()?)),
+        "rejected" => Ok((0.0, next()?)),
+        "stop" if r["dt_taken"].is_null() => Ok((dt, dt)),
+        "stop" => Ok((taken(0.0)?, dt)),
+        _ => Ok((0.0, dt)),
     }
 }
 
@@ -651,6 +694,9 @@ impl Run {
             integrator: None,
             step: None,
             stopped: false,
+            rejected: 0,
+            sizes: None,
+            method: None,
             energy,
             began: (s.t, self.steps),
             swing: (0.0, 0.0),
@@ -665,17 +711,40 @@ impl Run {
     pub(super) fn init_integrator(&mut self, m: &SlotUse) -> Res<Flow> {
         let sys = self.eng.system()?;
         let l = self.time.as_ref().ok_or_else(no_loop)?;
-        let end = self.times.as_ref().expect("transient").end;
+        let times = self.times.as_ref().expect("transient");
+        let (end, dt0) = (times.end, times.dt0);
         let params = Value::Object(m.params.clone());
         let id = self.host.start(&m.module_ref, &m.slot, params)?;
         let mut init = CallSpec::run("init")
             .param("t0", json!(l.t))
             .param("t_end", json!(end))
+            .param("dt0", json!(dt0))
             .input("system", self.time_system(&sys)?);
         init.stage = Some(fem_ids::StageId::new("solve"));
-        self.host.call(id, init)?;
-        self.time.as_mut().ok_or_else(no_loop)?.integrator = Some(id);
+        let out = self.host.call(id, init)?;
+        let l = self.time.as_mut().ok_or_else(no_loop)?;
+        l.integrator = Some(id);
+        l.method = out.result["method"].as_str().map(str::to_string);
         Ok(Flow::Next)
+    }
+
+    /// The steps so far, for the report.
+    fn note_steps(&mut self) -> Res<()> {
+        let unit = self.times.as_ref().expect("transient").unit;
+        let l = self.time.as_ref().ok_or_else(no_loop)?;
+        let mut now =
+            json!({"rejected": l.rejected, "steps": self.steps.saturating_sub(l.began.1)});
+        if !unit.is_dimensionless() {
+            now["unit"] = json!(unit.canonical());
+        }
+        if let Some((least, most)) = l.sizes {
+            (now["dt_min"], now["dt_max"]) = (json!(least), json!(most));
+        }
+        if let Some(m) = &l.method {
+            now["method"] = json!(m);
+        }
+        self.stats.insert("time", now);
+        Ok(())
     }
 
     /// Before a step: the end time, the integrator's own stop, Ctrl-C.
@@ -766,6 +835,7 @@ impl Run {
             return Err(e);
         }
         l.dt = 0.5 * dt;
+        l.rejected += 1;
         tracing::warn!(
             target: "step", t, dt, code = why.code.as_str(),
             "the step failed ({}); trying again with half of dt", why.message
@@ -773,6 +843,7 @@ impl Run {
         let tried = self.stats.get("retried_steps").and_then(Value::as_u64);
         self.stats
             .insert("retried_steps", json!(tried.unwrap_or(0) + 1));
+        self.note_steps()?;
         Ok(Flow::EndIteration)
     }
 
@@ -788,24 +859,34 @@ impl Run {
         let l = self.time.as_mut().ok_or_else(no_loop)?;
         let (stage, out) = l.step.take().ok_or_else(no_loop)?;
         let r = out.result.get("result").unwrap_or(&out.result);
-        let dt_next = r["dt_next"].as_f64();
+        let checked = check_result(r, l.dt, l.tol);
+        let (taken, dt_next) = match checked {
+            Ok(x) => x,
+            Err(why) => {
+                self.discard(stage);
+                let e = format!("{} {why}", m.record.label());
+                return Err(blame(ErrorObject::new(codes::STEP_BAD_STATUS, e), &m));
+            }
+        };
         let mut flow = Flow::Next;
         match r["status"].as_str().unwrap_or_default() {
-            s @ ("accepted" | "stop") => {
-                self.accept(&m, stage, &out, r["dt_taken"].as_f64())?;
-                let l = self.time.as_mut().ok_or_else(no_loop)?;
-                l.dt = dt_next.unwrap_or(l.dt);
-                l.stopped = s == "stop";
-                if l.stopped {
-                    let why = r.get("reason").cloned().unwrap_or(Value::Null);
-                    self.stats.insert("stopped_by_integrator", why);
-                    return Ok(Flow::Next);
+            "accepted" => {
+                self.accept(&m, stage, &out, taken)?;
+                self.time.as_mut().ok_or_else(no_loop)?.dt = dt_next;
+            }
+            "stop" => {
+                match taken > 0.0 {
+                    true => self.accept(&m, stage, &out, taken)?,
+                    // It ends at the state it was given.
+                    false => self.discard(stage),
                 }
+                self.stop_here(&m, r)?;
             }
             "rejected" => {
                 let max = self.times.as_ref().expect("transient").max_rejects;
                 l.rejects += 1;
-                l.dt = dt_next.unwrap_or(l.dt * 0.5);
+                l.rejected += 1;
+                l.dt = dt_next;
                 let (n, t) = (l.rejects, l.t);
                 self.discard(stage);
                 if n > max {
@@ -831,32 +912,38 @@ impl Run {
                 return Err(blame(ErrorObject::new(codes::STEP_BAD_STATUS, e), &m));
             }
         }
-        let dt = self.time.as_ref().ok_or_else(no_loop)?.dt;
-        if dt <= 0.0 || !dt.is_finite() {
-            return Err(blame(
-                ErrorObject::new(
-                    codes::STEP_BAD_STATUS,
-                    format!("dt_next = {dt} is not a positive number"),
-                ),
-                &m,
-            ));
-        }
+        self.note_steps()?;
         Ok(flow)
+    }
+
+    /// The integrator ends the run: its last state is an output, and the
+    /// report says who stopped the run, when and why.
+    fn stop_here(&mut self, m: &SlotUse, r: &Value) -> Res<()> {
+        let end = self.times.as_ref().expect("transient").end;
+        let l = self.time.as_mut().ok_or_else(no_loop)?;
+        l.stopped = true;
+        let (t, tol) = (l.t, l.tol);
+        let here = |at: f64| (at - t).abs() <= tol;
+        let kept = self.kept.iter().any(|k| k.field.is_some() && here(k.t));
+        if !kept && !self.due.iter().any(|d| here(d.time())) {
+            let u = Engine::read_slot(&l.state.committed()[0])?;
+            self.due.push(Due::now(u, t, self.steps));
+        }
+        let mut stopped = json!({"by": m.record.id.as_str(), "t": t, "end": end});
+        if let Some(why) = r["reason"].as_str() {
+            stopped["reason"] = json!(why);
+        }
+        self.stats.insert("stopped", stopped);
+        Ok(())
     }
 
     /// The new state becomes the committed one, and the outputs the step
     /// reached are due.
-    fn accept(
-        &mut self,
-        m: &SlotUse,
-        stage: StepStage,
-        out: &CallOutput,
-        taken: Option<f64>,
-    ) -> Res<()> {
+    fn accept(&mut self, m: &SlotUse, stage: StepStage, out: &CallOutput, taken: f64) -> Res<()> {
         let sys = self.eng.system()?;
         let l = self.time.as_mut().ok_or_else(no_loop)?;
         let end = self.times.as_ref().expect("transient").end;
-        let (t, taken) = (l.t, taken.unwrap_or(l.dt));
+        let t = l.t;
         let t_new = t + taken;
         let take = |l: &TimeLoop| {
             if t_new > end + l.tol {
@@ -907,13 +994,12 @@ impl Run {
         l.state.swap();
         l.rejects = 0;
         l.t = t_new;
+        let (least, most) = l.sizes.unwrap_or((taken, taken));
+        l.sizes = Some((least.min(taken), most.max(taken)));
         self.steps += 1;
         self.eng.remember(&sys, &u, t_new, self.steps)?;
         self.keep_past()?;
         self.eng.store().end_iteration();
-        for (te, ue) in self.eng.take_emitted() {
-            self.due.push(Due::now(ue, te, self.steps));
-        }
         self.track_energy(&sys)?;
         self.track_swing(&sys)?;
         self.outputs_reached(m, t)
@@ -997,15 +1083,16 @@ impl Run {
         let times = self.times.as_ref().expect("transient");
         let l = self.time.as_mut().ok_or_else(no_loop)?;
         let (t_new, tol) = (l.t, l.tol);
-        // The hook gives those without values.
-        let mut out: Vec<(f64, Option<Vec<f64>>)> = Vec::new();
+        // The hook gives those without values. A state of another time than
+        // the one asked for comes with its own time and step (D-103).
+        let mut out: Vec<(f64, Option<Due>)> = Vec::new();
         while let Some(&o) = times.outputs.get(l.next_out) {
             if o > t_new + tol {
                 break;
             }
             let new = Engine::read_slot(&l.state.committed()[0])?;
-            let u = if (o - t_new).abs() <= tol {
-                Some(new)
+            let due = if (o - t_new).abs() <= tol {
+                Some(Due::now(new, o, self.steps))
             } else if exact {
                 return Err(blame(
                     ErrorObject::new(
@@ -1023,30 +1110,33 @@ impl Run {
                 } else {
                     // After the swap the scratch slots hold the old state.
                     let old = Engine::read_slot(&l.state.scratch()[0])?;
-                    let (u, ts) = match o - t < t_new - o {
-                        true => (old, t),
-                        false => (new, t_new),
+                    let (u, ts, step) = match o - t < t_new - o {
+                        true => (old, t, self.steps - 1),
+                        false => (new, t_new, self.steps),
                     };
                     self.host.warn(ErrorObject::new(
                         warnings::OUTPUT_SNAPPED,
                         format!("output at t = {o} written from the step at t = {ts}; off_grid = \"nearest_step\" takes the nearest step"),
                     ));
-                    Some(u)
+                    Some(Due::now(u, ts, step).asked(o))
                 }
             };
-            out.push((o, u));
+            out.push((o, due));
             l.next_out += 1;
         }
-        for (o, u) in out {
-            let u = match u {
-                Some(u) => u,
-                None => self.interpolated(o)?,
+        // `every_steps` has nothing to add to a step that is there.
+        let mut there = false;
+        for (o, due) in out {
+            let due = match due {
+                Some(due) => due,
+                None => Due::now(self.interpolated(o)?, o, self.steps),
             };
-            self.due.push(Due::now(u, o, self.steps));
+            there |= (due.time() - t_new).abs() <= tol;
+            self.due.push(due);
         }
         let (times, l) = (self.times.as_ref(), self.time.as_ref());
         let (times, l) = (times.expect("transient"), l.ok_or_else(no_loop)?);
-        if times.every_steps.is_some_and(|n| self.steps % n == 0) {
+        if !there && times.every_steps.is_some_and(|n| self.steps % n == 0) {
             let u = Engine::read_slot(&l.state.committed()[0])?;
             self.due.push(Due::now(u, t_new, self.steps));
         }
@@ -1207,7 +1297,12 @@ impl Run {
                 v
             })
             .collect();
-        let split = crate::aux_inputs::split(sys);
+        let mut split = crate::aux_inputs::split(sys);
+        for (s, f) in split.iter_mut().zip(&sys.fields) {
+            s["degree"] = json!(f.def.degree);
+        }
+        let cells: std::collections::BTreeSet<&str> =
+            sys.mesh.blocks().iter().map(|b| b.cell_name()).collect();
         let mut meta = json!({
             "atoms": atoms,
             "densities": densities,
@@ -1215,6 +1310,7 @@ impl Run {
             "max_order": f.max_order,
             "initial": f.states(),
             "field_split": split,
+            "cell_types": cells,
             "constraints": {"constrained": sys.constrained()?.len(), "time_varying": sys.conditions.vary()},
         });
         let rest = f.eqs.iter().filter_map(|e| e.time.rhs.as_ref());

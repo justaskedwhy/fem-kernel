@@ -60,7 +60,7 @@ public:
         if (!(size <= 1.0)) return fem::reject(dt_next, "the error is " + std::to_string(size) + " times the tolerance");
         rate_ = std::move(rate);
         if (dt < in.dt()) dt_next = std::max(dt_next, in.dt());  // shortened for an output time only
-        return fem::accept(dt_next, dt);
+        return fem::accept({.dt_taken = dt, .dt_next = dt_next});
     }
 
 private:

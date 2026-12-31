@@ -137,9 +137,21 @@
           },
           "units": {
             "type": "string"
+          },
+          "degree": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The polynomial degree of its element"
           }
         },
         "additionalProperties": false
+      }
+    },
+    "cell_types": {
+      "type": "array",
+      "description": "The kinds of cell in the mesh, such as tri or quad",
+      "items": {
+        "type": "string"
       }
     },
     "constraints": {

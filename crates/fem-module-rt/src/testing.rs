@@ -367,8 +367,12 @@ pub struct Dense {
     pub ops: std::collections::BTreeMap<String, Vec<Vec<f64>>>,
     /// The rest `f` and its derivative by `u`.
     pub rest: Option<Rest>,
-    /// Entries of the module's one history, oldest first.
-    pub history: Vec<Vec<f64>>,
+    /// The start and size of the fields, when there is more than one.
+    pub fields: Vec<(usize, usize)>,
+    /// Entries of the module's histories by name, oldest first.
+    pub history: std::collections::BTreeMap<String, Vec<Vec<f64>>>,
+    /// The steps that `integrate` took.
+    pub taken: Vec<f64>,
     /// Linear solves so far.
     pub solves: usize,
 }
@@ -398,6 +402,11 @@ impl Dense {
             .collect();
         let mut meta =
             json!({"atoms": atoms, "densities": [], "classical": true, "max_order": top});
+        if !self.fields.is_empty() {
+            let one = |(k, f): (usize, &(usize, usize))| json!({"field": format!("f{k}"), "start": f.0, "size": f.1});
+            meta["field_split"] =
+                json!(self.fields.iter().enumerate().map(one).collect::<Vec<_>>());
+        }
         if self.rest.is_some() {
             meta["force"] = json!({"nonlinear": true, "form": "f"});
         }
@@ -487,19 +496,27 @@ impl Dense {
                     .map(|(x, r)| (x / (at + rt * r.abs())).powi(2));
                 Ok(json!({"value": (s.sum::<f64>() / x.len() as f64).sqrt()}))
             }
-            "core.history.open" => Ok(json!({"handle": "h1"})),
-            "core.history.info" => Ok(json!({"entries": self.history.len()})),
-            "core.history.append" => {
-                self.history.push(vec(&a["x"]));
-                Ok(json!({}))
+            "core.history.open" => {
+                let name = a["name"].as_str().unwrap_or_default();
+                self.history.entry(name.into()).or_default();
+                Ok(json!({ "handle": name }))
             }
-            "core.history.drop_oldest" => {
-                self.history.drain(..a["n"].as_u64().unwrap_or(0) as usize);
+            _ if name.starts_with("core.history.") => {
+                let h = self
+                    .history
+                    .get_mut(a["handle"].as_str().unwrap_or_default());
+                let h = h.expect("an open history");
+                match name.trim_start_matches("core.history.") {
+                    "info" => return Ok(json!({"entries": h.len()})),
+                    "append" => h.push(vec(&a["x"])),
+                    "drop_oldest" => drop(h.drain(..a["n"].as_u64().unwrap_or(0) as usize)),
+                    "read" => {
+                        let k = a["k"].as_u64().unwrap_or(0) as usize;
+                        return Ok(json!({"vector": h[h.len() - 1 - k]}));
+                    }
+                    _ => panic!("unexpected service {name}"),
+                }
                 Ok(json!({}))
-            }
-            "core.history.read" => {
-                let k = a["k"].as_u64().unwrap_or(0) as usize;
-                Ok(json!({"vector": self.history[self.history.len() - 1 - k]}))
             }
             _ => panic!("unexpected service {name}"),
         }
@@ -552,15 +569,19 @@ impl Dense {
         let sys = self.time_system();
         m.run(
             "init",
-            json!({"t0": 0.0, "t_end": end}),
+            json!({"t0": 0.0, "t_end": end, "dt0": dt}),
             vec![("system", sys)],
         )?;
+        self.taken.clear();
         let (mut t, mut n, mut rejected) = (0.0, 0, 0);
         while t < end * (1.0 - 1e-12) {
             let p = json!({"t": t, "dt": dt, "t_next_output": end, "t_end": end});
             let (new, r) = self.step(&mut m, p, &states)?;
             if r["status"] == "accepted" {
-                t += r["dt_taken"].as_f64().unwrap_or(dt);
+                let taken = r["dt_taken"].as_f64().expect("dt_taken");
+                assert!(taken > 0.0 && taken <= dt * (1.0 + 1e-9), "{taken} of {dt}");
+                t += taken;
+                self.taken.push(taken);
                 states = new;
                 n += 1;
             } else {

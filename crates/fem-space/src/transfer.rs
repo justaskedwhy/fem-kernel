@@ -85,8 +85,23 @@ fn outside(cell: &str, xi: &[f64; 3]) -> Option<f64> {
     })
 }
 
-/// The reference point of `x` in old cell `cell` of block `block` by
-/// Newton's method; `None` if it does not converge.
+/// Points whose basis values are asked for in one call: enough that a module
+/// is not called for each, few enough that the table stays small.
+const AT_ONCE: usize = 4096;
+
+/// Where a point is in a cell.
+struct Place {
+    /// In the reference cell.
+    xi: [f64; 3],
+    /// How far it is from the cell, which a cell with less dimensions than
+    /// the space can miss at its side: relative to the size of the cell.
+    off: f64,
+    /// What round-off leaves of such lengths.
+    round: f64,
+}
+
+/// The place of `x` in old cell `cell` of block `block` by Newton's method;
+/// `None` if it does not converge.
 fn locate(
     sp: &FunctionSpace,
     block: u16,
@@ -94,10 +109,10 @@ fn locate(
     start: [f64; 3],
     x: &[f64],
     tab: &mut GeomTable,
-) -> Result<Option<[f64; 3]>> {
+) -> Result<Option<Place>> {
     let gdim = x.len();
     let mut xi = start;
-    let scale = x.iter().map(|v| v.abs()).fold(1.0, f64::max);
+    let far = x.iter().map(|v| v.abs()).fold(0.0, f64::max);
     for _ in 0..30 {
         sp.geometry().eval(block, &[cell], &[xi], tab)?;
         let dim = tab.dim;
@@ -109,12 +124,16 @@ fn locate(
         for a in 0..dim {
             xi[a] += step[a];
         }
-        let res = r.iter().map(|v| v * v).sum::<f64>().sqrt();
-        if res <= 1e-13 * scale && step.iter().all(|s| s.abs() < 1e-12) {
-            return Ok(Some(xi));
-        }
         if !xi.iter().all(|v| v.is_finite()) {
             return Ok(None);
+        }
+        // Far from the origin the coordinates of a small cell have few digits
+        // for the place in it.
+        let inverse = tab.jinv.iter().map(|v| v.abs()).fold(0.0, f64::max);
+        let round = 64.0 * f64::EPSILON * far * inverse;
+        if step.iter().all(|s| s.abs() < 1e-12 + round) {
+            let off = r.iter().map(|v| v * v).sum::<f64>().sqrt() * inverse;
+            return Ok(Some(Place { xi, off, round }));
         }
     }
     Ok(None)
@@ -127,10 +146,24 @@ impl FunctionSpace {
     /// this space's functional points located through `map`.
     pub fn transfer_mapped(
         &self,
+        ctx: &fem_runtime::TaskCtx,
+        from: &FunctionSpace,
+        values: &[f64],
+        map: &CellMap,
+    ) -> Result<Vec<f64>> {
+        self.transfer_near(ctx, from, values, map, 0.0)
+    }
+
+    /// The same for a mesh whose boundary moved a little, to a circle for
+    /// example: a point that lies up to `reach` times the size of a cell
+    /// outside of it takes the field of the cell, continued.
+    pub fn transfer_near(
+        &self,
         _ctx: &fem_runtime::TaskCtx,
         from: &FunctionSpace,
         values: &[f64],
         map: &CellMap,
+        reach: f64,
     ) -> Result<Vec<f64>> {
         if let Some(r) = self.builder_transfer(from, values, map) {
             return r;
@@ -206,7 +239,23 @@ impl FunctionSpace {
         let starts = self.mesh().block_starts();
         let mut v = vec![0.0; dt.num_dofs()];
         let (mut gt, mut lt) = (GeomTable::default(), GeomTable::default());
+        // The points found in each block of old cells: node, cell, place.
+        let mut found: Vec<Vec<(i32, usize, [f64; 3])>> = vec![Vec::new(); names.len()];
         let mut tab = BasisTable::default();
+        let mut take = |ob: usize, found: &mut Vec<(i32, usize, [f64; 3])>, v: &mut [f64]| {
+            let at: Vec<[f64; 3]> = found.iter().map(|f| f.2).collect();
+            from.elements()[ob].tabulate_once(&at, 0, &mut tab)?;
+            for (q, (nd, o, _)) in found.drain(..).enumerate() {
+                let src = ds.cell(o);
+                for k in 0..bs {
+                    let of =
+                        |(j, &sn): (usize, &i32)| tab.value(q, j) * values[sn as usize * bs + k];
+                    v[nd as usize * bs + k] = src.iter().enumerate().map(of).sum();
+                }
+            }
+            Ok::<(), SpaceError>(())
+        };
+        let mut done = vec![false; dt.num_dofs() / bs.max(1)];
         for (b, el) in self.elements().iter().enumerate() {
             let pts = &el
                 .functionals()
@@ -218,9 +267,12 @@ impl FunctionSpace {
                 self.geometry()
                     .eval(b as u16, &[(c - starts[b]) as i32], pts, &mut gt)?;
                 for (i, &nd) in dt.cell(c).iter().enumerate() {
+                    if std::mem::replace(&mut done[nd as usize], true) {
+                        continue;
+                    }
                     let x = &gt.x[i * gdim..(i + 1) * gdim];
                     // The old cell that holds x best (inside, or least outside).
-                    let mut best: Option<(f64, usize, [f64; 3])> = None;
+                    let mut best: Option<(f64, usize, Place)> = None;
                     for &o in cand_c {
                         let o = o as usize;
                         let ob = old_block(o);
@@ -231,34 +283,37 @@ impl FunctionSpace {
                             ));
                         }
                         let ol = (o - old_starts[ob]) as i32;
-                        if let Some(xi) = locate(from, ob as u16, ol, centre(ob), x, &mut lt)? {
-                            let d = outside(&names[ob], &xi).unwrap_or(0.0);
-                            if best.is_none_or(|(bd, ..)| d < bd) {
-                                best = Some((d, o, xi));
+                        if let Some(p) = locate(from, ob as u16, ol, centre(ob), x, &mut lt)? {
+                            let d = outside(&names[ob], &p.xi).unwrap_or(0.0) + p.off;
+                            if best.as_ref().is_none_or(|(bd, ..)| d < *bd) {
+                                best = Some((d, o, p));
                             }
                         }
                     }
-                    let Some((_, o, xi)) = best.filter(|(d, ..)| *d <= 1e-8) else {
-                        return Err(bad(format!(
-                            "point {x:?} of new cell {c} lies in none of the old cells {:?}{}",
-                            cand_c,
-                            best.map(|(d, ..)| format!(" (closest is {d:.2e} outside)"))
+                    let near = |d: f64, p: &Place| d <= reach.max(1e-8 + 8.0 * p.round);
+                    match best {
+                        Some((d, o, p)) if near(d, &p) => {
+                            let ob = old_block(o);
+                            found[ob].push((nd, o, p.xi));
+                            if found[ob].len() >= AT_ONCE {
+                                take(ob, &mut found[ob], &mut v)?;
+                            }
+                        }
+                        best => {
+                            return Err(bad(format!(
+                                "point {x:?} of new cell {c} lies in none of the old cells {cand_c:?}{}",
+                                best.map(|(d, ..)| format!(
+                                    " (closest is {d:.2e} times the size of the cell outside)"
+                                ))
                                 .unwrap_or_default()
-                        )));
-                    };
-                    let ob = old_block(o);
-                    from.elements()[ob].tabulate(&[xi], 0, &mut tab)?;
-                    let src = ds.cell(o);
-                    for k in 0..bs {
-                        let s: f64 = src
-                            .iter()
-                            .enumerate()
-                            .map(|(j, &sn)| tab.value(0, j) * values[sn as usize * bs + k])
-                            .sum();
-                        v[nd as usize * bs + k] = s;
+                            )));
+                        }
                     }
                 }
             }
+        }
+        for (ob, found) in found.iter_mut().enumerate().filter(|f| !f.1.is_empty()) {
+            take(ob, found, &mut v)?;
         }
         Ok(v)
     }

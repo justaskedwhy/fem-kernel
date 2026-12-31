@@ -334,7 +334,7 @@ inline constexpr Code units{"space.units", Category::invalid_input};
 }  // namespace space
 
 namespace step {
-/// Step result status not accepted, rejected or stop
+/// Step result with a wrong status, dt_taken or dt_next
 inline constexpr Code bad_status{"step.bad_status", Category::invalid_output};
 /// A new solution has NaN or infinity in it; says who gave it first
 inline constexpr Code nonfinite{"step.nonfinite", Category::numerical};
@@ -419,6 +419,8 @@ inline constexpr Code unknown_symbol{"units.unknown_symbol", Category::invalid_p
 namespace warnings {
 
 namespace adapt {
+/// The solution could not be moved to the next mesh of [adapt], whose solve starts from the initial values
+inline constexpr Code first_guess{"adapt.first_guess"};
 /// The meshes of [adapt] ran out before the error estimate was small enough
 inline constexpr Code tolerance{"adapt.tolerance"};
 }  // namespace adapt

@@ -268,7 +268,7 @@ A code without a category takes the one of the error that caused it.
 
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
-| `step.bad_status` | `invalid_output` | Step result status not accepted, rejected or stop | In the module: return one of the three. |
+| `step.bad_status` | `invalid_output` | Step result with a wrong status, dt_taken or dt_next | In the module: return accept(dt_taken=dt, dt_next=...) with the length that the step had, or reject(dt_next) with a smaller one. |
 | `step.nonfinite` | `numerical` | A new solution has NaN or infinity in it; says who gave it first | The message says what gave the first number that is not finite: look there. Then try a smaller dt0 in [time]. |
 | `step.output_time_missed` | `invalid_output` | An exact integrator did not land on a requested output time | In the module: shorten the step before an output time, or declare output = "grid". |
 | `step.past_end` | `invalid_output` | Integrator stepped past t_end | In the module: make the last step end at t_end. |
@@ -323,6 +323,7 @@ A code without a category takes the one of the error that caused it.
 
 | Code | Meaning | What to do |
 |---|---|---|
+| `adapt.first_guess` | The solution could not be moved to the next mesh of [adapt], whose solve starts from the initial values | The answer does not depend on it when the solver converges, so nothing for a linear problem. In a transform of your own, compare the parent map with the cells: fem conform tests it. |
 | `adapt.tolerance` | The meshes of [adapt] ran out before the error estimate was small enough | Allow more meshes or cells, use elements of a higher degree, or accept a larger error. |
 | `bc.shared` | Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts | Nothing, when it does not matter which value the corner has; the difference gets smaller on a finer mesh. Otherwise put the table that must count first, or let the values agree where the sides meet. |
 | `form.compiler_fallback` | Compiled kernel rejected; reference evaluator used | The result is right, only slower: the kernel evaluated the form itself. Report it to the author of the form compiler. |

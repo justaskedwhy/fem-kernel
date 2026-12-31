@@ -18,6 +18,10 @@
 //! neighbours, after O. C. Zienkiewicz and J. Z. Zhu, "The superconvergent patch recovery
 //! and a posteriori error estimates", Int. J. Numer. Meth. Engng. 33 (1992).
 //!
+//! The gradient of a displacement has the rotation in it, which carries no
+//! stress and may be nearly all of it. `of = "sym_gradient"` takes the
+//! strain in the place of the gradient everywhere.
+//!
 //! Both stay within the cells of one tag: across the border of two
 //! materials the gradient may well jump.
 
@@ -27,13 +31,21 @@
 use std::collections::HashMap;
 
 use fem_mesh::RefCellRegistry;
-use fem_module_rt::{CellNodes, Cx, ErrorObject, Module, Out, Reply, Res, codes, fail};
+use fem_module_rt::{
+    CellNodes, Cx, ErrorCode, ErrorObject, Module, Out, Reply, Res, bad_param, codes, fail,
+};
 use fem_space::{BasisTable, Element, Lagrange};
 use serde_json::{Map, Value, json};
 
+/// The gradient of a displacement has the rotation in it.
+const ROTATION: ErrorCode = ErrorCode("fem.ref.zz.rotation_counts");
+
 /// The module.
 #[derive(Debug, Default)]
-pub struct Zz;
+pub struct Zz {
+    /// Of the symmetric part of the gradient; `None`: nobody said.
+    symmetric: Option<bool>,
+}
 
 fn wrong(e: impl std::fmt::Display) -> ErrorObject {
     fail(codes::HOST_MODULE_ERROR, e.to_string())
@@ -290,7 +302,13 @@ fn gradient(
 }
 
 impl Module for Zz {
-    fn configure(&mut self, _: &Value) -> Res<()> {
+    fn configure(&mut self, params: &Value) -> Res<()> {
+        self.symmetric = match &params["of"] {
+            Value::Null => None,
+            v if v == "gradient" => Some(false),
+            v if v == "sym_gradient" => Some(true),
+            _ => return Err(bad_param("of", "gradient or sym_gradient")),
+        };
         Ok(())
     }
 
@@ -305,6 +323,31 @@ impl Module for Zz {
         let number = |m: &Value| m.as_u64().unwrap_or(1) as usize;
         let dims = (number(&mesh.meta()["dim"]), number(&mesh.meta()["gdim"]));
         let nc = number(&space.meta()["block_size"]);
+        let symmetric = self.symmetric == Some(true);
+        if symmetric && nc != dims.1 {
+            let m = format!(
+                "sym_gradient needs a field with as many components as the space has dimensions; {field} has {nc}, the space {}",
+                dims.1
+            );
+            return Err(bad_param("of", m));
+        }
+        // The strain is all that is left of the gradient.
+        let gradient = |on: (&BasisTable, &BasisTable),
+                        q: usize,
+                        x: &[[f64; 3]],
+                        u: &[&[f64]],
+                        out: &mut [[f64; 3]]| {
+            let size = gradient(on, q, x, u, dims, out)?;
+            if symmetric {
+                for a in 0..nc {
+                    for b in 0..a {
+                        let mean = 0.5 * (out[a][b] + out[b][a]);
+                        (out[a][b], out[b][a]) = (mean, mean);
+                    }
+                }
+            }
+            Some(size)
+        };
         let coords = mesh.f64("points")?;
         let dofs = CellNodes::read(space)?;
         let reg = RefCellRegistry::builtin();
@@ -387,7 +430,7 @@ impl Module for Zz {
                 let (x, v) = (corners(b, c), values(cell));
                 for (i, d) in dofs.cell(cell).iter().enumerate() {
                     let on = (&t.nodes.0, &t.nodes.1);
-                    let s = gradient(on, i, &x, &v, dims, &mut grad).ok_or_else(|| flat(cell))?;
+                    let s = gradient(on, i, &x, &v, &mut grad).ok_or_else(|| flat(cell))?;
                     let new = place.len();
                     let k = *place.entry((*d, b.tag(c))).or_insert(new);
                     if k == new {
@@ -432,7 +475,7 @@ impl Module for Zz {
                     }
                     let mut one = Vec::with_capacity(on.0.npts);
                     for q in 0..on.0.npts {
-                        gradient(on, q, &x, &v, dims, &mut grad).ok_or_else(|| flat(cell))?;
+                        gradient(on, q, &x, &v, &mut grad).ok_or_else(|| flat(cell))?;
                         one.push((place_of(on.0, q, &x), grad.clone()));
                     }
                     samples.push(one);
@@ -466,7 +509,7 @@ impl Module for Zz {
                 let mut sum = 0.0;
                 for (q, w) in t.weights.iter().enumerate() {
                     let on = (&t.points.0, &t.points.1);
-                    let s = gradient(on, q, &x, &v, dims, &mut grad).ok_or_else(|| flat(cell))?;
+                    let s = gradient(on, q, &x, &v, &mut grad).ok_or_else(|| flat(cell))?;
                     match &patch {
                         Some(p) => p.gradient(&place_of(on.0, q, &x), &mut mean),
                         None => {
@@ -498,9 +541,16 @@ impl Module for Zz {
         let out = Out::new("ErrorIndicator", meta).f64("values", &[cell], Some("1"), errors);
         let mut scalars = Map::new();
         scalars.insert(format!("error_{field}"), json!(total));
-        Ok(Reply::new()
+        let mut reply = Reply::new()
             .output("indicator", out)
-            .value("scalars", Value::Object(scalars)))
+            .value("scalars", Value::Object(scalars));
+        if self.symmetric.is_none() && nc > 1 && nc == dims.1 {
+            let m = format!(
+                "the error of {field} is given relative to its whole gradient, in which rotation counts too: for a displacement that bends or turns it is much smaller than that of the strain. For a displacement give the params of fem.ref.zz as {{ of = \"sym_gradient\" }}; for another vector {{ of = \"gradient\" }} says that the whole gradient is meant"
+            );
+            reply = reply.warning(ROTATION, m);
+        }
+        Ok(reply)
     }
 }
 

@@ -20,8 +20,10 @@ accepts = { max_order = 2 }
 [requires.services]
 "core.assemble.action" = "^1"
 "core.assemble.combination" = "^1"
+"core.assemble.force" = "^1"
 "core.assemble.matrix" = "^1"
 "core.assemble.term" = "^1"
+"core.constraints.apply" = "^1"
 "core.form.eval" = "^1"
 "core.history.append" = "^1"
 "core.history.combine" = "^1"

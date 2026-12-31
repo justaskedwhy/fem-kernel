@@ -415,3 +415,92 @@ def test_a_bubble_raises_the_quadrature_degree(project: Project) -> None:
     edit(source, '"order": call.order,', '"order": call.order,\n            "highest_degree": 3,')
     project.run(problem, "bubble")
     assert max(map(int, seen.read_text().split())) == 6
+
+
+#: The answer of the template's step.
+ANSWER = "    return accept(dt_taken=dt, dt_next=call.dt)\n"
+
+
+def answers(project: Project, line: str) -> Path:
+    source = project.module("time_integrator", "steps")
+    edit(source, ANSWER, line)
+    return source
+
+
+@pytest.mark.parametrize(
+    ("line", "words"),
+    [
+        # Without dt_taken the run counted the whole of call.dt.
+        ('Raw(status="accepted", dt_next=dt)', "dt_taken is missing"),
+        ('Raw(status="accepted", dt_taken=dt)', "dt_next is missing"),
+        ('Raw(status="accepted", dt_taken=-dt, dt_next=dt)', "dt_taken = -0.1"),
+        ('Raw(status="accepted", dt_taken=2 * dt, dt_next=dt)', "at most dt = 0.1"),
+        ("accept(dt_taken=0.0, dt_next=dt)", "dt_taken = 0.0: give a size above zero"),
+        ('accept(dt_taken=dt, dt_next=float("nan"))', "dt_next = nan: give a size above zero"),
+        ("accept(dt)", "accept() takes 0 positional arguments"),
+    ],
+)
+def test_the_sizes_of_a_step_are_checked(project, line, words):
+    source = answers(project, f"    return {line}\n")
+    source.write_text("from fem_sdk.msg._base import StepResult as Raw\n" + source.read_text())
+    assert words in project.run(HEAT, "a", ok=False)
+
+
+def test_a_stop_leaves_the_state_there(project):
+    # The run ended without an output of the state it had stopped at.
+    answers(project, "    if t > 0.25:\n        return stop('steady')\n" + ANSWER)
+    source = project.path / "modules/lab.steps/lab_steps/__init__.py"
+    edit(source, "import Module, accept", "import Module, accept, stop")
+    said = project.run(HEAT + "[output]\ntimes = { every = 0.2 }\n", "a")
+    assert "stopped by lab.steps at t = 0.4 of 0.6: steady" in said
+    assert "stopped by lab.steps at t = 0.4 of 0.6" in project.fem("report", "runs/a")
+    outputs = json.loads((project.path / "runs/a/run.json").read_text())["outputs"]
+    assert [o["step"] for o in outputs] == [0, 2, 4]
+    assert [o["t"] for o in outputs] == pytest.approx([0, 0.2, 0.4])
+
+
+NEWTON = """    dt = min(call.dt, call.t_next_output - t)
+    core = ctx.core
+    b = core.assemble.combination([(-1 / dt, "M")], mode="action", x=u)
+    new = core.nonlinear.solve(
+        core.constraints.apply(u, t + dt), t + dt, terms=[(1 / dt, "M"), (1.0, "K")], b=b,
+        out=call.out.u_new, MORE
+    )
+    if not new.info["converged"]:
+        return reject(0.5 * dt, reason="no solution")
+    return accept(dt_taken=dt, dt_next=call.dt)
+"""
+
+
+def test_a_solve_that_does_not_converge(project):
+    # It returned the last iterate, and a module that did not look went on with it.
+    source = project.module("time_integrator", "steps")
+    manifest = source.parent.parent / "fem-module.toml"
+    edit(manifest, "nonlinear_force = false", "nonlinear_force = true")
+    edit(manifest, "[requires.services]\n", '[requires.services]\n"core.nonlinear.solve" = "^1"\n')
+    text = source.read_text()
+    text = text[: text.index("    dt = min(call.dt")].replace("accept\n", "accept, reject\n", 1)
+    problem = HEAT.replace("*dx = 0", "*dx + 50*u^3*v*dx = 0")
+    source.write_text(text + NEWTON.replace("MORE", "max_iterations=1"))
+    said = project.run(problem, "a", ok=False)
+    assert "nonlinear.not_converged" in said and "allow_failure = true" in said
+    source.write_text(text + NEWTON.replace("MORE", "max_iterations=1, allow_failure=True"))
+    assert "step.rejected_too_often" in project.run(problem, "b", ok=False)
+    source.write_text(text + NEWTON.replace("MORE", ""))
+    project.run(problem, "c")
+
+
+def test_a_service_without_its_time(project):
+    # The force of t = 0 was the answer.
+    source = project.module("time_integrator", "steps")
+    edit(source, "assemble.force(t + dt)", "assemble.force()")
+    said = project.run(HEAT, "a", ok=False)
+    assert "core.assemble.force needs a time" in said and "give t" in said
+
+
+def test_states_of_an_integrator_are_the_kernels(project):
+    source = project.module("time_integrator", "steps")
+    manifest = source.parent.parent / "fem-module.toml"
+    edit(manifest, "[requires.services]\n", '[requires.services]\n"core.output.emit" = "^1"\n')
+    edit(source, STEP, STEP + "    ctx.core.output.emit(t + 7.0, u)\n")
+    assert "replaces the solve" in project.run(HEAT, "a", ok=False)

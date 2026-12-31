@@ -14,6 +14,8 @@ pub struct System {
     pub rest: bool,
     /// True when `f` depends on `u` nonlinearly.
     pub nonlinear: bool,
+    /// Start and size of each field in the state.
+    pub fields: Vec<(usize, usize)>,
 }
 
 /// Newton settings.
@@ -21,6 +23,41 @@ pub struct System {
 pub struct Newton {
     pub rtol: f64,
     pub max: usize,
+}
+
+/// When Newton's iterations of one step may stop: every field has to settle
+/// by its own size. The norm over all of them only sees the field with the
+/// largest numbers.
+#[derive(Debug, Default)]
+pub struct Settled {
+    /// The size of the last change of each field, and how often in a row it
+    /// did not halve.
+    last: Vec<(f64, u32)>,
+}
+
+impl Settled {
+    /// After the change `d` gave `x`.
+    pub fn after(&mut self, sys: &System, rtol: f64, d: &[f64], x: &[f64]) -> bool {
+        let all = [(0, x.len())];
+        let fields = match sys.fields.len() {
+            0 | 1 => &all[..],
+            _ => &sys.fields[..],
+        };
+        self.last.resize(fields.len(), (f64::INFINITY, 0));
+        let whole = norm(d) <= rtol * norm(x);
+        let mut done = true;
+        for (&(start, size), last) in fields.iter().zip(&mut self.last) {
+            let part = start..start + size;
+            let change = norm(&d[part.clone()]);
+            let stuck = if change > 0.5 * last.0 { last.1 + 1 } else { 0 };
+            *last = (change, stuck);
+            // A field that should be zero has only the rounding of the
+            // others in it, and never settles by its own size.
+            let noise = whole && stuck >= 2;
+            done &= change <= rtol * norm(&x[part]) || noise;
+        }
+        done
+    }
 }
 
 impl Newton {
@@ -60,6 +97,11 @@ impl System {
         }
         s.rest = m["force"].is_object();
         s.nonlinear = m["force"]["nonlinear"] == true;
+        let split = m["field_split"].as_array().into_iter().flatten();
+        let number = |v: &Value| v.as_u64().unwrap_or(0) as usize;
+        s.fields = split
+            .map(|f| (number(&f["start"]), number(&f["size"])))
+            .collect();
         Ok(s)
     }
 
@@ -171,17 +213,74 @@ pub struct Step {
     pub dt: f64,
 }
 
-/// From the arguments of `init`: the kernel takes a step that ends this close
-/// to an output time for one that ends on it (1e-12 of the time span or of
-/// 1); half of that leaves room for the rounding of the sum.
-pub fn near(cx: &Cx<'_>) -> f64 {
-    let at = |k: &str| cx.param(k).as_f64().unwrap_or(0.0);
-    0.5e-12 * (at("t_end") - at("t0")).abs().max(1.0)
+/// What `init` says about the times of the run.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Times {
+    /// Two times closer than this are the same.
+    near: f64,
+    /// The step of the problem file, which a fixed scheme goes back to.
+    dt0: f64,
+}
+
+impl Times {
+    /// From the arguments of `init`. The kernel takes a step for one that
+    /// ends on an output time when it is as close as 1e-12 of the time span,
+    /// and what rounding does to the largest time; half of that leaves room
+    /// for the rounding of the sum.
+    pub fn read(cx: &Cx<'_>) -> Times {
+        let at = |k: &str| cx.param(k).as_f64().unwrap_or(0.0);
+        let (start, end) = (at("t0"), at("t_end"));
+        let rounding = 4.0 * f64::EPSILON * start.abs().max(end.abs());
+        Times {
+            near: 0.5 * (1e-12 * (end - start).abs() + rounding),
+            dt0: at("dt0"),
+        }
+    }
+
+    /// The step after the accepted `s` of a fixed scheme: the same one, and
+    /// after a rejected step back to `dt0` by doubling. It doubles after
+    /// four good steps, and only where the larger steps meet the grid that
+    /// the run had before, so that the later times are those of `dt0`.
+    pub fn next(&self, cx: &Cx<'_>, s: &Step) -> Res<f64> {
+        if self.dt0 <= 0.0 || s.wanted >= self.dt0 * (1.0 - 1e-9) {
+            return Ok(s.wanted);
+        }
+        // Where the small steps began, their size and how many were good,
+        // in the kernel's history: a resumed run goes on the same way.
+        let past = Past::open(cx, "recovery", 3)?;
+        let end = s.t + s.dt;
+        let old = match past.len {
+            0 => None,
+            _ => Some(past.get(cx, 0)?).filter(|(_, at)| (at - s.t).abs() <= self.near),
+        };
+        let (mut from, mut good) = match old {
+            Some((x, _)) if x[1] == s.wanted => (x[0], x[2]),
+            Some((x, _)) => (x[0], 0.0),
+            None => (s.t, 0.0),
+        };
+        good += 1.0;
+        if s.dt < s.wanted * (1.0 - 1e-9) {
+            // It ends on an output time, where a new grid begins.
+            (from, good) = (end, 0.0);
+        }
+        let more = (2.0 * s.wanted).min(self.dt0);
+        let more = match more >= self.dt0 * (1.0 - 1e-9) {
+            true => self.dt0,
+            false => more,
+        };
+        let n = (end - from) / more;
+        let meets = (n - n.round()).abs() <= 1e-6 * n.max(1.0);
+        // Halves of `dt0` always meet; other sizes may not.
+        let grows = good >= 4.0 && (meets || good >= 16.0);
+        let next = if grows { more } else { s.wanted };
+        past.push(cx, &[from, next, if grows { 0.0 } else { good }], end, 1)?;
+        Ok(next)
+    }
 }
 
 impl Step {
-    /// `near`: how close to an output time a step may end, from [`near`].
-    pub fn read(cx: &Cx<'_>, exact: bool, near: f64) -> Res<Step> {
+    /// `exact`: shorten it to end on an output time too.
+    pub fn read(cx: &Cx<'_>, exact: bool, times: &Times) -> Res<Step> {
         let (t, wanted) = (cx.number("t")?, cx.number("dt")?);
         let mut stop = cx.number("t_end")?;
         if exact {
@@ -191,7 +290,7 @@ impl Step {
         // A step that differs from the one asked for only by the rounding of
         // the times stays as it is: its matrix is still factored. Any other
         // sliver left over joins this step.
-        let dt = if (wanted - left).abs() <= near.min(1e-9 * wanted) {
+        let dt = if (wanted - left).abs() <= times.near.min(1e-9 * wanted) {
             wanted
         } else if left > 0.0 && wanted >= left * (1.0 - 1e-9) {
             left

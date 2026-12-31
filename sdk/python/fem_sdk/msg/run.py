@@ -78,7 +78,8 @@ class Output(Closed):
     modules_tested: bool | None = _F(default=None, description="As that of the run")
     path: str = _F(description="Relative to the run folder")
     step: Annotated[int, _F(ge=0)] | None = None
-    t: float | None = None
+    t: float | None = _F(default=None, description="The time of the solution in it")
+    t_requested: float | None = _F(default=None, description="The output time asked for, when no step ended on it: `t` is then that of the nearest step")
 
 
 class RunRecord(Closed):

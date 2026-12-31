@@ -234,7 +234,7 @@ pub struct Schemas {
 const MAJOR: u32 = 1;
 
 /// Port types that are JSON values, as in fem-schema's `NON_PXF_TYPES`.
-const JSON_PORTS: &[&str] = &["Params", "StepResult", "FileList", "Scalars"];
+const JSON_PORTS: &[&str] = &["Params", "StepResult", "FileList", "Scalars", "string"];
 
 /// `HistoryDrop_oldestParams` to `HistoryDropOldestParams`. The services'
 /// empty result, `None`, would be a keyword in Python.

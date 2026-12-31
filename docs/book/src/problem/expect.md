@@ -56,6 +56,9 @@ quantity = "error.grad"
 rate = { value = 1.0, tol = 0.1 }
 ```
 
+`mesh.refine` splits every cell along its own sides, which does not improve a curved boundary: where the
+errors stop falling on a round shape, see [Curved boundaries](overview.md#curved-boundaries).
+
 The meshes of [`[adapt]`](overview.md#a-finer-mesh-where-it-matters) can be measured too, with
 `vary = "adapt"`. A step there does not halve the cells, so the size of a cell is taken from
 their number: `h = N^(-1/dim)`. `skip = 5` leaves the first five meshes out of the rate, which

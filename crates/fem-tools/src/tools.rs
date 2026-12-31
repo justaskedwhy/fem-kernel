@@ -516,6 +516,12 @@ pub fn report_text(run: &Path) -> Res<String> {
     if let Some(l) = stages["stages"].as_array().filter(|l| !l.is_empty()) {
         s.push_str(&stage_times(l));
     }
+    for l in time_steps(&stages["stats"]) {
+        s.push_str(&match l.strip_prefix("time: ") {
+            Some(l) => format!("time     {l}\n"),
+            None => format!("         {l}\n"),
+        });
+    }
     s.push_str(&newton(&stages["stats"]["newton"]));
     s.push_str(&metrics(&stages));
     for (k, label) in [("errors", "error"), ("warnings", "warning")] {
@@ -697,10 +703,58 @@ pub fn key_results(run: &Path) -> String {
     } else if let Some(n) = stats["newton_iterations"].as_u64().filter(|n| *n > 0) {
         s.push_str(&format!("newton: at most {}\n", plural(n, "iteration")));
     }
+    for l in time_steps(stats) {
+        s.push_str(&(l + "\n"));
+    }
     if let (Some(c), Some(d)) = (stats["cells"].as_u64(), stats["dofs"].as_u64()) {
         s.push_str(&format!("size: {c} cells, {d} unknowns\n"));
     }
     s
+}
+
+/// The method and the steps of a time loop, and what stopped it before its
+/// end.
+fn time_steps(stats: &Value) -> Vec<String> {
+    let t = &stats["time"];
+    let mut all = Vec::new();
+    let unit = t["unit"].as_str().map(|u| format!(" {u}"));
+    let unit = unit.unwrap_or_default();
+    if let (Some(least), Some(most)) = (t["dt_min"].as_f64(), t["dt_max"].as_f64()) {
+        let method = t["method"].as_str().map(|m| format!("{m}, "));
+        let same = most - least <= 1e-6 * most;
+        let mut s = format!("time: {}", method.unwrap_or_default());
+        s += &match same {
+            true => format!("dt = {}{unit}", short(most)),
+            false => format!("dt from {} to {}{unit}", short(least), short(most)),
+        };
+        s += &format!(", {}", plural(t["steps"].as_u64().unwrap_or(0), "step"));
+        if let Some(n) = t["rejected"].as_u64().filter(|n| *n > 0) {
+            let n = plural(n, "step");
+            s += &format!(", {n} rejected, smallest dt {}{unit}", short(least));
+        }
+        all.push(s);
+    }
+    let x = &stats["stopped"];
+    if let (Some(by), Some(t), Some(end)) = (x["by"].as_str(), x["t"].as_f64(), x["end"].as_f64()) {
+        let why = x["reason"].as_str().map(|r| format!(": {r}"));
+        all.push(format!(
+            "stopped by {by} at t = {} of {}{}",
+            short(t),
+            short(end),
+            why.unwrap_or_default()
+        ));
+    }
+    all
+}
+
+/// Six digits, without zeros at the end.
+fn short(v: f64) -> String {
+    let r: f64 = format!("{v:.5e}").parse().unwrap_or(v);
+    match r.abs() {
+        0.0 => "0".into(),
+        a if (1e-4..1e6).contains(&a) => r.to_string(),
+        _ => format!("{r:e}"),
+    }
 }
 
 /// Six decimals, with a power of ten for the very small and the very large.

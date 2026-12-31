@@ -525,6 +525,7 @@ fn json_port(t: &str) -> &'static str {
     match t {
         "StepResult" => "StepResult",
         "FileList" => "list[str]",
+        "string" => "str",
         "Scalars" => "dict[str, float]",
         _ => "dict[str, Any]",
     }
@@ -801,6 +802,7 @@ fn call_class(o: &mut String, name: &str, of: &str, op: &Operation) {
         let one = |t: &String| match t.as_str() {
             "Params" | "Scalars" => "dict[str, Any]".to_string(),
             "FileList" => "list[str]".into(),
+            "string" => "str".into(),
             "StepResult" => "StepResult".into(),
             "ObjRef" => "PxfObject".into(),
             "Vector" if output => "np.ndarray".into(),

@@ -383,7 +383,7 @@ fn run(
             }
             let res = json!({
                 "outputs": {"state_new": {"ref": last["result"]["ref"]}},
-                "result": {"status": "accepted", "dt_next": 1.0},
+                "result": {"status": "accepted", "dt_taken": params["dt"], "dt_next": 1.0},
             });
             (res, vec![])
         }
@@ -412,7 +412,7 @@ fn run(
             }
             let res = json!({
                 "outputs": {"state_new": {"ref": last["result"]["ref"]}},
-                "result": {"status": "accepted", "dt_next": dt},
+                "result": {"status": "accepted", "dt_taken": dt, "dt_next": dt},
             });
             (res, vec![])
         }
@@ -461,8 +461,6 @@ fn run(
                 let l = batch["requests"].as_array_mut().expect("a list");
                 l[2] = json!({"id": "r2", "method": "core.assemble.term",
                     "params": {"term": "w*v*dx", "out": "vector", "coefficients": {"w": "$input:state"}}});
-                let emit = json!({"id": "e", "method": "core.output.emit", "params": {"t": t1, "u": "$input:state"}});
-                l.insert(0, emit);
                 let y = env.service(
                     "core.form.eval",
                     json!({"expr": "kappa + 2*a^2", "of": "a", "at": [1.0, 3.0]}),
@@ -483,11 +481,8 @@ fn run(
             }
             let mut res = json!({
                 "outputs": {"state_new": {"ref": last["result"]["ref"]}},
-                "result": {"status": "accepted", "dt_next": want},
+                "result": {"status": "accepted", "dt_taken": dt, "dt_next": want},
             });
-            if dt < want {
-                res["result"]["dt_taken"] = json!(dt);
-            }
             if checks {
                 res["warnings"] = json!([{"code": "test.note", "message": "only a note"}]);
                 res["metrics"] = json!({"wall_time_s": 0.25});

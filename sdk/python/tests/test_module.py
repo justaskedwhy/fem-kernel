@@ -132,7 +132,7 @@ def explicit_euler(ctx, call):
         r = b.core.assemble.combination([(-1.0, "K")], mode="action", x=u)
         k = b.core.linalg.solve(a=b.core.assemble.matrix("M"), b=r)
         new = b.core.vector.combine([(1.0, u), (call.dt, k)])
-    return {"result": accept(dt_next=call.dt), "state_new": [new]}
+    return {"result": accept(dt_taken=call.dt, dt_next=call.dt), "state_new": [new]}
 
 
 def test_batches(module):
@@ -181,12 +181,56 @@ def test_rejects_and_stops(module):
             return reject(dt_next=0.05, reason="too large")
         if call.t > 0.12:
             return stop("steady")
-        return {"result": accept(), "state_new": [call.inputs.state[0] * 0.5]}
+        return {
+            "result": accept(dt_taken=call.dt, dt_next=call.dt),
+            "state_new": [call.inputs.state[0] * 0.5],
+        }
 
     k = FakeKernel(integrator(module, step), system=systems.scalar_decay())
     run = k.integrate(t_end=1.0, dt0=0.1, u0=[8.0])
     assert run.rejects == 1 and run.stopped == "steady"
     assert run.u[-1].tolist() == [1.0]
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, float("nan"), float("inf")])
+def test_sizes_of_a_step(bad):
+    for f in (
+        lambda: accept(dt_taken=bad, dt_next=1.0),
+        lambda: accept(dt_taken=1.0, dt_next=bad),
+        lambda: reject(bad),
+    ):
+        with pytest.raises(FemError, match="give a size above zero") as e:
+            f()
+        assert e.value.code == codes.step.bad_status
+    with pytest.raises(TypeError):
+        accept(1.0)  # which of the two?
+    with pytest.raises(TypeError):
+        accept(dt_next=1.0)
+
+
+def test_the_kernel_checks_the_sizes_too(module):
+    for sizes, what in [
+        ({"dt_next": 0.1}, "dt_taken = None"),
+        ({"dt_taken": 0.1}, "dt_next = None"),
+        ({"dt_taken": 0.2, "dt_next": 0.1}, "at most dt = 0.1"),
+    ]:
+
+        def step(ctx, call, sizes=sizes):
+            return {"result": {"status": "accepted", **sizes}, "state_new": [np.ones(1)]}
+
+        k = FakeKernel(integrator(module, step), system=systems.scalar_decay())
+        with pytest.raises(FemError, match=what) as e:
+            k.integrate(t_end=1.0, dt0=0.1, u0=[1.0])
+        assert e.value.code == codes.step.bad_status
+
+
+def test_a_stop_with_a_state_of_a_shorter_step(module):
+    def step(ctx, call):
+        return {"result": stop("done", dt_taken=0.25), "state_new": [np.full(1, 7.0)]}
+
+    k = FakeKernel(integrator(module, step), system=systems.scalar_decay())
+    run = k.integrate(t_end=1.0, dt0=1.0, u0=[1.0])
+    assert (run.t, run.u[-1].tolist(), run.stopped) == ([0.0, 0.25], [7.0], "done")
 
 
 def test_history_rolls_back_with_a_rejected_step(module):
@@ -197,7 +241,7 @@ def test_history_rolls_back_with_a_rejected_step(module):
         if call.dt > 0.3:
             return reject(dt_next=0.25)
         s = ctx.core.history.combine(h, [1.0] * ctx.core.history.info(h).entries)
-        return {"result": accept(), "state_new": [np.array(s)]}
+        return {"result": accept(dt_taken=call.dt, dt_next=call.dt), "state_new": [np.array(s)]}
 
     k = FakeKernel(integrator(module, step), system=systems.scalar_decay())
     run = k.integrate(t_end=1.0, dt0=0.5, u0=[1.0])
@@ -221,7 +265,7 @@ def test_history_entries_with_names_count_from_the_newest(module):
             assert ctx.core.history.times(h).times == [2.0, 1.0, 0.0]
             with pytest.raises(FemError):
                 ctx.core.history.append(h, u)
-        return {"result": accept(), "state_new": [np.array(u) + 1]}
+        return {"result": accept(dt_taken=call.dt, dt_next=call.dt), "state_new": [np.array(u) + 1]}
 
     k = FakeKernel(integrator(module, step), system=systems.scalar_decay())
     assert k.integrate(t_end=3.0, dt0=1.0, u0=[1.0]).u[-1].tolist() == [4.0]

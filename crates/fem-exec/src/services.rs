@@ -18,6 +18,7 @@ use crate::engine::{Engine, Handle, Res, store_err};
 use crate::step::{StepEquation, Sum};
 use crate::system::{At, Op, System};
 use fem_plan::expr::Expr;
+use fem_plan::resolve::time_tolerance;
 use fem_plan::units::Val;
 
 /// The names registered here.
@@ -93,6 +94,24 @@ fn opt_values(cx: &ServiceCtx<'_>, v: &Value) -> Res<Option<Vec<f64>>> {
 
 fn t_of(args: &Value) -> f64 {
     args["t"].as_f64().unwrap_or(0.0)
+}
+
+/// The time a service works at. A problem whose time runs has no default
+/// for it: the wrong one gives a wrong result without a word.
+fn need_t(eng: &Engine, name: &str, args: &Value) -> Res<f64> {
+    let Some(clock) = eng.clock.get() else {
+        return Ok(t_of(args));
+    };
+    match args["t"].as_f64() {
+        Some(t) => Ok(t),
+        None if !clock.runs => Ok(clock.start),
+        None => Err(bad(
+            codes::BATCH_TYPE_MISMATCH,
+            format!(
+                "{name} needs a time in a problem with [time]: give t, such as t + dt for the end of the step"
+            ),
+        )),
+    }
 }
 
 /// `[c, op]` terms: op names (M, C, K) or matrix objects.
@@ -359,6 +378,9 @@ fn own_history(eng: &Engine, v: &Value) -> Res<HistoryId> {
     }
 }
 
+/// What helps against a step whose Newton loop fails.
+const IN_STEP: &str = "take a smaller [time] dt0, or set on_numerical = \"retry_smaller_dt\" in [failure]; an integrator that chooses the smaller step itself calls core.nonlinear.solve with allow_failure = true";
+
 type ServiceFn = Box<dyn Fn(&Engine, &ServiceCtx<'_>, Value) -> Res<Value> + Send + Sync>;
 
 /// Registers every core.* service on `host`.
@@ -408,7 +430,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         Box::new(|e, cx, a| {
             let sys = e.system()?;
             let u = opt_values(cx, &a["u"])?;
-            let t = t_of(&a);
+            let t = need_t(e, "core.assemble.force", &a)?;
             e.time_operators(cx.host, &sys, t)?;
             let s = sys.clone();
             let raw = a["constraints"] == "none";
@@ -427,7 +449,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         Box::new(|e, cx, a| {
             let sys = e.system()?;
             let u = values(cx, &a["u"])?;
-            let t = t_of(&a);
+            let t = need_t(e, "core.assemble.jacobian", &a)?;
             e.time_operators(cx.host, &sys, t)?;
             let unit = sys.forms.unit();
             let action = a["mode"] == "action";
@@ -474,6 +496,12 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
                 fem_form::OutKind::Matrix
             };
             let op = sys.term(text, &sizes, None, out)?;
+            if let Some(name) = sys.time_in(&op).filter(|_| a["t"].is_null()) {
+                return Err(bad(
+                    codes::BATCH_TYPE_MISMATCH,
+                    format!("\"{text}\" depends on the time, through {name}: give t"),
+                ));
+            }
             let (s, t) = (sys.clone(), t_of(&a));
             if vector {
                 let y = e.par("assemble.term", move |ctx| {
@@ -655,14 +683,24 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             let mut limits = e.newton_settings();
             limits.atol = a["atol"].as_f64().unwrap_or(limits.atol);
             limits.rtol = a["rtol"].as_f64().unwrap_or(limits.rtol);
-            if let Some(n) = a["max_iters"].as_u64() {
+            if let Some(n) = a["max_iterations"].as_u64() {
                 limits.max_iterations = u32::try_from(n).unwrap_or(u32::MAX);
             }
             limits.line_search = a["line_search"].as_bool().unwrap_or(limits.line_search);
             if let Some(n) = a["jacobian_every"].as_u64() {
                 limits.jacobian_every = u32::try_from(n).unwrap_or(u32::MAX);
             }
-            let (n, ok) = e.newton(cx.host, Some(cx), &slot(&a), &u, t_of(&a), step, limits)?;
+            let t = need_t(e, "core.nonlinear.solve", &a)?;
+            let in_step = step.is_some();
+            let (n, ok) = e.newton(cx.host, Some(cx), &slot(&a), &u, t, step, limits)?;
+            if !ok && a["allow_failure"] != true {
+                let e = n.gave_up(t);
+                // [nonlinear] is not for integrators.
+                return Err(match in_step {
+                    true => e.with_hint(IN_STEP),
+                    false => e,
+                });
+            }
             let r = cx.put_as(&a["out"], e.vector(&n.u, sys.forms.state_unit())?)?;
             Ok(
                 json!({"ref": r, "converged": ok, "iterations": n.iterations(), "residuals": n.norms}),
@@ -758,7 +796,7 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
         Box::new(|e, cx, a| {
             let sys = e.system()?;
             let k = a["derivative"].as_u64().unwrap_or(0) as u8;
-            let c = sys.constraints(t_of(&a), k)?;
+            let c = sys.constraints(need_t(e, "core.constraints.values", &a)?, k)?;
             let mut rows: Vec<(i32, f64)> = (0..c.len())
                 .map(|i| (c.row(i).0, c.rhs.as_ref().map_or(0.0, |r| r[i])))
                 .collect();
@@ -777,7 +815,13 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
             let x = values(cx, &a["x"])?;
             check_len(&sys, &x, "x")?;
             let k = a["derivative"].as_u64().unwrap_or(0) as u8;
-            let y = sys.apply_constraints(&x, t_of(&a), k, a["homogeneous"] == true)?;
+            // Without their values the constraints are those of any time.
+            let zero = a["homogeneous"] == true;
+            let t = match zero {
+                true => t_of(&a),
+                false => need_t(e, "core.constraints.apply", &a)?,
+            };
+            let y = sys.apply_constraints(&x, t, k, zero)?;
             let unit = cx
                 .object(&a["x"])?
                 .array("values")
@@ -1035,16 +1079,37 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
     add(
         "core.output.emit",
         Box::new(|e, cx, a| {
+            let t = need_t(e, "core.output.emit", &a)?;
+            let refused = |m: String| Err(bad(codes::BATCH_TYPE_MISMATCH, m));
+            let emits = e.clock.get().and_then(|c| c.solver.as_ref());
+            if emits != Some(&cx.module) {
+                return refused(format!(
+                    "core.output.emit is for a module that replaces the solve, one of type monolithic or with a span: the kernel writes the outputs of the steps of {} itself, as [output] asks",
+                    cx.module
+                ));
+            }
+            if let Some(c) = e.clock.get().filter(|c| c.runs) {
+                let tol = time_tolerance(c.start, c.end);
+                if !(c.start - tol..=c.end + tol).contains(&t) {
+                    return refused(format!(
+                        "core.output.emit at t = {t}, outside of the run from {} to {}",
+                        c.start, c.end
+                    ));
+                }
+            }
             let u = values(cx, &a["u"])?;
             // A module that replaces the solve runs before there is a
             // system; what it emits is checked with its solution.
             if let Ok(sys) = e.system() {
                 check_len(&sys, &u, "u")?;
             }
-            e.emitted
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push((t_of(&a), u));
+            let mut all = e.emitted.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((last, _)) = all.last().filter(|(last, _)| t <= *last) {
+                return refused(format!(
+                    "core.output.emit at t = {t} after one at t = {last}: the times must increase"
+                ));
+            }
+            all.push((t, u));
             Ok(json!({}))
         }),
     )?;

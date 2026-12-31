@@ -587,12 +587,20 @@ class InitInputs(Inputs):
     system: pxf.TimeSystem
 
 
+class InitOutputs(Outputs):
+    """The outputs of ``init`` of a time_integrator module."""
+
+    method: str
+
+
 class InitCall(Call):
     """The call of ``init`` of a time_integrator module."""
 
+    dt0: float | None
     t0: float
     t_end: float
     inputs: InitInputs
+    out: InitOutputs
 
 
 class StepInputs(Inputs):

@@ -30,6 +30,7 @@ class TimeIntegratorInitParams(Open):
     call: int | None = None
     stage: str | None = None
     cores: int | None = None
+    dt0: float | None = None
     t0: float | None = None
     t_end: float | None = None
     inputs: TimeIntegratorInitInputs
@@ -39,6 +40,7 @@ class TimeIntegratorInitResult(Open):
     """Result of `run` for init."""
 
     outputs: TimeIntegratorInitOutputs | None = None
+    method: str | None = None
     metrics: dict[str, Any] | None = None
     warnings: list[dict[str, Any]] | None = None
 

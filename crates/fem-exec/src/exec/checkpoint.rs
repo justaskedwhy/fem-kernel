@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use super::solve::Start;
 use super::*;
 use crate::sched::Flow;
+use fem_plan::resolve::time_tolerance;
 
 fn io_err(e: std::io::Error) -> ErrorObject {
     ErrorObject::new(codes::STORE_CHECKPOINT, e.to_string())
@@ -240,7 +241,8 @@ impl Run {
         if [&old["modules_tested"], &old["validated"]].contains(&&Value::Bool(false)) {
             self.unverified_start = Some(format!("the run {}", run.display()));
         }
-        self.earlier_outputs(&sys, &run.join("results.h5"), step)?;
+        let t = l["t"].as_f64().unwrap_or(0.0);
+        self.earlier_outputs(&sys, &run.join("results.h5"), (t, step))?;
         self.steps = step;
         let modules = l["modules"].as_array().cloned().unwrap_or_default();
         self.saved_modules = (cp.clone(), modules);
@@ -249,14 +251,17 @@ impl Run {
             .insert("resumed_from", json!(cp.display().to_string()));
         self.start_loop(Start {
             states,
-            t: l["t"].as_f64().unwrap_or(0.0),
+            t,
             dt: l["dt"].as_f64().unwrap_or(0.0),
             next_out: l["next_out"].as_u64().unwrap_or(1) as usize,
         })
     }
 
-    /// The outputs of an earlier run up to `step` are due again here.
-    fn earlier_outputs(&mut self, sys: &System, file: &Path, step: u64) -> Res<()> {
+    /// The outputs of an earlier run up to a time and step are due again here.
+    fn earlier_outputs(&mut self, sys: &System, file: &Path, until: (f64, u64)) -> Res<()> {
+        let (end, step) = until;
+        let tol = self.times.as_ref();
+        let tol = tol.map_or(0.0, |t| time_tolerance(t.start, t.end));
         if !file.exists() {
             self.host.warn(ErrorObject::new(
                 warnings::STORE_RESUME_OUTPUTS,
@@ -276,10 +281,17 @@ impl Run {
                 fem_pxf::hdf5::read_named(file, Some(&first), &self.eng.alloc).map_err(pxf_err)?;
             let t = o.meta()["t"].as_f64().unwrap_or(0.0);
             let s = o.meta()["step"].as_u64().unwrap_or(0);
-            if s > step {
+            // One of a step before the checkpoint may stand for a time after
+            // it: this run comes to that time itself.
+            let asked = o.meta()["t_requested"].as_f64();
+            if s > step || asked.is_some_and(|a| a > end + tol) {
                 break;
             }
-            self.due.push(Due::file(&path, n, t, s));
+            let due = Due::file(&path, n, t, s);
+            self.due.push(match asked {
+                Some(a) => due.asked(a),
+                None => due,
+            });
         }
         Ok(())
     }

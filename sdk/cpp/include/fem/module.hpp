@@ -2,6 +2,7 @@
 /// What every module type shares. The generated base classes (`fem::Linalg`,
 /// `fem::TimeIntegrator`, ...) derive from `fem::Module`.
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -71,12 +72,24 @@ struct StepResult {
     json to_json() const;
 };
 
-/// The step is good.
-StepResult accept(std::optional<double> dt_next = {}, std::optional<double> dt_taken = {});
-/// The step is not good enough: try again with `dt_next`.
+/// What `accept` needs, by name: one in the place of the other gives a wrong time
+/// without a word.
+struct Accepted {
+    /// The size the step had, `in.dt()` or less.
+    double dt_taken = std::numeric_limits<double>::quiet_NaN();
+    /// The size to try next.
+    double dt_next = std::numeric_limits<double>::quiet_NaN();
+};
+
+/// The step is good: `fem::accept({.dt_taken = dt, .dt_next = in.dt()})`. Both sizes are
+/// needed; one that is missing, not above zero or not finite throws `step.bad_status`.
+StepResult accept(const Accepted& sizes);
+/// The step is not good enough: try again with `dt_next`, which is above zero and finite.
 StepResult reject(double dt_next, std::string reason = {});
-/// End the run here, as wanted (a steady state, an event).
-StepResult stop(std::string reason = {});
+/// End the run here, as wanted (a steady state, an event). With a new state, `dt_taken` is the
+/// size its step had, when that is not `in.dt()`. Without one, the run ends at the state that
+/// the step began with.
+StepResult stop(std::string reason = {}, std::optional<double> dt_taken = {});
 
 /// The inputs of a call. The generated classes add a function per port and param.
 class In {

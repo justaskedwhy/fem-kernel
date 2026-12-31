@@ -9,6 +9,8 @@ pub(super) struct Due {
     values: Values,
     t: f64,
     step: u64,
+    /// The output time asked for, when `t` is that of the nearest step.
+    asked: Option<f64>,
 }
 
 enum Values {
@@ -24,7 +26,18 @@ impl Due {
             values: Values::Here(u),
             t,
             step,
+            asked: None,
         }
+    }
+
+    /// Stands for the output at `t`, which no step ended on.
+    pub fn asked(self, t: f64) -> Due {
+        let asked = Some(t);
+        Due { asked, ..self }
+    }
+
+    pub fn time(&self) -> f64 {
+        self.t
     }
 
     pub fn file(path: &Arc<Path>, n: usize, t: f64, step: u64) -> Due {
@@ -32,6 +45,7 @@ impl Due {
             values: Values::File(path.clone(), n),
             t,
             step,
+            asked: None,
         }
     }
 }
@@ -129,10 +143,16 @@ impl Run {
                         &read[..]
                     }
                 };
-                let meta = json!({"t": t, "time": t, "step": step, "field": f.def.name});
+                let mut meta = json!({"t": t, "time": t, "step": step, "field": f.def.name});
+                if let Some(o) = due.asked {
+                    meta["t_requested"] = json!(o);
+                }
                 let obj = fem_assembly::vector_to_pxf(&self.eng.alloc, v, f.def.unit, meta)
                     .map_err(asm_err)?;
                 ids.push(self.keep_output(name, Some(i), t, step, obj)?);
+                if let Some(k) = self.kept.last_mut() {
+                    k.asked = due.asked;
+                }
             }
             self.objects.entry("fields").or_default().extend(&ids);
             self.written.push(Written {
@@ -162,6 +182,7 @@ impl Run {
             field,
             t,
             step,
+            asked: None,
             id,
         });
         Ok(id)

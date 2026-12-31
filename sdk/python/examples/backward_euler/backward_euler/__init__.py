@@ -76,4 +76,4 @@ def step(ctx: Ctx, call: StepCall) -> StepResult:
     ctx.state["rate"] = rate
     if dt < call.dt:
         dt_next = max(dt_next, call.dt)  # shortened for an output time only
-    return accept(dt_next, dt_taken=dt)
+    return accept(dt_taken=dt, dt_next=dt_next)

@@ -6,7 +6,7 @@ version = "1.0.0"
 type = "mesh_transform"
 license = "Apache-2.0"
 language = "rust"
-description = "Splits every cell, or with an indicator the cells with the largest errors; keeps tags and returns the parent of every new cell."
+description = "Splits every cell, or with an indicator the cells with the largest errors; keeps tags and returns the parent of every new cell. New points lie on the sides of the old cells, so refining does not improve a curved boundary: make finer meshes with Gmsh, use a curved mesh, or give the param sphere."
 
 [interface]
 implements = ["mesh_transform/1"]
@@ -43,7 +43,7 @@ exclusiveMinimum = 0
 maximum = 1
 
 [parameters.properties.sphere]
-description = "For a mesh of cells on the surface of a sphere: moves every point, old and new, to the sphere, so that finer meshes come closer to it. Numbers in the units of the mesh"
+description = "What a round boundary is: a circle in 2D, a sphere in 3D, or with axis a cylinder. Moves the points, old and new, on the facets with tag to it, so that finer meshes come closer to it. Without tag the mesh is one of cells on the surface of a sphere or cylinder, and all points move. Numbers in the units of the mesh"
 type = "object"
 additionalProperties = false
 required = ["radius"]
@@ -54,12 +54,23 @@ type = "number"
 exclusiveMinimum = 0
 
 [parameters.properties.sphere.properties.center]
-description = "Its centre"
+description = "Its centre; for a cylinder any point on its axis"
 default = [0, 0, 0]
+type = "array"
+items = { type = "number" }
+minItems = 2
+maxItems = 3
+
+[parameters.properties.sphere.properties.axis]
+description = "The direction of the axis of a cylinder, as [0, 0, 1]. Without it, it is a circle or a sphere"
 type = "array"
 items = { type = "number" }
 minItems = 3
 maxItems = 3
+
+[parameters.properties.sphere.properties.tag]
+description = "The tag of the facets that are on it. Needed unless the cells themselves are a surface in space"
+type = "string"
 
 [conformance.not_for]
 "E07_elastic_wave/central_difference_rate" = "its steps are just below the stability limit of its own mesh, and cells of half the size halve that limit"

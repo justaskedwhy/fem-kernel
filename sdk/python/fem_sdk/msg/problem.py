@@ -17,7 +17,7 @@ class Adapt(Closed):
     indicator: str | None = _F(default=None, description="The postprocessor whose indicator counts, by the last part of its id. Needed when several give one")
     levels: Annotated[int, _F(ge=1)] | None = _F(default=None, description="The most meshes to solve on, the first one included")
     max_cells: Annotated[int, _F(ge=1)] | None = _F(default=None, description="Stop when the mesh has this many cells")
-    refine: Slot | None = _F(default=None, description="The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out")
+    refine: Slot | None = _F(default=None, description="The mesh_transform module that gets the indicator and makes the next mesh. fem.ref.refine when it is left out, whose new points lie on the sides of the old cells: splitting does not improve a curved boundary, unless its param sphere says which circle, cylinder or sphere it is")
     tolerance: float | None = _F(default=None, description="Stop when the estimate of the whole error is this small, in the unit of the postprocessor's indicator")
 
 
@@ -58,7 +58,7 @@ class Convergence(Open):
     quantity: str = _F(description="error.l2 or error.grad; .<field> picks a field")
     rate: Rate = _F(description="The order to find")
     skip: Annotated[int, _F(ge=0)] | None = _F(default=None, description="How many of the first levels the rate leaves out, where the mesh is still too coarse to show it")
-    vary: Literal["mesh.refine", "time.dt0", "adapt"] = _F(description="What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt]")
+    vary: Literal["mesh.refine", "time.dt0", "adapt"] = _F(description="What changes from level to level. mesh.refine: every cell is split, which does not improve a curved boundary, because new points lie on the sides of the old cells: a disc of 8 triangles stays an octagon. Make finer meshes with Gmsh, use a curved mesh, or give the param sphere of fem.ref.refine. time.dt0: the time step is halved. adapt: the meshes of [adapt]")
 
 
 class Dev(Closed):

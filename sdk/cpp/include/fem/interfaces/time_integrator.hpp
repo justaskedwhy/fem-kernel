@@ -14,6 +14,7 @@ const InterfaceSpec& spec();
 /// The inputs of `init`.
 struct InitIn : In {
     using In::In;
+    json dt0() const { return param<json>("dt0", {}); }
     double t0() const { return param<double>("t0", {}); }
     double t_end() const { return param<double>("t_end", {}); }
     /// `system`: TimeSystem.
@@ -23,6 +24,8 @@ struct InitIn : In {
 /// The outputs of `init`.
 struct InitOut : Out {
     using Out::Out;
+    /// `method`: string?.
+    void method(const std::string& v) { Out::value("method", v); }
 };
 
 /// The inputs of `step`.
@@ -57,12 +60,12 @@ struct StepOut : Out {
 /// The base of time_integrator modules: Owns the scheme and dt; the kernel owns the loop, the state and the output.
 class TimeIntegrator : public Module {
 public:
-    /// Called once before the first step; system says which time derivatives the equation has. Required.
+    /// Called once before the first step; system says which time derivatives the equation has, dt0 is [time] dt0, and method names the scheme for the summary, such as "BDF2". Required.
     /// Inputs: system (TimeSystem).
-    /// Outputs: nothing.
+    /// Outputs: method (string?).
     virtual void init(Ctx& ctx, const time_integrator::InitIn& in, time_integrator::InitOut& out) = 0;
 
-    /// Returns status accepted, rejected or stop, dt_next and optionally dt_taken. Required.
+    /// Returns status accepted with dt_taken and dt_next, rejected with dt_next, or stop. Required.
     /// Inputs: state (Vector[]).
     /// Outputs: result (StepResult), state_new (Vector[]).
     virtual StepResult step(Ctx& ctx, const time_integrator::StepIn& in, time_integrator::StepOut& out) = 0;

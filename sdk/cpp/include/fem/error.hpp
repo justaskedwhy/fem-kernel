@@ -52,7 +52,7 @@ public:
     /// The error that an error object describes.
     static Error from_object(const json& object) { return Error(object, object); }
 
-    /// Adds advice on how to fix it: `throw Error(...).hint("raise max_iters")`.
+    /// Adds advice on how to fix it: `throw Error(...).hint("raise max_iterations")`.
     Error& hint(std::string text) {
         object_["hint"] = std::move(text);
         return *this;

@@ -4,6 +4,7 @@
 #include <fem/version.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 namespace fem {
 
@@ -24,13 +25,27 @@ json StepResult::to_json() const {
     return r;
 }
 
-StepResult accept(std::optional<double> dt_next, std::optional<double> dt_taken) {
-    return {StepResult::Status::accepted, dt_next, dt_taken, {}};
+namespace {
+
+double size(const char* call, const char* name, double dt, bool zero = false) {
+    if (std::isfinite(dt) && (dt > 0 || (zero && dt == 0))) return dt;
+    throw Error(codes::step::bad_status,
+                std::string(call) + ": " + name + " is " + (std::isnan(dt) ? "missing or not a number" : json(dt).dump()) +
+                    "; give a size above zero");
+}
+
+}  // namespace
+
+StepResult accept(const Accepted& a) {
+    return {StepResult::Status::accepted, size("accept", "dt_next", a.dt_next), size("accept", "dt_taken", a.dt_taken), {}};
 }
 StepResult reject(double dt_next, std::string reason) {
-    return {StepResult::Status::rejected, dt_next, {}, std::move(reason)};
+    return {StepResult::Status::rejected, size("reject", "dt_next", dt_next), {}, std::move(reason)};
 }
-StepResult stop(std::string reason) { return {StepResult::Status::stop, {}, {}, std::move(reason)}; }
+StepResult stop(std::string reason, std::optional<double> dt_taken) {
+    if (dt_taken) size("stop", "dt_taken", *dt_taken, true);
+    return {StepResult::Status::stop, {}, dt_taken, std::move(reason)};
+}
 
 // --------------------------------------------------------------- inputs
 
@@ -150,7 +165,10 @@ json Out::finish(std::optional<StepResult> step) {
         }
     }
     result["outputs"] = std::move(outputs);
-    if (!ctx_->metrics.empty()) result["metrics"] = ctx_->metrics;
+    if (!ctx_->metrics.empty()) {
+        detail::check_finite(ctx_->metrics, "ctx.metrics");
+        result["metrics"] = ctx_->metrics;
+    }
     return result;
 }
 

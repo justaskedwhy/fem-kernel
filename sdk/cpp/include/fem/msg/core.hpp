@@ -73,6 +73,7 @@ Coef parse_Coef(const json& j, const std::string& at = "Coef");
 
 struct ConstraintsValuesParams {
     std::optional<std::int64_t> derivative{};
+    /// The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]
     std::optional<double> t{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -299,6 +300,7 @@ ObjId parse_ObjId(const json& j, const std::string& at = "ObjId");
 struct AssembleForceParams {
     /// homogeneous (default): for solving for a change, with zero at the prescribed dofs. none: the sum of all loads, also at those dofs (D-090)
     std::optional<std::string> constraints{};
+    /// The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]
     std::optional<double> t{};
     std::optional<ObjId> u{};
 
@@ -310,6 +312,7 @@ struct AssembleForceParams {
 struct AssembleJacobianParams {
     /// matrix (default) or matrix-free action
     std::optional<std::string> mode{};
+    /// The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]
     std::optional<double> t{};
     ObjId u{};
     std::optional<ObjId> v{};
@@ -322,6 +325,8 @@ struct AssembleJacobianParams {
 struct AssembleTermParams {
     std::optional<std::map<std::string, ObjId>> coefficients{};
     std::optional<std::string> out{};
+    /// The time to take the coefficients at. Required when one of them depends on it
+    std::optional<double> t{};
     std::string term{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -352,6 +357,7 @@ struct ConstraintsApplyParams {
     std::optional<std::int64_t> derivative{};
     std::optional<bool> homogeneous{};
     std::optional<ObjId> out{};
+    /// The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time], unless homogeneous
     std::optional<double> t{};
     ObjId x{};
 
@@ -449,6 +455,7 @@ struct LinalgSolveResult {
 };
 
 struct NonlinearSolveResult {
+    /// false only with allow_failure
     bool converged{};
     std::int64_t iterations{};
     ObjId ref{};
@@ -474,6 +481,7 @@ struct AssembleActionParams {
 };
 
 struct AssembleLumpedParams {
+    /// row_sum (default): the sum of each row, which may be zero or negative for higher orders. hrz: the diagonal, scaled to the mass of each cell; it is positive for every order, and accurate for degree 1, and degree 2 on quads
     std::optional<std::string> method{};
     Operator op{};
 
@@ -495,6 +503,7 @@ struct AssembleMatrixParams {
 };
 
 struct OutputEmitParams {
+    /// Inside [time], and later than that of the call before
     double t{};
     ObjId u{};
 
@@ -551,16 +560,19 @@ struct AssembleCombinationParams {
 };
 
 struct NonlinearSolveParams {
+    /// true: a solve that runs out of iterations gives its last vector, with converged = false, for a module that retries with a smaller step. Without it that is the error nonlinear.not_converged
+    std::optional<bool> allow_failure{};
     std::optional<double> atol{};
     /// What the step knows already, such as -M u_old / dt; without it zero
     std::optional<ObjId> b{};
     std::optional<std::int64_t> jacobian_every{};
     std::optional<bool> line_search{};
-    std::optional<std::int64_t> max_iters{};
+    std::optional<std::int64_t> max_iterations{};
     std::optional<ObjId> out{};
     std::optional<double> rtol{};
     /// linalg slot name, default "default" (D-103, D-118)
     std::optional<std::string> slot{};
+    /// The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time]
     std::optional<double> t{};
     /// In a problem with time derivatives, together with b: the matrices of the step with their factors. The loop then solves sum c_k op_k u + b = F(t, u), F being core.assemble.force
     std::optional<std::vector<Term>> terms{};

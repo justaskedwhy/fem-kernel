@@ -41,15 +41,23 @@ output = "exact"
 type = "object"
 additionalProperties = false
 
+[parameters.if]
+properties.adaptive = { const = true }
+required = ["adaptive"]
+
+[parameters.then]
+required = ["atol"]
+properties.atol.description = "adaptive = true needs the error of a step that is always allowed, in the field's unit, such as atol = 1e-3 for a temperature in K; with rtol alone the steps shrink to nothing where the solution is near zero"
+
 [parameters.properties.order]
-description = "1 = backward Euler, 2 = BDF2 with variable steps"
-default = 1
+description = "2 = BDF2, with steps of any size; 1 = backward Euler, which is less accurate and never overshoots"
+default = 2
 type = "integer"
 minimum = 1
 maximum = 2
 
 [parameters.properties.adaptive]
-description = "Choose dt from an error estimate; without it dt0 throughout"
+description = "Choose dt from an error estimate, which needs atol; without it dt0 throughout"
 default = false
 type = "boolean"
 
@@ -60,8 +68,7 @@ type = "number"
 minimum = 0
 
 [parameters.properties.atol]
-description = "Adaptive steps: error always allowed, in the field's unit"
-default = 1e-6
+description = "Adaptive steps, required with them: the error of a step that is always allowed, in the field's unit, such as 1e-3 or \"1e-3 K\""
 oneOf = [{ type = "number", minimum = 0 }, { type = "string" }]
 
 [parameters.properties.output]
@@ -71,13 +78,13 @@ type = "string"
 enum = ["exact", "grid"]
 
 [parameters.properties.newton_rtol]
-description = "Nonlinear problems: size of the last Newton update relative to the state"
+description = "Nonlinear problems: size of the last Newton update relative to the state, for each field"
 default = 1e-10
 type = "number"
 exclusiveMinimum = 0
 
 [parameters.properties.max_newton]
-description = "Newton iterations before the step is rejected and halved"
+description = "Newton iterations before the step is rejected and halved; the steps grow back to dt0 after that"
 default = 12
 type = "integer"
 minimum = 1
@@ -93,4 +100,4 @@ order = 2
 a_stable = true
 
 [[conformance.cases]]
-params = { order = 2, adaptive = true }
+params = { order = 2, adaptive = true, atol = 1e-6 }

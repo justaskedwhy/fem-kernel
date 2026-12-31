@@ -235,7 +235,13 @@ class FakeKernel:
             state.append(np.array(v0 if i == 1 and v0 is not None else np.zeros(s.size), float))
         if any(len(x) != s.size for x in state):
             raise ValueError(f"the system has {s.size} dofs, u0 has {len(state[0])}")
-        self.call("init", t0=float(t0), t_end=float(t_end), system=self._time_system(s))
+        self.call(
+            "init",
+            t0=float(t0),
+            t_end=float(t_end),
+            dt0=float(dt0),
+            system=self._time_system(s),
+        )
         exact = (self.module.manifest.capabilities or {}).get("output") == "exact"
         # As in the kernel: times closer than this are the same time.
         tol = 1e-12 * abs(t_end - t0) + 4 * 2.0**-52 * max(abs(t0), abs(t_end))
@@ -248,6 +254,7 @@ class FakeKernel:
             p = {"t": t, "dt": dt, "t_next_output": next_out, "t_end": t_end}
             r = self.call("step", state=state, **p)
             step = r.result
+            _check_step(step, dt, tol)
             if step["status"] == "rejected":
                 run.rejects += 1
                 refused += 1
@@ -256,7 +263,7 @@ class FakeKernel:
                     raise FemError(
                         codes.step.rejected_too_often, f"{refused} steps in a row at t = {t}"
                     )
-                dt = step.get("dt_next") or 0.5 * dt
+                dt = step["dt_next"]
             else:
                 refused = 0
                 taken = step.get("dt_taken")
@@ -281,8 +288,6 @@ class FakeKernel:
                 if step["status"] == "stop":
                     run.stopped = step.get("reason", "")
                     break
-            if not (np.isfinite(dt) and dt > 0):
-                raise FemError(codes.step.bad_status, f"dt_next = {dt} is not a positive number")
         return run
 
     def replay(self, folder: str | os.PathLike[str]) -> list[Replayed]:
@@ -708,24 +713,36 @@ class FakeKernel:
     def _core_assemble_action(self, op: Any, x: Any, scale: float = 1.0) -> Any:
         return self._fold(scale * (self._matrix(op) @ x))
 
+    def _time(self, method: str, t: float | None) -> float:
+        """The time a service works at, which has no default when time runs."""
+        if t is None and self.system is not None and self.system.orders[0] > 0:
+            raise FemError(
+                codes.batch.type_mismatch,
+                f"{method} needs a time in a problem with [time]: give t, such as t + dt "
+                "for the end of the step",
+            )
+        return 0.0 if t is None else t
+
     def _core_assemble_force(
-        self, t: float = 0.0, u: Any = None, constraints: str = "homogeneous"
+        self, t: float | None = None, u: Any = None, constraints: str = "homogeneous"
     ) -> Any:
         s = self._system()
+        t = self._time("core.assemble.force", t)
         at = np.zeros(s.size) if u is None else u
         r = np.zeros(s.size) if s.rhs is None else np.asarray(s.rhs(t, at), float).reshape(-1)
         r = -r  # the force is minus the rest of the left side
         return r if constraints == "none" else self._fold(r)
 
     def _core_assemble_jacobian(
-        self, u: Any, t: float = 0.0, mode: str = "matrix", v: Any = None
+        self, u: Any, t: float | None = None, mode: str = "matrix", v: Any = None
     ) -> Any:
         s = self._system()
+        t = self._time("core.assemble.jacobian", t)
         zero = np.zeros((s.size, s.size))
         j = zero if s.jacobian is None else np.atleast_2d(np.asarray(s.jacobian(t, u), float))
         return self._fold(j @ v) if mode == "action" else self._fold(j)
 
-    def _core_assemble_lumped(self, op: Any, method: str = "rowsum") -> Any:
+    def _core_assemble_lumped(self, op: Any, method: str = "row_sum") -> Any:
         a = self._matrix(op)
         if method == "hrz":
             d = np.diag(a)
@@ -733,7 +750,11 @@ class FakeKernel:
         return self._fold(a).sum(axis=1)
 
     def _core_assemble_term(
-        self, term: str, coefficients: Mapping[str, Any] | None = None, out: str = "matrix"
+        self,
+        term: str,
+        coefficients: Mapping[str, Any] | None = None,
+        out: str = "matrix",
+        t: float | None = None,
     ) -> Any:
         known = {re.sub(r"\s", "", k): v for k, v in self._system().terms.items()}
         a = known.get(re.sub(r"\s", "", term))
@@ -743,7 +764,10 @@ class FakeKernel:
                 f"System.terms has no {term!r}; it has: {', '.join(known) or 'none'}",
             )
         if callable(a):
-            a = a(**(coefficients or {}))
+            given = dict(coefficients or {})
+            if t is not None and "t" in inspect.signature(a).parameters:
+                given["t"] = t
+            a = a(**given)
         a = np.asarray(a, dtype=float)
         if a.ndim != (2 if out == "matrix" else 1):
             raise FemError(codes.batch.type_mismatch, f"{term!r} is not a {out}")
@@ -790,12 +814,13 @@ class FakeKernel:
     def _core_nonlinear_solve(
         self,
         u: Any,
-        t: float = 0.0,
+        t: float | None = None,
         atol: float = 0.0,
         rtol: float = 1e-10,
         terms: Any = None,
         b: Any = None,
-        max_iters: int = 25,
+        max_iterations: int = 25,
+        allow_failure: bool = False,
         line_search: bool = False,
         jacobian_every: int = 1,
         out: Any = None,
@@ -812,6 +837,7 @@ class FakeKernel:
             raise FemError(
                 codes.batch.type_mismatch, "terms and b are for problems with time derivatives"
             )
+        t = self._time("core.nonlinear.solve", t)
         terms = ([] if terms is None else terms) if transient else [(1.0, "K")]
         linear = sum((c * self._matrix(op) for c, op in terms), np.zeros((s.size, s.size)))
         known = np.zeros(s.size) if b is None else b
@@ -824,9 +850,21 @@ class FakeKernel:
         x = self._core_constraints_apply(u, t)
         r, norm = residual(x)
         norms, j = [norm], None
-        while not (norm <= atol + rtol * norms[0] or (len(norms) > 1 and norm == 0.0)):
+        # Numbers as large as those of b cancel; no less than their round-off is left.
+        enough = max(atol + rtol * norm, 1e-14 * float(np.linalg.norm(known[free])))
+        while not (norm <= enough or (len(norms) > 1 and norm == 0.0)):
             k = len(norms) - 1
-            if k == max_iters:
+            if k >= 3 and norm <= 1e-6 * norms[0] and norm > 0.5 * norms[-4]:
+                break  # round-off keeps it there
+            if k == max_iterations:
+                if not allow_failure:
+                    raise FemError(
+                        codes.nonlinear.not_converged,
+                        f"Newton did not converge in {k} iterations: the residual went from "
+                        f"{norms[0]:.1e} to {norm:.1e}",
+                        hint="allow_failure = True returns the last one, with "
+                        'info["converged"] False',
+                    )
                 return x, {"converged": False, "iterations": k, "residuals": norms}
             if j is None or k % jacobian_every == 0:
                 j = linear if s.jacobian is None else linear + np.atleast_2d(s.jacobian(t, x))
@@ -837,7 +875,7 @@ class FakeKernel:
             # Smaller by a little, for the length of the step (Armijo).
             for _ in range(HALVINGS if line_search else 0):
                 good = norm <= (1.0 - 1e-4 * w) * norms[-1]
-                if good or norm <= atol + rtol * norms[0]:
+                if good or norm <= enough:
                     break
                 w *= 0.5
                 x2 = self._core_constraints_apply(old + w * step, t)
@@ -952,17 +990,19 @@ class FakeKernel:
     def _core_constraints_apply(
         self,
         x: Any,
-        t: float = 0.0,
+        t: float | None = None,
         derivative: int = 0,
         homogeneous: bool = False,
         out: Any = None,
     ) -> Any:
+        t = 0.0 if homogeneous else self._time("core.constraints.apply", t)
         y = np.array(x)
         for dof, v in self._system().constraints.items():
             y[dof] = 0.0 if homogeneous else self._value(v, t, derivative)
         return y
 
-    def _core_constraints_values(self, t: float = 0.0, derivative: int = 0) -> Any:
+    def _core_constraints_values(self, t: float | None = None, derivative: int = 0) -> Any:
+        t = self._time("core.constraints.values", t)
         c = sorted(self._system().constraints.items())
         dofs = pxf.Vector(np.array([d for d, _ in c], dtype=float), units="1")
         values = np.array([self._value(v, t, derivative) for _, v in c])
@@ -1092,7 +1132,21 @@ class FakeKernel:
     def _core_cache_get(self, key: Any) -> Any:
         return self._cache.get(json.dumps(key, sort_keys=True))
 
-    def _core_output_emit(self, u: Any, t: float = 0.0, **_: Any) -> None:
+    def _core_output_emit(self, u: Any, t: float | None = None, **_: Any) -> None:
+        m = self.module.manifest
+        if self.module.type != "monolithic" and not (m.capabilities or {}).get("span"):
+            raise FemError(
+                codes.batch.type_mismatch,
+                "core.output.emit is for a module that replaces the solve, one of type "
+                "monolithic or with a span: the kernel writes the outputs of the steps itself",
+            )
+        t = self._time("core.output.emit", t)
+        if self.emitted and not t > self.emitted[-1][0]:
+            raise FemError(
+                codes.batch.type_mismatch,
+                f"core.output.emit at t = {t} after one at t = {self.emitted[-1][0]}: "
+                "the times must increase",
+            )
         self.emitted.append((t, np.array(u)))
 
     def _core_log_message(self, message: str, level: str = "info") -> None:
@@ -1100,6 +1154,31 @@ class FakeKernel:
 
     def _core_log_progress(self, fraction: float, message: str = "") -> None:
         self.progress.append({"fraction": fraction, "message": message})
+
+
+def _check_step(step: Mapping[str, Any], dt: float, tol: float) -> None:
+    """The sizes in the answer of a step, as the kernel checks them."""
+    status = step["status"]
+
+    def good(name: str, least: float, most: float) -> bool:
+        x = step.get(name)
+        return x is not None and least <= x <= most and np.isfinite(x)
+
+    tiny = 5e-324
+    if status != "stop" and not good("dt_next", tiny, np.inf):
+        raise FemError(
+            codes.step.bad_status,
+            f"step returned {status}, and dt_next = {step.get('dt_next')}: give the size of "
+            "the next step, above zero",
+        )
+    given = status == "accepted" or (status == "stop" and step.get("dt_taken") is not None)
+    least = tiny if status == "accepted" else 0.0
+    if given and not good("dt_taken", least, dt * (1 + 1e-9) + tol):
+        raise FemError(
+            codes.step.bad_status,
+            f"step returned {status}, and dt_taken = {step.get('dt_taken')}: give the size of "
+            f"the step it took, above zero and at most dt = {dt}",
+        )
 
 
 class _Own:

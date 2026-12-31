@@ -309,7 +309,7 @@ fn an_interrupted_run_goes_on_where_it_stopped() {
             "bdf2",
             "dt(u)*v*dx + inner(grad(u), grad(v))*dx = 0",
             "",
-            "use = \"fem.ref.bdf@^1\"\nparams = { order = 2, adaptive = true }",
+            "use = \"fem.ref.bdf@^1\"\nparams = { order = 2, adaptive = true, atol = 1e-6 }",
         ),
         (
             "newmark",

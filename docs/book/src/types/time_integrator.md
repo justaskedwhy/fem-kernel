@@ -15,15 +15,15 @@ use = "mylab.my_time_integrator@^0.1"
 
 ### `init`
 
-Called once before the first step; system says which time derivatives the equation has.
+Called once before the first step; system says which time derivatives the equation has, dt0 is [time] dt0, and method names the scheme for the summary, such as "BDF2".
 
-- Params: `t0: number`, `t_end: number`
+- Params: `dt0: number?`, `t0: number`, `t_end: number`
 - Inputs: `system: TimeSystem`
-- Outputs: nothing
+- Outputs: `method: string?`
 
 ### `step`
 
-Returns status accepted, rejected or stop, dt_next and optionally dt_taken.
+Returns status accepted with dt_taken and dt_next, rejected with dt_next, or stop.
 
 - Params: `dt: number`, `t: number`, `t_end: number`, `t_next_output: number`
 - Inputs: `state: Vector[]`
@@ -135,6 +135,43 @@ What is in `ctx.state` is lost when a run stops. For `fem run --resume` return i
 `step` may be called again for the same `t` after it returned `reject`, or with `on_numerical = "retry_smaller_dt"`. So
 change `ctx.state` in the last lines, when the step is good.
 
+## A step
+
+A step solves for the **change** `d` from a state `x` that has the prescribed values of the new time already. The rows of
+these are zero in every matrix and every action, with a 1 on the diagonal of the matrix, so `d` is zero there and nothing else
+is needed for them. Backward Euler for `M u' + K u = F(t)`, which becomes `(M/dt + K) d = F(t + dt) - K x - M (x - u)/dt`:
+
+```python
+from fem_sdk import accept
+
+
+def step(ctx, call):
+    core, u = ctx.core, call.state.u
+    dt = min(call.dt, call.t_next_output - call.t)
+    t1 = call.t + dt
+    x = core.constraints.apply(u, t1)
+    lhs = [(1 / dt, "M"), (1.0, "K")]
+    rhs = core.vector.combine(
+        [
+            (1.0, core.assemble.force(t1)),
+            (-1.0, core.assemble.combination(lhs, mode="action", x=x)),
+            (1.0, core.assemble.combination([(1 / dt, "M")], mode="action", x=u)),
+        ]
+    )
+    d = core.linalg.solve(core.assemble.combination(lhs), rhs)
+    core.vector.combine([(1.0, x), (1.0, d)], out=call.out.u_new)
+    return accept(dt_taken=dt, dt_next=call.dt)
+```
+
+Every service that depends on the time takes `t`, and refuses a call without it. Give the time that the scheme needs, which is
+that of the end of the step here.
+
+`accept` says how much time the step covered, `dt_taken`, because a step may be shorter than `call.dt`, for example to end on an output
+time. It is more than zero and at most `call.dt`. `dt_next` is what the next call gets as `dt`.
+
+A scheme that solves for the new state itself forgets the prescribed values: the matrices do not have their columns, so
+`A u_new = b` is wrong next to a boundary with a value other than zero.
+
 ## Nonlinear equations
 
 When `meta["force"]["nonlinear"]` is true, `F` depends on the unknown and a step needs Newton's method. The kernel has it:
@@ -150,14 +187,18 @@ backward Euler, `M (x - u) / dt + K x = F(t + dt, x)`:
 ```python
 def step(ctx, call):
     t1 = call.t + call.dt
-    guess = ctx.core.constraints.apply(call.state.u, t1)
+    guess = ctx.core.constraints.apply(call.state.u, t1)  # the prescribed values of t1
     b = ctx.core.assemble.combination([(-1 / call.dt, "M")], mode="action", x=call.state.u)
     terms = [(1 / call.dt, "M"), (1.0, "K")]
-    new = ctx.core.nonlinear.solve(guess, t1, terms=terms, b=b, out=call.out.u_new)
-    return new.info["converged"]
+    ctx.core.nonlinear.solve(guess, t1, terms=terms, b=b, out=call.out.u_new)
+    return accept(dt_taken=call.dt, dt_next=call.dt)
 ```
 
-`rtol`, `atol`, `max_iters` and `line_search` are arguments of the call, because `[nonlinear]` of the problem file is not for integrators:
+A solve that does not converge raises `nonlinear.not_converged`, which ends the run, or repeats the step with half of `dt` when the
+problem has `on_numerical = "retry_smaller_dt"`. A module that wants to choose the smaller step itself gives `allow_failure = true`, looks at
+`info["converged"]` of the result and returns `reject(dt_next)` when it is false.
+
+`rtol`, `atol`, `max_iterations` and `line_search` are arguments of the call, because `[nonlinear]` of the problem file is not for integrators:
 make params of them. To write the iteration yourself, use `core.assemble.jacobian`, which gives `-dF/du`.
 
 ## What the manifest promises
@@ -228,7 +269,8 @@ def step(ctx: Ctx, call: StepCall) -> StepResult:
 
     call.state.u is the solution, and call.state.v its rate for equations of second
     order. Fill call.out.u_new (and v_new). Never go past call.t_next_output.
-    Returns accept(), reject(dt_next) to try again with another size, or stop().
+    Returns accept(dt_taken=, dt_next=) with the size the step had and the next one,
+    reject(dt_next) to try again with another size, or stop().
     """
     t, u = call.t, call.state.u
     dt = min(call.dt, call.t_next_output - t)
@@ -243,7 +285,7 @@ def step(ctx: Ctx, call: StepCall) -> StepResult:
         rhs = b.core.vector.combine([(-1.0, stiff), (1.0, mass), (1.0, force)])
         d = b.core.linalg.solve(b.core.assemble.combination(lhs), rhs)
         b.core.vector.combine([(1.0, x), (1.0, d)], out=call.out.u_new)
-    return accept(dt_next=call.dt, dt_taken=dt)
+    return accept(dt_taken=dt, dt_next=call.dt)
 ```
 
 The same in C++, from `fem new --lang cpp time_integrator mylab.my_time_integrator`:
@@ -267,7 +309,8 @@ public:
     //
     // in.u() is the solution, and in.v() its rate for equations of second order. Fill
     // out.u_new() (and v_new()). Never go past in.t_next_output().
-    // Return accept(), reject(dt_next) to try again with another size, or stop().
+    // Return accept({.dt_taken = , .dt_next = }) with the size the step had and the next one,
+    // reject(dt_next) to try again with another size, or stop().
     fem::StepResult step(fem::Ctx& ctx, const fem::time_integrator::StepIn& in,
                          fem::time_integrator::StepOut& out) override {
         const double t = in.t(), dt = std::min(in.dt(), in.t_next_output() - t);
@@ -285,7 +328,7 @@ public:
             const auto d = core.linalg.solve(lhs, rhs);
             core.vector.combine({{1.0, x}, {1.0, d}}, out.u_new());
         });
-        return fem::accept(in.dt(), dt);
+        return fem::accept({.dt_taken = dt, .dt_next = in.dt()});
     }
 };
 

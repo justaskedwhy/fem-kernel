@@ -6,7 +6,7 @@ version = "1.0.0"
 type = "postprocessor"
 license = "Apache-2.0"
 language = "rust"
-description = "The error of every cell, estimated by comparing the gradient with a smoother one (Zienkiewicz and Zhu), for [adapt]."
+description = "The error of every cell, estimated by comparing the gradient, or the strain of a displacement, with a smoother one (Zienkiewicz and Zhu), for [adapt]."
 
 [interface]
 implements = ["postprocessor/1"]
@@ -27,6 +27,11 @@ indicator = true
 [parameters]
 type = "object"
 additionalProperties = false
+
+[parameters.properties.of]
+description = "What the estimate is of. gradient: that of the field, which is what it takes when this is left out. sym_gradient: its symmetric part, the strain of a displacement. The gradient of a solid that bends or turns is nearly all rotation, which carries no stress: the error of the strain is then small against it, and [adapt] stops too early. A field with as many components as the space has dimensions gets a warning when this is left out"
+type = "string"
+enum = ["gradient", "sym_gradient"]
 
 [[conformance.cases]]
 problem = "conformance/problem.toml"

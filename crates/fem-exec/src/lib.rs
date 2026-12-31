@@ -130,6 +130,8 @@ pub struct OutputRecord {
     pub name: String,
     /// Time (the run's time unit).
     pub t: f64,
+    /// The output time asked for, when `t` is that of the nearest step.
+    pub asked: Option<f64>,
     /// Committed step it came from.
     pub step: u64,
     /// Content hash.
