@@ -663,25 +663,28 @@ def test_an_output_cannot_be_written_later(project):
 
 def test_an_output_that_changes_later_ends_the_run(project):
     # The same through a view made before, which stays writable. The mesher has no next
-    # call, so the end of the run finds it.
+    # call, so the end of the run finds it. The mesh stays 2D and valid, so that the
+    # run takes its full course and the thread has time to write.
     source = project.module("mesher", "grid")
     edit(
         source,
         "    points = np.column_stack([x0 + x.ravel(), y0 + y.ravel()])\n",
         """    points = ctx.alloc((len(x.ravel()), 3), units=unit)
     points[:, 0], points[:, 1] = x0 + x.ravel(), y0 + y.ravel()
-    z = points[:, 2]
+    x = points[:, 0]
 
     def late():
         while True:
             __import__("time").sleep(0.001)
-            z[0] += 1e-12
+            x[0] += 1e-12
 
     __import__("threading").Thread(target=late, daemon=True).start()
 """,
     )
+    edit(source, 'return {"mesh": mesh}', 'mesh.meta["gdim"] = 2\n    return {"mesh": mesh}')
     problem = HEAT.replace("fem.ref.box_mesher@^1", "lab.grid@^0.1")
     problem = problem.replace("lab.steps@^0.1", "fem.ref.bdf@^1")
     said = project.run(problem, "a", ok=False)
     assert "host.output_modified" in said, said
     assert "changed the output mesh of generate after it had returned it" in said, said
+    assert "plan_failed" not in said, said
