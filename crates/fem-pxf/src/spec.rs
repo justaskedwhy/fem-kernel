@@ -78,6 +78,9 @@ pub struct ObjectSpec {
     pub arrays: Vec<ArraySpec>,
     /// Symbols bound from meta by JSON pointer, e.g. `D` = `/num_dofs`.
     pub meta_symbols: Vec<(String, String)>,
+    /// Old names of arrays and meta keys, each with the name it has now.
+    /// They are refused; the message gives the new name.
+    pub renamed: Vec<(String, String)>,
     validator: jsonschema::Validator,
 }
 
@@ -262,6 +265,8 @@ struct RawXPxf {
     version: String,
     #[serde(default)]
     symbols: BTreeMap<String, String>,
+    #[serde(default)]
+    renamed: BTreeMap<String, String>,
     arrays: Vec<RawArray>,
 }
 
@@ -346,6 +351,7 @@ fn load(schema: &str, text: &str) -> Result<ObjectSpec, String> {
         schema: want,
         arrays,
         meta_symbols: raw.symbols.into_iter().collect(),
+        renamed: raw.renamed.into_iter().collect(),
         validator,
     })
 }

@@ -858,7 +858,7 @@ impl Run {
 
     fn quantity(&self, sys: &Arc<System>, q: &Quantity, u: &[f64], t: f64) -> Res<f64> {
         Ok(match q {
-            Quantity::ErrorL2(f) | Quantity::ErrorH1(f) => {
+            Quantity::ErrorL2(f) | Quantity::ErrorGrad(f) => {
                 let exact = self.expect.exact[f].clone();
                 let within = self.expect.within.clone();
                 let field = sys.field(f).expect("checked");
@@ -880,14 +880,19 @@ impl Run {
                     h1
                 }
             }
-            Quantity::Max(f) => u[sys.field(f).expect("checked").range()]
-                .iter()
-                .copied()
-                .fold(f64::NEG_INFINITY, f64::max),
-            Quantity::Min(f) => u[sys.field(f).expect("checked").range()]
-                .iter()
-                .copied()
-                .fold(f64::INFINITY, f64::min),
+            Quantity::Max(f, part) | Quantity::Min(f, part) => {
+                let field = sys.field(f).expect("checked");
+                let (s, u) = (field.space.clone(), u[field.range()].to_vec());
+                let (rules, part) = (field.foreign_rules(), *part);
+                let (min, max) = self.eng.par("largest value", move |ctx| {
+                    crate::norms::range(ctx, &s, &u, part, rules.as_deref())
+                })?;
+                if matches!(q, Quantity::Max(..)) {
+                    max
+                } else {
+                    min
+                }
+            }
             Quantity::NewtonIterations => self.stat("newton_iterations"),
             Quantity::EnergyDrift => self.stat("energy_drift"),
             Quantity::EigenValue(k) => self.eigenvalues.get(*k).copied().unwrap_or(f64::NAN),
@@ -1032,8 +1037,8 @@ impl Run {
     }
 
     /// Why the results are unverified (D-023): modules without a passing
-    /// conformance record, or the run this one goes on from. Empty = they
-    /// are validated.
+    /// conformance record, or the run this one goes on from. Empty = every
+    /// module is tested.
     fn unverified(&self) -> Vec<String> {
         let mut why = self.host.unverified();
         why.extend(self.unverified_start.clone());
@@ -1070,8 +1075,10 @@ impl Run {
         let items: Vec<_> = objs.iter().map(|(o, p)| (&**o, p.clone())).collect();
         fem_pxf::hdf5::append_all(&items, &path)
             .and_then(|()| {
-                let valid = self.unverified().is_empty();
-                fem_pxf::hdf5::mark(&path, "validated", &valid.to_string())
+                let tested = self.unverified().is_empty();
+                let checks = self.problem.settings.validate.name();
+                fem_pxf::hdf5::mark(&path, "modules_tested", &tested.to_string())?;
+                fem_pxf::hdf5::mark(&path, "result_checks", checks)
             })
             .map_err(|e| ErrorObject::new(e.code(), e.to_string()))
     }
@@ -1163,7 +1170,7 @@ impl Run {
         let mut warnings = self.host.warnings();
         warnings.retain(|w| !planned(w));
         let unverified = self.unverified();
-        let valid = unverified.is_empty();
+        let tested = unverified.is_empty();
         let outputs: Vec<OutputRecord> = self
             .kept
             .iter()
@@ -1273,12 +1280,13 @@ impl Run {
             "exit_code": status.exit_code(),
             "dry_run": dry,
             "dev": self.problem.settings.dev,
-            "validated": valid,
+            "modules_tested": tested,
+            "result_checks": self.problem.settings.validate.name(),
             "settings": settings,
             "modules": modules,
             "calls": calls,
             "steps": self.steps,
-            "outputs": outputs.iter().map(|o| json!({"path": format!("results.h5#/objects/{}", o.name), "step": o.step, "t": o.t, "hash": o.hash, "validated": valid})).collect::<Vec<_>>(),
+            "outputs": outputs.iter().map(|o| json!({"path": format!("results.h5#/objects/{}", o.name), "step": o.step, "t": o.t, "hash": o.hash, "modules_tested": tested})).collect::<Vec<_>>(),
             "memory": {"budget": budget, "peak": peak, "spilled": spilled},
             "expect": self.expect_results.iter().map(ExpectResult::to_json).collect::<Vec<_>>(),
             "warnings": warns,
@@ -1324,7 +1332,7 @@ impl Run {
             .map(|p| {
                 let bytes = std::fs::read(p).unwrap_or_default();
                 let path = p.strip_prefix(&self.folder.root).unwrap_or(p);
-                json!({"path": path.display().to_string(), "bytes": bytes.len(), "validated": valid,
+                json!({"path": path.display().to_string(), "bytes": bytes.len(), "modules_tested": tested,
                        "blake3": fem_ids::Hash256(*blake3::hash(&bytes).as_bytes()).to_hex()})
             })
             .collect();
@@ -1336,7 +1344,8 @@ impl Run {
             self.stats.insert("undeclared_topology", json!(late));
         }
         let report = json!({
-            "validated": valid,
+            "modules_tested": tested,
+            "result_checks": self.problem.settings.validate.name(),
             "unverified": unverified,
             "files": files,
             "status": status.name(),

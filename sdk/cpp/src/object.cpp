@@ -148,11 +148,20 @@ const Array* Object::find(std::string_view path) const {
     return i == arrays_.end() ? nullptr : &i->second;
 }
 
+/// ` (it is called "new" now)` for an old name, else nothing.
+static std::string renamed(const TypeSpec* t, std::string_view path) {
+    if (t != nullptr)
+        for (const auto& [old, now] : t->renamed)
+            if (old == path) return " (it is called \"" + std::string(now) + "\" now)";
+    return "";
+}
+
 const Array& Object::at(std::string_view path) const {
     if (const Array* a = find(path)) return *a;
     std::string have;
     for (const auto& [k, _] : arrays_) have += (have.empty() ? "" : ", ") + k;
-    throw Error(codes::pxf::missing_array, "this " + type_ + " has no array \"" + std::string(path) + "\"; it has: " +
+    throw Error(codes::pxf::missing_array, "this " + type_ + " has no array \"" + std::string(path) + "\"" +
+                                               renamed(type_spec(type_), path) + "; it has: " +
                                                (have.empty() ? "none" : have));
 }
 
@@ -160,7 +169,7 @@ Object& Object::set(std::string path, Array a) {
     const TypeSpec* t = type_spec(type_);
     if (t != nullptr) {
         const ArraySpec* s = match(*t, path);
-        if (s == nullptr) throw Error(codes::pxf::schema, type_ + " has no array \"" + path + "\"");
+        if (s == nullptr) throw Error(codes::pxf::schema, type_ + " has no array \"" + path + "\"" + renamed(t, path));
         if (a.dtype() != s->dtype)
             throw Error(codes::pxf::dtype, path + " must be " + std::string(name(s->dtype)) + ", found " +
                                                std::string(name(a.dtype())));
@@ -196,7 +205,7 @@ void Object::check() const {
     for (const auto& [path, a] : arrays_) {
         std::string star;
         const ArraySpec* s = match(*t, path, &star);
-        if (s == nullptr) throw Error(codes::pxf::schema, type_ + " has no array \"" + path + "\"");
+        if (s == nullptr) throw Error(codes::pxf::schema, type_ + " has no array \"" + path + "\"" + renamed(t, path));
         bind_axes(*s, path, a, star, seen);
     }
     for (const auto& [path, a] : arrays_) {

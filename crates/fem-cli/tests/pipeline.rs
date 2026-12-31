@@ -700,7 +700,7 @@ fn modules_add_fields_to_the_problem() {
                { measure = { kind = \"dx\" }, expr = { op = \"mul\", args = [{ trial = \"p\" }, { test = \"v_p\" }] } }, \
                { measure = { kind = \"dx\" }, expr = { op = \"mul\", args = [{ const = -1.0 }, { trial = \"u\" }, { test = \"v_p\" }] } }]";
     let measured = with(&e1, "quantity = \"error.l2\"", "quantity = \"error.l2.p\"");
-    let measured = with(&measured, "\"error.h1\"", "\"error.h1.p\"");
+    let measured = with(&measured, "\"error.grad\"", "\"error.grad.p\"");
     let exact = "u = { expr = \"sin(pi*x)*sin(pi*y)\" }";
     let measured = with(
         &measured,

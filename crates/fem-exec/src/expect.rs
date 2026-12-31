@@ -195,7 +195,7 @@ mod tests {
         let e = Expectations {
             entries: vec![Entry {
                 name: "max.u".into(),
-                quantity: Quantity::Max("u".into()),
+                quantity: Quantity::Max("u".into(), fem_plan::expect::Part::Value),
                 at: None,
                 value: 1.0,
                 rtol: 1.0,

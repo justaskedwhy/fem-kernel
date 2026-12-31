@@ -67,7 +67,7 @@ pub fn check(env: &mut dyn Env, params: &Value, n: usize) -> Res<()> {
     same("wrms", &r["value"], &json!(0.25))?;
 
     // K times a constant is zero, except next to rows that were folded.
-    for (constraints, zero) in [("none", true), ("fold", false)] {
+    for (constraints, zero) in [("none", true), ("homogeneous", false)] {
         let k = json!({"op": "K", "constraints": constraints, "u": ones});
         let k = c.ask("core.assemble.matrix", k)?["ref"].clone();
         let y = c.ask("core.linalg.matvec", json!({"a": k, "x": ones}))?["ref"].clone();

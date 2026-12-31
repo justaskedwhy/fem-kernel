@@ -18,7 +18,7 @@ def init(ctx: Ctx, call: InitCall) -> None:
     # Only the matrices that the equation has: without damping there is no C, and a body whose
     # whole stiffness is nonlinear has no K.
     ctx.state["matrices"] = [atom["matrix"] for atom in meta["atoms"]]
-    ctx.state["nonlinear"] = meta.get("rhs", {}).get("nonlinear", False)
+    ctx.state["nonlinear"] = meta.get("force", {}).get("nonlinear", False)
     # The state of the kernel has u and v = u' only, so the acceleration is kept here.
     ctx.state["a"] = None
 

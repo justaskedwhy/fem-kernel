@@ -9,7 +9,7 @@ Every table and key that a problem file can have. A key that is not here is an e
 | Key | Value | |
 |---|---|---|
 | `schema` (required) | text | Which problem schema the file follows: "fem.problem/1.0" |
-| `include` | list of text | Files merged into this one; the same key in two files is an error |
+| `include` | list of text | Files that come before this one: lists of tables such as [[bc]] add up, and for one key this file wins. See [Several files](overview.md#several-files) |
 | `meta` | [Meta](#meta) | Name and authors, for the reports |
 | `units` | [Units](#units) | Unit system, and how strictly units are checked |
 | `macros` | table of text | Short names for expressions in weak forms: name = expression |
@@ -56,8 +56,8 @@ Checked after the run; for examples and tests.
 
 | Key | Value | |
 |---|---|---|
-| `exact` | table of [Value](#value) | Exact solution per field, for error.l2 and error.h1 |
-| `where` | [Value](#value) | error.l2 and error.h1 count only the points where this is positive, such as { expr = "0.75 - x" } to leave out a boundary layer |
+| `exact` | table of [Value](#value) | Exact solution per field, for error.l2 and error.grad |
+| `where` | [Value](#value) | error.l2 and error.grad count only the points where this is positive, such as { expr = "0.75 - x" } to leave out a boundary layer |
 | `convergence` | [Convergence](#convergence) | Runs the problem at several levels and checks how fast an error falls |
 
 Any other key: [Expect](#expect).
@@ -255,7 +255,7 @@ Output settings.
 | Key | Value | Default | |
 |---|---|---|---|
 | `times` | `{ every }` or `{ at }` or `{ every_steps }` | | Output times; without them the start and the end only |
-| `off_grid` | `"snap"`, `"interpolate"` | `"snap"` | An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] |
+| `off_grid` | `"nearest_step"`, `"interpolate"` | `"nearest_step"` | An output time between two steps: nearest_step takes the values of the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] |
 | `node_ordering` | text | | Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes |
 | `compression` | whole number | `0` | Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small |
 | `fields` | list of text | | Fields to write; without it all |
@@ -466,7 +466,7 @@ One more rate of the same convergence study.
 
 | Key | Value | |
 |---|---|---|
-| `quantity` (required) | text | error.l2 or error.h1; .&lt;field> picks a field |
+| `quantity` (required) | text | error.l2 or error.grad; .&lt;field> picks a field |
 | `rate` (required) | [Rate](#rate) | The order to find |
 
 ## Convergence
@@ -475,7 +475,7 @@ Runs the problem at several levels and checks how fast an error falls.
 
 | Key | Value | Default | |
 |---|---|---|---|
-| `quantity` (required) | text | | error.l2 or error.h1; .&lt;field> picks a field |
+| `quantity` (required) | text | | error.l2 or error.grad; .&lt;field> picks a field |
 | `vary` (required) | `"mesh.refine"`, `"time.dt0"`, `"adapt"` | | What changes from level to level. mesh.refine: every cell is split. time.dt0: the time step is halved. adapt: the meshes of [adapt] |
 | `levels` | whole number | `4` | How many levels to run, the problem as written first. Not with vary = "adapt", where [adapt] says it |
 | `skip` | whole number | `0` | How many of the first levels the rate leaves out, where the mesh is still too coarse to show it |

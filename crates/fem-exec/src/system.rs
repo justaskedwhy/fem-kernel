@@ -1563,7 +1563,7 @@ impl System {
             return space.interpolate(ctx, &at).map_err(e);
         }
         let dm = space.dofmap();
-        let pts = dm.dof_coords().ok_or_else(|| {
+        let pts = dm.node_coords().ok_or_else(|| {
             ErrorObject::new(
                 codes::PLAN_INITIAL_CONDITIONS,
                 "the space has no dof points",

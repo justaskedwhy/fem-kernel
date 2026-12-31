@@ -252,9 +252,9 @@ A code without a category takes the one of the error that caused it.
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
 | `space.cell_map` | `invalid_input` | CellMap does not fit the meshes, or a point lies in none of its cells | In the module: every new cell lies in the old cell that cell_map names. |
-| `space.constraint_conflict` | `invalid_input` | Two conditions want different things of one dof | Give both the same value there, or take the shared part out of one of them. |
+| `space.constraint_conflict` | `invalid_input` | Two conditions want different things of one dof | Take one of the two out, or let them say the same where they meet. Between two [[bc]] with a `value`, a corner is no error: the first one counts, and the warning bc.shared names both. |
 | `space.constraint_cycle` | `invalid_input` | Constraints depend on each other in a loop | Give every unknown one master: leave a corner out of one of the pairs. |
-| `space.dof_range` | `invalid_output` | DofMap out of range | In the module: numbers go from 0 to num_dofs - 1. |
+| `space.dof_range` | `invalid_output` | DofMap out of range | In the module: the numbers in cell_nodes go from 0 to num_nodes - 1. |
 | `space.dof_unused` | `invalid_output` | Dofs nobody uses | In the module: leave out the ones without a cell. |
 | `space.element_cell` | `invalid_input` | Element does not support the cell | Mesh with cells the element supports, or choose another element: `fem modules show <id>` lists its cell_types. |
 | `space.extraction_shape` | `invalid_output` | Extraction matrix has the wrong shape | In the module: rows are the unknowns of the cell, columns the functions of the element. |
@@ -322,6 +322,7 @@ A code without a category takes the one of the error that caused it.
 | Code | Meaning | What to do |
 |---|---|---|
 | `adapt.tolerance` | The meshes of [adapt] ran out before the error estimate was small enough | Allow more meshes or cells, use elements of a higher degree, or accept a larger error. |
+| `bc.shared` | Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts | Nothing, when it does not matter which value the corner has; the difference gets smaller on a finer mesh. Otherwise put the table that must count first, or let the values agree where the sides meet. |
 | `form.compiler_fallback` | Compiled kernel rejected; reference evaluator used | The result is right, only slower: the kernel evaluated the form itself. Report it to the author of the form compiler. |
 | `form.finite_difference` | An opaque operator's derivative uses finite differences | Nothing, if Newton converges well. Otherwise the module needs a `derivative` for the operator. |
 | `form.unused_coefficient` | An entry of [coefficients] that no equation uses | Write the coefficient into the form, or take it out of [coefficients]. |

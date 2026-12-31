@@ -18,7 +18,7 @@
       "items": {
         "type": "string"
       },
-      "description": "Files merged into this one; the same key in two files is an error (D-104)"
+      "description": "Files that come before this one: lists of tables such as [[bc]] add up, and for one key this file wins. See [Several files](overview.md#several-files) (D-104, D-166)"
     },
     "meta": {
       "$ref": "#/$defs/Meta",
@@ -258,11 +258,11 @@
           "additionalProperties": {
             "$ref": "#/$defs/Value"
           },
-          "description": "Exact solution per field, for error.l2 and error.h1"
+          "description": "Exact solution per field, for error.l2 and error.grad"
         },
         "where": {
           "$ref": "#/$defs/Value",
-          "description": "error.l2 and error.h1 count only the points where this is positive, such as { expr = \"0.75 - x\" } to leave out a boundary layer"
+          "description": "error.l2 and error.grad count only the points where this is positive, such as { expr = \"0.75 - x\" } to leave out a boundary layer"
         },
         "convergence": {
           "$ref": "#/$defs/Convergence",
@@ -922,11 +922,14 @@
         "off_grid": {
           "type": "string",
           "enum": [
-            "snap",
+            "nearest_step",
             "interpolate"
           ],
-          "description": "An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)",
-          "default": "snap"
+          "x-renamed": {
+            "snap": "nearest_step"
+          },
+          "description": "An output time between two steps: nearest_step takes the values of the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)",
+          "default": "nearest_step"
         },
         "node_ordering": {
           "type": "string",
@@ -1540,7 +1543,7 @@
       "properties": {
         "quantity": {
           "type": "string",
-          "description": "error.l2 or error.h1; .<field> picks a field"
+          "description": "error.l2 or error.grad; .<field> picks a field"
         },
         "rate": {
           "$ref": "#/$defs/Rate",
@@ -1560,7 +1563,7 @@
       "properties": {
         "quantity": {
           "type": "string",
-          "description": "error.l2 or error.h1; .<field> picks a field"
+          "description": "error.l2 or error.grad; .<field> picks a field"
         },
         "vary": {
           "type": "string",

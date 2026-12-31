@@ -281,7 +281,7 @@ impl D<'_> {
                 let c = self.base(args[0])?;
                 Some(self.op(Op::IfElse, &[c, dx, dy])?)
             }
-            Op::Indicator | Op::Identity(_) => None,
+            Op::Between | Op::Identity(_) => None,
             Op::Fd(name, _) => {
                 return Err(FormError::NoDerivative(format!(
                     "the finite-difference derivative of '{name}' has no derivative itself"

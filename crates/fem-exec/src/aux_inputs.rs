@@ -38,7 +38,7 @@ fn table(
 
 /// The points of a field's nodes, where its space has them.
 fn points(f: &FieldSpace) -> Option<&[[f64; 3]]> {
-    f.space.dofmap().dof_coords()
+    f.space.dofmap().node_coords()
 }
 
 /// `dof_coords`: the point of every dof, `(n, 3)`. `None` when a space has

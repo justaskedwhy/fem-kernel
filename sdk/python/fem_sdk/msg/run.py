@@ -75,10 +75,10 @@ class NotePlace(Closed):
 
 class Output(Closed):
     hash: Annotated[str, _F(pattern="^[0-9a-f]{64}$")] | None = None
+    modules_tested: bool | None = _F(default=None, description="As that of the run")
     path: str = _F(description="Relative to the run folder")
     step: Annotated[int, _F(ge=0)] | None = None
     t: float | None = None
-    validated: bool | None = _F(default=None, description="As that of the run")
 
 
 class RunRecord(Closed):
@@ -94,15 +94,16 @@ class RunRecord(Closed):
     kernel: RunRecordKernel
     memory: RunRecordMemory | None = None
     modules: list[ModuleUse] | None = None
+    modules_tested: bool | None = _F(default=None, description="Every module that took part has passed fem conform. false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)")
     outputs: list[Output] | None = None
     problem: RunRecordProblem
+    result_checks: Literal["off", "basic", "strict"] | None = _F(default=None, description="Which checks of the results were on: --validate")
     run_id: str = _F(description="<timestamp>_<hash>, the run folder's name")
     run_version: Annotated[int, _F(ge=1)]
     settings: list[Setting] | None = _F(default=None, description="Every setting with the place its value came from (D-104)")
     started: str | None = _F(default=None, description="RFC 3339 UTC")
     status: Literal["planned", "running", "ok", "plan_failed", "kernel_failed", "module_failed", "out_of_memory", "interrupted", "expect_failed"] = _F(description="Maps onto the exit codes 0, 1, 2, 3, 4, 130 and 5 (D-092)")
     steps: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Committed time steps")
-    validated: bool | None = _F(default=None, description="false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)")
     warnings: list[Note] | None = None
 
 

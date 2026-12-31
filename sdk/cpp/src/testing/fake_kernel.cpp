@@ -505,7 +505,12 @@ struct FakeKernel::Impl {
     json built_in(const std::string& method, const json& p) {
         const std::string s = method.starts_with("core.") ? method.substr(5) : "";
         const double t = p.value("t", 0.0);
-        const bool folded = p.value("constraints", "fold") == "fold";
+        const std::string constraints = p.value("constraints", "homogeneous");
+        if (constraints != "homogeneous" && constraints != "none")
+            throw Error(codes::transport::bad_message,
+                        method + ": constraints is \"homogeneous\" or \"none\"" +
+                            (constraints == "fold" ? "; \"fold\" is called \"homogeneous\" now" : ""));
+        const bool folded = constraints == "homogeneous";
         const std::string mode = p.value("mode", "matrix");
         if (s == "assemble.matrix") return csr(folded ? fold(matrix(p["op"])) : matrix(p["op"]));
         if (s == "assemble.combination") {
@@ -1260,7 +1265,7 @@ Run FakeKernel::integrate(double t_end, double dt0, const Values& u0, const Valu
                  {"initial", count},
                  {"field_split", {{{"field", "u"}, {"start", 0}, {"size", n}, {"units", s.unit}}}},
                  {"constraints", {{"constrained", s.constraints.size()}, {"time_varying", !s.constraints.empty()}}}};
-    if (s.rhs) meta["rhs"] = {{"nonlinear", static_cast<bool>(s.jacobian)}};
+    if (s.rhs) meta["force"] = {{"nonlinear", static_cast<bool>(s.jacobian)}};
     call("init", {{"t0", t0}, {"t_end", t_end}, {"system", TimeSystem::with_meta(meta)}});
 
     const double tol = 1e-12 * std::max(1.0, std::abs(t_end - t0));
@@ -1354,7 +1359,7 @@ Values FakeKernel::eval(const CellBatch& b, const json& params, const char* port
                {"out", std::string(port) == "matrices" ? "matrix" : "vector"},
                {"len", found.size()},
                {"time", b.time()},
-               {"basis", {{{"ndofs", b.ndofs()}, {"block", b.block_size()}, {"dim", b.dim()}}}},
+               {"basis", {{{"ndofs", b.nbasis()}, {"block", b.block_size()}, {"dim", b.dim()}}}},
                {"test", 0},
                {"trial", 0}},
               bufs);

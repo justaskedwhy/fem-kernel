@@ -287,7 +287,7 @@ pub struct Convergence {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub levels: ::std::option::Option<i64>,
-    #[doc = "error.l2 or error.h1; .<field> picks a field"]
+    #[doc = "error.l2 or error.grad; .<field> picks a field"]
     pub quantity: ::std::string::String,
     #[doc = "The order to find"]
     pub rate: Rate,
@@ -650,10 +650,10 @@ pub struct ExpectTable {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub convergence: ::std::option::Option<Convergence>,
-    #[doc = "Exact solution per field, for error.l2 and error.h1"]
+    #[doc = "Exact solution per field, for error.l2 and error.grad"]
     #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
     pub exact: ::std::collections::HashMap<::std::string::String, Value>,
-    #[doc = "error.l2 and error.h1 count only the points where this is positive, such as { expr = \"0.75 - x\" } to leave out a boundary layer"]
+    #[doc = "error.l2 and error.grad count only the points where this is positive, such as { expr = \"0.75 - x\" } to leave out a boundary layer"]
     #[serde(
         rename = "where",
         default,
@@ -1821,7 +1821,7 @@ pub struct Output {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub node_ordering: ::std::option::Option<::std::string::String>,
-    #[doc = "An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)"]
+    #[doc = "An output time between two steps: nearest_step takes the values of the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1836,7 +1836,7 @@ pub struct Output {
     )]
     pub times: ::std::option::Option<OutputTimes>,
 }
-#[doc = "An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)"]
+#[doc = "An output time between two steps: nearest_step takes the values of the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)"]
 #[derive(
     :: serde :: Deserialize,
     :: serde :: Serialize,
@@ -1850,8 +1850,8 @@ pub struct Output {
     PartialOrd,
 )]
 pub enum OutputOffGrid {
-    #[serde(rename = "snap")]
-    Snap,
+    #[serde(rename = "nearest_step")]
+    NearestStep,
     #[serde(rename = "interpolate")]
     Interpolate,
 }
@@ -1872,7 +1872,7 @@ impl ::std::convert::TryFrom<::std::string::String> for OutputOffGrid {
 impl ::std::fmt::Display for OutputOffGrid {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
-            Self::Snap => f.write_str("snap"),
+            Self::NearestStep => f.write_str("nearest_step"),
             Self::Interpolate => f.write_str("interpolate"),
         }
     }
@@ -1881,7 +1881,7 @@ impl ::std::str::FromStr for OutputOffGrid {
     type Err = self::error::ConversionError;
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
-            "snap" => Ok(Self::Snap),
+            "nearest_step" => Ok(Self::NearestStep),
             "interpolate" => Ok(Self::Interpolate),
             _ => Err("invalid value".into()),
         }
@@ -2006,7 +2006,7 @@ pub struct ProblemFile {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub hooks: ::std::option::Option<Hooks>,
-    #[doc = "Files merged into this one; the same key in two files is an error (D-104)"]
+    #[doc = "Files that come before this one: lists of tables such as [[bc]] add up, and for one key this file wins. See [Several files](overview.md#several-files) (D-104, D-166)"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub include: ::std::vec::Vec<::std::string::String>,
     #[doc = "Initial data per field (D-036)"]
@@ -2235,7 +2235,7 @@ pub struct Rate {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
 #[serde(deny_unknown_fields)]
 pub struct RateCheck {
-    #[doc = "error.l2 or error.h1; .<field> picks a field"]
+    #[doc = "error.l2 or error.grad; .<field> picks a field"]
     pub quantity: ::std::string::String,
     #[doc = "The order to find"]
     pub rate: Rate,

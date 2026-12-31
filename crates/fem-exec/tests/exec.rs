@@ -580,11 +580,11 @@ fn unchecked_modules_mark_the_results() {
     assert!(out.unverified.iter().any(|m| m.contains("test.be")));
     let dir = out.run_dir.unwrap();
     let r = record(&dir);
-    assert_eq!(r["validated"], false);
+    assert_eq!(r["modules_tested"], false);
     let outputs = r["outputs"].as_array().unwrap();
-    assert!(!outputs.is_empty() && outputs.iter().all(|o| o["validated"] == false));
-    assert_eq!(report(&dir)["validated"], false);
-    let mark = fem_pxf::hdf5::marked(&dir.join("results.h5"), "validated");
+    assert!(!outputs.is_empty() && outputs.iter().all(|o| o["modules_tested"] == false));
+    assert_eq!(report(&dir)["modules_tested"], false);
+    let mark = fem_pxf::hdf5::marked(&dir.join("results.h5"), "modules_tested");
     assert_eq!(mark.unwrap().as_deref(), Some("false"));
 }
 
@@ -713,8 +713,10 @@ w = { expr = ["x", "x*(1 - x)"], units = "1" }
 
 [expect]
 "error.l2.w" = { value = 0, atol = 1e-10 }
-"error.h1.w" = { value = 0, atol = 1e-10 }
-"max.w" = { value = "1", atol = 1e-10 }
+"error.grad.w" = { value = 0, atol = 1e-10 }
+"max.w[0]" = { value = "1", atol = 1e-10 }
+"max.w[1]" = { value = "0.25", atol = 1e-10 }
+"max.abs.w" = { value = "1", atol = 1e-10 }
 "max.p" = { value = "0.25", atol = 1e-10 }
 "newton.iterations" = { value = 1, atol = 0 }
 "#;

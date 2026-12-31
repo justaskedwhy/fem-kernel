@@ -40,7 +40,7 @@ const TESTS: &[Test] = &[
         level: Level::Basic,
         needs: always,
         expects: codes::CONFORMANCE_ACCURACY,
-        causes: "A constraint of the space on a dof whose master is constrained to the slave, or dof_coords that are not the points of the dofs.",
+        causes: "A constraint of the space on a dof whose master is constrained to the slave, or node_coords that are not the points of the dofs.",
         run: solves,
     },
     Test {

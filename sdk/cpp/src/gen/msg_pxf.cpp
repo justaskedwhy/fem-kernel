@@ -202,10 +202,11 @@ json CsrMatrixMeta::to_json() const {
 }
 
 DofMapMeta DofMapMeta::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"block_size", "num_dofs"}, true);
+    const Fields f(j, at, {"block_size", "num_dofs", "num_nodes"}, true);
     DofMapMeta o;
     f.need("block_size", o.block_size, [](const json& j, const std::string& at) { return get_int(j, at, 1, 255); });
     f.need("num_dofs", o.num_dofs, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.need("num_nodes", o.num_nodes, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     return o;
 }
 
@@ -213,6 +214,7 @@ json DofMapMeta::to_json() const {
     json o = json::object();
     put(o, "block_size", block_size);
     put(o, "num_dofs", num_dofs);
+    put(o, "num_nodes", num_nodes);
     return o;
 }
 
@@ -625,11 +627,12 @@ json SolutionMeta::to_json() const {
 }
 
 SpacePartsMeta SpacePartsMeta::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"block_size", "extraction", "num_dofs", "provides_geometry", "units"}, false);
+    const Fields f(j, at, {"block_size", "extraction", "num_dofs", "num_nodes", "provides_geometry", "units"}, false);
     SpacePartsMeta o;
     f.need("block_size", o.block_size, [](const json& j, const std::string& at) { return get_int(j, at, 1, 255); });
     f.maybe("extraction", o.extraction, [](const json& j, const std::string& at) { return get_choice(j, at, {"none", "tensor", "table", "module"}); });
     f.need("num_dofs", o.num_dofs, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
+    f.need("num_nodes", o.num_nodes, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("provides_geometry", o.provides_geometry, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("units", o.units, [](const json& j, const std::string& at) { return get_text(j, at); });
     o.unknown = f.rest();
@@ -641,6 +644,7 @@ json SpacePartsMeta::to_json() const {
     put(o, "block_size", block_size);
     put(o, "extraction", extraction);
     put(o, "num_dofs", num_dofs);
+    put(o, "num_nodes", num_nodes);
     put(o, "provides_geometry", provides_geometry);
     put(o, "units", units);
     return o;
@@ -720,15 +724,15 @@ json TimeSystemMetaFieldSplitItem::to_json() const {
     return o;
 }
 
-TimeSystemMetaRhs TimeSystemMetaRhs::parse(const json& j, const std::string& at) {
+TimeSystemMetaForce TimeSystemMetaForce::parse(const json& j, const std::string& at) {
     const Fields f(j, at, {"form", "nonlinear"}, true);
-    TimeSystemMetaRhs o;
+    TimeSystemMetaForce o;
     f.maybe("form", o.form, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("nonlinear", o.nonlinear, [](const json& j, const std::string& at) { return get_bool(j, at); });
     return o;
 }
 
-json TimeSystemMetaRhs::to_json() const {
+json TimeSystemMetaForce::to_json() const {
     json o = json::object();
     put(o, "form", form);
     put(o, "nonlinear", nonlinear);
@@ -736,16 +740,16 @@ json TimeSystemMetaRhs::to_json() const {
 }
 
 TimeSystemMeta TimeSystemMeta::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"atoms", "classical", "constraints", "densities", "field_split", "initial", "max_order", "rhs"}, false);
+    const Fields f(j, at, {"atoms", "classical", "constraints", "densities", "field_split", "force", "initial", "max_order"}, false);
     TimeSystemMeta o;
     f.need("atoms", o.atoms, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return TimeSystemMetaAtomsItem::parse(j, at); }); });
     f.need("classical", o.classical, [](const json& j, const std::string& at) { return get_bool(j, at); });
     f.maybe("constraints", o.constraints, [](const json& j, const std::string& at) { return TimeSystemMetaConstraints::parse(j, at); });
     f.need("densities", o.densities, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return TimeSystemMetaDensitiesItem::parse(j, at); }); });
     f.maybe("field_split", o.field_split, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return TimeSystemMetaFieldSplitItem::parse(j, at); }); });
+    f.maybe("force", o.force, [](const json& j, const std::string& at) { return TimeSystemMetaForce::parse(j, at); });
     f.maybe("initial", o.initial, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.need("max_order", o.max_order, [](const json& j, const std::string& at) { return get_number(j, at, 0.0, {}); });
-    f.maybe("rhs", o.rhs, [](const json& j, const std::string& at) { return TimeSystemMetaRhs::parse(j, at); });
     o.unknown = f.rest();
     return o;
 }
@@ -757,9 +761,9 @@ json TimeSystemMeta::to_json() const {
     put(o, "constraints", constraints);
     put(o, "densities", densities);
     put(o, "field_split", field_split);
+    put(o, "force", force);
     put(o, "initial", initial);
     put(o, "max_order", max_order);
-    put(o, "rhs", rhs);
     return o;
 }
 

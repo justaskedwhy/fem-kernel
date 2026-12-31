@@ -72,8 +72,8 @@ pub enum Op {
     Max,
     /// ifelse(c, a, b): a where c > 0, else b
     IfElse,
-    /// indicator(x, a, b): 1 where a ≤ x ≤ b, else 0
-    Indicator,
+    /// between(x, a, b): 1 where a ≤ x ≤ b, else 0
+    Between,
     /// u('+') - u('-') on interior facets
     Jump,
     /// (u('+') + u('-')) / 2 on interior facets
@@ -117,7 +117,7 @@ pub(crate) const BUILTINS: &[(&str, usize)] = &[
     ("min", 2),
     ("max", 2),
     ("ifelse", 3),
-    ("indicator", 3),
+    ("between", 3),
     ("jump", 1),
     ("avg", 1),
     ("pow", 2),
@@ -161,7 +161,7 @@ impl Op {
             "min" => Op::Min,
             "max" => Op::Max,
             "ifelse" => Op::IfElse,
-            "indicator" => Op::Indicator,
+            "between" => Op::Between,
             "jump" => Op::Jump,
             "avg" => Op::Avg,
             "pow" => Op::Pow,
@@ -203,7 +203,7 @@ impl Op {
             Op::Min => "min".into(),
             Op::Max => "max".into(),
             Op::IfElse => "ifelse".into(),
-            Op::Indicator => "indicator".into(),
+            Op::Between => "between".into(),
             Op::Jump => "jump".into(),
             Op::Avg => "avg".into(),
             Op::Restrict(_) => "restrict".into(),
@@ -364,7 +364,7 @@ pub(crate) fn infer(
         | Op::Jump
         | Op::Avg
         | Op::Restrict(_) => 1,
-        Op::IfElse | Op::Indicator => 3,
+        Op::IfElse | Op::Between => 3,
         Op::Ext(n) => match ctx.ops.get(n) {
             Some(sig) => sig.args.len(),
             None => return Err(FormError::UnknownOp(format!("unknown operator '{n}'"))),
@@ -590,13 +590,13 @@ pub(crate) fn infer(
             }
             (sa, ua)
         }
-        Op::Indicator => {
+        Op::Between => {
             for a in args {
-                scalar("indicator", a.0)?;
+                scalar("between", a.0)?;
             }
             if args[0].1 != args[1].1 || args[0].1 != args[2].1 {
                 return Err(unit_err(format!(
-                    "indicator bounds differ in units: {}, {} and {}",
+                    "the bounds of between differ in units: {}, {} and {}",
                     u(args[0].1),
                     u(args[1].1),
                     u(args[2].1)

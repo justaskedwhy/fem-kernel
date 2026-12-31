@@ -230,10 +230,10 @@ fn space(a: &Allocator, m: &mut Memory, c: &Call<'_>) -> Res<PxfObject> {
         same_edges(c, &m.cells)?;
     }
     let at: Vec<f64> = m.points.chunks(3).rev().flatten().copied().collect();
-    let meta = json!({"num_dofs": n * bs, "block_size": bs, "extraction": kind});
+    let meta = json!({"num_nodes": n, "num_dofs": n * bs, "block_size": bs, "extraction": kind});
     let mut o = Make::new::<types::SpaceParts>(a, meta)
-        .i32("cell_dofs", &[m.cells.len(), width], &dofs)
-        .f64("dof_coords", &[n, 3], unit.unwrap_or(Unit::ONE), &at);
+        .i32("cell_nodes", &[m.cells.len(), width], &dofs)
+        .f64("node_coords", &[n, 3], unit.unwrap_or(Unit::ONE), &at);
     if kind == "table" {
         let mut t = vec![0.0; width * width];
         for i in 0..width {
@@ -926,7 +926,7 @@ fn bc_values(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
 
 /// Ties the side x = 1 to the side x = 0.
 fn bc_rows(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
-    let x = c.numbers("space", "dof_coords")?;
+    let x = c.numbers("space", "node_coords")?;
     let (mut left, mut right) = (vec![], vec![]);
     for (i, p) in x.chunks(3).enumerate() {
         match p[0] {

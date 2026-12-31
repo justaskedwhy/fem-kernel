@@ -309,7 +309,7 @@ struct Output {
     std::optional<std::vector<std::string>> fields{};
     /// Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes (D-017)
     std::optional<std::string> node_ordering{};
-    /// An output time between two steps: snap takes the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)
+    /// An output time between two steps: nearest_step takes the values of the nearest step, interpolate asks the hook output.interpolate for the values in between: see [hooks.output.interpolate] (D-103, D-145)
     std::optional<std::string> off_grid{};
     /// Output times; without them the start and the end only (D-103)
     std::optional<std::variant<OutputTimes1, OutputTimes2, OutputTimes3>> times{};
@@ -333,7 +333,7 @@ struct Rate {
 
 /// One more rate of the same convergence study
 struct RateCheck {
-    /// error.l2 or error.h1; .<field> picks a field
+    /// error.l2 or error.grad; .<field> picks a field
     std::string quantity{};
     /// The order to find
     Rate rate{};
@@ -347,7 +347,7 @@ struct RateCheck {
 struct Convergence {
     /// How many levels to run, the problem as written first. Not with vary = "adapt", where [adapt] says it
     std::optional<std::int64_t> levels{};
-    /// error.l2 or error.h1; .<field> picks a field
+    /// error.l2 or error.grad; .<field> picks a field
     std::string quantity{};
     /// The order to find
     Rate rate{};
@@ -703,9 +703,9 @@ struct Initial {
 struct ProblemFileExpect {
     /// Runs the problem at several levels and checks how fast an error falls
     std::optional<Convergence> convergence{};
-    /// Exact solution per field, for error.l2 and error.h1
+    /// Exact solution per field, for error.l2 and error.grad
     std::optional<std::map<std::string, Value>> exact{};
-    /// error.l2 and error.h1 count only the points where this is positive, such as { expr = "0.75 - x" } to leave out a boundary layer
+    /// error.l2 and error.grad count only the points where this is positive, such as { expr = "0.75 - x" } to leave out a boundary layer
     std::optional<Value> where{};
     /// The other fields, by name.
     std::map<std::string, Expect> unknown{};
@@ -750,7 +750,7 @@ struct ProblemFile {
     std::optional<std::map<std::string, json>> geometry{};
     /// Modules for the hooks of the kernel, one table per hook, such as [hooks.output.interpolate] (D-145)
     std::optional<Hooks> hooks{};
-    /// Files merged into this one; the same key in two files is an error (D-104)
+    /// Files that come before this one: lists of tables such as [[bc]] add up, and for one key this file wins. See [Several files](overview.md#several-files) (D-104, D-166)
     std::optional<std::vector<std::string>> include{};
     /// Initial data per field (D-036)
     std::optional<std::map<std::string, Initial>> initial{};

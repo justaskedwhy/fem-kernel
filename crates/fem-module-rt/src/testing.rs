@@ -399,7 +399,7 @@ impl Dense {
         let mut meta =
             json!({"atoms": atoms, "densities": [], "classical": true, "max_order": top});
         if self.rest.is_some() {
-            meta["rhs"] = json!({"nonlinear": true, "form": "f"});
+            meta["force"] = json!({"nonlinear": true, "form": "f"});
         }
         Out::new("TimeSystem", meta)
     }

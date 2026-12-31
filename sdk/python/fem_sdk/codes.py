@@ -427,6 +427,11 @@ class warnings:
         tolerance = Code("adapt.tolerance", None)
 
 
+    class bc:
+        #: Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts
+        shared = Code("bc.shared", None)
+
+
     class form:
         #: Compiled kernel rejected; reference evaluator used
         compiler_fallback = Code("form.compiler_fallback", None)

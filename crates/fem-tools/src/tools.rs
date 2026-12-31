@@ -494,7 +494,7 @@ pub fn report_text(run: &Path) -> Res<String> {
         ));
     }
     if let Some(Value::Array(o)) = r.get("outputs") {
-        let mark = match r.get("validated") {
+        let mark = match r.get("modules_tested") {
             Some(Value::Bool(false)) => {
                 ", unverified (a module without a passing conformance record took part)"
             }

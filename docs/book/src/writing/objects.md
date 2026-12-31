@@ -11,7 +11,7 @@ is JSON. Inputs are read-only and valid during the call; copy what you keep.
 > **Unknowns are not numbered like mesh nodes.** The kernel numbers the unknowns in an order of its
 > own, which keeps the matrix narrow, also with linear elements, where there are as many as nodes.
 > `solution.values[i]` is **not** the value at `mesh.points[i]`. Nothing fails when you mix the two up;
-> the numbers are just wrong. Go through the `DofMap`, or use the points in `dof_coords`.
+> the numbers are just wrong. Go through the `DofMap`, or use the points in `node_coords`.
 
 Everything is in the units of the problem: metres in an SI problem, millimetres with
 `system = { length = "mm", ... }`. `mesh.units["points"]` has the unit as text. In a problem without
@@ -111,10 +111,10 @@ Which unknowns each cell has. A postprocessor gets it with `needs_space = true` 
 
 | Array | Numbers | Shape | |
 |---|---|---|---|
-| `cell_dofs` (optional) | `i32` | `(C, L)` | The places of each cell, in the order of the element. The unknowns of place p are p * block_size + component |
-| `offsets` (optional) | `i64` | `(C+1)` | In place of cell_dofs when the cells have different numbers of places: those of cell c are dofs[offsets[c]..offsets[c+1]] |
-| `dofs` (optional) | `i32` | `(M)` | See offsets |
-| `dof_coords` (optional) | `f64` | `(D, 3)` | Where each unknown sits, one row per unknown: with block_size 2 every point is there twice. Absent when the element has no points |
+| `cell_nodes` (optional) | `i32` | `(C, L)` | The nodes of each cell, in the order of the element. The unknowns of node n are n * block_size + component |
+| `offsets` (optional) | `i64` | `(C+1)` | In place of cell_nodes when the cells have different numbers of nodes: those of cell c are nodes[offsets[c]..offsets[c+1]] |
+| `nodes` (optional) | `i32` | `(M)` | See offsets |
+| `node_coords` (optional) | `f64` | `(N, 3)` | Where each node sits, one row per node whatever block_size is. Absent when the element has no points |
 
 <!-- /gen -->
 
@@ -122,13 +122,15 @@ Which unknowns each cell has. A postprocessor gets it with `needs_space = true` 
 
 | Key | Value | |
 |---|---|---|
-| `num_dofs` (required) | whole number | How many unknowns the field has, all components counted |
-| `block_size` (required) | whole number | Unknowns at one place: the components of the field |
+| `num_nodes` (required) | whole number | How many nodes the field has. A node is a place that holds one unknown per component |
+| `num_dofs` (required) | whole number | How many unknowns the field has, all components counted: num_nodes * block_size |
+| `block_size` (required) | whole number | Unknowns at one node: the components of the field |
 
 <!-- /gen -->
 
-`C` is the number of cells, over all blocks, and `L` that of the places in one cell. `cell_dofs` counts
-**places**, not unknowns. A place is where the unknowns of all components sit together, such as a node.
+`C` is the number of cells, over all blocks, and `L` that of the nodes in one cell. `cell_nodes` counts
+**nodes**, not unknowns. A node is where the unknowns of all components sit together. With quadratic
+elements there are more of them than mesh nodes, on the edges too.
 
 ## Solution
 
@@ -136,19 +138,19 @@ Which unknowns each cell has. A postprocessor gets it with `needs_space = true` 
 
 | Array | Numbers | Shape | |
 |---|---|---|---|
-| `values` | `f64` | `(D, ...)` | The unknowns of one field, numbered as its DofMap says. Vector fields are interleaved: u_x and u_y of the first place, then of the second |
+| `values` | `f64` | `(D, ...)` | The unknowns of one field, numbered as its DofMap says. Vector fields are interleaved: u_x and u_y of the first node, then of the second |
 
 <!-- /gen -->
 
 The values are in the unit of the field, `solution.units["values"]`. With the `DofMap` they become a table
-with one row for each place:
+with one row for each node:
 
 ```python
 def largest(solution, space):
     """The largest displacement and where it is."""
     n = space.meta["block_size"]
-    u = solution.values.reshape(-1, n)  # (places, components)
-    x = space.dof_coords[::n]  # (places, 3)
+    u = solution.values.reshape(-1, n)  # (nodes, components)
+    x = space.node_coords  # (nodes, 3)
     size = np.linalg.norm(u, axis=1)
     i = size.argmax()
     return size[i], x[i]
@@ -157,16 +159,16 @@ def largest(solution, space):
 def corners(solution, space, cell):
     """The values in one cell, in the order of the element."""
     n = space.meta["block_size"]
-    return solution.values.reshape(-1, n)[space.cell_dofs[cell]]
+    return solution.values.reshape(-1, n)[space.cell_nodes[cell]]
 
 
-# One linear cell. The kernel numbered the places from right to left.
+# One linear cell. The kernel numbered the nodes from right to left.
 space = pxf.DofMap(
     {
-        "cell_dofs": [[1, 0, 3, 2]],
-        "dof_coords": np.repeat([[1.0, 0, 0], [0, 0, 0], [1, 1, 0], [0, 1, 0]], 2, axis=0),
+        "cell_nodes": [[1, 0, 3, 2]],
+        "node_coords": [[1.0, 0, 0], [0, 0, 0], [1, 1, 0], [0, 1, 0]],
     },
-    {"num_dofs": 8, "block_size": 2},
+    {"num_nodes": 4, "num_dofs": 8, "block_size": 2},
     "m",
 )
 u = pxf.Solution({"values": [0.3, 0.4, 0, 0, 0.1, 0, 0, 0]}, {"time": 0.0, "step": 0}, "m")
@@ -230,10 +232,10 @@ conformance tests, `dt` and `step` are missing: use `block.meta.get("dt", 0.0)`.
 ### Vectors in a formulation
 
 The basis functions are scalar, also for a displacement. The rows and columns of an element matrix go
-place by place, with all components of one place together:
+node by node, with all components of one node together:
 
 ```text
-u_x of place 0, u_y of place 0, u_x of place 1, u_y of place 1, ...
+u_x of node 0, u_y of node 0, u_x of node 1, u_y of node 1, ...
 ```
 
 so an element with `L` functions and 2 components has matrices of `2 L` by `2 L`, and basis function
@@ -304,7 +306,7 @@ What a time integrator gets in `init`. It has no arrays, only `meta`:
 |---|---|---|
 | `atoms` (required) | list of `{ form, matrix, order }` | Point orders, highest first; order 0 is the linear stiffness |
 | `densities` (required) | list of `{ form, matrix, range, term, weight }` | Order ranges with a weight |
-| `rhs` | `{ form, nonlinear }` | F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none |
+| `force` | `{ form, nonlinear }` | F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none |
 | `classical` (required) | `true` or `false` | Only M, C and K: M u'' + C u' + K u = F(t, u) |
 | `max_order` (required) | number | The highest time derivative in the equation |
 | `initial` | whole number | How many state vectors there are: u, u', ... up to ceil(max_order) - 1 |
@@ -326,7 +328,7 @@ meta = {
     "classical": True,
     "max_order": 2,
     "initial": 2,  # the state is u and u'
-    "rhs": {"nonlinear": False},
+    "force": {"nonlinear": False},
     "field_split": [{"field": "u", "start": 0, "size": 810, "block_size": 2, "units": "m"}],
     "constraints": {"constrained": 10, "time_varying": False},
 }

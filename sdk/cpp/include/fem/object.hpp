@@ -222,6 +222,8 @@ struct TypeSpec {
     std::string_view version;
     /// Symbol = JSON pointer into the meta.
     std::vector<std::pair<std::string_view, std::string_view>> symbols;
+    /// Old name of an array or meta key = its name now.
+    std::vector<std::pair<std::string_view, std::string_view>> renamed;
     std::vector<ArraySpec> arrays;
 };
 

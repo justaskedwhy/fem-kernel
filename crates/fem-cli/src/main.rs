@@ -128,7 +128,7 @@ Examples:
 Examples:
   fem check beam/problem.toml
   fem check beam/problem.toml --all --deny-warnings")]
-    Check(PlanArgs),
+    Check(CheckArgs),
     /// Open a run's results (VTKHDF) in ParaView.
     #[command(after_help = "\
 Examples:
@@ -273,6 +273,16 @@ struct PlanArgs {
     /// Project folder (default: the problem file's folder).
     #[arg(long)]
     project: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+struct CheckArgs {
+    #[command(flatten)]
+    plan: PlanArgs,
+    /// Print the problem with its `include` files and --set values in it, and
+    /// where each of these is from; nothing is checked.
+    #[arg(long)]
+    expanded: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1404,7 +1414,17 @@ fn main() {
             let resume = a.resume.as_ref().map(|r| r.clone().unwrap_or_default());
             plan(&con, &a.plan, Some(a), resume, false)
         }
-        Command::Check(a) => plan(&con, a, None, None, true),
+        Command::Check(a) if a.expanded => match fem_exec::expanded(&a.plan.problem, &a.plan.set) {
+            Ok(text) => {
+                out(&text);
+                0
+            }
+            Err(d) => {
+                con.findings(&d);
+                1
+            }
+        },
+        Command::Check(a) => plan(&con, &a.plan, None, None, true),
         Command::View(a) => view(&con, a),
         Command::Modules(m) => modules(&con, m),
         Command::New(a) => match (&a.what, &a.module) {

@@ -108,7 +108,7 @@ public:
     std::span<const double> data() const { return at("data").span<double>(); }
 };
 
-/// Global dof numbers per cell (D-043, D-076, D-083).
+/// Global node numbers per cell (D-043, D-076, D-083).
 class DofMap : public Object {
 public:
     DofMap() : Object("DofMap") {}
@@ -116,14 +116,23 @@ public:
     /// One with this meta and no arrays yet.
     static DofMap with_meta(json meta) { return DofMap(Object("DofMap", std::move(meta))); }
 
-    /// `cell_dofs` (C, L), indices; optional.
-    view<const std::int32_t, 2> cell_dofs() const { return at("cell_dofs").view<std::int32_t, 2>(); }
+    /// `cell_nodes` (C, L), indices; optional.
+    view<const std::int32_t, 2> cell_nodes() const { return at("cell_nodes").view<std::int32_t, 2>(); }
     /// `offsets` (C+1), indices; optional.
     std::span<const std::int64_t> offsets() const { return at("offsets").span<std::int64_t>(); }
-    /// `dofs` (M), indices; optional.
-    std::span<const std::int32_t> dofs() const { return at("dofs").span<std::int32_t>(); }
-    /// `dof_coords` (D, 3); optional.
-    view<const double, 2> dof_coords() const { return at("dof_coords").view<double, 2>(); }
+    /// `nodes` (M), indices; optional.
+    std::span<const std::int32_t> nodes() const { return at("nodes").span<std::int32_t>(); }
+    /// `node_coords` (N, 3); optional.
+    view<const double, 2> node_coords() const { return at("node_coords").view<double, 2>(); }
+    /// Has a new name: `cell_nodes`.
+    template <class T = void>
+    void cell_dofs() const { static_assert(sizeof(T*) == 0, "cell_dofs() is called cell_nodes() now"); }
+    /// Has a new name: `node_coords`.
+    template <class T = void>
+    void dof_coords() const { static_assert(sizeof(T*) == 0, "dof_coords() is called node_coords() now"); }
+    /// Has a new name: `nodes`.
+    template <class T = void>
+    void dofs() const { static_assert(sizeof(T*) == 0, "dofs() is called nodes() now"); }
 };
 
 /// Eigenpairs from linalg/1 eigen (D-117, D-118). Complex only here.
@@ -376,14 +385,14 @@ public:
     /// One with this meta and no arrays yet.
     static SpaceParts with_meta(json meta) { return SpaceParts(Object("SpaceParts", std::move(meta))); }
 
-    /// `cell_dofs` (C, L), indices; optional.
-    view<const std::int32_t, 2> cell_dofs() const { return at("cell_dofs").view<std::int32_t, 2>(); }
+    /// `cell_nodes` (C, L), indices; optional.
+    view<const std::int32_t, 2> cell_nodes() const { return at("cell_nodes").view<std::int32_t, 2>(); }
     /// `offsets` (C+1), indices; optional.
     std::span<const std::int64_t> offsets() const { return at("offsets").span<std::int64_t>(); }
-    /// `dofs` (K), indices; optional.
-    std::span<const std::int32_t> dofs() const { return at("dofs").span<std::int32_t>(); }
-    /// `dof_coords` (N, 3); optional.
-    view<const double, 2> dof_coords() const { return at("dof_coords").view<double, 2>(); }
+    /// `nodes` (K), indices; optional.
+    std::span<const std::int32_t> nodes() const { return at("nodes").span<std::int32_t>(); }
+    /// `node_coords` (N, 3); optional.
+    view<const double, 2> node_coords() const { return at("node_coords").view<double, 2>(); }
     /// `extraction/matrices` (E, L, B), without unit; optional.
     view<const double, 3> extraction_matrices() const { return at("extraction/matrices").view<double, 3>(); }
     /// `extraction/cell` (C), indices; optional.
@@ -404,6 +413,15 @@ public:
     std::span<const double> constraints_vals() const { return at("constraints/vals").span<double>(); }
     /// `constraints/rhs` (R); optional.
     std::span<const double> constraints_rhs() const { return at("constraints/rhs").span<double>(); }
+    /// Has a new name: `cell_nodes`.
+    template <class T = void>
+    void cell_dofs() const { static_assert(sizeof(T*) == 0, "cell_dofs() is called cell_nodes() now"); }
+    /// Has a new name: `node_coords`.
+    template <class T = void>
+    void dof_coords() const { static_assert(sizeof(T*) == 0, "dof_coords() is called node_coords() now"); }
+    /// Has a new name: `nodes`.
+    template <class T = void>
+    void dofs() const { static_assert(sizeof(T*) == 0, "dofs() is called nodes() now"); }
 };
 
 /// The time structure of the equations: sum of atoms and densities = F(t, u) (D-033). Matrices and vectors are assembled through core.assemble.*, by operator name.

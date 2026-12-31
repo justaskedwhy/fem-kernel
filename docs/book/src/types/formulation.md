@@ -243,7 +243,7 @@ public:
             auto R = out.vectors();                              // [cell][test dof]
             for (std::size_t c = 0; c < b.ncells(); ++c)
                 for (std::size_t q = 0; q < b.nqp(); ++q)
-                    for (std::size_t i = 0; i < b.ndofs(); ++i)
+                    for (std::size_t i = 0; i < b.nbasis(); ++i)
                         for (std::size_t d = 0; d < b.gdim(); ++d)
                             R(c, i) += k_ * w(c, q) * grad(c, q, i, d) * du(c, q, 0, d);
             return;
@@ -251,8 +251,8 @@ public:
         auto K = out.matrices();  // [cell][test dof][trial dof]
         for (std::size_t c = 0; c < b.ncells(); ++c)
             for (std::size_t q = 0; q < b.nqp(); ++q)
-                for (std::size_t i = 0; i < b.ndofs(); ++i)
-                    for (std::size_t j = 0; j < b.ndofs(); ++j)
+                for (std::size_t i = 0; i < b.nbasis(); ++i)
+                    for (std::size_t j = 0; j < b.nbasis(); ++j)
                         for (std::size_t d = 0; d < b.gdim(); ++d)
                             K(c, i, j) += k_ * w(c, q) * grad(c, q, i, d) * grad(c, q, j, d);
     }

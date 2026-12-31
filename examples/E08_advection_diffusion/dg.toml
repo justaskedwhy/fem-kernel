@@ -26,8 +26,8 @@ define = [
   "bnp = dot(b, n('+'))",
   "upwind = bnp*avg(u) + 0.5*abs(bnp)*jump(u)",
   "outflow = 0.5*(bn + abs(bn))*u",
-  "sip = -dot(avg(grad(u)), n('+'))*jump(v) - dot(avg(grad(v)), n('+'))*jump(u) + gamma0/avg(h)*jump(u)*jump(v)",
-  "sipb = -dot(grad(u), n)*v - dot(grad(v), n)*u + gamma0/h*u*v",
+  "sip = -dot(avg(grad(u)), n('+'))*jump(v) - dot(avg(grad(v)), n('+'))*jump(u) + gamma0/avg(cell_size)*jump(u)*jump(v)",
+  "sipb = -dot(grad(u), n)*v - dot(grad(v), n)*u + gamma0/cell_size*u*v",
 ]
 weak_form = """
   eps*inner(grad(u), grad(v))*dx - u*dot(b, grad(v))*dx

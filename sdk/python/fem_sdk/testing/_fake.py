@@ -669,7 +669,7 @@ class FakeKernel:
             "constraints": {"constrained": len(s.constraints), "time_varying": varying},
         }
         if s.rhs is not None:
-            meta["rhs"] = {"nonlinear": s.jacobian is not None}
+            meta["force"] = {"nonlinear": s.jacobian is not None}
         return pxf.BY_TYPE["TimeSystem"](meta=meta)
 
     def _fold(self, a: np.ndarray) -> np.ndarray:
@@ -691,7 +691,7 @@ class FakeKernel:
         return ops[op]
 
     def _core_assemble_matrix(
-        self, op: Any, t: float = 0.0, constraints: str = "fold", u: Any = None
+        self, op: Any, t: float = 0.0, constraints: str = "homogeneous", u: Any = None
     ) -> Any:
         a = self._matrix(op)
         return a if constraints == "none" else self._fold(a)
@@ -707,7 +707,7 @@ class FakeKernel:
     def _core_assemble_action(self, op: Any, x: Any, scale: float = 1.0) -> Any:
         return self._fold(scale * (self._matrix(op) @ x))
 
-    def _core_assemble_force(self, t: float = 0.0, u: Any = None, constraints: str = "fold") -> Any:
+    def _core_assemble_force(self, t: float = 0.0, u: Any = None, constraints: str = "homogeneous") -> Any:
         s = self._system()
         at = np.zeros(s.size) if u is None else u
         r = np.zeros(s.size) if s.rhs is None else np.asarray(s.rhs(t, at), float).reshape(-1)

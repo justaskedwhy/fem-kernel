@@ -144,8 +144,7 @@ impl Run {
             };
             // Without points or an interpolation of its own, a space gets
             // the projection (D-043).
-            let direct = f.space.interpolates()
-                || f.space.dofmap().dof_coords().is_some() && f.space.extraction().is_none();
+            let direct = f.space.interpolates() || f.space.has_point_values();
             let direct = (interp || !project) && direct;
             let s = sys.clone();
             let x = match &v {
@@ -1016,7 +1015,7 @@ impl Run {
                     };
                     self.host.warn(ErrorObject::new(
                         warnings::OUTPUT_SNAPPED,
-                        format!("output at t = {o} written from the step at t = {ts}; off_grid = \"snap\" takes the nearest step"),
+                        format!("output at t = {o} written from the step at t = {ts}; off_grid = \"nearest_step\" takes the nearest step"),
                     ));
                     Some(u)
                 }
@@ -1210,7 +1209,7 @@ impl Run {
             .collect::<Result<_, _>>()
             .map_err(crate::system::frm)?;
         if !rest.is_empty() {
-            meta["rhs"] = json!({"nonlinear": f.nonlinear, "form": rest.join("; ")});
+            meta["force"] = json!({"nonlinear": f.nonlinear, "form": rest.join("; ")});
         }
         fem_pxf::PxfBuilder::of::<fem_pxf::types::TimeSystem>(&self.eng.alloc, meta)
             .finish()

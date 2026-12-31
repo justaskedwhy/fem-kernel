@@ -92,10 +92,10 @@ quantity = "error.l2.T"
 rate = { value = 3.0, tol = 0.1 }
 
 [expect.convergence.u_h1]
-quantity = "error.h1.u"
+quantity = "error.grad.u"
 rate = { value = 2.0, tol = 0.1 }
 
 [expect.convergence.T_h1]
-quantity = "error.h1.T"
+quantity = "error.grad.T"
 rate = { value = 2.0, tol = 0.1 }
 ```

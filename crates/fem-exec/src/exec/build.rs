@@ -30,6 +30,12 @@ pub(super) struct Build {
     operators: Option<Operators>,
 }
 
+/// `(0.5, 1)`.
+fn point(x: &[f64; 3], gdim: u8) -> String {
+    let x: Vec<String> = x[..gdim as usize].iter().map(f64::to_string).collect();
+    format!("({})", x.join(", "))
+}
+
 pub(super) fn not_yet(what: &str) -> ErrorObject {
     ErrorObject::new(
         codes::PLAN_PROBLEM,
@@ -580,10 +586,9 @@ impl Run {
                 let mut d = Diags::default();
                 let mut list = Vec::new();
                 for (k, bc) in problem.doc.bc.iter().enumerate() {
-                    let at = format!("bc[{k}]");
                     list.extend(match bc.use_ {
                         Some(_) => modules.remove(&k),
-                        None => conditions::given(ctx, &mesh, &fields, (bc, &at), &ucx, &mut d),
+                        None => conditions::given(ctx, &mesh, &fields, (bc, k), &ucx, &mut d),
                     });
                 }
                 list.extend(conditions::tables(
@@ -600,6 +605,32 @@ impl Run {
                     true => Conditions::default(),
                     false => Conditions::new(list, &fields, start)?,
                 };
+                for s in c.shared() {
+                    let bc = &problem.doc.bc;
+                    let on = |k: usize| bc[k].on.tags().join(" and ");
+                    let place = |k: usize| match problem.sources.place_of(&format!("bc[{k}]")) {
+                        Some(p) => format!("[[bc]] on {} ({p})", on(k)),
+                        None => format!("[[bc]] on {}", on(k)),
+                    };
+                    let (a, b) = s.tables;
+                    let more = match s.dofs {
+                        1 => String::new(),
+                        n => format!(", the first of {n} unknowns"),
+                    };
+                    let m = format!(
+                        "two conditions meet at {}{more}: {} is {} there in the {}, and {} in the {}; the first one counts",
+                        point(&s.at, mesh.gdim),
+                        fields[s.field].def.name,
+                        s.values.0,
+                        place(a),
+                        s.values.1,
+                        place(b),
+                    );
+                    d.warn(warnings::BC_SHARED, &format!("bc[{b}]"), m).help = Some(
+                        "put the table that must count first, or give both the same value there"
+                            .into(),
+                    );
+                }
                 Ok((c, d))
             },
             |r: &mut Run, (c, d)| {

@@ -33,7 +33,7 @@ library = "libfem_ref_newmark.dylib"
 "core.assemble.lumped" = "^1"
 
 [capabilities]
-accepts = { max_order = 2, densities = false, nonlinear_rhs = true, time_varying_constraints = true }
+accepts = { max_order = 2, densities = false, nonlinear_force = true, time_varying_constraints = true }
 adaptive_dt = false
 output = "exact"
 
@@ -68,7 +68,7 @@ type = "string"
 enum = ["hrz", "row_sum"]
 
 [parameters.properties.output]
-description = "exact: shorten steps to end on output times; grid: let the kernel interpolate or snap"
+description = "exact: shorten steps to end on output times; grid: let the kernel interpolate or take the nearest step"
 default = "exact"
 type = "string"
 enum = ["exact", "grid"]

@@ -7,6 +7,7 @@ use std::process::Command;
 
 use fem_host::{ModuleRecord, Origin, registry};
 use fem_ids::{Category, category_of, codes};
+use fem_plan::load::overlay;
 use fem_schema::hook::OUTPUT_INTERPOLATE;
 use fem_schema::{ErrorObject, check_value};
 use serde_json::{Map, Value as Json};
@@ -150,18 +151,6 @@ fn shape(cell: &str) -> String {
     }
 }
 
-/// Puts `b` over `a`, table by table, as `include` does.
-fn merge(a: &mut Table, b: Table) {
-    for (k, v) in b {
-        match (a.get_mut(&k), v) {
-            (Some(Value::Table(a)), Value::Table(b)) => merge(a, b),
-            (_, v) => {
-                a.insert(k, v);
-            }
-        }
-    }
-}
-
 /// A problem file with its includes in it.
 pub(crate) fn problem(folder: &str, file: &str) -> Table {
     let of = |f: &&(&str, &str, &str)| f.0 == folder && f.1 == file;
@@ -170,9 +159,9 @@ pub(crate) fn problem(folder: &str, file: &str) -> Table {
     let includes = own.remove("include");
     let mut all = Table::new();
     for i in includes.iter().filter_map(Value::as_array).flatten() {
-        merge(&mut all, problem(folder, i.as_str().unwrap_or_default()));
+        overlay(&mut all, problem(folder, i.as_str().unwrap_or_default()));
     }
-    merge(&mut all, own);
+    overlay(&mut all, own);
     all
 }
 

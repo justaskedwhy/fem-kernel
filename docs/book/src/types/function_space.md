@@ -102,7 +102,7 @@ def build(ctx: Ctx, call: BuildCall) -> dict[str, Any]:
     call.inputs.mesh: the mesh.
     call.inputs.elements: an ElementSpec per block of cells.
     call.components: how many numbers the field has in each node (block_size).
-    Returns parts: cell_dofs (cells, local dofs) and, where the space has them,
+    Returns parts: cell_nodes (cells, nodes of one) and, where the space has them,
     extraction matrices, NURBS weights and constraints.
     """
     mesh, elements = call.inputs.mesh, call.inputs.elements
@@ -116,8 +116,12 @@ def build(ctx: Ctx, call: BuildCall) -> dict[str, Any]:
         )
     # TODO: your numbering. Cells that share a dof give it the same number.
     parts = pxf.SpaceParts(
-        {"cell_dofs": mesh.blocks[0].connectivity, "dof_coords": mesh.points},
-        {"num_dofs": len(mesh.points) * call.components, "block_size": call.components},
+        {"cell_nodes": mesh.blocks[0].connectivity, "node_coords": mesh.points},
+        {
+            "num_nodes": len(mesh.points),
+            "num_dofs": len(mesh.points) * call.components,
+            "block_size": call.components,
+        },
         mesh.units["points"],
     )
     return {"parts": parts}
@@ -139,7 +143,7 @@ public:
     //
     // in.mesh(): the mesh. in.elements(): an ElementSpec per block of cells.
     // in.components(): how many numbers the field has in each node (block_size).
-    // Set out.parts: cell_dofs (cells, local dofs) and, where the space has them,
+    // Set out.parts: cell_nodes (cells, nodes of one) and, where the space has them,
     // extraction matrices, NURBS weights and constraints.
     void build(fem::Ctx&, const fem::function_space::BuildIn& in, fem::function_space::BuildOut& out) override {
         const fem::Mesh mesh = in.mesh();
@@ -152,9 +156,10 @@ public:
             throw fem::Error(fem::codes::module::not_implemented,
                              "only linear elements on one block of straight cells that meet face to face");
         // TODO: your numbering. Cells that share a dof give it the same number.
-        auto parts = fem::SpaceParts::with_meta({{"num_dofs", mesh.points().extent(0) * in.components()}, {"block_size", in.components()}});
-        parts.set("cell_dofs", mesh.at("blocks/0/connectivity"));
-        parts.set("dof_coords", mesh.at("points"));
+        auto parts = fem::SpaceParts::with_meta({{"num_nodes", mesh.points().extent(0)},
+                                                 {"num_dofs", mesh.points().extent(0) * in.components()}, {"block_size", in.components()}});
+        parts.set("cell_nodes", mesh.at("blocks/0/connectivity"));
+        parts.set("node_coords", mesh.at("points"));
         out.parts(std::move(parts));
     }
 

@@ -167,7 +167,8 @@ modules with the capability `polytopes` can bring their own.
 
 ## Several files
 
-`include` merges other files into this one. What the file itself says wins:
+`include` puts other files in front of this one. The kernel makes one document of them, and only that is checked. For
+one key the file itself wins:
 
 ```toml
 # p2.toml: the same problem with quadratic elements
@@ -178,5 +179,27 @@ include = ["problem.toml"]
 space = { degree = 2 }
 ```
 
-Two included files may not set the same key. An included file can have an `include` of its own;
-its paths count from the folder it is in. `runs/<name>/problem.toml` is the merged file.
+Lists of tables **add up**: `[[bc]]`, `[[constraint]]`, `[[postprocessor]]`, `[[writer]]` and the others. The
+entries of the included files come first, then those of the file itself:
+
+```toml
+# load.toml: everything of beam.toml, and one more condition
+schema = "fem.problem/1.0"
+include = ["beam.toml"]
+
+[[bc]]
+field = "u"
+on = "right"
+value = ["0 m", "-1 mm"]
+```
+
+So an entry of an included file cannot be taken out again. Keep in the shared file what all problems have, and
+put the rest into the files that include it.
+
+- `fem check` says which keys a file replaces: `fields.u.space.degree: p2.toml:6 replaces problem.toml:12`.
+- `fem check --expanded` prints the whole document, with the file and line of what is from another file.
+- Messages point to the line in the file where a value is written, and say which file includes it.
+- Two included files may not set the same key to different values, because neither goes before the other.
+- An included file can have an `include` of its own; its paths count from the folder it is in.
+
+`runs/<name>/problem.toml` is the whole document.

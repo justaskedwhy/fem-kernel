@@ -39,9 +39,9 @@ shows a complete problem with two fields.
 | Derivatives | `grad`, `div`, `curl`; in time `dt(u)`, `dt2(u)`, `dt_frac(u, 0.5)` (Caputo) |
 | Products | `*`, `inner(A, B)`, `dot(a, b)`, `outer`, `cross` |
 | Matrices | `tr`, `det`, `inv`, `transpose` or `A.T`, `sym`, `skew`, `dev`, `cofac`, `Identity(2)` |
-| Functions | `exp`, `log`, `sqrt`, `sin`, `cos`, `abs`, `min`, `max`, `pow` or `^`, `gamma`, `ifelse`, `indicator` |
+| Functions | `exp`, `log`, `sqrt`, `sin`, `cos`, `abs`, `min`, `max`, `pow` or `^`, `gamma`, `ifelse(c, a, b)` (a where c > 0, else b), `between(x, a, b)` (1 where x is from a to b, else 0) |
 | Between cells | `jump(u)`, `avg(u)`, `u('+')`, `u('-')` |
-| Known values | the coefficients, `x`, `t`, the normal `n` and the cell size `h` |
+| Known values | the coefficients, `x`, `t`, the normal `n` and the cell size `cell_size` |
 
 Some operators have a sign, for forms that look as they do on paper:
 
@@ -178,6 +178,13 @@ params = { component = 1 }      # only the second component
 kind = "periodic"
 pairs = [["left", "right"]]
 ```
+
+Two `[[bc]]` for the same component of a field on the same side are an error, also when one of them comes from an
+`include`. Where two sides meet, in a corner or along an edge, their values may differ. There **the first `[[bc]]`
+counts**, those of included files before those of the file itself, and the run warns with `bc.shared`, which names both
+tables. On a coarse mesh that choice can be seen in the answer: with a moving lid at 1 on a box with walls at 0, put
+the walls first when the lid must not reach into the corners. What a [bc module](../types/bc.md) or a `[[constraint]]` says
+must agree with the other conditions; if not, the run ends with `space.constraint_conflict`.
 
 A **given flux or force** is part of the form, as a `ds` term. Integrating by parts leaves an integral over
 the boundary on the left, and it goes to the right of the `=` sign with a plus. With `n` the outer

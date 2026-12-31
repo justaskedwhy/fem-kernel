@@ -229,6 +229,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "plan.initial_extra"          = { from = "D-036", meaning = "More initial-data entries than the time order needs" }
 "plan.output_dt_mismatch"     = { from = "D-103", meaning = "Fixed dt of a grid integrator does not divide the output interval" }
 "plan.free_motion"            = { from = "D-141", meaning = "Nothing holds a component of a field: the solution is not unique and the matrix is singular" }
+"bc.shared"                   = { from = "D-166", meaning = "Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts" }
 "nonlinear.unused"            = { from = "D-152", meaning = "[nonlinear] in a linear problem, which is solved once" }
 "nonlinear.round_off"         = { from = "D-152", meaning = "Newton stopped where round-off keeps the residual, above the tolerance asked for" }
 "plan.idle_params"            = { from = "D-141", meaning = "Params of a module that this problem never runs" }
@@ -324,7 +325,7 @@ fix = "Start from a file that runs: `fem new problem DIR --kind static` writes o
 related = ["schema.invalid", "problem.include_missing"]
 
 [explain."problem.include_conflict"]
-causes = ["Two included files set the same key, and neither goes before the other"]
+causes = ["Two included files set the same key to different values, and neither goes before the other"]
 fix = "Set the key in the problem file itself, which wins over its includes, or take it out of one of the two files."
 related = ["problem.include_missing"]
 
@@ -611,7 +612,7 @@ related = ["units.mismatch"]
 
 [explain."space.dof_range"]
 causes = ["A function_space module numbered an unknown past the end"]
-fix = "In the module: numbers go from 0 to num_dofs - 1."
+fix = "In the module: the numbers in cell_nodes go from 0 to num_nodes - 1."
 
 [explain."space.dof_unused"]
 causes = ["A function_space module counted unknowns that no cell has"]
@@ -634,9 +635,9 @@ causes = ["A ties b and b ties a, often where two periodic pairs meet"]
 fix = "Give every unknown one master: leave a corner out of one of the pairs."
 related = ["space.constraint_conflict"]
 
-[explain."space.constraint_conflict"]
-causes = ["Two [[bc]] tables give different values on a shared edge or corner", "A boundary value on a periodic side"]
-fix = "Give both the same value there, or take the shared part out of one of them."
+[explain."bc.shared"]
+causes = ["Two sides of the domain meet in a corner or along an edge, and their [[bc]] have different values there"]
+fix = "Nothing, when it does not matter which value the corner has; the difference gets smaller on a finer mesh. Otherwise put the table that must count first, or let the values agree where the sides meet."
 before = '''
 [[bc]]
 field = "u"
@@ -656,6 +657,31 @@ value = 0
 field = "u"
 on = "top"
 value = { expr = "x" }
+'''
+related = ["space.constraint_conflict"]
+
+[explain."space.constraint_conflict"]
+causes = ["Two [[bc]] tables fix the same component of a field on the same part of the boundary; one of them may be in an included file", "A boundary value on a periodic side", "A bc module that gives other values than another condition on a shared edge or corner"]
+fix = "Take one of the two out, or let them say the same where they meet. Between two [[bc]] with a `value`, a corner is no error: the first one counts, and the warning bc.shared names both."
+before = '''
+[[bc]]
+field = "u"
+on = "left"
+value = 0
+[[bc]]
+field = "u"
+on = ["left", "top"]
+value = 1
+'''
+after = '''
+[[bc]]
+field = "u"
+on = "left"
+value = 0
+[[bc]]
+field = "u"
+on = "top"
+value = 1
 '''
 related = ["space.constraint_cycle"]
 
@@ -1077,7 +1103,7 @@ related = ["host.service_missing"]
 details = ["service: the service asked for"]
 
 [explain."plan.time_system"]
-causes = ["Time derivatives in the weak form and no [time_integrator]", "[time] without end or dt0", "The integrator cannot do this order of the time derivative"]
+causes = ["Time derivatives in the weak form and no [time_integrator]", "[time] without end or dt0", "A value that changes with t in a problem without [time]", "The integrator cannot do this order of the time derivative"]
 fix = "Fill [time] and [time_integrator]. fem.ref.bdf takes equations with dt(u), fem.ref.newmark those with dt2(u)."
 after = '''
 [time]

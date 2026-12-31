@@ -419,6 +419,11 @@ namespace adapt {
 inline constexpr Code tolerance{"adapt.tolerance"};
 }  // namespace adapt
 
+namespace bc {
+/// Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts
+inline constexpr Code shared{"bc.shared"};
+}  // namespace bc
+
 namespace form {
 /// Compiled kernel rejected; reference evaluator used
 inline constexpr Code compiler_fallback{"form.compiler_fallback"};

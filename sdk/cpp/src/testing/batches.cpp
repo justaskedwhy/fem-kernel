@@ -212,7 +212,7 @@ std::vector<double> reference(const std::string& form, const CellBatch& b, Kind 
                     {"gdim", b.gdim()},
                     {"n_cells", b.ncells()},
                     {"n_qp", b.nqp()},
-                    {"ndofs", b.ndofs()},
+                    {"ndofs", b.nbasis()},
                     {"block", b.block_size()},
                     {"weights", list(b.at("weights"))},
                     {"values", list(b.at(field + "/values"))},

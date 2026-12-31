@@ -328,7 +328,7 @@ Output Output::parse(const json& j, const std::string& at) {
     f.maybe("compression", o.compression, [](const json& j, const std::string& at) { return get_int(j, at, 0, 9); });
     f.maybe("fields", o.fields, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.maybe("node_ordering", o.node_ordering, [](const json& j, const std::string& at) { return get_text(j, at); });
-    f.maybe("off_grid", o.off_grid, [](const json& j, const std::string& at) { return get_choice(j, at, {"snap", "interpolate"}); });
+    f.maybe("off_grid", o.off_grid, [](const json& j, const std::string& at) { return get_choice(j, at, {"nearest_step", "interpolate"}); });
     f.maybe("times", o.times, [](const json& j, const std::string& at) { return get_union<std::variant<OutputTimes1, OutputTimes2, OutputTimes3>>(j, at, [](const json& j, const std::string& at) { return OutputTimes1::parse(j, at); }, [](const json& j, const std::string& at) { return OutputTimes2::parse(j, at); }, [](const json& j, const std::string& at) { return OutputTimes3::parse(j, at); }); });
     return o;
 }

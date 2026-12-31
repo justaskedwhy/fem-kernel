@@ -1592,6 +1592,7 @@ pub const ERRORS: &[CatalogEntry] = &[
             causes: &[
                 "Time derivatives in the weak form and no [time_integrator]",
                 "[time] without end or dt0",
+                "A value that changes with t in a problem without [time]",
                 "The integrator cannot do this order of the time derivative",
             ],
             fix: "Fill [time] and [time_integrator]. fem.ref.bdf takes equations with dt(u), fem.ref.newmark those with dt2(u).",
@@ -1699,7 +1700,9 @@ pub const ERRORS: &[CatalogEntry] = &[
         from: "D-104",
         level: Level::Error,
         explain: Explain {
-            causes: &["Two included files set the same key, and neither goes before the other"],
+            causes: &[
+                "Two included files set the same key to different values, and neither goes before the other",
+            ],
             fix: "Set the key in the problem file itself, which wins over its includes, or take it out of one of the two files.",
             before: "",
             after: "",
@@ -2338,12 +2341,13 @@ pub const ERRORS: &[CatalogEntry] = &[
         level: Level::Error,
         explain: Explain {
             causes: &[
-                "Two [[bc]] tables give different values on a shared edge or corner",
+                "Two [[bc]] tables fix the same component of a field on the same part of the boundary; one of them may be in an included file",
                 "A boundary value on a periodic side",
+                "A bc module that gives other values than another condition on a shared edge or corner",
             ],
-            fix: "Give both the same value there, or take the shared part out of one of them.",
-            before: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n[[bc]]\nfield = \"u\"\non = \"top\"\nvalue = 1",
-            after: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n[[bc]]\nfield = \"u\"\non = \"top\"\nvalue = { expr = \"x\" }",
+            fix: "Take one of the two out, or let them say the same where they meet. Between two [[bc]] with a `value`, a corner is no error: the first one counts, and the warning bc.shared names both.",
+            before: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n[[bc]]\nfield = \"u\"\non = [\"left\", \"top\"]\nvalue = 1",
+            after: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n[[bc]]\nfield = \"u\"\non = \"top\"\nvalue = 1",
             related: &["space.constraint_cycle"],
             details: &[],
         },
@@ -2371,7 +2375,7 @@ pub const ERRORS: &[CatalogEntry] = &[
         level: Level::Error,
         explain: Explain {
             causes: &["A function_space module numbered an unknown past the end"],
-            fix: "In the module: numbers go from 0 to num_dofs - 1.",
+            fix: "In the module: the numbers in cell_nodes go from 0 to num_nodes - 1.",
             before: "",
             after: "",
             related: &[],
@@ -3061,6 +3065,8 @@ pub mod warnings {
 
     /// The meshes of [adapt] ran out before the error estimate was small enough
     pub const ADAPT_TOLERANCE: ErrorCode = ErrorCode("adapt.tolerance");
+    /// Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts
+    pub const BC_SHARED: ErrorCode = ErrorCode("bc.shared");
     /// Compiled kernel rejected; reference evaluator used
     pub const FORM_COMPILER_FALLBACK: ErrorCode = ErrorCode("form.compiler_fallback");
     /// An opaque operator's derivative uses finite differences
@@ -3148,6 +3154,23 @@ pub const WARNINGS: &[CatalogEntry] = &[
             before: "",
             after: "[adapt]\nlevels = 12\ntolerance = 0.02",
             related: &[],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::BC_SHARED,
+        category: None,
+        meaning: "Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts",
+        from: "D-166",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "Two sides of the domain meet in a corner or along an edge, and their [[bc]] have different values there",
+            ],
+            fix: "Nothing, when it does not matter which value the corner has; the difference gets smaller on a finer mesh. Otherwise put the table that must count first, or let the values agree where the sides meet.",
+            before: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n[[bc]]\nfield = \"u\"\non = \"top\"\nvalue = 1",
+            after: "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n[[bc]]\nfield = \"u\"\non = \"top\"\nvalue = { expr = \"x\" }",
+            related: &["space.constraint_conflict"],
             details: &[],
         },
     },

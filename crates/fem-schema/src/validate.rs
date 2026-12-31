@@ -271,6 +271,10 @@ impl Collector<'_> {
                 let given = given.as_str().unwrap_or_default();
                 let other = own["x-other"].as_str();
                 let other = other.map(|o| format!("; {o}")).unwrap_or_default();
+                // `x-renamed`: old value = the value it has now.
+                if let Some(now) = own["x-renamed"][given].as_str() {
+                    p.suggestion = Some(format!("\"{given}\" is called \"{now}\" now"));
+                }
                 p.help = Some(format!("one of {}{other}", closest(given, &names)));
                 self.out.push(p);
                 return;
@@ -499,7 +503,10 @@ fn dotted(root: &Value, segments: &[String]) -> String {
                 if !out.is_empty() {
                     out.push('.');
                 }
-                out.push_str(seg);
+                match seg.contains(['.', '[', ' ']) {
+                    true => out.push_str(&format!("\"{seg}\"")),
+                    false => out.push_str(seg),
+                }
                 cur = other.and_then(|v| v.get(seg));
             }
         }

@@ -925,20 +925,22 @@ fn pxf_specs(types: &[PxfType]) -> String {
         "pxf/*/1.0.json",
         "The arrays of every PXF type (`x-pxf`): path, dtype, shape, unit rule.",
     );
-    o.push_str("from __future__ import annotations\n\nfrom typing import NamedTuple\n\n\nclass ArraySpec(NamedTuple):\n    \"\"\"One array of a type; `*` in a path stands for a block number.\"\"\"\n\n    path: str\n    dtype: str\n    #: numbers, symbols, `n+1`, or `...` for any further axes\n    shape: tuple[str, ...]\n    required: bool\n    #: required, index or dimensionless\n    unit: str\n    #: the symbol the entries index into\n    index_of: str | None\n\n\nclass TypeSpec(NamedTuple):\n    \"\"\"One PXF type.\"\"\"\n\n    version: str\n    doc: str\n    #: symbol = pointer into the meta\n    symbols: dict[str, str]\n    arrays: tuple[ArraySpec, ...]\n\n\nTYPES: dict[str, TypeSpec] = {\n");
+    o.push_str("from __future__ import annotations\n\nfrom typing import NamedTuple\n\n\nclass ArraySpec(NamedTuple):\n    \"\"\"One array of a type; `*` in a path stands for a block number.\"\"\"\n\n    path: str\n    dtype: str\n    #: numbers, symbols, `n+1`, or `...` for any further axes\n    shape: tuple[str, ...]\n    required: bool\n    #: required, index or dimensionless\n    unit: str\n    #: the symbol the entries index into\n    index_of: str | None\n\n\nclass TypeSpec(NamedTuple):\n    \"\"\"One PXF type.\"\"\"\n\n    version: str\n    doc: str\n    #: symbol = pointer into the meta\n    symbols: dict[str, str]\n    #: old name of an array or meta key = its name now\n    renamed: dict[str, str]\n    arrays: tuple[ArraySpec, ...]\n\n\nTYPES: dict[str, TypeSpec] = {\n");
     for t in types {
-        let sym: Vec<String> = t
-            .symbols
-            .iter()
-            .map(|(k, p)| format!("{}: {}", quoted(k), quoted(p)))
-            .collect();
+        let dict = |l: &[(String, String)]| {
+            let l = l
+                .iter()
+                .map(|(k, p)| format!("{}: {}", quoted(k), quoted(p)));
+            l.collect::<Vec<_>>().join(", ")
+        };
         writeln!(
             o,
-            "    {}: TypeSpec(\n        {},\n        {},\n        {{{}}},\n        (",
+            "    {}: TypeSpec(\n        {},\n        {},\n        {{{}}},\n        {{{}}},\n        (",
             quoted(&t.name),
             quoted(&t.version),
             quoted(&t.doc),
-            sym.join(", ")
+            dict(&t.symbols),
+            dict(&t.renamed)
         )
         .unwrap();
         for a in &t.arrays {

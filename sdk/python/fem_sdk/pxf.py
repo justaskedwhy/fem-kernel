@@ -29,6 +29,26 @@ from .shm import DTYPES, NAMES
 I32_MAX = 2**31 - 1
 
 
+class Meta(dict[str, Any]):
+    """Header fields. A field that got a new name says so when asked by its old one."""
+
+    def __init__(self, type_name: str, fields: Mapping[str, Any]) -> None:
+        super().__init__(fields)
+        self._type = type_name
+
+    def _ask(self, key: Any) -> None:
+        if key not in self and (now := _new_name(TYPES[self._type], key)):
+            raise KeyError(f"the header of {self._type} has no {key!r}{now}")
+
+    def __getitem__(self, key: str) -> Any:
+        self._ask(key)
+        return super().__getitem__(key)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        self._ask(key)
+        return super().get(key, default)
+
+
 class PxfObject:
     """One PXF object. Use the class of its type, such as :class:`Vector`."""
 
@@ -57,7 +77,10 @@ class PxfObject:
             raise TypeError("use the class of the object's type, such as pxf.Vector")
         spec = TYPES[self.TYPE]
         self.__dict__["arrays"] = {}
-        self.meta = _json(meta or {})
+        self.meta = Meta(self.TYPE, _json(meta or {}))
+        for old, new in spec.renamed.items():
+            if old in self.meta:
+                raise FemError(codes.pxf.schema_, f"{self.TYPE}: the header field {old!r} is called {new!r} now")
         self.units = {}
         self.info = {}
         self.ref = None
@@ -87,7 +110,7 @@ class PxfObject:
             raise FemError(codes.pxf.version, f"this SDK does not know the type {header['type']}")
         self = c.__new__(c)
         self.__dict__["arrays"] = arrays
-        self.meta = dict(header.get("meta") or {})
+        self.meta = Meta(header["type"], header.get("meta") or {})
         self.units = units
         self.info = info
         self.ref = ref
@@ -104,9 +127,12 @@ class PxfObject:
         if any(a.path == name and not a.required for a in spec.arrays):
             return None  # an optional array that is not there
         have = [*self.arrays, *self.meta, *self.info]
-        raise AttributeError(f"{self.TYPE} has no {name!r}; it has {', '.join(have) or 'nothing'}")
+        now = _new_name(spec, name)
+        raise AttributeError(f"{self.TYPE} has no {name!r}{now}; it has {', '.join(have) or 'nothing'}")
 
     def __getitem__(self, path: str) -> np.ndarray:
+        if path not in self.arrays and (now := _new_name(TYPES[self.TYPE], path)):
+            raise KeyError(f"{self.TYPE} has no {path!r}{now}")
         return self.arrays[path]
 
     def __contains__(self, path: object) -> bool:
@@ -589,11 +615,17 @@ def _match(spec: TypeSpec, path: str) -> ArraySpec | None:
     return None
 
 
+def _new_name(spec: TypeSpec, name: str) -> str:
+    """What to add to a message about the old name of an array or header field."""
+    new = spec.renamed.get(name)
+    return f" (it is called {new!r} now)" if new else ""
+
+
 def _find(spec: TypeSpec, name: str, path: str) -> ArraySpec:
     a = _match(spec, path)
     if a is None:
         have = ", ".join(x.path for x in spec.arrays) or "none"
-        raise FemError(codes.pxf.schema_, f"{name} has no array {path!r}; its arrays: {have}")
+        raise FemError(codes.pxf.schema_, f"{name} has no array {path!r}{_new_name(spec, path)}; its arrays: {have}")
     return a
 
 

@@ -139,6 +139,9 @@ pub fn plan(
     let forms = forms?;
     let stepped = forms.stepped();
     let times = resolve::times(&problem.doc, ucx, stepped, d);
+    if problem.doc.time.is_none() && !stepped {
+        checks::no_time(&problem.doc, ucx, &forms, d);
+    }
     let bc_varies = problem.doc.bc.iter().any(|b| {
         b.value
             .as_ref()

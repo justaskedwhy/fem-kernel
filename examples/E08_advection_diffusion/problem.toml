@@ -21,8 +21,8 @@ space = { degree = 1 }
 units = "1"
 
 [equations]
-# h is the diameter of a cell, h/sqrt(2) the side of a square one.
-define = ["tau = h/(2*sqrt(2))", "bv = dot(b, grad(v))"]
+# cell_size is the diameter of a cell, cell_size/sqrt(2) the side of a square one.
+define = ["tau = cell_size/(2*sqrt(2))", "bv = dot(b, grad(v))"]
 weak_form = """
   eps*inner(grad(u), grad(v))*dx + dot(b, grad(u))*v*dx + tau*dot(b, grad(u))*bv*dx
   = f*v*dx + tau*f*bv*dx"""

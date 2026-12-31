@@ -58,8 +58,8 @@ impl System {
             };
             *slot = a["matrix"].as_str().map(str::to_string);
         }
-        s.rest = m["rhs"].is_object();
-        s.nonlinear = m["rhs"]["nonlinear"] == true;
+        s.rest = m["force"].is_object();
+        s.nonlinear = m["force"]["nonlinear"] == true;
         Ok(s)
     }
 

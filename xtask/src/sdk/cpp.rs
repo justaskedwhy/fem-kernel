@@ -581,6 +581,11 @@ fn pxf(types: &[PxfType]) -> (String, String) {
             }
             .unwrap();
         }
+        for (old, new) in &t.renamed {
+            if t.arrays.iter().any(|a| a.path == *new) {
+                writeln!(h, "    /// Has a new name: `{new}`.\n    template <class T = void>\n    void {old}() const {{ static_assert(sizeof(T*) == 0, \"{old}() is called {new}() now\"); }}").unwrap();
+            }
+        }
         h.push_str("};\n");
     }
     h.push_str("\n}  // namespace fem\n");
@@ -588,12 +593,12 @@ fn pxf(types: &[PxfType]) -> (String, String) {
     let mut c = header("pxf/*/1.0.json");
     c.push_str("#include <fem/object.hpp>\n\nnamespace fem {\n\nconst TypeSpec* type_spec(std::string_view type) {\n    static const std::vector<TypeSpec> all = {\n");
     for t in types {
-        let symbols = list(&t.symbols, |(k, p)| {
-            format!("{{{}, {}}}", quoted(k), quoted(p))
-        });
+        let pair = |(k, p): &(String, String)| format!("{{{}, {}}}", quoted(k), quoted(p));
+        let symbols = list(&t.symbols, pair);
+        let renamed = list(&t.renamed, pair);
         writeln!(
             c,
-            "        {{{}, {}, {{{symbols}}},\n         {{",
+            "        {{{}, {}, {{{symbols}}}, {{{renamed}}},\n         {{",
             quoted(&t.name),
             quoted(&t.version)
         )

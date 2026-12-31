@@ -42,7 +42,7 @@ pub enum GeomQty {
     X,
     /// Facet normal `n`.
     N,
-    /// Cell size `h`.
+    /// The size of the cell, `cell_size`.
     H,
     /// Time `t`.
     T,
@@ -56,7 +56,7 @@ impl GeomQty {
         match self {
             GeomQty::X => "x",
             GeomQty::N => "n",
-            GeomQty::H => "h",
+            GeomQty::H => "cell_size",
             GeomQty::T => "t",
             GeomQty::Alpha => "alpha",
         }
@@ -66,7 +66,7 @@ impl GeomQty {
         Some(match n {
             "x" => GeomQty::X,
             "n" => GeomQty::N,
-            "h" => GeomQty::H,
+            "cell_size" => GeomQty::H,
             "t" => GeomQty::T,
             "alpha" => GeomQty::Alpha,
             _ => return None,

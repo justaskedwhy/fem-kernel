@@ -297,6 +297,7 @@ using ObjId = std::variant<std::string, ObjId2>;
 ObjId parse_ObjId(const json& j, const std::string& at = "ObjId");
 
 struct AssembleForceParams {
+    /// homogeneous (default): for solving for a change, with zero at the prescribed dofs. none: the sum of all loads, also at those dofs (D-090)
     std::optional<std::string> constraints{};
     std::optional<double> t{};
     std::optional<ObjId> u{};
@@ -482,7 +483,7 @@ struct AssembleLumpedParams {
 };
 
 struct AssembleMatrixParams {
-    /// fold (default): constrained rows become identity rows (D-090)
+    /// homogeneous (default): for solving for a change, with zero at the prescribed dofs: their rows become identity rows. none: as assembled, every dof free (D-090)
     std::optional<std::string> constraints{};
     Operator op{};
     std::optional<double> t{};

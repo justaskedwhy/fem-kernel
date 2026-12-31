@@ -439,7 +439,7 @@ fn dg(b: &Block<'_>, matrix: bool, facet: bool) -> Res<Vec<f64>> {
 fn whole(a: &Allocator, c: &Call<'_>) -> Res<(serde_json::Value, Outs)> {
     let x = c.numbers("mesh", "points")?;
     let cells = c.indices("mesh", "blocks/0/connectivity")?;
-    let dofs = c.indices("space", "cell_dofs")?;
+    let dofs = c.indices("space", "cell_nodes")?;
     let n = c.input("space")?.meta()["num_dofs"].as_u64().unwrap_or(0) as usize;
     let matrix = c.params["out"] == "matrix";
     let mass = c.params["term"] == "dt";

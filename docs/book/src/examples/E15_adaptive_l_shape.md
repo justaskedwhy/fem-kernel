@@ -85,7 +85,7 @@ params = { theta = 0.5 }   # the worst cells, with half of the squared error
 u = { expr = "(x^2 + y^2)^(1/3) * cos(2/3*atan2(-x - y, y - x))" }
 
 [expect.convergence]
-quantity = "error.h1"
+quantity = "error.grad"
 vary = "adapt"
 skip = 11   # the first meshes are too coarse to show the rate
 rate = { value = 1.0, tol = 0.1 }
@@ -167,7 +167,7 @@ use = "fem.ref.direct@^1"
 u = { expr = "(x^2 + y^2)^(1/3) * cos(2/3*atan2(-x - y, y - x))" }
 
 [expect.convergence]
-quantity = "error.h1"
+quantity = "error.grad"
 vary = "mesh.refine"
 levels = 5
 rate = { value = 0.667, tol = 0.05 }

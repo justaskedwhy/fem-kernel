@@ -115,13 +115,13 @@ def test_the_force_has_the_sign_of_the_right_side(project):
     edit(
         source,
         'the constraints.\n    Forget here what `step` kept in ctx.state from an earlier run.\n    """\n',
-        'the constraints.\n    """\n    ctx.log.info("form " + call.inputs.system.meta["rhs"]["form"])\n',
+        'the constraints.\n    """\n    ctx.log.info("form " + call.inputs.system.meta["force"]["form"])\n',
     )
     said = project.run(problem, "a", "-v")
     assert "force 3.000000" in said and "form 3*v*dx" in said
     # A Neo-Hookean material, say, has its nonlinear part in it, with a minus.
     nonlinear = problem.replace("*dx = 3", "*dx + u^2*v*dx = 3")
-    edit(source.parent.parent / "fem-module.toml", "nonlinear_rhs = false", "nonlinear_rhs = true")
+    edit(source.parent.parent / "fem-module.toml", "nonlinear_force = false", "nonlinear_force = true")
     x = 3 - 1 / 3  # u = x at the start
     # The step of the template itself is for linear problems: it asks for F without u.
     assert f"force {x:.6f}" in project.run(nonlinear, "n", "-v", ok=False)

@@ -259,7 +259,7 @@ impl SpaceBuilder for ModuleSpace {
             return None;
         }
         // Where the module put its dofs.
-        let points = space.dofmap().dof_coords()?;
+        let points = space.dofmap().node_coords()?;
         let bs = self.components;
         let mut v = vec![0.0; points.len() * bs];
         for (x, out) in points.iter().zip(v.chunks_exact_mut(bs)) {

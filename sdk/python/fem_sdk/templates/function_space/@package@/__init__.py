@@ -20,7 +20,7 @@ def build(ctx: Ctx, call: BuildCall) -> dict[str, Any]:
     call.inputs.mesh: the mesh.
     call.inputs.elements: an ElementSpec per block of cells.
     call.components: how many numbers the field has in each node (block_size).
-    Returns parts: cell_dofs (cells, local dofs) and, where the space has them,
+    Returns parts: cell_nodes (cells, nodes of one) and, where the space has them,
     extraction matrices, NURBS weights and constraints.
     """
     mesh, elements = call.inputs.mesh, call.inputs.elements
@@ -34,8 +34,12 @@ def build(ctx: Ctx, call: BuildCall) -> dict[str, Any]:
         )
     # TODO: your numbering. Cells that share a dof give it the same number.
     parts = pxf.SpaceParts(
-        {"cell_dofs": mesh.blocks[0].connectivity, "dof_coords": mesh.points},
-        {"num_dofs": len(mesh.points) * call.components, "block_size": call.components},
+        {"cell_nodes": mesh.blocks[0].connectivity, "node_coords": mesh.points},
+        {
+            "num_nodes": len(mesh.points),
+            "num_dofs": len(mesh.points) * call.components,
+            "block_size": call.components,
+        },
         mesh.units["points"],
     )
     return {"parts": parts}

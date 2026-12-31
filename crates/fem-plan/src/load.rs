@@ -13,7 +13,7 @@ use serde_json::{Value as Json, json};
 use toml::{Table, Value as Toml};
 
 use crate::PlanOptions;
-use crate::diag::{Diags, Sources};
+use crate::diag::{Diags, Origin, Sources};
 use crate::mixed;
 
 /// What a run checks of its own results (D-137).
@@ -36,6 +36,15 @@ impl Validate {
             "off" => Validate::Off,
             "strict" => Validate::Strict,
             _ => Validate::Basic,
+        }
+    }
+
+    /// The word for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Validate::Off => "off",
+            Validate::Basic => "basic",
+            Validate::Strict => "strict",
         }
     }
 }
@@ -204,24 +213,38 @@ fn system_in_lower_case(text: &str, table: &Table) -> Option<String> {
 }
 
 /// The file `problem` over the files it includes, with the `--set` values
-/// in it.
+/// in it: one document without `include` (D-166).
 fn merge(problem: &Path, raw: &str, table: &Table, set: &[String], d: &mut Diags) -> Table {
     let dir = folder_of(problem);
     let includes = includes_of(table);
+    let full = std::fs::canonicalize(problem).unwrap_or_else(|_| problem.to_path_buf());
     let mut inc = Includes {
         root: &dir,
         sources: vec![(display_name(problem), raw.to_string())],
-        open: std::fs::canonicalize(problem).into_iter().collect(),
+        paths: vec![full.clone()],
+        by: vec![None],
+        open: vec![full],
+        replaced: vec![],
     };
     // The file itself wins over its includes.
-    let mut merged = inc.merge(&includes, &dir, "include", d).table;
-    d.sources = Sources {
-        files: inc.sources,
-        set: set.to_vec(),
-    };
+    let mut all = inc.merge(&includes, 0, &dir, "include", d);
     let mut own = table.clone();
     own.remove("include");
-    overlay(&mut merged, own);
+    inc.over(&mut all, Part::of(own, 0));
+    let said = inc.replaced.iter().map(|b| {
+        let (wins, other) = (inc.place(&b.wins), inc.place(&b.other));
+        format!("{}: {wins} replaces {other}", b.key)
+    });
+    let said: Vec<String> = said.collect();
+    let by = inc.by.iter().map(|o| o.as_ref().map(|o| inc.place(o)));
+    d.sources = Sources {
+        by: by.collect(),
+        files: inc.sources,
+        origins: all.from,
+        set: set.to_vec(),
+        replaced: said,
+    };
+    let mut merged = all.table;
     for o in set {
         if let Err(e) = apply_override(&mut merged, o) {
             d.error(
@@ -231,10 +254,6 @@ fn merge(problem: &Path, raw: &str, table: &Table, set: &[String], d: &mut Diags
             );
         }
     }
-    if !includes.is_empty() {
-        let all = includes.into_iter().map(Toml::String);
-        merged.insert("include".into(), Toml::Array(all.collect()));
-    }
     merged
 }
 
@@ -242,6 +261,69 @@ fn merge(problem: &Path, raw: &str, table: &Table, set: &[String], d: &mut Diags
 /// the `--set` values as one document, not checked against the schema. For
 /// `fem keys`, which also helps with files that are not finished.
 pub fn merged(problem: &Path, set: &[String]) -> Result<Json, Diags> {
+    document(problem, set).map(|(all, _)| json!(all))
+}
+
+/// The same document as text, for `fem check --expanded`: a comment says
+/// where each value of an included file or the command line is from.
+pub fn expanded(problem: &Path, set: &[String]) -> Result<String, Diags> {
+    let (all, sources) = document(problem, set)?;
+    let text = toml::to_string(&all).unwrap_or_default();
+    let mut out = String::with_capacity(text.len());
+    // The table that a line is in, and the entries seen of each list.
+    let mut at = String::new();
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let mut open = String::new();
+    for line in text.lines() {
+        open.push_str(line);
+        out.push_str(line);
+        // A text over several lines is one value.
+        let Ok(t) = open.parse::<Table>() else {
+            open.push('\n');
+            out.push('\n');
+            continue;
+        };
+        let whole = !open.contains('\n');
+        open.clear();
+        let mut path = None;
+        if let Some(name) = line.strip_prefix("[[").and_then(|l| l.strip_suffix("]]")) {
+            let name = inside(name, &seen);
+            let n = seen.entry(name.clone()).or_default();
+            at = format!("{name}[{n}]");
+            *n += 1;
+            path = Some(at.clone());
+        } else if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            at = inside(name, &seen);
+        } else if let Some(k) = t.keys().next() {
+            path = Some(join(&at, k)).filter(|p| sources.origins.contains_key(p));
+        }
+        let from = path.and_then(|p| sources.from(&p));
+        if let Some(from) = from.filter(|_| whole) {
+            out.push_str(&format!("  # {from}"));
+        }
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// The path of the table with this header; lists of tables on the way get
+/// the number of their last entry.
+fn inside(header: &str, seen: &BTreeMap<String, usize>) -> String {
+    let mut at = String::new();
+    let mut parts = header.split('.').peekable();
+    while let Some(part) = parts.next() {
+        if !at.is_empty() {
+            at.push('.');
+        }
+        at.push_str(part);
+        if let Some(n) = seen.get(&at).filter(|_| parts.peek().is_some()) {
+            at = format!("{at}[{}]", n - 1);
+        }
+    }
+    at
+}
+
+fn document(problem: &Path, set: &[String]) -> Result<(Table, Sources), Diags> {
     let file = display_name(problem);
     let mut d = Diags::new(Sources::one(&file, ""));
     let raw = match std::fs::read_to_string(problem) {
@@ -259,7 +341,7 @@ pub fn merged(problem: &Path, set: &[String]) -> Result<Json, Diags> {
     let all = merge(problem, &raw, &table, set, &mut d);
     match d.has_errors() {
         true => Err(d),
-        false => Ok(json!(all)),
+        false => Ok((all, d.sources)),
     }
 }
 
@@ -447,58 +529,156 @@ fn includes_of(t: &Table) -> Vec<String> {
     list.filter_map(|v| v.as_str().map(String::from)).collect()
 }
 
-/// Tables read from included files, and the file each key came from.
+/// Tables read from one or more files, and where each value came from.
 #[derive(Default)]
 struct Part {
     table: Table,
-    /// Every key that is not a table, by its dotted path.
-    from: BTreeMap<String, PathBuf>,
+    /// The place of every key that is not a table, and of every entry of a
+    /// list of tables, by its path in `table`.
+    from: BTreeMap<String, Origin>,
+}
+
+/// A list of tables, such as `[[bc]]`: these add up.
+fn tables(v: &Toml) -> Option<&Vec<Toml>> {
+    let l = v.as_array()?;
+    (!l.is_empty() && l.iter().all(Toml::is_table)).then_some(l)
+}
+
+/// A key that two files set to different values: the place of the value that
+/// counts and that of the other one.
+struct Both {
+    key: String,
+    wins: Origin,
+    other: Origin,
 }
 
 impl Part {
-    fn of(table: Table, file: &Path) -> Part {
+    /// The table of the file with this number.
+    fn of(table: Table, file: usize) -> Part {
         fn leaves(t: &Table, at: &str, out: &mut Vec<String>) {
             for (k, v) in t {
                 let key = join(at, k);
                 match v {
                     Toml::Table(t) if !t.is_empty() => leaves(t, &key, out),
-                    _ => out.push(key),
+                    v => match tables(v) {
+                        Some(l) => out.extend((0..l.len()).map(|i| format!("{key}[{i}]"))),
+                        None => out.push(key),
+                    },
                 }
             }
         }
         let mut keys = Vec::new();
         leaves(&table, "", &mut keys);
-        let from = keys.into_iter().map(|k| (k, file.to_path_buf()));
+        let from = keys.into_iter().map(|path| {
+            let at = path.clone();
+            (path, Origin { file, path: at })
+        });
         Part {
             from: from.collect(),
             table,
         }
     }
 
-    /// The file that set `key` or something in it.
-    fn file(&self, key: &str) -> Option<&Path> {
-        let inside = format!("{key}.");
-        let mut all = self.from.iter();
-        let hit = all.find(|(k, _)| *k == key || k.starts_with(&inside));
-        hit.map(|(_, f)| f.as_path())
+    /// Puts `src` over this one: tables merge, lists of tables add up, and
+    /// for any other key `src` wins. The keys where that changes a value go
+    /// to `both`.
+    fn put(&mut self, src: Part, both: &mut Vec<Both>) {
+        let Part { table, from } = src;
+        put(&mut self.table, table, "", &mut self.from, &from, both);
     }
 }
 
+/// `p` is `key` or something in it.
+fn is_in(p: &str, key: &str) -> bool {
+    let rest = p.strip_prefix(key);
+    rest.is_some_and(|r| r.is_empty() || r.starts_with(['.', '[']))
+}
+
+fn put(
+    dst: &mut Table,
+    src: Table,
+    at: &str,
+    have: &mut BTreeMap<String, Origin>,
+    from: &BTreeMap<String, Origin>,
+    both: &mut Vec<Both>,
+) {
+    for (k, v) in src {
+        let key = join(at, &k);
+        let first = |all: &BTreeMap<String, Origin>| {
+            let hit = all.iter().find(|(p, _)| is_in(p, &key));
+            hit.map(|(_, o)| o.clone())
+        };
+        match (dst.get_mut(&k), v) {
+            (Some(Toml::Table(a)), Toml::Table(b)) => put(a, b, &key, have, from, both),
+            (Some(a), b) if tables(a).is_some() && tables(&b).is_some() => {
+                let (Toml::Array(a), Toml::Array(b)) = (a, b) else {
+                    continue;
+                };
+                for (i, v) in b.into_iter().enumerate() {
+                    let own = from.get(&format!("{key}[{i}]"));
+                    // The same file by two ways says a thing once.
+                    let there = (0..a.len()).any(|i| {
+                        let o = have.get(&format!("{key}[{i}]"));
+                        o.is_some() && o == own
+                    });
+                    if there {
+                        continue;
+                    }
+                    if let Some(o) = own {
+                        have.insert(format!("{key}[{}]", a.len()), o.clone());
+                    }
+                    a.push(v);
+                }
+            }
+            (old, v) => {
+                if let Some((wins, other)) = first(from).zip(first(have)) {
+                    if old.is_some_and(|o| *o != v) && wins != other {
+                        let key = key.clone();
+                        both.push(Both { key, wins, other });
+                    }
+                }
+                have.retain(|p, _| !is_in(p, &key));
+                let own = from.iter().filter(|(p, _)| is_in(p, &key));
+                have.extend(own.map(|(p, o)| (p.clone(), o.clone())));
+                dst.insert(k, v);
+            }
+        }
+    }
+}
+
+/// `src` over `dst`, as `include` does it: tables merge, lists of tables add
+/// up, anything else replaces.
+pub fn overlay(dst: &mut Table, src: Table) {
+    let mut all = Part::of(std::mem::take(dst), 0);
+    all.put(Part::of(src, 1), &mut Vec::new());
+    *dst = all.table;
+}
+
 fn join(at: &str, key: &str) -> String {
+    let key = match key.contains(['.', '[', ' ']) {
+        true => format!("\"{key}\""),
+        false => key.to_string(),
+    };
     match at {
-        "" => key.to_string(),
+        "" => key,
         at => format!("{at}.{key}"),
     }
 }
 
-/// Reads included files, and the ones these include (D-104).
+/// Reads included files, and the ones these include (D-104, D-166).
 struct Includes<'a> {
     /// The folder of the problem file, for the names in messages.
     root: &'a Path,
     /// The files read so far, with their names in messages.
     sources: Vec<(String, String)>,
+    /// Their paths.
+    paths: Vec<PathBuf>,
+    /// Which file has the `include` line of each, and which entry it is.
+    by: Vec<Option<Origin>>,
     /// The files being read, one included by the other.
     open: Vec<PathBuf>,
+    /// The keys for which a file wins over one it includes.
+    replaced: Vec<Both>,
 }
 
 impl Includes<'_> {
@@ -506,35 +686,41 @@ impl Includes<'_> {
         p.strip_prefix(self.root).unwrap_or(p).display().to_string()
     }
 
-    /// The files of an `include` list in the folder `dir`, merged. `at` is
-    /// where the list is, or what led to it, in the problem file.
-    fn merge(&mut self, list: &[String], dir: &Path, at: &str, d: &mut Diags) -> Part {
+    /// `file:line` of a value.
+    fn place(&self, o: &Origin) -> String {
+        let (name, text) = &self.sources[o.file];
+        match locate(name, text, &o.path, false) {
+            Some(s) => format!("{name}:{}", s.line),
+            None => name.clone(),
+        }
+    }
+
+    /// The files of an `include` list in the folder `dir`, merged. `by` is
+    /// the file with the list; `at` is where the list is, or what led to it,
+    /// in the problem file.
+    fn merge(&mut self, list: &[String], by: usize, dir: &Path, at: &str, d: &mut Diags) -> Part {
         let mut all = Part::default();
         for (k, inc) in list.iter().enumerate() {
             let at = match at {
                 "include" => format!("include[{k}]"),
                 nested => nested.to_string(),
             };
-            if let Some(mut p) = self.read(&dir.join(inc), &at, d) {
-                let mut same = Vec::new();
-                add(&mut all.table, std::mem::take(&mut p.table), "", &mut same);
-                for key in same {
-                    let files = (all.file(&key), p.file(&key));
-                    // The same file by two ways says the same thing.
-                    if files.0.is_some() && files.0 == files.1 {
-                        continue;
-                    }
-                    let name = |f: Option<&Path>| f.map_or(inc.clone(), |f| self.name(f));
+            let line = Origin {
+                file: by,
+                path: format!("include[{k}]"),
+            };
+            if let Some(p) = self.read(&dir.join(inc), line, &at, d) {
+                let mut both = Vec::new();
+                all.put(p, &mut both);
+                for b in both {
                     let m = format!(
-                        "`{key}` is set by both {} and {}",
-                        name(files.0),
-                        name(files.1)
+                        "`{}` is set by both {} and {}",
+                        b.key,
+                        self.place(&b.other),
+                        self.place(&b.wins)
                     );
                     d.error(codes::PROBLEM_INCLUDE_CONFLICT, &at, m).help =
                         Some("set it in the problem file itself to choose".into());
-                }
-                for (k, f) in p.from {
-                    all.from.entry(k).or_insert(f);
                 }
             }
         }
@@ -542,11 +728,18 @@ impl Includes<'_> {
     }
 
     /// One file over the files it includes.
-    fn read(&mut self, p: &Path, at: &str, d: &mut Diags) -> Option<Part> {
+    fn read(&mut self, p: &Path, by: Origin, at: &str, d: &mut Diags) -> Option<Part> {
+        let full = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         let text = std::fs::read_to_string(p).map_err(|e| e.to_string());
+        let mut number = self.paths.iter().position(|q| *q == full);
         let table = text.and_then(|s| {
             let t = s.parse::<Table>().map_err(|e| e.to_string());
-            self.sources.push((self.name(p), s));
+            if number.is_none() {
+                number = Some(self.paths.len());
+                self.sources.push((self.name(p), s));
+                self.paths.push(full.clone());
+                self.by.push(Some(by));
+            }
             t
         });
         let mut table = match table {
@@ -557,37 +750,28 @@ impl Includes<'_> {
                 return None;
             }
         };
-        let full = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         if self.open.contains(&full) {
             let m = format!("{} includes itself, over the files between", self.name(p));
             d.error(codes::PLAN_PROBLEM, at, m).help =
                 Some("take one of the `include` lines out".into());
             return None;
         }
+        let number = number.unwrap_or_default();
         let list = includes_of(&table);
         table.remove("include");
-        self.open.push(full.clone());
+        self.open.push(full);
         let dir = p.parent().unwrap_or(Path::new("."));
-        let mut all = self.merge(&list, dir, at, d);
+        let mut all = self.merge(&list, number, dir, at, d);
         self.open.pop();
-        let own = Part::of(table, &full);
-        overlay(&mut all.table, own.table);
-        all.from.extend(own.from);
+        self.over(&mut all, Part::of(table, number));
         Some(all)
     }
-}
 
-/// Adds `src` to `dst`; the keys that both have go to `same`.
-fn add(dst: &mut Table, src: Table, at: &str, same: &mut Vec<String>) {
-    for (k, v) in src {
-        let key = join(at, &k);
-        match (dst.get_mut(&k), v) {
-            (Some(Toml::Table(a)), Toml::Table(b)) => add(a, b, &key, same),
-            (Some(_), _) => same.push(key),
-            (None, v) => {
-                dst.insert(k, v);
-            }
-        }
+    /// Puts a file's own tables over those of the files it includes.
+    fn over(&mut self, all: &mut Part, own: Part) {
+        let mut both = Vec::new();
+        all.put(own, &mut both);
+        self.replaced.extend(both);
     }
 }
 
@@ -612,18 +796,6 @@ fn is_empty(text: &str) -> bool {
     ];
     let t: Table = text.parse().unwrap_or_default();
     t.keys().all(|k| SETTINGS.contains(&k.as_str()))
-}
-
-/// `src` over `dst`: tables merge, anything else replaces.
-fn overlay(dst: &mut Table, src: Table) {
-    for (k, v) in src {
-        match (dst.get_mut(&k), v) {
-            (Some(Toml::Table(a)), Toml::Table(b)) => overlay(a, b),
-            (_, v) => {
-                dst.insert(k, v);
-            }
-        }
-    }
 }
 
 /// `--set a.b.c=VALUE` (D-104): VALUE is TOML (`2`, `"x"`, `[1, 2]`,

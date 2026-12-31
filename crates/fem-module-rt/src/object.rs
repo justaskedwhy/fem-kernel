@@ -335,26 +335,26 @@ impl Out {
     }
 }
 
-/// The dofs of each cell, whatever way the map stores them.
+/// The nodes of each cell, whatever way the map stores them.
 #[derive(Debug)]
-pub struct CellDofs<'a> {
+pub struct CellNodes<'a> {
     all: &'a [i32],
     offsets: Option<&'a [i64]>,
     width: usize,
 }
 
-impl<'a> CellDofs<'a> {
+impl<'a> CellNodes<'a> {
     /// Reads a `DofMap`.
-    pub fn read(o: &Obj<'a>) -> Res<CellDofs<'a>> {
-        if o.has("cell_dofs") {
-            return Ok(CellDofs {
-                all: o.i32("cell_dofs")?,
+    pub fn read(o: &Obj<'a>) -> Res<CellNodes<'a>> {
+        if o.has("cell_nodes") {
+            return Ok(CellNodes {
+                all: o.i32("cell_nodes")?,
                 offsets: None,
-                width: o.shape("cell_dofs")?[1],
+                width: o.shape("cell_nodes")?[1],
             });
         }
-        Ok(CellDofs {
-            all: o.i32("dofs")?,
+        Ok(CellNodes {
+            all: o.i32("nodes")?,
             offsets: Some(o.i64("offsets")?),
             width: 0,
         })

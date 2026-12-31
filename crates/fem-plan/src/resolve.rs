@@ -1173,6 +1173,20 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
     let start = time(tt.and_then(|t| t.start.as_ref()), "time.start", d).unwrap_or(0.0);
     let dt0 = time(tt.and_then(|t| t.dt0.as_ref()), "time.dt0", d);
     if !transient && (end.is_none() || dt0.is_none()) {
+        let has = |f: fn(&fem_schema::generated::problem::Time) -> bool| tt.is_some_and(f);
+        let one = match (has(|t| t.end.is_some()), has(|t| t.dt0.is_some())) {
+            (true, false) => Some(("end", "dt0")),
+            (false, true) => Some(("dt0", "end")),
+            _ => None,
+        };
+        if let Some((there, absent)) = one {
+            let m = format!(
+                "[time] has {there} but not {absent}, and the weak form has no time derivative"
+            );
+            d.error(codes::PLAN_TIME_SYSTEM, "time", m).help = Some(format!(
+                "add {absent} to solve the problem step after step, or remove [time] to solve it once"
+            ));
+        }
         return None;
     }
     let (Some(end), Some(dt0)) = (end, dt0) else {
@@ -1303,7 +1317,7 @@ struct Accepts {
     separable: bool,
     /// The others, which the integrator assembles term by term.
     term: bool,
-    nonlinear_rhs: bool,
+    nonlinear_force: bool,
     time_varying_constraints: bool,
 }
 
@@ -1314,7 +1328,7 @@ fn accepts(rec: &ModuleRecord) -> Accepts {
         max_order: 2.0,
         separable: false,
         term: false,
-        nonlinear_rhs: true,
+        nonlinear_force: true,
         time_varying_constraints: true,
     };
     if let Some(Json::Object(m)) = rec.capability("accepts") {
@@ -1330,7 +1344,7 @@ fn accepts(rec: &ModuleRecord) -> Accepts {
         };
         a.separable = has("separable");
         a.term = has("term");
-        a.nonlinear_rhs = flag("nonlinear_rhs", true);
+        a.nonlinear_force = flag("nonlinear_force", true);
         a.time_varying_constraints = flag("time_varying_constraints", true);
     }
     a
@@ -1458,11 +1472,19 @@ pub fn check_forms(
                     format!("{lbl} does not accept {what}"),
                 );
             }
-            if forms.nonlinear && !a.nonlinear_rhs {
+            let own = u.record.capability("accepts");
+            if own.is_some_and(|c| c.get("nonlinear_rhs").is_some()) {
                 d.error(
                     codes::PLAN_TIME_SYSTEM,
                     "time_integrator.use",
-                    format!("{lbl} does not accept a right-hand side that depends on the unknown"),
+                    format!("{lbl}: `nonlinear_rhs` in the capability accepts is called `nonlinear_force` now; change its fem-module.toml"),
+                );
+            }
+            if forms.nonlinear && !a.nonlinear_force {
+                d.error(
+                    codes::PLAN_TIME_SYSTEM,
+                    "time_integrator.use",
+                    format!("{lbl} does not accept a force that depends on the unknown"),
                 );
             }
             if bc_varies && !a.time_varying_constraints {
@@ -1497,7 +1519,7 @@ pub fn check_forms(
                             format!(
                                 "output time(s) {off:?} are not multiples of dt0 = {}; {lbl} writes on its own step grid, so they will be {}",
                                 t.dt0,
-                                if t.interpolate { "interpolated" } else { "snapped to the nearest step" }
+                                if t.interpolate { "interpolated" } else { "written at the nearest step" }
                             ),
                         );
                     }

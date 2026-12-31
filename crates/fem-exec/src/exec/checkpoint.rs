@@ -236,7 +236,8 @@ impl Run {
         self.eng.set_history_names(&l["histories"]);
         let old = std::fs::read(run.join("run.json")).unwrap_or_default();
         let old: Value = serde_json::from_slice(&old).unwrap_or_default();
-        if old["validated"] == Value::Bool(false) {
+        // `validated` is what older runs call it.
+        if [&old["modules_tested"], &old["validated"]].contains(&&Value::Bool(false)) {
             self.unverified_start = Some(format!("the run {}", run.display()));
         }
         self.earlier_outputs(&sys, &run.join("results.h5"), step)?;

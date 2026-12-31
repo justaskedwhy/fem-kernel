@@ -123,7 +123,20 @@ pub fn check_params(name: &str, params: &Value) -> Result<(), Vec<String>> {
     };
     let errs: Vec<String> = v
         .iter_errors(params)
-        .map(|e| format!("{}: {}", e.instance_path(), e))
+        .map(|e| {
+            // `x-renamed` beside an `enum`: old value = the value it has now.
+            let def = table().root["x-services"][name]["params"].as_str();
+            let def = def.unwrap_or_default().trim_start_matches('#');
+            let at = e.schema_path().as_str();
+            let own = at.rsplit_once('/').map_or("", |(p, _)| p);
+            let own = table().root.pointer(&format!("{def}{own}"));
+            let given = e.instance().as_str().unwrap_or_default();
+            let now = own.and_then(|o| o["x-renamed"][given].as_str());
+            let now = now.map_or(String::new(), |n| {
+                format!("; \"{given}\" is called \"{n}\" now")
+            });
+            format!("{}: {}{now}", e.instance_path(), e)
+        })
         .collect();
     if errs.is_empty() { Ok(()) } else { Err(errs) }
 }

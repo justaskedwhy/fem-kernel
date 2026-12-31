@@ -35,6 +35,13 @@ pub(crate) fn check(obj: &PxfObject) -> Result<()> {
             format!("type `{}` does not match schema", h.object_type),
         ));
     }
+    let new_name = |old: &str| spec.renamed.iter().find(|(o, _)| o == old).map(|(_, n)| n);
+    for (path, _) in obj.arrays() {
+        if let Some(new) = new_name(path.as_str()) {
+            let m = format!("the array `{path}` is called `{new}` now");
+            return Err(PxfError::schema(&h.schema, m));
+        }
+    }
     if let Err(errs) = spec.check_meta(&h.meta) {
         return Err(PxfError::schema(&h.schema, errs.join("; ")));
     }

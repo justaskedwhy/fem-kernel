@@ -492,10 +492,13 @@
         "constraints": {
           "type": "string",
           "enum": [
-            "fold",
+            "homogeneous",
             "none"
           ],
-          "description": "fold (default): constrained rows become identity rows (D-090)"
+          "x-renamed": {
+            "fold": "homogeneous"
+          },
+          "description": "homogeneous (default): for solving for a change, with zero at the prescribed dofs: their rows become identity rows. none: as assembled, every dof free (D-090)"
         }
       },
       "additionalProperties": false,
@@ -517,9 +520,13 @@
         "constraints": {
           "type": "string",
           "enum": [
-            "fold",
+            "homogeneous",
             "none"
-          ]
+          ],
+          "x-renamed": {
+            "fold": "homogeneous"
+          },
+          "description": "homogeneous (default): for solving for a change, with zero at the prescribed dofs. none: the sum of all loads, also at those dofs (D-090)"
         }
       },
       "additionalProperties": false

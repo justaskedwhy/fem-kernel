@@ -15,7 +15,7 @@
 
 use fem_mesh::{RefCell, RefCellRegistry};
 use fem_module_rt::{
-    CellDofs, Cx, ErrorObject, Module, Obj, Reply, Res, Stop, bad_param, codes, fail,
+    CellNodes, Cx, ErrorObject, Module, Obj, Reply, Res, Stop, bad_param, codes, fail,
 };
 use fem_space::{BasisTable, Element, Lagrange};
 use fem_units::Unit;
@@ -231,7 +231,7 @@ impl Module for Probe {
         let nc = number(&space.meta()["block_size"]);
         let coords = mesh.f64("points")?;
         let blocks = blocks(mesh)?;
-        let dofs = CellDofs::read(space)?;
+        let dofs = CellNodes::read(space)?;
         let mut scalars = Map::new();
         let mut units = Map::new();
         let unit = solution.unit("values").filter(|u| *u != "1");
@@ -348,9 +348,12 @@ mod tests {
 
     fn space(nc: i32) -> Out {
         // Node numbers, whatever the block size.
-        Out::new("DofMap", json!({"num_dofs": 5 * nc, "block_size": nc}))
-            .i64("offsets", &[3], vec![0, 4, 7])
-            .i32("dofs", &[7], vec![0, 1, 2, 3, 1, 4, 3])
+        Out::new(
+            "DofMap",
+            json!({"num_nodes": 5, "num_dofs": 5 * nc, "block_size": nc}),
+        )
+        .i64("offsets", &[3], vec![0, 4, 7])
+        .i32("nodes", &[7], vec![0, 1, 2, 3, 1, 4, 3])
     }
 
     fn run(p: Value, nc: i32, u: Vec<f64>) -> Res<Value> {

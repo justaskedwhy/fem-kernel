@@ -2,35 +2,46 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "fem://pxf/DofMap/1.0",
   "title": "DofMapMeta",
-  "description": "Global dof numbers per cell (D-043, D-076, D-083). The schema checks the header's meta; x-pxf lists the arrays.",
+  "description": "Global node numbers per cell (D-043, D-076, D-083). The schema checks the header's meta; x-pxf lists the arrays.",
   "type": "object",
   "additionalProperties": false,
   "required": [
+    "num_nodes",
     "num_dofs",
     "block_size"
   ],
   "properties": {
+    "num_nodes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many nodes the field has. A node is a place that holds one unknown per component"
+    },
     "num_dofs": {
       "type": "integer",
       "minimum": 0,
-      "description": "How many unknowns the field has, all components counted"
+      "description": "How many unknowns the field has, all components counted: num_nodes * block_size"
     },
     "block_size": {
       "type": "integer",
       "minimum": 1,
       "maximum": 255,
-      "description": "Unknowns at one place: the components of the field"
+      "description": "Unknowns at one node: the components of the field"
     }
   },
   "x-pxf": {
     "type": "DofMap",
     "version": "1.0",
     "symbols": {
-      "D": "/num_dofs"
+      "N": "/num_nodes"
+    },
+    "renamed": {
+      "cell_dofs": "cell_nodes",
+      "dofs": "nodes",
+      "dof_coords": "node_coords"
     },
     "arrays": [
       {
-        "path": "cell_dofs",
+        "path": "cell_nodes",
         "dtype": "i32",
         "shape": [
           "C",
@@ -38,8 +49,8 @@
         ],
         "required": false,
         "unit": "index",
-        "index_of": "D",
-        "description": "The places of each cell, in the order of the element. The unknowns of place p are p * block_size + component"
+        "index_of": "N",
+        "description": "The nodes of each cell, in the order of the element. The unknowns of node n are n * block_size + component"
       },
       {
         "path": "offsets",
@@ -49,30 +60,30 @@
         ],
         "required": false,
         "unit": "index",
-        "offsets_into": "dofs",
-        "description": "In place of cell_dofs when the cells have different numbers of places: those of cell c are dofs[offsets[c]..offsets[c+1]]"
+        "offsets_into": "nodes",
+        "description": "In place of cell_nodes when the cells have different numbers of nodes: those of cell c are nodes[offsets[c]..offsets[c+1]]"
       },
       {
-        "path": "dofs",
+        "path": "nodes",
         "dtype": "i32",
         "shape": [
           "M"
         ],
         "required": false,
         "unit": "index",
-        "index_of": "D",
+        "index_of": "N",
         "description": "See offsets"
       },
       {
-        "path": "dof_coords",
+        "path": "node_coords",
         "dtype": "f64",
         "shape": [
-          "D",
+          "N",
           3
         ],
         "required": false,
         "unit": "required",
-        "description": "Where each unknown sits, one row per unknown: with block_size 2 every point is there twice. Absent when the element has no points"
+        "description": "Where each node sits, one row per node whatever block_size is. Absent when the element has no points"
       }
     ]
   }

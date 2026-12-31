@@ -43,7 +43,7 @@ implements = ["time_integrator/1"]
 tier = "T2"
 library = "none"
 [capabilities]
-accepts = { max_order = 2, densities = true, nonlinear_rhs = true, time_varying_constraints = true }
+accepts = { max_order = 2, densities = true, nonlinear_force = true, time_varying_constraints = true }
 "#;
 
 const MESHER_MANIFEST: &str = r#"manifest_version = 1

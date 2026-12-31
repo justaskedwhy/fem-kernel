@@ -37,7 +37,7 @@ What `[capabilities]` in the manifest can say:
 
 | Key | Value | Default | |
 |---|---|---|---|
-| `accepts` | `table` | `"classical"` | { max_order, densities, nonlinear_rhs, time_varying_constraints } or "classical" |
+| `accepts` | `table` | `"classical"` | { max_order, densities, nonlinear_force, time_varying_constraints } or "classical" |
 | `adaptive_dt` | `bool` | `false` |  |
 | `deterministic` | `bool` | `true` | Same inputs give bit-identical outputs |
 | `max_cells` | `int` | `0` | Largest block the module accepts; 0 = no limit |
@@ -73,7 +73,7 @@ gives all of it as one vector:
 - minus every other term of the left side whose coefficient depends on `t`, also when it is linear in `u`
 
 Add F with +1. `core.assemble.jacobian` gives `-dF/du`, the tangent stiffness of the nonlinear
-terms, so it is added to `K`. The meta of `system` has `rhs` when there is an F, and `rhs.nonlinear` says whether it
+terms, so it is added to `K`. The meta of `system` has `force` when there is an F, and `force.nonlinear` says whether it
 depends on `u`; if not, `u` can be left out of the call.
 
 | Problem | Weak form | M | C | K | F |
@@ -93,7 +93,7 @@ change during the run.
 | Key | |
 |---|---|
 | `max_order` | the **highest** time derivative: 2 for `u''`. It does not say that lower ones work |
-| `nonlinear_rhs` | `F` may depend on `u` |
+| `nonlinear_force` | `F` may depend on `u` |
 | `time_varying_constraints` | prescribed values may change in time |
 | `densities` | terms over a range of orders |
 
@@ -137,7 +137,7 @@ change `ctx.state` in the last lines, when the step is good.
 
 ## Nonlinear equations
 
-When `meta["rhs"]["nonlinear"]` is true, `F` depends on the unknown and a step needs Newton's method. The kernel has it:
+When `meta["force"]["nonlinear"]` is true, `F` depends on the unknown and a step needs Newton's method. The kernel has it:
 `core.nonlinear.solve` finds the `x` with
 
 ```text

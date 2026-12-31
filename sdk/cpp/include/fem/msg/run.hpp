@@ -124,12 +124,12 @@ struct Note {
 
 struct Output {
     std::optional<std::string> hash{};
+    /// As that of the run
+    std::optional<bool> modules_tested{};
     /// Relative to the run folder
     std::string path{};
     std::optional<std::int64_t> step{};
     std::optional<double> t{};
-    /// As that of the run
-    std::optional<bool> validated{};
 
     /// Reads and checks it; throws `schema.invalid`.
     static Output parse(const json& j, const std::string& at = "Output");
@@ -200,8 +200,12 @@ struct RunRecord {
     RunRecordKernel kernel{};
     std::optional<RunRecordMemory> memory{};
     std::optional<std::vector<ModuleUse>> modules{};
+    /// Every module that took part has passed fem conform. false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)
+    std::optional<bool> modules_tested{};
     std::optional<std::vector<Output>> outputs{};
     RunRecordProblem problem{};
+    /// Which checks of the results were on: --validate
+    std::optional<std::string> result_checks{};
     /// <timestamp>_<hash>, the run folder's name
     std::string run_id{};
     std::int64_t run_version{};
@@ -213,8 +217,6 @@ struct RunRecord {
     std::string status{};
     /// Committed time steps
     std::optional<std::int64_t> steps{};
-    /// false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)
-    std::optional<bool> validated{};
     std::optional<std::vector<Note>> warnings{};
 
     /// Reads and checks it; throws `schema.invalid`.

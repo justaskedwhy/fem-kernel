@@ -96,10 +96,11 @@ class CsrMatrixMeta(Open):
 
 
 class DofMapMeta(Closed):
-    """Global dof numbers per cell (D-043, D-076, D-083). The schema checks the header's meta; x-pxf lists the arrays."""
+    """Global node numbers per cell (D-043, D-076, D-083). The schema checks the header's meta; x-pxf lists the arrays."""
 
-    block_size: Annotated[int, _F(ge=1, le=255)] = _F(description="Unknowns at one place: the components of the field")
-    num_dofs: Annotated[int, _F(ge=0)] = _F(description="How many unknowns the field has, all components counted")
+    block_size: Annotated[int, _F(ge=1, le=255)] = _F(description="Unknowns at one node: the components of the field")
+    num_dofs: Annotated[int, _F(ge=0)] = _F(description="How many unknowns the field has, all components counted: num_nodes * block_size")
+    num_nodes: Annotated[int, _F(ge=0)] = _F(description="How many nodes the field has. A node is a place that holds one unknown per component")
 
 
 class EigenResultMeta(Open):
@@ -286,6 +287,7 @@ class SpacePartsMeta(Open):
     block_size: Annotated[int, _F(ge=1, le=255)]
     extraction: Literal["none", "tensor", "table", "module"] | None = None
     num_dofs: Annotated[int, _F(ge=0)]
+    num_nodes: Annotated[int, _F(ge=0)]
     provides_geometry: bool | None = None
     units: str | None = None
 
@@ -298,9 +300,9 @@ class TimeSystemMeta(Open):
     constraints: TimeSystemMetaConstraints | None = _F(default=None, description="How many unknowns have a prescribed value, and whether these values change in time")
     densities: list[TimeSystemMetaDensitiesItem] = _F(description="Order ranges with a weight")
     field_split: list[TimeSystemMetaFieldSplitItem] | None = _F(default=None, description="The fields of the state vector (D-025)")
+    force: TimeSystemMetaForce | None = _F(default=None, description="F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none")
     initial: Annotated[int, _F(ge=0)] | None = _F(default=None, description="How many state vectors there are: u, u', ... up to ceil(max_order) - 1 (D-036)")
     max_order: Annotated[float, _F(ge=0)] = _F(description="The highest time derivative in the equation")
-    rhs: TimeSystemMetaRhs | None = _F(default=None, description="F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none")
 
 
 class TimeSystemMetaAtomsItem(Closed):
@@ -332,7 +334,7 @@ class TimeSystemMetaFieldSplitItem(Closed):
     units: str | None = None
 
 
-class TimeSystemMetaRhs(Closed):
+class TimeSystemMetaForce(Closed):
     """F(t, u), which core.assemble.force gives: sources, nonlinear terms and terms with t; absent when there are none"""
 
     form: str | None = _F(default=None, description="Its terms, as text, with the sign of the right-hand side")
