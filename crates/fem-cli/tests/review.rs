@@ -382,7 +382,7 @@ fn a_very_short_run_makes_all_its_steps() {
     wrong(
         &p,
         &ramp("0", "1", "1e-13"),
-        &["dt0 = 0.0000000000001 is too small", "one and the same"],
+        &["dt0 = 1e-13 is too small", "one and the same"],
     );
 }
 

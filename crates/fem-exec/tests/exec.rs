@@ -507,7 +507,7 @@ fn nonlinear_settings() {
     assert!(loose < full, "{loose} {full}");
     assert_eq!(iterations("rtol = 1e-300\natol = 1e6"), 0);
     let (out, _) = run("max_iterations = 1");
-    assert_eq!(out.status, Status::KernelFailed, "{}", out.render());
+    assert_eq!(out.status, Status::NotConverged, "{}", out.render());
     assert!(out.render().contains("nonlinear.not_converged"));
     let plan = run("atol = 0.5\nrtol = 0.5").0.plan.unwrap();
     assert_eq!(

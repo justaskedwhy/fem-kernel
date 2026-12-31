@@ -68,6 +68,7 @@ jobs:
       - run: cargo xtask modules --release --out target/modules
       - name: run and replay
         run: |
+          mkdir -p target/replay
           for f in examples/*/*.toml; do
             name=$(basename "$(dirname "$f")")-$(basename "$f" .toml)
             echo "== $name"
@@ -93,6 +94,7 @@ jobs:
       - run: cargo xtask modules --release --out target/modules
       - name: examples
         run: |
+          mkdir -p target/large
           fem() { target/release/fem bench --project target/large --repeat 1 "$@"; }
           fem --from E02 --refine 3 4
           fem --from E03 --refine 4 5

@@ -53,8 +53,8 @@ that you made before, such as `call.out.u_new[1:]`, it ends the module with a se
 
 A param called `values`, `items`, `keys` or `get` is read as `call.params["values"]`, because
 `call.params.values` is the method of a dict. `call.quantity("dt")` has a `value` and a `unit`, and
-`.in_unit("ms")` gives the number in another unit. Quantities can be scaled, not added: use
-`.in_unit(...)` for the rest.
+`.in_unit("s")` gives the number after it checked that this is the unit. Quantities can be scaled, not
+added: use `.in_unit(...)` to calculate.
 
 The page of each [module type](../types/index.md) lists its operations with their inputs and
 outputs, and shows the code that `fem new` writes.

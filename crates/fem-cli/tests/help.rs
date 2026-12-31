@@ -723,7 +723,7 @@ fn doctor() {
         .env("FEM_BUILTIN_MODULES", p.path().join("none"))
         .env("HOME", p.path())
         .current_dir(std::env::temp_dir())
-        .args(["doctor", "--project", "/nowhere"])
+        .args(["doctor", "--project", "/"])
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(1));
@@ -787,7 +787,7 @@ fn the_defaults_of_params_are_fields() {
 fn bare_new_shows_both_forms() {
     let dir = tempfile::tempdir().unwrap();
     let o = fem(dir.path(), &["new"]);
-    assert_eq!(o.status.code(), Some(2));
+    assert_eq!(o.status.code(), Some(64));
     has(
         &text(&o),
         &[

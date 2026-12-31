@@ -1410,7 +1410,7 @@ impl Newton {
         ErrorObject::new(
             codes::NONLINEAR_NOT_CONVERGED,
             format!(
-                "Newton did not converge in {k} iterations at t = {t}: the residuals {what} ({}); {:.1e} is enough",
+                "Newton did not converge in {k} iteration(s) at t = {t}: the residuals {what} ({}); {:.1e} is enough",
                 history(n),
                 self.enough()
             ),
