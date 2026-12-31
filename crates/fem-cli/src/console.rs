@@ -219,11 +219,17 @@ pub fn outcome(con: &Console, out: &Outcome, all: bool) {
     if con.json {
         println!(
             "{}",
-            json!({"status": out.status.name(), "replaced": replaced, "exit_code": out.status.exit_code(), "run_dir": dir, "steps": out.steps, "outputs": out.outputs.len(), "modules_tested": out.unverified.is_empty(), "result_checks": out.record.as_ref().map(|r| &r["result_checks"]), "expect": out.expect.iter().map(|r| r.to_json()).collect::<Vec<_>>(), "errors": errors, "warnings": warnings, "memory": memory})
+            json!({"status": out.status.name(), "replaced": replaced, "tags": out.diags.tags, "quadrature": out.diags.degrees, "exit_code": out.status.exit_code(), "run_dir": dir, "steps": out.steps, "outputs": out.outputs.len(), "modules_tested": out.unverified.is_empty(), "result_checks": out.record.as_ref().map(|r| &r["result_checks"]), "expect": out.expect.iter().map(|r| r.to_json()).collect::<Vec<_>>(), "errors": errors, "warnings": warnings, "memory": memory})
         );
     } else if con.level > -2 {
         if out.status == Status::Planned {
             replaced.iter().for_each(|l| println!("{l}"));
+        }
+        if con.level >= 0 {
+            out.diags.tags.iter().for_each(|l| println!("{l}"));
+            if out.status == Status::Planned {
+                out.diags.degrees.iter().for_each(|l| println!("{l}"));
+            }
         }
         if let Some(m) = memory {
             println!("{}", fem_exec::memory_line(m));

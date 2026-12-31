@@ -310,15 +310,28 @@ impl Conditions {
     }
 
     /// The first boundary point where given values (`None` = not given)
-    /// differ from the prescribed ones at `t`.
-    pub fn mismatch(&self, given: &Given<'_>, t: f64) -> Res<Option<Mismatch>> {
-        for v in &self.values {
-            let wanted = v.at(t, 0)?;
+    /// differ from the prescribed ones at `t`. `size` is the largest value
+    /// given for a field.
+    pub fn mismatch(
+        &self,
+        given: &Given<'_>,
+        size: &dyn Fn(usize) -> f64,
+        t: f64,
+    ) -> Res<Option<Mismatch>> {
+        let wanted = self.values.iter().map(|v| v.at(t, 0));
+        let wanted = wanted.collect::<Res<Vec<_>>>()?;
+        let mut sizes: BTreeMap<usize, f64> = BTreeMap::new();
+        for (v, w) in self.values.iter().zip(&wanted) {
+            let s = sizes.entry(v.field).or_insert_with(|| size(v.field));
+            *s = w.iter().fold(*s, |s, b| s.max(b.abs()));
+        }
+        for (v, wanted) in self.values.iter().zip(wanted) {
+            let tol = 1e-9 * sizes[&v.field];
             for ((dof, x), b) in v.dofs.iter().zip(&v.points).zip(wanted) {
                 let Some(a) = given(v.field, *dof as usize, x) else {
                     continue;
                 };
-                if (a - b).abs() > 1e-9 * (1.0 + a.abs().max(b.abs())) {
+                if (a - b).abs() > tol {
                     return Ok(Some((v.field, *x, a, b)));
                 }
             }

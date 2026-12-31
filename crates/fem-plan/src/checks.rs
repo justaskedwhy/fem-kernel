@@ -154,11 +154,16 @@ pub fn start(doc: &ProblemFile, ucx: &UnitCtx, forms: &Forms, t: f64, d: &mut Di
         };
         let Ok(given) = given else { continue };
         let first = one.unwrap_or(0) as usize;
+        // What a difference is measured with: the largest value in sight.
+        let near = [[0.0; 3], [0.31, 0.72, 0.53], [-1.3, 2.9, 0.17]];
+        let all = start.iter().chain(&given);
+        let all = all.flat_map(|v| near.map(|x| v.at(&x, t).abs()));
+        let size = all.filter(|v| v.is_finite()).fold(0.0, f64::max);
         for (i, b) in given.iter().enumerate() {
             let Some((a, b)) = start.get(first + i).and_then(fixed).zip(fixed(b)) else {
                 continue;
             };
-            if (a - b).abs() <= 1e-9 * (1.0 + a.abs().max(b.abs())) {
+            if (a - b).abs() <= 1e-9 * size {
                 continue;
             }
             let name = match f.ncomp {

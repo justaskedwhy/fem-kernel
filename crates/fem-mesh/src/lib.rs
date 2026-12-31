@@ -31,6 +31,7 @@ mod scale;
 mod topology;
 
 pub use error::{InvertedCell, MeshError, Result};
+pub use geometry::flat_size;
 pub use mesh::{CellBlock, FacetBlock, LocalList, Mesh, PolyFaces, is_mesh};
 pub use ordering::{OrderingTable, Orderings, Rename, rename_cells};
 pub use orient::{Orientations, face_code};

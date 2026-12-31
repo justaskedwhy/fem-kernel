@@ -1146,6 +1146,12 @@ fn range(list: &[String]) -> Result<(usize, usize), String> {
     }
 }
 
+/// Two times of a run closer than this are the same time: a small part of
+/// the run, and what rounding does to its largest time.
+pub fn time_tolerance(start: f64, end: f64) -> f64 {
+    1e-12 * (end - start).abs() + 4.0 * f64::EPSILON * start.abs().max(end.abs())
+}
+
 /// The run's time settings, and the checks on them. A problem without time
 /// derivatives has them too when `[time]` gives `end` and `dt0`: it is then
 /// solved step after step, each from the last (load stepping).
@@ -1213,12 +1219,29 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
         }
         return None;
     };
+    let tol = time_tolerance(start, end);
     if end <= start || dt0 <= 0.0 {
         d.error(
             codes::PLAN_TIME_SYSTEM,
             "time",
             "need end > start and dt0 > 0",
         );
+        return None;
+    }
+    if end - start <= tol {
+        let m = format!(
+            "the problem would make no step: end = {end} is start = {start} but for the rounding of numbers this large"
+        );
+        d.error(codes::PLAN_TIME_SYSTEM, "time.end", m).help =
+            Some("count the time from 0, or give a later end".into());
+        return None;
+    }
+    if dt0 <= tol {
+        let m = format!(
+            "dt0 = {dt0} is too small: times from {start} to {end} that are {tol:.1e} apart are one and the same to the kernel"
+        );
+        d.error(codes::PLAN_TIME_SYSTEM, "time.dt0", m).help =
+            Some("give a larger dt0, or split the time into several runs".into());
         return None;
     }
     let out = doc.output.as_ref();
@@ -1237,9 +1260,11 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
             for (k, q) in list.iter().enumerate() {
                 if let Some(v) = time(Some(q), &format!("output.times.at[{k}]"), d) {
                     // `end` in another unit may differ in the last digit.
-                    let v = match (v - end).abs() < 1e-12 * end.abs() {
-                        true => end,
-                        false => v,
+                    let same = |t: f64| (v - t).abs() <= tol;
+                    let v = match (same(end), same(start)) {
+                        (true, _) => end,
+                        (_, true) => start,
+                        _ => v,
                     };
                     if v < start || v > end {
                         d.error(
@@ -1257,7 +1282,6 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
         None => {}
     }
     outputs.sort_by(f64::total_cmp);
-    let tol = 1e-12 * (end - start).abs().max(1.0);
     outputs.dedup_by(|a, b| (*a - *b).abs() <= tol);
     let (mut checkpoint_every, mut checkpoint_steps) = (None, None);
     let cp = doc.checkpoint.as_ref();

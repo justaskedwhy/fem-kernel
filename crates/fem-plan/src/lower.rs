@@ -242,6 +242,8 @@ pub struct Forms {
     pub module: Option<ModuleForm>,
     /// The time operators (D-139), each once.
     pub time_operators: Vec<TimeOperator>,
+    /// The degree the user wants every integral to have.
+    pub quadrature_degree: Option<u8>,
 }
 
 /// A use of an operator on the history of a field, ready to be asked.
@@ -999,7 +1001,9 @@ pub fn lower(
     if let ([f], Some(v)) = (fields, free.first()) {
         base.test(v, &f.name);
     }
+    let degree = doc.equations.as_ref().and_then(|e| e.quadrature_degree);
     Some(Forms {
+        quadrature_degree: degree.map(|n| n.clamp(0, 100) as u8),
         symbols: base,
         fields: all.unknowns,
         points: all.points,

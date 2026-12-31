@@ -9,13 +9,33 @@ use fem_pxf::PxfError;
 pub enum MeshError {
     /// A cell lists the same point twice.
     #[error("block {block}, cell {cell}: point {point} appears twice")]
-    DuplicateVertex {
+    RepeatedVertex {
         /// Block number.
         block: usize,
         /// Cell number in the block.
         cell: usize,
         /// The repeated point.
         point: i32,
+    },
+    /// Two cells have the same vertices.
+    #[error("cell {second} is cell {first} once more: both have the vertices at points {points:?}{}", more(*.others))]
+    RepeatedCell {
+        /// Number of the one that comes first, counted through all blocks.
+        first: usize,
+        /// Number of the other one.
+        second: usize,
+        /// The points of its vertices.
+        points: Vec<i32>,
+        /// How many more cells repeat one.
+        others: usize,
+    },
+    /// More than two cells meet at one facet of a mesh that fills its space.
+    #[error("the cells {cells:?} share the {} with the vertices at points {points:?}; at most two cells can", if points.len() == 2 { "edge" } else { "face" })]
+    SharedFacet {
+        /// The cells, counted through all blocks.
+        cells: Vec<i32>,
+        /// The points of its vertices.
+        points: Vec<i32>,
     },
     /// The cell type is not in the registry.
     #[error("cell type `{name}` is not registered{}", hint.as_deref().map(|h| format!(" ({h})")).unwrap_or_default())]
@@ -87,7 +107,9 @@ impl MeshError {
     /// The catalog code.
     pub fn code(&self) -> ErrorCode {
         match self {
-            MeshError::DuplicateVertex { .. } => codes::MESH_DUPLICATE_VERTEX,
+            MeshError::RepeatedVertex { .. } => codes::MESH_REPEATED_VERTEX_IN_CELL,
+            MeshError::RepeatedCell { .. } => codes::MESH_REPEATED_CELL,
+            MeshError::SharedFacet { .. } => codes::MESH_SHARED_FACET,
             MeshError::UnknownCellType { .. } => codes::MESH_UNKNOWN_CELL_TYPE,
             MeshError::RefCellInvalid { .. } => codes::MESH_REFCELL_INVALID,
             MeshError::FacetNotFound { .. } => codes::MESH_FACET_NOT_FOUND,
@@ -139,6 +161,14 @@ pub struct InvertedCell {
 impl InvertedCell {
     /// The cells an error lists; the others are only counted.
     pub const MAX_LISTED: usize = 20;
+}
+
+fn more(others: usize) -> String {
+    match others {
+        0 => String::new(),
+        1 => "; one more cell is repeated".into(),
+        n => format!("; {n} more cells are repeated"),
+    }
 }
 
 fn inverted(cells: &[InvertedCell], count: usize) -> String {

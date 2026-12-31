@@ -61,6 +61,7 @@ impl Polygonal {
             spec: ElementSpec {
                 family: "Lagrange".into(),
                 order,
+                highest_degree: None,
                 cell_type: refcell.name.clone(),
                 value_shape: vec![],
                 dofs_per_entity: [1, 0, 0, 0],

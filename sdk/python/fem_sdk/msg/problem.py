@@ -91,6 +91,7 @@ class Equations(Closed):
 
     define: list[str] | None = _F(default=None, description="\"name = expression\", evaluated in order (D-031)")
     params: dict[str, Any] | None = _F(default=None, description="Module parameters; checked against the module's own schema at plan time")
+    quadrature_degree: Annotated[int, _F(ge=0, le=100)] | None = _F(default=None, description="Every integral of the weak form is exact for polynomials up to this degree. Without it the kernel chooses a degree for each integral, which `fem check` prints. An integral that reads a qp_state field keeps the points of that field")
     timeout: Timeout | None = None
     use: ModuleRef | None = _F(default=None, description="A formulation module, in place of weak_form")
     weak_form: Union[str, dict[str, str]] | None = _F(default=None, description="Weak form; one per field for mixed problems (D-028)")
@@ -180,7 +181,7 @@ class MixedPart(Closed):
     degree: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Degree of the polynomials")
     element: ModuleRef | None = _F(default=None, description="The element module; without one Lagrange, built into the kernel")
     function_space: ModuleRef | None = _F(default=None, description="The module that numbers the unknowns; without one the kernel does it")
-    quadrature: ModuleRef | None = _F(default=None, description="The module for the integration points; without one the kernel does it")
+    quadrature: ModuleRef | None = _F(default=None, description="The module for the integration points; without one the kernel does it. It is for the integrals tested with this field; a term that has two fields, such as a coupling term, takes for both rows the one of their rules that has more points")
     units: str | None = _F(default=None, description="Unit of this part; without it the field's `units`")
 
 
@@ -356,7 +357,7 @@ class Space(Closed):
     element: ModuleRef | None = _F(default=None, description="The element module; without one Lagrange, built into the kernel")
     function_space: ModuleRef | None = _F(default=None, description="The module that numbers the unknowns; without one the kernel does it")
     mixed: list[MixedPart] | None = _F(default=None, description="Sub-spaces of a mixed space, e.g. Taylor-Hood")
-    quadrature: ModuleRef | None = _F(default=None, description="The module for the integration points; without one the kernel does it")
+    quadrature: ModuleRef | None = _F(default=None, description="The module for the integration points; without one the kernel does it. It is for the integrals tested with this field; a term that has two fields, such as a coupling term, takes for both rows the one of their rules that has more points")
 
 
 class SpaceSettings(Closed):

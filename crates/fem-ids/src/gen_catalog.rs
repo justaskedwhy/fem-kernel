@@ -97,8 +97,6 @@ pub mod codes {
     pub const MESH_CELLMAP_MISSING: ErrorCode = ErrorCode("mesh.cellmap_missing");
     /// Mesh fails stage-2 checks
     pub const MESH_CHECK: ErrorCode = ErrorCode("mesh.check");
-    /// Duplicate points
-    pub const MESH_DUPLICATE_VERTEX: ErrorCode = ErrorCode("mesh.duplicate_vertex");
     /// Tagged facet not in the mesh
     pub const MESH_FACET_NOT_FOUND: ErrorCode = ErrorCode("mesh.facet_not_found");
     /// Cell with non-positive measure, with its id and location
@@ -107,6 +105,12 @@ pub mod codes {
     pub const MESH_ORDERING_UNKNOWN: ErrorCode = ErrorCode("mesh.ordering_unknown");
     /// Bad RefCell descriptor
     pub const MESH_REFCELL_INVALID: ErrorCode = ErrorCode("mesh.refcell_invalid");
+    /// Two cells have the same vertices
+    pub const MESH_REPEATED_CELL: ErrorCode = ErrorCode("mesh.repeated_cell");
+    /// A cell has the same point twice
+    pub const MESH_REPEATED_VERTEX_IN_CELL: ErrorCode = ErrorCode("mesh.repeated_vertex_in_cell");
+    /// More than two cells meet at one side
+    pub const MESH_SHARED_FACET: ErrorCode = ErrorCode("mesh.shared_facet");
     /// Coordinates without units
     pub const MESH_UNITS: ErrorCode = ErrorCode("mesh.units");
     /// Cell type not registered
@@ -1086,21 +1090,6 @@ pub const ERRORS: &[CatalogEntry] = &[
         },
     },
     CatalogEntry {
-        code: codes::MESH_DUPLICATE_VERTEX,
-        category: Some(Category::InvalidInput),
-        meaning: "Duplicate points",
-        from: "D-077",
-        level: Level::Error,
-        explain: Explain {
-            causes: &["Parts of a geometry that were meshed one by one and not joined"],
-            fix: "Merge the points: in Gmsh, `Coherence;` in the geometry or `Coherence Mesh;` after meshing.",
-            before: "",
-            after: "",
-            related: &[],
-            details: &[],
-        },
-    },
-    CatalogEntry {
         code: codes::MESH_FACET_NOT_FOUND,
         category: Some(Category::InvalidInput),
         meaning: "Tagged facet not in the mesh",
@@ -1130,7 +1119,7 @@ pub const ERRORS: &[CatalogEntry] = &[
             fix: "Look at the cell and the place the message names. In Gmsh, turn a Curve Loop that goes round clockwise, or, for single cells, optimize the mesh or lower its order; in a mesher module, check the order of the nodes.",
             before: "",
             after: "",
-            related: &["mesh.duplicate_vertex"],
+            related: &["mesh.repeated_vertex_in_cell"],
             details: &[],
         },
     },
@@ -1161,6 +1150,63 @@ pub const ERRORS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &[],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::MESH_REPEATED_CELL,
+        category: Some(Category::InvalidInput),
+        meaning: "Two cells have the same vertices",
+        from: "D-170",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "A part that was meshed twice, or a file that was merged with itself",
+                "Two surfaces or volumes on each other in the geometry",
+                "A mesher module that returns some cells twice",
+            ],
+            fix: "Take the second one out: in the kernel it would count twice in every integral. In Gmsh, look for surfaces on each other and use `Coherence;` before meshing.",
+            before: "",
+            after: "",
+            related: &["mesh.shared_facet"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::MESH_REPEATED_VERTEX_IN_CELL,
+        category: Some(Category::InvalidInput),
+        meaning: "A cell has the same point twice",
+        from: "D-170",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "A cell that lost a side: a triangle whose corners are the points 4, 7 and 7",
+                "A mesher module that numbers the points of a cell wrongly",
+                "Points that were merged with too large a tolerance",
+            ],
+            fix: "Look at the cell the message names. In a mesher module, check the connectivity; for a mesh file, mesh again, and merge points with a smaller tolerance. Parts that touch without sharing their points are something else: the Gmsh reader warns about those.",
+            before: "",
+            after: "",
+            related: &["mesh.inverted_cell", "mesh.repeated_cell"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: codes::MESH_SHARED_FACET,
+        category: Some(Category::InvalidInput),
+        meaning: "More than two cells meet at one side",
+        from: "D-170",
+        level: Level::Error,
+        explain: Explain {
+            causes: &[
+                "Parts of the mesh that lie on each other",
+                "A cell that is there twice, once split in another way",
+                "A mesher module with a wrong connectivity",
+            ],
+            fix: "Look at the cells the message names: in a mesh that fills its space, a side has a cell on each side of it, or one at the boundary.",
+            before: "",
+            after: "",
+            related: &["mesh.repeated_cell"],
             details: &[],
         },
     },

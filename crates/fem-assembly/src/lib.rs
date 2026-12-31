@@ -138,7 +138,7 @@ pub struct Integral<'a> {
     /// Time passed to the kernel.
     pub time: f64,
     /// Quadrature degree; `None` = test order + trial order + highest
-    /// coefficient field order.
+    /// order of a coefficient; `x` counts as one, one above the test order.
     pub degree: Option<u8>,
     /// Where the block sits in a system of several fields.
     pub place: Place,
@@ -178,14 +178,19 @@ impl Integral<'_> {
 
     /// The quadrature degree on one cell block.
     pub fn degree_on(&self, block: usize) -> u8 {
-        let order = |s: &FunctionSpace| s.elements()[block].spec().order;
+        let order = |s: &FunctionSpace| s.elements()[block].spec().degree();
         let test = order(self.test);
         let trial = match self.kernel.needs().out {
             fem_form::OutKind::Matrix => order(self.trial.unwrap_or(self.test)),
             _ => 0,
         };
         let coef = self.coeffs.iter().map(|c| c.order(block, test)).max();
-        self.degree.unwrap_or(test + trial + coef.unwrap_or(0))
+        let x = match self.kernel.needs().geom.x {
+            true => test + 1,
+            false => 0,
+        };
+        self.degree
+            .unwrap_or(test + trial + coef.unwrap_or(0).max(x))
     }
 
     /// The rule on a cell: under its own name, else that of its shape.

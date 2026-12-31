@@ -21,7 +21,12 @@
     "order": {
       "type": "integer",
       "minimum": 0,
-      "description": "Polynomials up to this order are in the element"
+      "description": "Polynomials up to this order are in the element; the order that was asked for"
+    },
+    "highest_degree": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The degree of the highest polynomial in the element, when it is above order: 3 for linear functions with a cubic bubble. The kernel chooses the quadrature by it; without it, by order"
     },
     "cell_type": {
       "type": "string",

@@ -250,9 +250,11 @@ struct ElementSpecMeta {
     ElementSpecMetaDofsPerEntity dofs_per_entity{};
     /// A name, such as Lagrange
     std::string family{};
+    /// The degree of the highest polynomial in the element, when it is above order: 3 for linear functions with a cubic bubble. The kernel chooses the quadrature by it; without it, by order
+    std::optional<std::int64_t> highest_degree{};
     /// How the functions go from the reference cell to the real one. identity: the values stay
     std::optional<std::string> mapping{};
-    /// Polynomials up to this order are in the element
+    /// Polynomials up to this order are in the element; the order that was asked for
     std::int64_t order{};
     /// [] for a scalar element, [2] for one whose functions are vectors in 2D
     std::vector<std::int64_t> value_shape{};

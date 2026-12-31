@@ -176,7 +176,7 @@ Function space of a field.
 |---|---|---|---|
 | `element` | [ModuleRef](#moduleref) | | The element module; without one Lagrange, built into the kernel |
 | `degree` | whole number | `1` | Degree of the polynomials: 1 to 4 for the built-in Lagrange element, 0 or more for others; a qp_state field without one takes twice the highest degree of the unknowns |
-| `quadrature` | [ModuleRef](#moduleref) | | The module for the integration points; without one the kernel does it |
+| `quadrature` | [ModuleRef](#moduleref) | | The module for the integration points; without one the kernel does it. It is for the integrals tested with this field; a term that has two fields, such as a coupling term, takes for both rows the one of their rules that has more points |
 | `function_space` | [ModuleRef](#moduleref) | | The module that numbers the unknowns; without one the kernel does it |
 | `components` | whole number or `"vector"`, `"scalar"` | `"scalar"` | Number of components, or "scalar" or "vector" (one per axis) |
 | `mixed` | list of [MixedPart](#mixedpart) | | Sub-spaces of a mixed space, e.g. Taylor-Hood |
@@ -189,7 +189,7 @@ One part of a mixed space: the space and unit of one unknown.
 |---|---|---|---|
 | `element` | [ModuleRef](#moduleref) | | The element module; without one Lagrange, built into the kernel |
 | `degree` | whole number | `1` | Degree of the polynomials |
-| `quadrature` | [ModuleRef](#moduleref) | | The module for the integration points; without one the kernel does it |
+| `quadrature` | [ModuleRef](#moduleref) | | The module for the integration points; without one the kernel does it. It is for the integrals tested with this field; a term that has two fields, such as a coupling term, takes for both rows the one of their rules that has more points |
 | `function_space` | [ModuleRef](#moduleref) | | The module that numbers the unknowns; without one the kernel does it |
 | `components` | whole number or `"vector"`, `"scalar"` | `"scalar"` | Number of components, or "scalar" or "vector" (one per axis) |
 | `units` | text | | Unit of this part; without it the field's `units` |
@@ -392,6 +392,7 @@ What is solved: a weak form, or a formulation module in its place (`use`).
 | `use` | [ModuleRef](#moduleref) | A formulation module, in place of weak_form |
 | `timeout` | [Timeout](#timeout) |  |
 | `params` | table | Module parameters; checked against the module's own schema at plan time |
+| `quadrature_degree` | whole number | Every integral of the weak form is exact for polynomials up to this degree. Without it the kernel chooses a degree for each integral, which `fem check` prints. An integral that reads a qp_state field keeps the points of that field |
 | `define` | list of text | "name = expression", evaluated in order |
 
 ## Span

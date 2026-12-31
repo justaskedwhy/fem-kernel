@@ -114,11 +114,13 @@ A code without a category takes the one of the error that caused it.
 | `mesh.array` | `invalid_input` | Mesh array invalid | In the mesher: compare the arrays with the Mesh type in `fem schema pxf`. |
 | `mesh.cellmap_missing` | `invalid_output` | Refining or coarsening transform returned no CellMap | In the module: return the output cell_map. |
 | `mesh.check` | `invalid_input` | Mesh fails stage-2 checks | Mend the mesh in the program that made it. In a mesher module, `fem conform` finds this. |
-| `mesh.duplicate_vertex` | `invalid_input` | Duplicate points | Merge the points: in Gmsh, `Coherence;` in the geometry or `Coherence Mesh;` after meshing. |
 | `mesh.facet_not_found` | `invalid_input` | Tagged facet not in the mesh | Mesh volume and boundary in one go, so that they share their nodes. |
 | `mesh.inverted_cell` | `invalid_input` | Cell with non-positive measure, with its id and location | Look at the cell and the place the message names. In Gmsh, turn a Curve Loop that goes round clockwise, or, for single cells, optimize the mesh or lower its order; in a mesher module, check the order of the nodes. |
 | `mesh.ordering_unknown` | `unsupported` | Node ordering without a converter | Give the mesh in the order pxf-1, vtk or gmsh. |
 | `mesh.refcell_invalid` | `invalid_input` | Bad RefCell descriptor | In the module: correct [[provides.cell_type]] as the message says. |
+| `mesh.repeated_cell` | `invalid_input` | Two cells have the same vertices | Take the second one out: in the kernel it would count twice in every integral. In Gmsh, look for surfaces on each other and use `Coherence;` before meshing. |
+| `mesh.repeated_vertex_in_cell` | `invalid_input` | A cell has the same point twice | Look at the cell the message names. In a mesher module, check the connectivity; for a mesh file, mesh again, and merge points with a smaller tolerance. Parts that touch without sharing their points are something else: the Gmsh reader warns about those. |
+| `mesh.shared_facet` | `invalid_input` | More than two cells meet at one side | Look at the cells the message names: in a mesh that fills its space, a side has a cell on each side of it, or one at the boundary. |
 | `mesh.units` | `invalid_input` | Coordinates without units | Say it in [geometry]: `fem modules show` of the mesher names the key, such as `unit` of fem.ref.gmsh. |
 | `mesh.unknown_cell_type` | `invalid_input` | Cell type not registered | Use tri, quad, tet, hex, wedge or pyramid cells, or register the cell with a module in [[cell_type]]. |
 

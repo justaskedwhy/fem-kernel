@@ -121,3 +121,28 @@ pub(crate) fn signed_volume(rc: &RefCell, p: &[[f64; 3]]) -> f64 {
         _ => p[1][0] - p[0][0],
     }
 }
+
+/// The length or the area between the vertices of a point (0), a line or a
+/// polygon, wherever it lies; those of a quad in tensor order when `tensor`.
+pub fn flat_size(p: &[[f64; 3]], tensor: bool) -> f64 {
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let len = |v: [f64; 3]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    match p {
+        [] | [_] => 0.0,
+        [a, b] => len(sub(*b, *a)),
+        _ => {
+            let mut p = p.to_vec();
+            if tensor && p.len() == 4 {
+                p.swap(2, 3);
+            }
+            let mut n = [0.0; 3];
+            for w in p[1..].windows(2) {
+                let (u, v) = (sub(w[0], p[0]), sub(w[1], p[0]));
+                n[0] += u[1] * v[2] - u[2] * v[1];
+                n[1] += u[2] * v[0] - u[0] * v[2];
+                n[2] += u[0] * v[1] - u[1] * v[0];
+            }
+            len(n) / 2.0
+        }
+    }
+}

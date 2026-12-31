@@ -348,3 +348,231 @@ fn max_says_which_number_of_a_vector() {
         &["u is a scalar: write max.u"],
     );
 }
+
+/// `du/dt = 1` with `u = 0` at the start, in time units of any size.
+fn ramp(start: &str, end: &str, dt0: &str) -> String {
+    let time = format!("[time]\nstart = {start}\nend = {end}\ndt0 = {dt0}\n");
+    let form = with(
+        SQUARE,
+        "inner(grad(u), grad(v))*dx = f*v*dx",
+        "dt(u)*v*dx = f*v*dx",
+    );
+    let form = with(
+        &form,
+        "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n",
+        "",
+    );
+    let integrator = "[time_integrator]\nuse = \"fem.ref.bdf@^1\"\nparams = { order = 1 }\n[initial.u]\nvalue = 0\n";
+    format!("{form}{time}{integrator}")
+}
+
+#[test]
+fn a_very_short_run_makes_all_its_steps() {
+    let p = Project::new();
+    let r = p.run("short", &ramp("0", "1e-12", "1e-13"));
+    assert_eq!(r["steps"], 10, "{r:#}");
+    // Late times are rounded; the steps still end on the end.
+    let r = p.run("late", &ramp("1e6", "1000000.001", "1e-4"));
+    assert_eq!(r["steps"], 10, "{r:#}");
+    wrong(
+        &p,
+        &ramp("1e6", "1000000.0000000001", "1e-4"),
+        &["the problem would make no step", "count the time from 0"],
+    );
+    wrong(
+        &p,
+        &ramp("0", "1", "1e-13"),
+        &["dt0 = 0.0000000000001 is too small", "one and the same"],
+    );
+}
+
+#[test]
+fn small_values_at_the_start_are_compared_too() {
+    let p = Project::new();
+    let of = |initial: &str, bc: &str| {
+        let t = ramp("0", "1", "0.5");
+        let t = with(
+            &t,
+            "[initial.u]\nvalue = 0",
+            &format!("[initial.u]\nvalue = {initial}"),
+        );
+        format!("{t}[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = {bc}\n")
+    };
+    let at = |x: &str| format!("{{ expr = \"{x}\" }}");
+    wrong(&p, &of("5e-10", "-3e-10"), &["but [initial] says"]);
+    let s = p.refused("nano", &of(&at("1e-9*(1 + x)"), &at("2e-9*(1 + y)")));
+    has(&s, &["does not match the boundary value"]);
+    // Rounding is no difference: sin(pi) is 1e-16.
+    let t = with(
+        &of(&at("sin(pi*x)"), "0"),
+        "on = \"left\"",
+        "on = \"right\"",
+    );
+    said(&p, "round", &t);
+}
+
+/// A plate 2 wide and 1 high, two squares of two triangles each on the
+/// surfaces 1 and 2, with the sides `left` and `right` in the groups given
+/// for them, at the height `z`.
+fn plate(left: i32, right: i32, second: bool, z: f64) -> String {
+    let two = if second { "1 3" } else { "0" };
+    let cells = match second {
+        true => "2 2 2 2\n5 2 3 6\n6 2 6 5\n",
+        false => "",
+    };
+    let (blocks, n) = if second { (4, 6) } else { (3, 4) };
+    format!(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n\
+         $PhysicalNames\n3\n1 1 \"left\"\n1 2 \"right\"\n2 3 \"plate\"\n$EndPhysicalNames\n\
+         $Entities\n0 2 2 0\n1 0 0 {z} 0 1 {z} 1 {left} 0\n2 2 0 {z} 2 1 {z} 1 {right} 0\n\
+         1 0 0 {z} 1 1 {z} 1 3 0\n2 1 0 {z} 2 1 {z} {two} 0\n$EndEntities\n\
+         $Nodes\n1 6 1 6\n2 1 0 6\n1\n2\n3\n4\n5\n6\n0 0 {z}\n1 0 {z}\n2 0 {z}\n0 1 {z}\n1 1 {z}\n2 1 {z}\n$EndNodes\n\
+         $Elements\n{blocks} {n} 1 {n}\n1 1 1 1\n1 1 4\n1 2 1 1\n2 3 6\n2 1 2 2\n3 1 2 5\n4 1 5 4\n{cells}$EndElements\n"
+    )
+}
+
+/// The problem of [`SQUARE`] on a mesh file.
+fn on_file(name: &str) -> String {
+    let p = with(
+        SQUARE,
+        "shape = \"square\"",
+        &format!("files = [\"{name}\"]"),
+    );
+    with(
+        &p,
+        "use = \"fem.ref.box_mesher@^1\"\nparams = { cells = 2 }",
+        "use = \"fem.ref.gmsh@^1\"",
+    )
+}
+
+#[test]
+fn a_line_for_each_tag() {
+    let p = Project::new();
+    let flux = with(SQUARE, "f*v*dx'", "f*v*dx + f*v*ds(\"right\")'");
+    let o = p.check(&flux);
+    has(
+        &text(&o),
+        &["left: 2 facets, length 1\n", "right: 2 facets, length 1\n"],
+    );
+    let s = said(&p, "tags", &flux);
+    has(
+        &s,
+        &["left: 2 facets, length 1\n", "right: 2 facets, length 1\n"],
+    );
+    assert!(!s.contains("top:"), "{s}");
+
+    file(&p, "plate.msh", &plate(1, 2, true, 0.0));
+    let t = with(
+        &on_file("plate.msh"),
+        "f*v*dx'",
+        "f*v*dx(\"plate\") + f*v*ds(\"right\")'",
+    );
+    let s = text(&p.check(&t));
+    has(&s, &["plate: 4 cells\n", "left: 1 facet, length 1\n"]);
+    let s = said(&p, "file", &t);
+    has(
+        &s,
+        &["plate: 4 cells, area 2\n", "left: 1 facet, length 1\n"],
+    );
+}
+
+#[test]
+fn a_name_means_all_its_groups() {
+    let p = Project::new();
+    let one = with(&plate(1, 2, true, 0.0), "\"right\"", "\"left\"");
+    file(&p, "two.msh", &one);
+    let r = p.run(
+        "both",
+        &format!(
+            "{}{}",
+            on_file("two.msh"),
+            probe("[[0.0, 0.5], [2.0, 0.5]]")
+        ),
+    );
+    let ends = [scalar(&r, "u[0]"), scalar(&r, "u[1]")];
+    assert!(ends.iter().all(|u| u.abs() < 1e-12), "{ends:?}");
+    let s = text(&p.check(&on_file("two.msh")));
+    has(&s, &["left: 2 facets, length 2\n"]);
+}
+
+#[test]
+fn a_reversed_curve_keeps_its_group() {
+    let p = Project::new();
+    file(&p, "back.msh", &plate(-1, 2, true, 0.0));
+    said(&p, "back", &on_file("back.msh"));
+}
+
+#[test]
+fn a_mesh_of_cells_that_repeat_is_refused() {
+    let p = Project::new();
+    let m = plate(1, 2, true, 0.0);
+    let m = with(&m, "\n4 6 1 6\n", "\n4 7 1 7\n");
+    let m = with(&m, "2 2 2 2\n", "2 2 2 3\n7 5 1 2\n");
+    file(&p, "twice.msh", &m);
+    let s = p.refused("twice", &on_file("twice.msh"));
+    has(&s, &["mesh.repeated_cell", "cell 2 is cell 0 once more"]);
+    // Three cells at one side.
+    let m = with(&m, "7 5 1 2\n", "7 1 2 6\n");
+    file(&p, "three.msh", &m);
+    let s = p.refused("three", &on_file("three.msh"));
+    has(&s, &["mesh.shared_facet", "at most two cells can"]);
+}
+
+#[test]
+fn a_part_that_gmsh_left_out_is_named() {
+    let p = Project::new();
+    file(&p, "half.msh", &plate(1, 2, false, 0.0));
+    let mut m = plate(1, 2, false, 0.0);
+    // The right side belongs to the half that is not there.
+    m = with(&m, "3 4 1 4\n", "2 3 1 3\n");
+    m = with(&m, "1 2 1 1\n2 3 6\n", "");
+    file(&p, "half.msh", &m);
+    let s = said(&p, "half", &on_file("half.msh"));
+    has(
+        &s,
+        &[
+            "module: fem.ref.gmsh",
+            "surface 2 is in no physical group and has no cells",
+        ],
+    );
+}
+
+#[test]
+fn a_flat_mesh_is_a_mesh_in_the_plane() {
+    let p = Project::new();
+    file(&p, "zero.msh", &plate(1, 2, true, 1e-17));
+    let points = probe("[[2.0, 0.5]]");
+    let s = said(&p, "zero", &format!("{}{points}", on_file("zero.msh")));
+    assert!(!s.contains("all points have"), "{s}");
+    file(&p, "high.msh", &plate(1, 2, true, 1.0));
+    let s = said(&p, "high", &on_file("high.msh"));
+    has(
+        &s,
+        &["module: fem.ref.gmsh", "all points have z = 1"],
+    );
+}
+
+#[test]
+fn the_quadrature_degree_is_said_and_can_be_set() {
+    let p = Project::new();
+    let of = |t: &str| text(&p.check(t));
+    has(&of(SQUARE), &["quadrature of dx for u: degree 2\n"]);
+    let load = with(SQUARE, "f = 1", "f = { expr = \"exp(x)\" }");
+    has(&of(&load), &["quadrature of dx for u: degree 3\n"]);
+    // `x` in the form counts like the same factor as a coefficient.
+    let e = with(SQUARE, "f = 1", "f = 1\ne = [1, 0]");
+    let inside = with(&e, "f*v*dx'", "exp(3*dot(x, e))*v*dx'");
+    let beside = with(SQUARE, "f = 1", "f = { expr = \"exp(3*x)\" }");
+    let at = probe("[[1.0, 0.5]]");
+    let u = |name: &str, t: &str| scalar(&p.run(name, &format!("{t}{at}")), "u[0]");
+    let (a, b) = (u("inside", &inside), u("beside", &beside));
+    assert!((a - b).abs() < 1e-12 * b, "{a} {b}");
+    let set = with(
+        &beside,
+        "[equations]",
+        "[equations]\nquadrature_degree = 12",
+    );
+    has(&of(&set), &["quadrature of dx for u: degree 12\n"]);
+    let c = u("set", &set);
+    assert!((c - b).abs() > 1e-6 * b, "{c} {b}");
+}

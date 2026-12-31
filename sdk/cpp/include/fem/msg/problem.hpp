@@ -164,7 +164,7 @@ struct MixedPart {
     std::optional<ModuleRef> element{};
     /// The module that numbers the unknowns; without one the kernel does it
     std::optional<ModuleRef> function_space{};
-    /// The module for the integration points; without one the kernel does it
+    /// The module for the integration points; without one the kernel does it. It is for the integrals tested with this field; a term that has two fields, such as a coupling term, takes for both rows the one of their rules that has more points
     std::optional<ModuleRef> quadrature{};
     /// Unit of this part; without it the field's `units`
     std::optional<std::string> units{};
@@ -401,7 +401,7 @@ struct Space {
     std::optional<ModuleRef> function_space{};
     /// Sub-spaces of a mixed space, e.g. Taylor-Hood
     std::optional<std::vector<MixedPart>> mixed{};
-    /// The module for the integration points; without one the kernel does it
+    /// The module for the integration points; without one the kernel does it. It is for the integrals tested with this field; a term that has two fields, such as a coupling term, takes for both rows the one of their rules that has more points
     std::optional<ModuleRef> quadrature{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -461,6 +461,8 @@ struct Equations {
     std::optional<std::vector<std::string>> define{};
     /// Module parameters; checked against the module's own schema at plan time
     std::optional<std::map<std::string, json>> params{};
+    /// Every integral of the weak form is exact for polynomials up to this degree. Without it the kernel chooses a degree for each integral, which `fem check` prints. An integral that reads a qp_state field keeps the points of that field
+    std::optional<std::int64_t> quadrature_degree{};
     std::optional<Timeout> timeout{};
     /// A formulation module, in place of weak_form
     std::optional<ModuleRef> use{};

@@ -503,10 +503,11 @@ Timeout parse_Timeout(const json& j, const std::string& at) {
 }
 
 Equations Equations::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"define", "params", "timeout", "use", "weak_form"}, true);
+    const Fields f(j, at, {"define", "params", "quadrature_degree", "timeout", "use", "weak_form"}, true);
     Equations o;
     f.maybe("define", o.define, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_text(j, at); }); });
     f.maybe("params", o.params, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_any(j, at); }); });
+    f.maybe("quadrature_degree", o.quadrature_degree, [](const json& j, const std::string& at) { return get_int(j, at, 0, 100); });
     f.maybe("timeout", o.timeout, [](const json& j, const std::string& at) { return parse_Timeout(j, at); });
     f.maybe("use", o.use, [](const json& j, const std::string& at) { return parse_ModuleRef(j, at); });
     f.maybe("weak_form", o.weak_form, [](const json& j, const std::string& at) { return get_union<std::variant<std::string, std::map<std::string, std::string>>>(j, at, [](const json& j, const std::string& at) { return get_text(j, at); }, [](const json& j, const std::string& at) { return get_map(j, at, nullptr, [](const json& j, const std::string& at) { return get_text(j, at); }); }); });
@@ -517,6 +518,7 @@ json Equations::to_json() const {
     json o = json::object();
     put(o, "define", define);
     put(o, "params", params);
+    put(o, "quadrature_degree", quadrature_degree);
     put(o, "timeout", timeout);
     put(o, "use", use);
     put(o, "weak_form", weak_form);

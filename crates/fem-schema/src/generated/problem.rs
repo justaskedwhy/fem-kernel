@@ -567,6 +567,13 @@ pub struct Equations {
     #[doc = "Module parameters; checked against the module's own schema at plan time"]
     #[serde(default, skip_serializing_if = "::serde_json::Map::is_empty")]
     pub params: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+    #[doc = "Every integral of the weak form is exact for polynomials up to this degree. Without it the kernel chooses a degree for each integral, which `fem check` prints. An integral that reads a qp_state field keeps the points of that field"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub quadrature_degree: ::std::option::Option<i64>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -1478,7 +1485,7 @@ pub struct MixedPart {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub function_space: ::std::option::Option<ModuleRef>,
-    #[doc = "The module for the integration points; without one the kernel does it"]
+    #[doc = "The module for the integration points; without one the kernel does it. It is for the integrals tested with this field; a term that has two fields, such as a coupling term, takes for both rows the one of their rules that has more points"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -2607,7 +2614,7 @@ pub struct Space {
     #[doc = "Sub-spaces of a mixed space, e.g. Taylor-Hood"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub mixed: ::std::vec::Vec<MixedPart>,
-    #[doc = "The module for the integration points; without one the kernel does it"]
+    #[doc = "The module for the integration points; without one the kernel does it. It is for the integrals tested with this field; a term that has two fields, such as a coupling term, takes for both rows the one of their rules that has more points"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",

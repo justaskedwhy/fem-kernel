@@ -46,6 +46,8 @@ pub struct ElementSpec {
     pub family: String,
     /// Polynomial order.
     pub order: u8,
+    /// The degree of its highest polynomial, when that is above `order`.
+    pub highest_degree: Option<u8>,
     /// Reference cell name, e.g. `"hex"`.
     pub cell_type: String,
     /// Shape of one value: `[]` scalar, `[3]` vector.
@@ -59,9 +61,14 @@ pub struct ElementSpec {
 }
 
 impl ElementSpec {
+    /// The degree it counts with in an integral.
+    pub fn degree(&self) -> u8 {
+        self.highest_degree.unwrap_or(0).max(self.order)
+    }
+
     /// The `ElementSpec/1.0` meta.
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut out = json!({
             "family": self.family,
             "order": self.order,
             "cell_type": self.cell_type,
@@ -74,7 +81,11 @@ impl ElementSpec {
             },
             "continuity": self.continuity,
             "mapping": self.mapping.as_str(),
-        })
+        });
+        if let Some(n) = self.highest_degree {
+            out["highest_degree"] = json!(n);
+        }
+        out
     }
 }
 

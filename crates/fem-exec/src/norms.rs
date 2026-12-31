@@ -155,7 +155,7 @@ pub fn errors(
     let order = space
         .elements()
         .iter()
-        .map(|e| e.spec().order)
+        .map(|e| e.spec().degree())
         .max()
         .unwrap_or(1);
     let grads: Vec<Val> = exact
@@ -277,7 +277,7 @@ pub fn range(
         found: Mutex::new(NONE),
     };
     let plan = AssemblyPlan::new(ctx, space, MeasureKind::Dx, &[], None, 0).map_err(bad)?;
-    let order = space.elements().iter().map(|e| e.spec().order).max();
+    let order = space.elements().iter().map(|e| e.spec().degree()).max();
     let integral = Integral {
         kernel: &kernel,
         compiled: &[],

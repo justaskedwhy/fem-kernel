@@ -1268,7 +1268,9 @@ Run FakeKernel::integrate(double t_end, double dt0, const Values& u0, const Valu
     if (s.rhs) meta["force"] = {{"nonlinear", static_cast<bool>(s.jacobian)}};
     call("init", {{"t0", t0}, {"t_end", t_end}, {"system", TimeSystem::with_meta(meta)}});
 
-    const double tol = 1e-12 * std::max(1.0, std::abs(t_end - t0));
+    // As in the kernel: times closer than this are the same time.
+    const double tol = 1e-12 * std::abs(t_end - t0)
+        + 4 * std::numeric_limits<double>::epsilon() * std::max(std::abs(t0), std::abs(t_end));
     std::sort(outputs.begin(), outputs.end());
     Run run;
     run.t = {t0};

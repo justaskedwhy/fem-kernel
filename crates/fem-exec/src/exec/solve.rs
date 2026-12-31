@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 
 use fem_host::{CallOutput, InstanceId, TimeStep};
 use fem_ids::ObjectId;
-use fem_plan::resolve::INITIAL;
+use fem_plan::resolve::{INITIAL, time_tolerance};
 use fem_store::{StateSet, StepStage};
 
 use super::*;
@@ -203,7 +203,20 @@ impl Run {
             (Some(StartValues::Values(v)), _) => Some(v[dof % v.len()].at(x, t0)),
             (_, dofs) => dofs.as_ref().map(|v| v[dof]),
         };
-        match sys.conditions.mismatch(&at, t0)? {
+        // What a difference is measured with: the largest value there is.
+        let x = sys.mesh.points().to_vec::<f64>().map_err(pxf_err)?;
+        let mut x: Vec<[f64; 3]> = x.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+        // One inside too, for a mesh with all its points on the boundary.
+        let n = x.len().max(1) as f64;
+        x.push([0, 1, 2].map(|k| x.iter().map(|p| p[k]).sum::<f64>() / n));
+        let size = |f: usize| match &given[f] {
+            (Some(StartValues::Values(v)), _) => {
+                let at = |x: &[f64; 3]| v.iter().map(|v| v.at(x, t0).abs()).fold(0.0, f64::max);
+                x.iter().map(at).fold(0.0, f64::max)
+            }
+            (_, dofs) => dofs.iter().flatten().fold(0.0, |m: f64, v| m.max(v.abs())),
+        };
+        match sys.conditions.mismatch(&at, &size, t0)? {
             None => Ok(()),
             Some((i, x, a, b)) => Err(ErrorObject::new(
                 codes::PLAN_INITIAL_CONDITIONS,
@@ -633,7 +646,7 @@ impl Run {
             next_out: s.next_out,
             last_checkpoint: (s.t, self.steps),
             checkpoints: vec![],
-            tol: 1e-12 * (times.end - times.start).abs().max(1.0),
+            tol: time_tolerance(times.start, times.end),
             rejects: 0,
             integrator: None,
             step: None,

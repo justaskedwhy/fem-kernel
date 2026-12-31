@@ -13,10 +13,12 @@ pub struct Msh {
     pub groups: BTreeMap<(i32, i32), Vec<i32>>,
     /// Node numbers and coordinates, in file order.
     pub nodes: Vec<(u64, [f64; 3])>,
-    /// Their number.
+    /// The number of nodes.
     pub num_nodes: usize,
     /// Elements, block by block.
     pub blocks: Vec<Elements>,
+    /// All entities, by (dimension, number).
+    pub entities: Vec<(i32, i32)>,
     /// The highest dimension the model has entities of.
     pub top: i32,
 }
@@ -26,7 +28,7 @@ pub struct Msh {
 pub enum Need {
     /// How many nodes and elements there are.
     Counts,
-    /// The nodes too, without the elements'.
+    /// The nodes too, and of the elements those of the facets.
     Nodes,
     /// Everything.
     All,
@@ -248,7 +250,11 @@ pub fn parse(
                         for _ in 0..if dim == 0 { 3 } else { 6 } {
                             r.real()?;
                         }
-                        let groups = r.ints()?;
+                        // A curve that is in a group the other way round
+                        // has the group's number with a minus sign.
+                        let mut groups: Vec<i32> = r.ints()?.iter().map(|g| g.abs()).collect();
+                        groups.dedup();
+                        out.entities.push((dim as i32, tag));
                         if dim > 0 {
                             r.ints()?;
                         }
@@ -298,7 +304,11 @@ pub fn parse(
                     let (dim, entity, ty) = (r.int()?, r.int()?, r.int()?);
                     let k = nodes_of(ty).ok_or_else(|| not_read(ty))?;
                     let n = r.count(2 * (k + 1))?;
-                    let read = if need == Need::All { n } else { 0 };
+                    let read = match need {
+                        Need::All => n,
+                        Need::Nodes if dim < out.top => n,
+                        _ => 0,
+                    };
                     if read < n {
                         r.pass(n, 8 * n * (k + 1))?;
                     }

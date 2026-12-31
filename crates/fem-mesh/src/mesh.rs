@@ -483,15 +483,20 @@ impl Mesh {
         })
     }
 
-    /// The id of a tag of cells or of facets, by its name or its number.
-    /// The same name may stand for cells and for facets.
-    pub fn tag_of(&self, name: &str, cells: bool) -> Option<i32> {
+    /// The ids of a tag of cells or of facets, by its name or its number:
+    /// all that have this name. The same name may stand for cells and for
+    /// facets.
+    pub fn tags_of(&self, name: &str, cells: bool) -> Vec<i32> {
         let used = &self.used_tags()[usize::from(!cells)];
         let ids = self.tag_names(cells).iter();
         let ids = ids.filter(|(_, n)| *n == name);
         let ids: Vec<i32> = ids.map(|(i, _)| *i).collect();
-        let right = ids.iter().find(|i| used.contains(i));
-        right.or(ids.first()).copied().or_else(|| name.parse().ok())
+        let right: Vec<i32> = ids.iter().filter(|i| used.contains(i)).copied().collect();
+        match (right.is_empty(), ids.first()) {
+            (false, _) => right,
+            (true, Some(i)) => vec![*i],
+            (true, None) => name.parse().into_iter().collect(),
+        }
     }
 
     /// The partition array, kept for v2.
@@ -573,7 +578,7 @@ impl Mesh {
                 let mut s = row.clone();
                 s.sort_unstable();
                 if let Some(w) = s.windows(2).find(|w| w[0] == w[1]) {
-                    return Err(MeshError::DuplicateVertex {
+                    return Err(MeshError::RepeatedVertex {
                         block: b,
                         cell: c,
                         point: w[0],
@@ -581,6 +586,7 @@ impl Mesh {
                 }
             }
         }
+        self.check_repeated()?;
         // Inverted cells: only where the cell fills its space (dim == gdim).
         let (mut err, mut cells, mut count) = (None, Vec::new(), 0);
         self.for_each_cell(|b, c, v| {
@@ -642,6 +648,95 @@ impl Mesh {
             None if count > 0 => Err(MeshError::InvertedCells { cells, count }),
             None => Ok(()),
         }
+    }
+
+    /// No two cells have the same vertices.
+    fn check_repeated(&self) -> Result<()> {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        let hash = BuildHasherDefault::<DefaultHasher>::default();
+        let mut all: Vec<(u64, u32)> = Vec::with_capacity(self.num_cells());
+        let mut key = Vec::new();
+        self.for_each_cell(|_, _, v| {
+            key.clear();
+            key.extend_from_slice(v);
+            key.sort_unstable();
+            all.push((hash.hash_one(&key), all.len() as u32));
+        })?;
+        all.sort_unstable();
+        // Those with one hash, by their vertices.
+        let same = |w: &[(u64, u32)]| w[0].0 == w[1].0;
+        let maybe: BTreeSet<u32> = (all.windows(2).filter(|w| same(w)))
+            .flat_map(|w| [w[0].1, w[1].1])
+            .collect();
+        if maybe.is_empty() {
+            return Ok(());
+        }
+        let mut seen: BTreeMap<Vec<i32>, usize> = BTreeMap::new();
+        let (mut found, mut others, mut at) = (None, 0, 0);
+        self.for_each_cell(|_, _, v| {
+            if maybe.contains(&(at as u32)) {
+                let mut key = v.to_vec();
+                key.sort_unstable();
+                match (seen.get(&key), &found) {
+                    (Some(first), None) => found = Some((*first, at, v.to_vec())),
+                    (Some(_), Some(_)) => others += 1,
+                    (None, _) => _ = seen.insert(key, at),
+                }
+            }
+            at += 1;
+        })?;
+        match found {
+            None => Ok(()),
+            Some((first, second, points)) => Err(MeshError::RepeatedCell {
+                first,
+                second,
+                points,
+                others,
+            }),
+        }
+    }
+
+    /// How many facets, or cells, each tag has, and their length, area or
+    /// volume, measured between the vertices; points have the size 0.
+    pub fn tag_sizes(&self, cells: bool) -> Result<BTreeMap<i32, (usize, f64)>> {
+        let mut out: BTreeMap<i32, (usize, f64)> = BTreeMap::new();
+        let r = self.points.read()?;
+        let x = r.as_slice::<f64>()?;
+        let pt = |i: i32| [0, 1, 2].map(|k| x[i as usize * 3 + k]);
+        let mut add = |t: i32, size: f64| {
+            let e = out.entry(t).or_default();
+            *e = (e.0 + 1, e.1 + size);
+        };
+        if !cells {
+            for f in &self.facets {
+                let Some(tags) = &f.tags else { continue };
+                let layout = f.refcell.layout(f.order).expect("resolved");
+                let (rt, rc) = (tags.read()?, f.conn.read()?);
+                let rows = rc.as_slice::<i32>()?.chunks_exact(f.conn.shape()[1].max(1));
+                for (t, row) in rt.as_slice::<i32>()?.iter().zip(rows) {
+                    let v = layout.vertex_nodes.iter().map(|&n| pt(row[n as usize]));
+                    add(*t, crate::geometry::flat_size(&v.collect::<Vec<_>>(), true));
+                }
+            }
+            return Ok(out);
+        }
+        let tags = self.blocks.iter().map(|b| match b.tags() {
+            Some(t) => t.to_vec::<i32>().map_err(MeshError::from),
+            None => Ok(Vec::new()),
+        });
+        let tags = tags.collect::<Result<Vec<_>>>()?;
+        self.for_each_cell(|b, c, v| {
+            let Some(t) = tags[b].get(c) else { return };
+            let p: Vec<[f64; 3]> = v.iter().map(|&i| pt(i)).collect();
+            let block = &self.blocks[b];
+            let size = match (block.poly_faces(), block.refcell()) {
+                (Some(f), _) => crate::poly::volume(&p, f.local(c, 2)),
+                (None, Some(r)) if r.dim == 3 => crate::geometry::signed_volume(r, &p),
+                (None, r) => crate::geometry::flat_size(&p, r.is_some()),
+            };
+            add(*t, size.abs());
+        })?;
+        Ok(out)
     }
 
     fn for_each_block_poly(&self, b: usize, mut f: impl FnMut(&[i32])) -> Result<()> {

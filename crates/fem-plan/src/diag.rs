@@ -119,6 +119,10 @@ pub struct Diags {
     pub allow: Vec<String>,
     /// The aliases messages about units use (D-067).
     pub units: UnitTable,
+    /// What the tags that the problem uses are in the mesh, a line each.
+    pub tags: Vec<String>,
+    /// The quadrature degree of each integral, a line each.
+    pub degrees: Vec<String>,
 }
 
 impl Diags {
@@ -126,6 +130,8 @@ impl Diags {
     pub fn new(sources: Sources) -> Diags {
         Diags {
             list: Diagnostics::default(),
+            tags: Vec::new(),
+            degrees: Vec::new(),
             sources,
             allow: vec![],
             units: UnitTable::default(),

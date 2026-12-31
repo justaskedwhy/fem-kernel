@@ -324,7 +324,7 @@ impl Run {
             &mut self.d,
         );
         if let Some(f) = &forms {
-            facts.regions(&self.problem.doc, &self.pipe, f, &mut self.d);
+            facts.regions(&self.problem.doc, &self.pipe, (f, &self.ucx), &mut self.d);
         }
         facts.points(&self.pipe, &self.ucx, &mut self.d);
         let fields = self.forms.fields.len();

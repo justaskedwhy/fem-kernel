@@ -124,8 +124,6 @@ inline constexpr Code array{"mesh.array", Category::invalid_input};
 inline constexpr Code cellmap_missing{"mesh.cellmap_missing", Category::invalid_output};
 /// Mesh fails stage-2 checks
 inline constexpr Code check{"mesh.check", Category::invalid_input};
-/// Duplicate points
-inline constexpr Code duplicate_vertex{"mesh.duplicate_vertex", Category::invalid_input};
 /// Tagged facet not in the mesh
 inline constexpr Code facet_not_found{"mesh.facet_not_found", Category::invalid_input};
 /// Cell with non-positive measure, with its id and location
@@ -134,6 +132,12 @@ inline constexpr Code inverted_cell{"mesh.inverted_cell", Category::invalid_inpu
 inline constexpr Code ordering_unknown{"mesh.ordering_unknown", Category::unsupported};
 /// Bad RefCell descriptor
 inline constexpr Code refcell_invalid{"mesh.refcell_invalid", Category::invalid_input};
+/// Two cells have the same vertices
+inline constexpr Code repeated_cell{"mesh.repeated_cell", Category::invalid_input};
+/// A cell has the same point twice
+inline constexpr Code repeated_vertex_in_cell{"mesh.repeated_vertex_in_cell", Category::invalid_input};
+/// More than two cells meet at one side
+inline constexpr Code shared_facet{"mesh.shared_facet", Category::invalid_input};
 /// Coordinates without units
 inline constexpr Code units{"mesh.units", Category::invalid_input};
 /// Cell type not registered

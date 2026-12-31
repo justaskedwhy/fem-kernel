@@ -237,7 +237,8 @@ class FakeKernel:
             raise ValueError(f"the system has {s.size} dofs, u0 has {len(state[0])}")
         self.call("init", t0=float(t0), t_end=float(t_end), system=self._time_system(s))
         exact = (self.module.manifest.capabilities or {}).get("output") == "exact"
-        tol = 1e-12 * max(1.0, abs(t_end - t0))
+        # As in the kernel: times closer than this are the same time.
+        tol = 1e-12 * abs(t_end - t0) + 4 * 2.0**-52 * max(abs(t0), abs(t_end))
         times = sorted(x for x in outputs if t0 < x < t_end - tol)
         run = Run([float(t0)], [state[0]], [state])
         t, dt, refused = float(t0), float(dt0), 0

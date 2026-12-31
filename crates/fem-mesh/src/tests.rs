@@ -406,7 +406,7 @@ fn stage_two_checks() {
     }
     assert_eq!(
         mesh(&s).err().map(|e| e.code()).unwrap(),
-        codes::MESH_DUPLICATE_VERTEX
+        codes::MESH_REPEATED_VERTEX_IN_CELL
     );
 
     let mut s = quad_grid(2, 1);

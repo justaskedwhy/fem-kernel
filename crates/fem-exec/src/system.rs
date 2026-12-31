@@ -6,7 +6,7 @@
 //! The dofs of the fields are numbered one field after the other; inside a
 //! field the components of a node are neighbours (D-083).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -118,6 +118,10 @@ pub struct Part {
     pub trial: Option<usize>,
     /// Its terms.
     pub form: WeakForm,
+    /// The unknown fields in them, the test field included.
+    pub fields: BTreeSet<usize>,
+    /// They have the position `x`.
+    pub x: bool,
     /// The kernel.
     pub kernel: RefKernel,
     /// What the form compiler made of it, by cell block (D-030).
@@ -204,9 +208,9 @@ type Terms = Vec<(f64, String)>;
 pub(crate) fn tag_ids(mesh: &Mesh, names: &[String], cells: bool) -> Result<Vec<i32>, String> {
     let mut out = Vec::new();
     for n in names {
-        match mesh.tag_of(n, cells) {
-            Some(t) => out.push(t),
-            None => {
+        match mesh.tags_of(n, cells) {
+            t if !t.is_empty() => out.extend(t),
+            _ => {
                 let known: Vec<&String> = mesh.tag_names(cells).values().collect();
                 return Err(format!("tag \"{n}\" is not in the mesh (tags: {known:?})"));
             }
@@ -270,7 +274,14 @@ impl Splitter<'_> {
 
     fn add(&self, form: &WeakForm, trial: Option<usize>, parts: &mut Vec<Part>) -> Res<()> {
         let bad = |m: String| ErrorObject::new(codes::PLAN_PROBLEM, m);
-        let mut groups: BTreeMap<PlanKey, Vec<usize>> = BTreeMap::new();
+        // Terms with other fields may have other rules.
+        let split = self.fields.iter().any(|f| f.rules.is_some());
+        let of = |t: &fem_form::Term| {
+            let has = fem_plan::quadrature::parts(form, t.expr);
+            let fields = has.fields.iter().filter_map(|n| self.field(n));
+            (fields.collect::<BTreeSet<usize>>(), has.x)
+        };
+        let mut groups: BTreeMap<(PlanKey, BTreeSet<usize>), Vec<usize>> = BTreeMap::new();
         for (i, t) in form.terms.iter().enumerate() {
             let cells = t.measure.kind == MeasureKind::Dx;
             let tags = tag_ids(self.mesh, &t.measure.tags, cells)
@@ -280,14 +291,15 @@ impl Splitter<'_> {
                 .and_then(|f| self.field(f))
                 .ok_or_else(|| bad(format!("{}: no test function", form.term_text(i))))?;
             let key = (test, t.measure.kind, tags);
-            groups.entry(key).or_default().push(i);
+            let apart = if split { of(t).0 } else { BTreeSet::new() };
+            groups.entry((key, apart)).or_default().push(i);
         }
         let out = if trial.is_some() {
             OutKind::Matrix
         } else {
             OutKind::Vector
         };
-        for (key, terms) in groups {
+        for ((key, _), terms) in groups {
             let mut kernel = RefKernel::new(form, &terms, out).map_err(frm)?;
             for op in kernel.needs().ext_ops.clone() {
                 let host = self
@@ -298,10 +310,17 @@ impl Splitter<'_> {
             }
             let mut own = form.clone();
             own.terms = terms.iter().map(|&i| form.terms[i].clone()).collect();
+            let (mut has, mut x) = (BTreeSet::new(), false);
+            for (f, with) in own.terms.iter().map(of) {
+                has.extend(f);
+                x |= with;
+            }
             parts.push(Part {
                 key,
                 trial,
                 form: own,
+                fields: has,
+                x,
                 kernel,
                 compiled: vec![],
             });
@@ -1179,12 +1198,22 @@ impl System {
         })
     }
 
-    /// The quadrature degree of a part of a Jacobian: that of the residual
-    /// it belongs to. With a rule of its own the matrix would not be the
+    /// The quadrature degree of a part. What the user asks for comes first.
+    /// A part of a residual or of its Jacobian has the highest degree that a
+    /// row of the residual needs, of all rows that hang together through
+    /// common fields: with a rule of its own the matrix would not be the
     /// derivative of the vector, and Newton's method would lose its
-    /// quadratic convergence. `None`: any other part, which has the degree
-    /// it needs itself.
-    fn newton_degree(&self, p: &Part) -> Option<u8> {
+    /// quadratic convergence; and the two blocks of a pair of fields would
+    /// not be each other's transpose. Any other part has the degree it needs
+    /// itself.
+    fn degree(&self, p: &Part) -> u8 {
+        if let Some(n) = self.forms.quadrature_degree {
+            return n;
+        }
+        self.row_degree(p).unwrap_or_else(|| self.degree_of(p))
+    }
+
+    fn row_degree(&self, p: &Part) -> Option<u8> {
         // On cells with straight sides and a constant Jacobian the rules of
         // both are exact for a linear form.
         let affine = |b: &fem_mesh::CellBlock| match b {
@@ -1193,23 +1222,35 @@ impl System {
             }
             fem_mesh::CellBlock::Poly { .. } => false,
         };
-        if !self.forms.nonlinear && self.mesh.blocks().iter().all(affine) {
-            return None;
-        }
         let pairs = [
             (Some(&self.residual), Some(&self.jacobian)),
             (self.rhs.as_ref(), self.rhs_jacobian.as_ref()),
         ];
         let of = |l: &Op| l.parts.iter().any(|q| std::ptr::eq(q, p));
-        let (residual, _) = pairs.into_iter().find(|(_, j)| j.is_some_and(of))?;
-        let there = residual?.parts.iter().filter(|q| q.key == p.key);
+        let mut pairs = pairs.into_iter();
+        let (residual, _) = pairs.find(|(r, j)| r.is_some_and(of) || j.is_some_and(of))?;
+        let residual = residual?;
+        if !self.forms.nonlinear && !of(residual) && self.mesh.blocks().iter().all(affine) {
+            return None;
+        }
+        let same = |q: &&Part| (q.key.1, &q.key.2) == (p.key.1, &p.key.2);
+        let rows: Vec<_> = (residual.parts.iter().filter(same))
+            .map(|q| (q.key.0, q.fields.clone()))
+            .collect();
+        let with = fem_plan::quadrature::coupled(&rows, p.key.0);
+        let there = residual.parts.iter().filter(same);
+        let there = there.filter(|q| with.contains(&q.key.0));
         there.map(|q| self.degree_of(q)).max()
     }
 
-    /// The degree [`Integral::degree_on`] chooses for a part, on every cell
-    /// block: a field has one order.
+    /// The degree a part needs itself: that of the test functions, of the
+    /// trial functions, and the highest one of a coefficient, `x` included.
+    /// A field has one order on every cell block.
     fn degree_of(&self, p: &Part) -> u8 {
-        let order = |f: &FieldSpace| f.space.elements().first().map_or(0, |e| e.spec().order);
+        let order = |f: &FieldSpace| {
+            let all = f.space.elements().iter();
+            all.map(|e| e.spec().degree()).max().unwrap_or(0)
+        };
         let test = order(&self.fields[p.key.0]);
         let trial = p.trial.map_or(0, |j| order(&self.fields[j]));
         let coefficients = p.kernel.needs().coefficients.iter();
@@ -1224,7 +1265,27 @@ impl System {
                 f.map_or(0, order)
             }
         });
-        test + trial + coef.max().unwrap_or(0)
+        let x = if p.x { test + 1 } else { 0 };
+        test + trial + coef.max().unwrap_or(0).max(x)
+    }
+
+    /// The rules of a part: those of its test field; of a term with several
+    /// fields those with the most points, so that the two blocks of a pair
+    /// of fields are integrated in the same way.
+    fn rules(&self, p: &Part, degree: u8) -> Option<&dyn RuleSource> {
+        let own = self.fields[p.key.0].rules.as_deref();
+        if p.fields.len() < 2 || self.fields.iter().all(|f| f.rules.is_none()) {
+            return own;
+        }
+        let points = |r: Option<&dyn RuleSource>| {
+            let cells = self.mesh.blocks().iter().filter_map(|b| b.refcell());
+            let one = |c: &Arc<fem_mesh::RefCell>| {
+                fem_assembly::rule_on(r, c, degree).map_or(0, |r| r.points.len())
+            };
+            cells.map(one).sum::<usize>()
+        };
+        let all = p.fields.iter().map(|&i| self.fields[i].rules.as_deref());
+        all.max_by_key(|r| points(*r)).unwrap_or(own)
     }
 
     /// Runs `f` with the integrals of `sum c_k op_k` over `plans`.
@@ -1258,7 +1319,10 @@ impl System {
                 let test = &self.fields[p.key.0];
                 let (degree, rules) = match self.point_rule(p) {
                     Some((d, r)) => (Some(d), r),
-                    None => (self.newton_degree(p), test.rules.as_deref()),
+                    None => {
+                        let degree = self.degree(p);
+                        (Some(degree), self.rules(p, degree))
+                    }
                 };
                 let i = Integral {
                     kernel: &p.kernel,

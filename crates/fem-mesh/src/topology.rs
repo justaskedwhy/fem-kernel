@@ -599,10 +599,24 @@ impl Topology {
         } else if from < to {
             self.jit(&format!("({from}, {to})"));
             let n = self.count(ctx, from)?;
-            Arc::new(
-                self.connectivity(ctx, to, from)?
-                    .transpose(n, &self.alloc, self.shared)?,
-            )
+            let up = self
+                .connectivity(ctx, to, from)?
+                .transpose(n, &self.alloc, self.shared)?;
+            // Plates and bars in space may branch.
+            if from + 1 == t && to == t && t == self.mesh.gdim {
+                if let Some(f) = (0..n).find(|&f| up.row(f).len() > 2) {
+                    let points = &self.base()?.vertex_points;
+                    let v: Vec<i32> = match from {
+                        0 => vec![f as i32],
+                        _ => self.entities(ctx, from)?.keys[f].to_vec(),
+                    };
+                    return Err(MeshError::SharedFacet {
+                        cells: up.row(f).to_vec(),
+                        points: v.iter().map(|&v| points[v as usize]).collect(),
+                    });
+                }
+            }
+            Arc::new(up)
         } else {
             self.jit(&format!("({from}, {to})"));
             Arc::new(

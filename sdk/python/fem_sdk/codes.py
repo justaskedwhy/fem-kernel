@@ -132,8 +132,6 @@ class mesh:
     cellmap_missing = Code("mesh.cellmap_missing", "invalid_output")
     #: Mesh fails stage-2 checks
     check = Code("mesh.check", "invalid_input")
-    #: Duplicate points
-    duplicate_vertex = Code("mesh.duplicate_vertex", "invalid_input")
     #: Tagged facet not in the mesh
     facet_not_found = Code("mesh.facet_not_found", "invalid_input")
     #: Cell with non-positive measure, with its id and location
@@ -142,6 +140,12 @@ class mesh:
     ordering_unknown = Code("mesh.ordering_unknown", "unsupported")
     #: Bad RefCell descriptor
     refcell_invalid = Code("mesh.refcell_invalid", "invalid_input")
+    #: Two cells have the same vertices
+    repeated_cell = Code("mesh.repeated_cell", "invalid_input")
+    #: A cell has the same point twice
+    repeated_vertex_in_cell = Code("mesh.repeated_vertex_in_cell", "invalid_input")
+    #: More than two cells meet at one side
+    shared_facet = Code("mesh.shared_facet", "invalid_input")
     #: Coordinates without units
     units = Code("mesh.units", "invalid_input")
     #: Cell type not registered
@@ -585,11 +589,13 @@ ALL = {
     "mesh.array": mesh.array,
     "mesh.cellmap_missing": mesh.cellmap_missing,
     "mesh.check": mesh.check,
-    "mesh.duplicate_vertex": mesh.duplicate_vertex,
     "mesh.facet_not_found": mesh.facet_not_found,
     "mesh.inverted_cell": mesh.inverted_cell,
     "mesh.ordering_unknown": mesh.ordering_unknown,
     "mesh.refcell_invalid": mesh.refcell_invalid,
+    "mesh.repeated_cell": mesh.repeated_cell,
+    "mesh.repeated_vertex_in_cell": mesh.repeated_vertex_in_cell,
+    "mesh.shared_facet": mesh.shared_facet,
     "mesh.units": mesh.units,
     "mesh.unknown_cell_type": mesh.unknown_cell_type,
     "mesher.geometry_invalid": mesher.geometry_invalid,

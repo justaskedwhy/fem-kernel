@@ -29,7 +29,7 @@ const TESTS: &[Test] = &[
         level: Level::Basic,
         needs: always,
         expects: codes::CONFORMANCE_CONTRACT,
-        causes: "dofs_per_entity counts all dofs of a kind of entity and not those of one, or another family, mapping or continuity than in [capabilities].",
+        causes: "dofs_per_entity counts all dofs of a kind of entity and not those of one, or another family, mapping or continuity than in [capabilities], or an order that was not asked for.",
         run: describe,
     },
     Test {

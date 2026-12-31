@@ -91,7 +91,10 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "mesh.array"                  = { category = "invalid_input", from = "D-077", meaning = "Mesh array invalid" }
 "mesh.bad_index"              = { retired = true, category = "invalid_input", from = "D-076", meaning = "Mesh index out of range" }
 "mesh.inverted_cell"          = { category = "invalid_input", from = "D-077", meaning = "Cell with non-positive measure, with its id and location" }
-"mesh.duplicate_vertex"       = { category = "invalid_input", from = "D-077", meaning = "Duplicate points" }
+"mesh.repeated_vertex_in_cell" = { category = "invalid_input", from = "D-170", meaning = "A cell has the same point twice" }
+"mesh.repeated_cell"          = { category = "invalid_input", from = "D-170", meaning = "Two cells have the same vertices" }
+"mesh.shared_facet"           = { category = "invalid_input", from = "D-170", meaning = "More than two cells meet at one side" }
+"mesh.duplicate_vertex"       = { retired = true, category = "invalid_input", from = "D-077", meaning = "Duplicate points" }
 "mesh.facet_not_found"        = { category = "invalid_input", from = "D-077", meaning = "Tagged facet not in the mesh" }
 "mesh.unknown_cell_type"      = { category = "invalid_input", from = "D-042", meaning = "Cell type not registered" }
 "mesh.refcell_invalid"        = { category = "invalid_input", from = "D-042", meaning = "Bad RefCell descriptor" }
@@ -569,11 +572,22 @@ fix = "In the mesher: compare the arrays with the Mesh type in `fem schema pxf`.
 [explain."mesh.inverted_cell"]
 causes = ["The nodes of a cell go round the wrong way; when it is a whole surface, its outline is drawn clockwise", "A curved or strongly stretched cell folds over itself", "Points that lie on each other"]
 fix = "Look at the cell and the place the message names. In Gmsh, turn a Curve Loop that goes round clockwise, or, for single cells, optimize the mesh or lower its order; in a mesher module, check the order of the nodes."
-related = ["mesh.duplicate_vertex"]
+related = ["mesh.repeated_vertex_in_cell"]
 
-[explain."mesh.duplicate_vertex"]
-causes = ["Parts of a geometry that were meshed one by one and not joined"]
-fix = "Merge the points: in Gmsh, `Coherence;` in the geometry or `Coherence Mesh;` after meshing."
+[explain."mesh.repeated_vertex_in_cell"]
+causes = ["A cell that lost a side: a triangle whose corners are the points 4, 7 and 7", "A mesher module that numbers the points of a cell wrongly", "Points that were merged with too large a tolerance"]
+fix = "Look at the cell the message names. In a mesher module, check the connectivity; for a mesh file, mesh again, and merge points with a smaller tolerance. Parts that touch without sharing their points are something else: the Gmsh reader warns about those."
+related = ["mesh.inverted_cell", "mesh.repeated_cell"]
+
+[explain."mesh.repeated_cell"]
+causes = ["A part that was meshed twice, or a file that was merged with itself", "Two surfaces or volumes on each other in the geometry", "A mesher module that returns some cells twice"]
+fix = "Take the second one out: in the kernel it would count twice in every integral. In Gmsh, look for surfaces on each other and use `Coherence;` before meshing."
+related = ["mesh.shared_facet"]
+
+[explain."mesh.shared_facet"]
+causes = ["Parts of the mesh that lie on each other", "A cell that is there twice, once split in another way", "A mesher module with a wrong connectivity"]
+fix = "Look at the cells the message names: in a mesh that fills its space, a side has a cell on each side of it, or one at the boundary."
+related = ["mesh.repeated_cell"]
 
 [explain."mesh.facet_not_found"]
 causes = ["A boundary mesh that does not fit the cells"]

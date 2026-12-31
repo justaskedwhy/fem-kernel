@@ -274,7 +274,8 @@ What an element module returns from `describe`.
 | Key | Value | Default | |
 |---|---|---|---|
 | `family` (required) | text | | A name, such as Lagrange |
-| `order` (required) | whole number | | Polynomials up to this order are in the element |
+| `order` (required) | whole number | | Polynomials up to this order are in the element; the order that was asked for |
+| `highest_degree` | whole number | | The degree of the highest polynomial in the element, when it is above order: 3 for linear functions with a cubic bubble. The kernel chooses the quadrature by it; without it, by order |
 | `cell_type` (required) | text | | line, tri, quad, tet, hex, wedge, pyramid |
 | `value_shape` (required) | list of whole number | | [] for a scalar element, [2] for one whose functions are vectors in 2D |
 | `dofs_per_entity` (required) | `{ cell, edge, face, vertex }` | | How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0 |

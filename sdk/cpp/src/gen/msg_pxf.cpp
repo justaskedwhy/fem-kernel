@@ -256,12 +256,13 @@ json ElementSpecMetaDofsPerEntity::to_json() const {
 }
 
 ElementSpecMeta ElementSpecMeta::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"cell_type", "continuity", "dofs_per_entity", "family", "mapping", "order", "value_shape"}, true);
+    const Fields f(j, at, {"cell_type", "continuity", "dofs_per_entity", "family", "highest_degree", "mapping", "order", "value_shape"}, true);
     ElementSpecMeta o;
     f.need("cell_type", o.cell_type, [](const json& j, const std::string& at) { return get_text(j, at, "^[a-z][a-z0-9_.]*$"); });
     f.need("continuity", o.continuity, [](const json& j, const std::string& at) { return get_choice(j, at, {"H1", "Hcurl", "Hdiv", "L2"}); });
     f.need("dofs_per_entity", o.dofs_per_entity, [](const json& j, const std::string& at) { return ElementSpecMetaDofsPerEntity::parse(j, at); });
     f.need("family", o.family, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("highest_degree", o.highest_degree, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("mapping", o.mapping, [](const json& j, const std::string& at) { return get_choice(j, at, {"identity", "covariant_piola", "contravariant_piola", "double_covariant_piola", "double_contravariant_piola"}); });
     f.need("order", o.order, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.need("value_shape", o.value_shape, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); }); });
@@ -274,6 +275,7 @@ json ElementSpecMeta::to_json() const {
     put(o, "continuity", continuity);
     put(o, "dofs_per_entity", dofs_per_entity);
     put(o, "family", family);
+    put(o, "highest_degree", highest_degree);
     put(o, "mapping", mapping);
     put(o, "order", order);
     put(o, "value_shape", value_shape);
