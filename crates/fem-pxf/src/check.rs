@@ -36,7 +36,7 @@ pub(crate) fn check(obj: &PxfObject) -> Result<()> {
         ));
     }
     let new_name = |old: &str| spec.renamed.iter().find(|(o, _)| o == old).map(|(_, n)| n);
-    for (path, _) in obj.arrays() {
+    for path in obj.arrays().keys() {
         if let Some(new) = new_name(path.as_str()) {
             let m = format!("the array `{path}` is called `{new}` now");
             return Err(PxfError::schema(&h.schema, m));

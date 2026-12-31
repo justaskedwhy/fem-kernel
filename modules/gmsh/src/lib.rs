@@ -715,6 +715,9 @@ $EndElements
                 "dim": 2, "gdim": 2, "length_unit": "mm", "cell_types": ["tri"],
                 "tags": {"cells": {"1": "plate"},
                          "facets": {"1": "left", "2": "right side"}, "unused": {}, "smaller": {}},
+                "tag_sizes": {"cells": {"1": {"count": 2}},
+                              "facets": {"1": {"count": 1, "size": 1.0},
+                                         "2": {"count": 1, "size": 1.0}}},
                 "bounds": [[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
             });
             assert_eq!(r.json["mesh"], want);

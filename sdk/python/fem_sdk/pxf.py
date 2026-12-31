@@ -80,7 +80,10 @@ class PxfObject:
         self.meta = Meta(self.TYPE, _json(meta or {}))
         for old, new in spec.renamed.items():
             if old in self.meta:
-                raise FemError(codes.pxf.schema_, f"{self.TYPE}: the header field {old!r} is called {new!r} now")
+                raise FemError(
+                    codes.pxf.schema_,
+                    f"{self.TYPE}: the header field {old!r} is called {new!r} now",
+                )
         self.units = {}
         self.info = {}
         self.ref = None
@@ -128,7 +131,9 @@ class PxfObject:
             return None  # an optional array that is not there
         have = [*self.arrays, *self.meta, *self.info]
         now = _new_name(spec, name)
-        raise AttributeError(f"{self.TYPE} has no {name!r}{now}; it has {', '.join(have) or 'nothing'}")
+        raise AttributeError(
+            f"{self.TYPE} has no {name!r}{now}; it has {', '.join(have) or 'nothing'}"
+        )
 
     def __getitem__(self, path: str) -> np.ndarray:
         if path not in self.arrays and (now := _new_name(TYPES[self.TYPE], path)):
@@ -625,7 +630,10 @@ def _find(spec: TypeSpec, name: str, path: str) -> ArraySpec:
     a = _match(spec, path)
     if a is None:
         have = ", ".join(x.path for x in spec.arrays) or "none"
-        raise FemError(codes.pxf.schema_, f"{name} has no array {path!r}{_new_name(spec, path)}; its arrays: {have}")
+        raise FemError(
+            codes.pxf.schema_,
+            f"{name} has no array {path!r}{_new_name(spec, path)}; its arrays: {have}",
+        )
     return a
 
 

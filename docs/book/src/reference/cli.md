@@ -24,6 +24,7 @@ plans and runs a problem file, and checks its `[expect]`.
 | `--validate <LEVEL>` | what the run checks of its own results: `off`, `basic` (the default) or `strict`; see [When a run fails](diagnosis.md) |
 | `--keep-intermediates` | writes the inputs and outputs of every module call to `objects/`, for `fem replay` |
 | `--deny-warnings` | warnings of the plan are errors |
+| `--expanded` | prints the problem with the tables of its `include` files and the changes of `--set`, and says where each is from; nothing is checked |
 | `--all` | shows every error of the problem file, not just the first 20 |
 | `--module-dir <DIR>` | searches this folder for modules first, before `modules/` of the project: with the same id, the one here runs, and a line says so. A relative one counts from the current folder |
 | `--project <DIR>` | the folder with `runs/`, `modules/` and `modules.lock`; the one of the problem file otherwise |

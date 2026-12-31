@@ -162,7 +162,7 @@ pub fn plan(
         d,
     );
     checks::conditions(&problem.doc, ucx, &pipe, &forms, d);
-    facts.regions(&problem.doc, &pipe, (&forms, &ucx), d);
+    facts.regions(&problem.doc, &pipe, (&forms, ucx), d);
     d.degrees = forms.degrees(facts.simplices());
     facts.points(&pipe, ucx, d);
     checks::unused_coefficients(&problem.doc, &pipe, &names, d);

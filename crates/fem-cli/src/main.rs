@@ -1263,17 +1263,19 @@ fn keys(
         );
         return fail(con, &[e.with_hint("name the file: --problem <FILE>")]);
     }
-    let doc = match file.as_ref().map(|p| fem_exec::merged(p, set)) {
+    let doc = match &file {
         None => None,
-        Some(Ok(doc)) => Some(doc),
-        Some(Err(d)) => {
-            // What the file does not change can still be shown.
-            if let (false, Ok(text)) = (con.json, tools::keys(table)) {
-                println!("{text}");
+        Some(p) => match fem_exec::merged(p, set) {
+            Ok(doc) => Some(doc),
+            Err(d) => {
+                // What the file does not change can still be shown.
+                if let (false, Ok(text)) = (con.json, tools::keys(table)) {
+                    println!("{text}");
+                }
+                con.findings(&d);
+                return fem_exec::Status::PlanFailed.exit_code();
             }
-            con.findings(&d);
-            return fem_exec::Status::PlanFailed.exit_code();
-        }
+        },
     };
     let name = file.as_ref().map(|p| p.display().to_string());
     let q = tools::KeysQuery {

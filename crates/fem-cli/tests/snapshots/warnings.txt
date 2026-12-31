@@ -112,11 +112,11 @@ warning[plan.output_dt_mismatch]: output time(s) [0.0126] are not multiples of d
 43 │ times = { at = [0.0126] }
    │         ^^^^^^^^^^^^^^^^^
    │
-   = note: fem.ref.bdf@1.0.0 writes on its own step grid, so they will be snapped to the nearest step
+   = note: fem.ref.bdf@1.0.0 writes on its own step grid, so they will be written at the nearest step
    = help: Choose dt0 so that it divides the output times, or set off_grid = "interpolate" in [output].
    = see: fem explain plan.output_dt_mismatch
 warning[output.snapped]: output at t = 0.0126 written from the step at t = 0.015
- = note: off_grid = "snap" takes the nearest step
+ = note: off_grid = "nearest_step" takes the nearest step
  = help: Usually nothing. For values at the exact times, set off_grid = "interpolate" in [output].
  = see: fem explain output.snapped
 

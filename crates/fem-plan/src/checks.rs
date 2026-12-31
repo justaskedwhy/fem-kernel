@@ -183,7 +183,7 @@ pub fn start(doc: &ProblemFile, ucx: &UnitCtx, forms: &Forms, t: f64, d: &mut Di
 
 /// Two `[[bc]]` tables that fix the same component of a field on the same
 /// part of the boundary.
-fn twice(doc: &ProblemFile, pipe: &Pipeline, d: &mut Diags) {
+fn twice(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
     let fixes = |k: usize| {
         let slot = format!("bc[{k}]");
         let u = pipe.bcs.iter().find(|u| u.slot == slot);
@@ -196,6 +196,10 @@ fn twice(doc: &ProblemFile, pipe: &Pipeline, d: &mut Diags) {
         c.filter(|_| doc.bc[k].use_.is_none())
     };
     for b in 0..doc.bc.len() {
+        // A field that is not there gets its own error.
+        if forms.fields.iter().all(|f| f.name != doc.bc[b].field) {
+            continue;
+        }
         for a in 0..b {
             let (first, second) = (&doc.bc[a], &doc.bc[b]);
             let apart = one(a).zip(one(b)).is_some_and(|(x, y)| x != y);
@@ -225,7 +229,7 @@ pub fn conditions(doc: &ProblemFile, ucx: &UnitCtx, pipe: &Pipeline, forms: &For
     if pipe.spans.iter().any(|s| s.replaces("bc")) {
         return;
     }
-    twice(doc, pipe, d);
+    twice(doc, pipe, forms, d);
     let names: Vec<String> = forms.fields.iter().map(|f| f.name.clone()).collect();
     for (k, bc) in doc.bc.iter().enumerate() {
         let p = format!("bc[{k}]");

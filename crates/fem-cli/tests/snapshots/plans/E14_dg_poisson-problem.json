@@ -8,7 +8,7 @@
         "time_system": {
           "atoms": [
             {
-              "form": "inner(grad(u), grad(v))*dx + -(dot(avg(grad(u)), n('+'))*jump(v))*dS + -(dot(avg(grad(v)), n('+'))*jump(u))*dS + penalty/avg(h)*jump(u)*jump(v)*dS + -(dot(grad(u), n)*v)*ds + -(dot(grad(v), n)*u)*ds + penalty/h*u*v*ds",
+              "form": "inner(grad(u), grad(v))*dx + -(dot(avg(grad(u)), n('+'))*jump(v))*dS + -(dot(avg(grad(v)), n('+'))*jump(u))*dS + penalty/avg(cell_size)*jump(u)*jump(v)*dS + -(dot(grad(u), n)*v)*ds + -(dot(grad(v), n)*u)*ds + penalty/cell_size*u*v*ds",
               "order": 0.0,
               "terms": [0,1,2,3,4,5,6]
             }
@@ -16,17 +16,17 @@
           "densities": 0,
           "rhs": "-(f*v)*dx"
         },
-        "weak_form": "inner(grad(u), grad(v))*dx + -(dot(avg(grad(u)), n('+'))*jump(v))*dS + -(dot(avg(grad(v)), n('+'))*jump(u))*dS + penalty/avg(h)*jump(u)*jump(v)*dS + -(dot(grad(u), n)*v)*ds + -(dot(grad(v), n)*u)*ds + penalty/h*u*v*ds + -(f*v)*dx"
+        "weak_form": "inner(grad(u), grad(v))*dx + -(dot(avg(grad(u)), n('+'))*jump(v))*dS + -(dot(avg(grad(v)), n('+'))*jump(u))*dS + penalty/avg(cell_size)*jump(u)*jump(v)*dS + -(dot(grad(u), n)*v)*ds + -(dot(grad(v), n)*u)*ds + penalty/cell_size*u*v*ds + -(f*v)*dx"
       }
     ],
     "jacobian": [
-      "inner(grad(u), grad(v))*dx + -(dot(avg(grad(u)), n('+'))*jump(v))*dS + -(dot(avg(grad(v)), n('+'))*jump(u))*dS + penalty/avg(h)*jump(u)*jump(v)*dS + -(dot(grad(u), n)*v)*ds + -(dot(grad(v), n)*u)*ds + penalty/h*u*v*ds"
+      "inner(grad(u), grad(v))*dx + -(dot(avg(grad(u)), n('+'))*jump(v))*dS + -(dot(avg(grad(v)), n('+'))*jump(u))*dS + penalty/avg(cell_size)*jump(u)*jump(v)*dS + -(dot(grad(u), n)*v)*ds + -(dot(grad(v), n)*u)*ds + penalty/cell_size*u*v*ds"
     ],
     "linear": true,
     "nonlinear": false,
     "operators": [],
     "orders": [0.0],
-    "weak_form": "inner(grad(u), grad(v))*dx + -(dot(avg(grad(u)), n('+'))*jump(v))*dS + -(dot(avg(grad(v)), n('+'))*jump(u))*dS + penalty/avg(h)*jump(u)*jump(v)*dS + -(dot(grad(u), n)*v)*ds + -(dot(grad(v), n)*u)*ds + penalty/h*u*v*ds + -(f*v)*dx"
+    "weak_form": "inner(grad(u), grad(v))*dx + -(dot(avg(grad(u)), n('+'))*jump(v))*dS + -(dot(avg(grad(v)), n('+'))*jump(u))*dS + penalty/avg(cell_size)*jump(u)*jump(v)*dS + -(dot(grad(u), n)*v)*ds + -(dot(grad(v), n)*u)*ds + penalty/cell_size*u*v*ds + -(f*v)*dx"
   },
   "grants": {
     "cores": 4,
