@@ -426,6 +426,7 @@ class Value5(Closed):
 
     dataset: str | None = None
     file: str = _F(description="HDF5 or PXF file, relative to the problem file")
+    location: Literal["node", "cell", "dof"] | None = _F(default=None, description="What a row of the file belongs to: a node of the mesh, a cell, or a dof in the kernel's own order, as in a results.h5. Without it the number of rows says whether it is nodes or cells")
     units: str | None = None
 
 

@@ -334,11 +334,13 @@ A code without a category takes the one of the error that caused it.
 | `host.nesting_deep` | Service nesting reached three quarters of the limit | Nothing yet. At the limit the run stops with host.nesting_depth; max_service_depth in [runtime] raises it. |
 | `host.reload_lost` | A module was started again in development mode and something could not be brought over | Put back what the message names, or start the run again. Make in init what cannot be written to a file. |
 | `linalg.fallback` | A linalg module failed and its fallback took over | The result is good. If it happens at every step, put the fallback into `use` and save the failed tries. |
+| `linalg.loose` | A linear solver may stop with an error of 0.1 % or more | Take 1e-6 or less. An error in the linear solution is an error in the result, and in a time problem it adds up from step to step. |
 | `linalg.not_positive_definite` | A symmetric matrix is not positive definite, so the solver took a method for general matrices | Check the signs of the values in [coefficients] and of the terms in the weak form. When the matrix is right as it is, name a method for general matrices in the solver's params, or allow the warning in [diagnostics]. |
 | `memory.high` | The processes of a run hold more than 80 % of the memory budget | Nothing, if the run ends well. Before you refine the mesh, raise --mem or look at what `fem check` estimates: at 100 % the run is stopped. |
 | `mesh.topology_jit` | Topology not declared, built during the run | Nothing: the results are the same. In the module, declare what it needs in the manifest. |
 | `nonlinear.round_off` | Newton stopped where round-off keeps the residual, above the tolerance asked for | Nothing, if the residual in the message is small enough for you; a larger rtol in [nonlinear] makes the warning go. The residual cannot get much smaller in double precision. |
 | `nonlinear.unused` | [nonlinear] in a linear problem, which is solved once | Take [nonlinear] out. The accuracy is that of the linear solver: its rtol is in [linalg]. |
+| `output.nodes_only` | A field has a higher degree than the mesh, and the files for ParaView show it at the mesh nodes only | Nothing is wrong with the results, and results.h5 has all of them. For a better picture take more cells, or cells of a higher order, such as order = 2 for the box mesher. |
 | `output.snapped` | An output was written at the nearest step instead of the requested time | Usually nothing. For values at the exact times, set off_grid = "interpolate" in [output]. |
 | `plan.free_motion` | Nothing holds a component of a field: the solution is not unique and the matrix is singular | Hold the component the message names with a [[bc]], on one side at least. If the module you use fixes it in another way, allow the warning. |
 | `plan.idle_params` | Params of a module that this problem never runs | Take the params out, or the whole table. |
@@ -352,6 +354,7 @@ A code without a category takes the one of the error that caused it.
 | `registry.unpinned` | Dev-mode module run without a lock entry | Run `fem conform` on the module before you rely on the results, then leave --dev out. |
 | `schema.deprecated` | A deprecated key or message field is used | Use the new key that the message names; the old one goes with the next major version. |
 | `schema.newer_minor` | A message from a newer minor schema version has fields this kernel ignores | Nothing, if the results are fine. Upgrade the kernel to use the new fields. |
+| `step.suspect` | The last steps of a run turn around and grow, as when the time step is too large | Do not trust the result. Take a smaller dt0, as the message says, or an implicit integrator, and compare. |
 | `store.high_usage` | Memory use above the warning threshold, or growing like a leak | Watch the peak in `fem report`. Raise --mem before you refine the mesh further. |
 | `store.resume_outputs` | The run resumed from has no results.h5; its earlier outputs are missing in the new run | Its earlier outputs cannot be had back; the new run has those from the checkpoint on. |
 | `store.spilling` | Objects are being spilled to disk | Nothing: the results are the same, the run is slower. A higher --mem avoids it. |

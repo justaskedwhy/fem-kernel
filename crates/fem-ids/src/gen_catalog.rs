@@ -3131,6 +3131,8 @@ pub mod warnings {
     pub const HOST_RELOAD_LOST: ErrorCode = ErrorCode("host.reload_lost");
     /// A linalg module failed and its fallback took over
     pub const LINALG_FALLBACK: ErrorCode = ErrorCode("linalg.fallback");
+    /// A linear solver may stop with an error of 0.1 % or more
+    pub const LINALG_LOOSE: ErrorCode = ErrorCode("linalg.loose");
     /// A symmetric matrix is not positive definite, so the solver took a method for general matrices
     pub const LINALG_NOT_POSITIVE_DEFINITE: ErrorCode = ErrorCode("linalg.not_positive_definite");
     /// The processes of a run hold more than 80 % of the memory budget
@@ -3141,6 +3143,8 @@ pub mod warnings {
     pub const NONLINEAR_ROUND_OFF: ErrorCode = ErrorCode("nonlinear.round_off");
     /// [nonlinear] in a linear problem, which is solved once
     pub const NONLINEAR_UNUSED: ErrorCode = ErrorCode("nonlinear.unused");
+    /// A field has a higher degree than the mesh, and the files for ParaView show it at the mesh nodes only
+    pub const OUTPUT_NODES_ONLY: ErrorCode = ErrorCode("output.nodes_only");
     /// An output was written at the nearest step instead of the requested time
     pub const OUTPUT_SNAPPED: ErrorCode = ErrorCode("output.snapped");
     /// Nothing holds a component of a field: the solution is not unique and the matrix is singular
@@ -3167,6 +3171,8 @@ pub mod warnings {
     pub const SCHEMA_DEPRECATED: ErrorCode = ErrorCode("schema.deprecated");
     /// A message from a newer minor schema version has fields this kernel ignores
     pub const SCHEMA_NEWER_MINOR: ErrorCode = ErrorCode("schema.newer_minor");
+    /// The last steps of a run turn around and grow, as when the time step is too large
+    pub const STEP_SUSPECT: ErrorCode = ErrorCode("step.suspect");
     /// Memory use above the warning threshold, or growing like a leak
     pub const STORE_HIGH_USAGE: ErrorCode = ErrorCode("store.high_usage");
     /// The run resumed from has no results.h5; its earlier outputs are missing in the new run
@@ -3365,6 +3371,21 @@ pub const WARNINGS: &[CatalogEntry] = &[
         },
     },
     CatalogEntry {
+        code: warnings::LINALG_LOOSE,
+        category: None,
+        meaning: "A linear solver may stop with an error of 0.1 % or more",
+        from: "D-141",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &["An rtol above 1e-3 in the params of a linear solver"],
+            fix: "Take 1e-6 or less. An error in the linear solution is an error in the result, and in a time problem it adds up from step to step.",
+            before: "[linalg.default]\nuse = \"fem.ref.cg_amg@^1\"\nparams = { rtol = 0.1 }",
+            after: "[linalg.default]\nuse = \"fem.ref.cg_amg@^1\"\nparams = { rtol = 1e-8 }",
+            related: &["linalg.residual"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
         code: warnings::LINALG_NOT_POSITIVE_DEFINITE,
         category: None,
         meaning: "A symmetric matrix is not positive definite, so the solver took a method for general matrices",
@@ -3454,6 +3475,21 @@ pub const WARNINGS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &["plan.idle_params"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::OUTPUT_NODES_ONLY,
+        category: None,
+        meaning: "A field has a higher degree than the mesh, and the files for ParaView show it at the mesh nodes only",
+        from: "D-141",
+        level: Level::Info,
+        explain: Explain {
+            causes: &["A field of degree 2 or higher on a mesh of first-order cells"],
+            fix: "Nothing is wrong with the results, and results.h5 has all of them. For a better picture take more cells, or cells of a higher order, such as order = 2 for the box mesher.",
+            before: "",
+            after: "",
+            related: &[],
             details: &[],
         },
     },
@@ -3662,6 +3698,23 @@ pub const WARNINGS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &[],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::STEP_SUSPECT,
+        category: None,
+        meaning: "The last steps of a run turn around and grow, as when the time step is too large",
+        from: "D-141",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "A time step above the limit of an explicit integrator, in a run that ended before the kernel could be sure",
+            ],
+            fix: "Do not trust the result. Take a smaller dt0, as the message says, or an implicit integrator, and compare.",
+            before: "",
+            after: "",
+            related: &["step.unstable", "time.coarse_dt"],
             details: &[],
         },
     },

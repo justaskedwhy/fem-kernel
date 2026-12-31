@@ -15,6 +15,8 @@ const SAMPLE: usize = 1 << 16;
 const TURNS: u32 = 8;
 /// And the change per step must grow by so much on the way.
 const BLOWN: f64 = 1e3;
+/// At the end of a run fewer turns are enough for a warning.
+const LAST_TURNS: u32 = 3;
 /// Growth per step that may still end by itself.
 const SLOW: f64 = 1.002;
 
@@ -35,6 +37,18 @@ pub(super) struct Trend {
     from: f64,
     /// Growth of the change in the last step.
     growth: f64,
+    /// Fewer turns than [`TURNS`], but nothing better came after them.
+    suspect: Option<Suspect>,
+}
+
+/// What the end of a run is told of a blow-up that has only begun.
+#[derive(Clone, Copy)]
+pub(super) struct Suspect {
+    turns: u32,
+    /// The change per step against that before it turned.
+    times: f64,
+    growth: f64,
+    dt: f64,
 }
 
 impl Trend {
@@ -46,7 +60,12 @@ impl Trend {
         let size = change.iter().map(|x| x * x).sum::<f64>().sqrt();
         let both = change.iter().zip(&self.change);
         let dot: f64 = both.map(|(a, b)| a * b).sum();
-        let turned = dot < -0.5 * size * self.size && (dt - self.dt).abs() <= 1e-6 * dt;
+        let same = (dt - self.dt).abs() <= 1e-6 * dt;
+        let turned = dot < -0.5 * size * self.size && same;
+        // The last step is often a shorter one, and says nothing new.
+        if same || size < self.size {
+            self.suspect = None;
+        }
         if turned && size > self.size {
             self.turns += 1;
             self.growth = size / self.size;
@@ -55,6 +74,14 @@ impl Trend {
             self.from = self.from.max(size);
         }
         (self.change, self.size, self.dt) = (change, size, dt);
+        if self.turns >= LAST_TURNS && self.growth > SLOW && size > BLOWN * self.from {
+            self.suspect = Some(Suspect {
+                turns: self.turns,
+                times: size / self.from.max(f64::MIN_POSITIVE),
+                growth: self.growth,
+                dt,
+            });
+        }
         // Just below the limit the change grows too for a while, but ever less.
         self.turns >= TURNS && self.growth > SLOW && size > BLOWN * self.from
     }
@@ -63,11 +90,10 @@ impl Trend {
     /// `u'' = -w^2 u` with central differences its factor `-g` obeys
     /// `g + 1/g = (w dt)^2 - 2`, and the limit is `w dt = 2`; for `u' = -k u`
     /// with forward Euler `g = k dt - 1`, and the limit is `k dt = 2`.
-    fn stable(&self, order: f64) -> f64 {
-        let g = self.growth;
+    fn stable(dt: f64, g: f64, order: f64) -> f64 {
         match order > 1.0 {
-            true => 2.0 * self.dt / (2.0 + g + 1.0 / g).sqrt(),
-            false => 2.0 * self.dt / (1.0 + g),
+            true => 2.0 * dt / (2.0 + g + 1.0 / g).sqrt(),
+            false => 2.0 * dt / (1.0 + g),
         }
     }
 }
@@ -238,7 +264,10 @@ impl Run {
         if !l.trend.step(old, new, dt) {
             return Ok(());
         }
-        let (stable, growth) = (l.trend.stable(order), l.trend.growth);
+        let (stable, growth) = (
+            Trend::stable(l.trend.dt, l.trend.growth, order),
+            l.trend.growth,
+        );
         let mesh = self.eng.system().ok().map(|s| s.mesh.clone());
         let edge = mesh.as_deref().and_then(smallest_edge);
         let e = format!(
@@ -262,6 +291,27 @@ impl Run {
             e = e.with_detail("smallest_cell", h);
         }
         Err(blame_on(e.with_hint(hint), m))
+    }
+
+    /// Looks once more when the last step is done: a short run ends before
+    /// [`Run::steady`] can be sure.
+    pub(super) fn steady_end(&mut self) -> Res<()> {
+        let l = self.time.as_ref().ok_or_else(no_loop)?;
+        let Some(x) = l.trend.suspect.filter(|_| self.validates(Validate::Basic)) else {
+            return Ok(());
+        };
+        let stable = Trend::stable(x.dt, x.growth, self.forms.max_order);
+        let m = format!(
+            "the solution seems to blow up: at the end the change per step turned around {} times in a row and became {:.0e} times what it was",
+            x.turns, x.times
+        );
+        let w = ErrorObject::new(warnings::STEP_SUSPECT, m).with_stage("solve");
+        self.host.warn(w.with_hint(format!(
+            "do not trust this result; take dt0 below about {:.2e} (it is {}), or an implicit integrator",
+            0.95 * stable,
+            x.dt
+        )));
+        Ok(())
     }
 
     /// With `--validate strict`: compiled kernels against the reference
@@ -304,7 +354,7 @@ mod tests {
             let next = 2.0 * new - old - w_dt * w_dt * new;
             (old, new) = (new, next);
             if trend.step(&[old], &[new], 0.1) {
-                return Some((k, trend.stable(2.0)));
+                return Some((k, Trend::stable(trend.dt, trend.growth, 2.0)));
             }
         }
         None
@@ -329,7 +379,7 @@ mod tests {
             u = new;
             seen
         });
-        assert!(seen && (trend.stable(1.0) - 0.2).abs() < 1e-12);
+        assert!(seen && (Trend::stable(trend.dt, trend.growth, 1.0) - 0.2).abs() < 1e-12);
     }
 
     #[test]

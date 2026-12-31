@@ -117,7 +117,7 @@ A value: bare number (dimensionless or nondimensional system), quantity, express
 - text: Number then unit, one space: "7800 kg*m^-3"
 - `{ units, value }`: Long form of a quantity
 - `{ expr, units }`: A value that varies in space or time
-- `{ dataset, file, units }`: Measured or precomputed data
+- `{ dataset, file, location, units }`: Measured or precomputed data
 - list of [Quantity](#quantity): A constant vector, one quantity per component, all in one unit
 - list of list of [Quantity](#quantity): A constant matrix, a list of rows
 

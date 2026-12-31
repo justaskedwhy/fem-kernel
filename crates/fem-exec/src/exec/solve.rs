@@ -684,6 +684,7 @@ impl Run {
         let end = self.times.as_ref().expect("transient").end;
         if l.stopped || l.t >= end - l.tol {
             self.coarse_dt()?;
+            self.steady_end()?;
             return Ok(Flow::EndLoop);
         }
         match self.cancelled() {

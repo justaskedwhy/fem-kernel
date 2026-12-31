@@ -546,10 +546,7 @@ fn a_flat_mesh_is_a_mesh_in_the_plane() {
     assert!(!s.contains("all points have"), "{s}");
     file(&p, "high.msh", &plate(1, 2, true, 1.0));
     let s = said(&p, "high", &on_file("high.msh"));
-    has(
-        &s,
-        &["module: fem.ref.gmsh", "all points have z = 1"],
-    );
+    has(&s, &["module: fem.ref.gmsh", "all points have z = 1"]);
 }
 
 #[test]
@@ -575,4 +572,154 @@ fn the_quadrature_degree_is_said_and_can_be_set() {
     has(&of(&set), &["quadrature of dx for u: degree 12\n"]);
     let c = u("set", &set);
     assert!((c - b).abs() > 1e-6 * b, "{c} {b}");
+}
+
+/// An HDF5 file with one dataset.
+fn numbers(p: &Project, name: &str, values: &[f64]) {
+    let f = hdf5::File::create(p.path().join(name)).unwrap();
+    let d = f.new_dataset::<f64>().shape(values.len()).create("a");
+    d.unwrap().write_raw(values).unwrap();
+}
+
+#[test]
+fn the_rows_of_a_file_say_what_they_belong_to() {
+    let p = Project::new();
+    let from = |more: &str| {
+        let c = format!("f = {{ file = \"a.h5\", dataset = \"a\", units = \"1\"{more} }}");
+        let form = with(SQUARE, "inner(grad(u), grad(v))*dx", "u*v*dx");
+        let form = with(
+            &form,
+            "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n",
+            "",
+        );
+        with(&form, "f = 1", &c) + &probe("[[0.0, 0.0], [1.0, 1.0]]")
+    };
+    numbers(&p, "a.h5", &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 5.0]);
+    let r = p.run("nodes", &from(""));
+    assert!((scalar(&r, "u[1]") - 5.0).abs() < 1e-9);
+    let log = std::fs::read_to_string(p.path().join("runs/nodes/log.jsonl")).unwrap();
+    has(&log, &["9 rows, read as one for each node of the mesh"]);
+    let r = p.run("named", &from(", location = \"node\""));
+    assert!((scalar(&r, "u[1]") - 5.0).abs() < 1e-9);
+    // Nine rows are not the four cells.
+    let o = p.fem("cells", &from(", location = \"cell\""), &[]);
+    assert!(!o.status.success());
+    has(&text(&o), &["9 rows, but the mesh has 9 nodes and 4 cells"]);
+    // Values per dof are not guessed.
+    let fine = |more| with(&from(more), "degree = 1", "degree = 2");
+    numbers(&p, "a.h5", &[2.0; 25]);
+    let o = p.fem("dofs", &fine(""), &[]);
+    assert!(!o.status.success());
+    has(&text(&o), &["location = \"dof\""]);
+    let r = p.run("dof", &fine(", location = \"dof\""));
+    assert!((scalar(&r, "u[0]") - 2.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_file_with_as_many_nodes_as_cells_asks() {
+    let p = Project::new();
+    // A square with two points inside: six nodes and six triangles.
+    let msh = "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n\
+        $PhysicalNames\n2\n1 1 \"left\"\n2 3 \"plate\"\n$EndPhysicalNames\n\
+        $Entities\n0 1 1 0\n1 0 0 0 0 1 0 1 1 0\n1 0 0 0 1 1 0 1 3 0\n$EndEntities\n\
+        $Nodes\n1 6 1 6\n2 1 0 6\n1\n2\n3\n4\n5\n6\n\
+        0 0 0\n1 0 0\n1 1 0\n0 1 0\n0.3 0.5 0\n0.7 0.5 0\n$EndNodes\n\
+        $Elements\n2 7 1 7\n1 1 1 1\n1 1 4\n\
+        2 1 2 6\n2 1 5 4\n3 1 2 5\n4 2 6 5\n5 2 3 6\n6 3 4 6\n7 4 5 6\n$EndElements\n";
+    file(&p, "a.msh", msh);
+    numbers(&p, "a.h5", &[1.0; 6]);
+    let form = with(
+        &on_file("a.msh"),
+        "f = 1",
+        "f = { file = \"a.h5\", dataset = \"a\", units = \"1\" }",
+    );
+    let o = p.fem("asks", &form, &[]);
+    assert!(!o.status.success());
+    has(
+        &text(&o),
+        &[
+            "as many nodes as cells",
+            "location = \"node\" or location = \"cell\"",
+        ],
+    );
+    said(
+        &p,
+        "says",
+        &with(
+            &form,
+            "units = \"1\" }",
+            "units = \"1\", location = \"cell\" }",
+        ),
+    );
+}
+
+#[test]
+fn what_the_picture_leaves_out_is_said() {
+    let p = Project::new();
+    let fine = with(SQUARE, "degree = 1", "degree = 3");
+    let s = said(&p, "fine", &fine);
+    has(&s, &["the ParaView file shows u at the mesh nodes only"]);
+    let s = said(&p, "same", SQUARE);
+    assert!(!s.contains("mesh nodes only"), "{s}");
+}
+
+#[test]
+fn the_probe_warns_on_the_side_of_a_broken_field() {
+    let p = Project::new();
+    let dg = with(
+        SQUARE,
+        "degree = 1",
+        "degree = 1, element = \"fem.ref.lagrange_dg@^1\"",
+    );
+    let dg = with(&dg, "inner(grad(u), grad(v))*dx", "u*v*dx");
+    let dg = with(&dg, "[[bc]]\nfield = \"u\"\non = \"left\"\nvalue = 0\n", "");
+    let s = said(&p, "side", &format!("{dg}{}", probe("[[0.5, 0.25]]")));
+    has(
+        &s,
+        &[
+            "points[0] is on the side of the cells 0 and 1",
+            "u may have a value in each",
+        ],
+    );
+    let s = said(&p, "inside", &format!("{dg}{}", probe("[[0.3, 0.25]]")));
+    assert!(!s.contains("on the side"), "{s}");
+    let s = said(&p, "whole", &format!("{SQUARE}{}", probe("[[0.5, 0.25]]")));
+    assert!(!s.contains("on the side"), "{s}");
+}
+
+#[test]
+fn a_short_run_that_blows_up_warns() {
+    let p = Project::new();
+    let e7 = support::project::example("E07_elastic_wave/central_difference.toml");
+    let e7 = &e7[..e7.find("[expect").unwrap()];
+    let dt0 = e7.lines().find(|l| l.starts_with("dt0")).unwrap();
+    let s = said(&p, "short", &with(e7, dt0, "dt0 = 0.06"));
+    has(
+        &s,
+        &[
+            "step.suspect",
+            "the solution seems to blow up",
+            "take dt0 below about",
+        ],
+    );
+    let s = said(&p, "good", e7);
+    assert!(!s.contains("step.suspect"), "{s}");
+}
+
+#[test]
+fn a_loose_solver_is_named_and_refused_when_strict() {
+    let p = Project::new();
+    let loose = with(
+        SQUARE,
+        "use = \"fem.ref.direct@^1\"",
+        "use = \"fem.ref.cg_amg@^1\"\nparams = { rtol = 0.1 }",
+    );
+    let loose = with(&loose, "cells = 2", "cells = 16");
+    let s = said(&p, "loose", &loose);
+    has(&s, &["linalg.loose", "with rtol = 0.1"]);
+    let o = p.fem("strict", &loose, &["--validate", "strict"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    has(&text(&o), &["residual"]);
+    let s = said(&p, "tight", &with(&loose, "rtol = 0.1", "rtol = 1e-8"));
+    assert!(!s.contains("linalg.loose"), "{s}");
 }

@@ -6,7 +6,7 @@ version = "1.0.0"
 type = "element"
 license = "Apache-2.0"
 language = "rust"
-description = "Discontinuous Lagrange elements (DG) of order 0 to 4: every dof belongs to one cell."
+description = "Discontinuous Lagrange elements (DG) of order 0 to 4: every dof belongs to one cell. The files for ParaView hold the mean of the cells at each mesh node, not the jumps; a probe on a side gives the value in one of the cells."
 
 [interface]
 implements = ["element/1"]

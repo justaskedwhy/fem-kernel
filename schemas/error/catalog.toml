@@ -241,6 +241,9 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "adapt.tolerance"             = { from = "D-136", meaning = "The meshes of [adapt] ran out before the error estimate was small enough" }
 "output.snapped"              = { from = "D-103", meaning = "An output was written at the nearest step instead of the requested time" }
 "linalg.not_positive_definite" = { from = "D-104", meaning = "A symmetric matrix is not positive definite, so the solver took a method for general matrices" }
+"linalg.loose"                = { from = "D-141", meaning = "A linear solver may stop with an error of 0.1 % or more" }
+"step.suspect"                = { from = "D-141", meaning = "The last steps of a run turn around and grow, as when the time step is too large" }
+"output.nodes_only"           = { level = "info", from = "D-141", meaning = "A field has a higher degree than the mesh, and the files for ParaView show it at the mesh nodes only" }
 "linalg.fallback"             = { from = "D-104", meaning = "A linalg module failed and its fallback took over" }
 "memory.high"                 = { from = "D-153", meaning = "The processes of a run hold more than 80 % of the memory budget" }
 "store.high_usage"            = { from = "D-066", meaning = "Memory use above the warning threshold, or growing like a leak" }
@@ -1439,6 +1442,30 @@ system = { length = "mm", stress = "MPa" }
 units = "mm"
 '''
 related = ["units.mismatch"]
+
+[explain."linalg.loose"]
+causes = ["An rtol above 1e-3 in the params of a linear solver"]
+fix = "Take 1e-6 or less. An error in the linear solution is an error in the result, and in a time problem it adds up from step to step."
+before = '''
+[linalg.default]
+use = "fem.ref.cg_amg@^1"
+params = { rtol = 0.1 }
+'''
+after = '''
+[linalg.default]
+use = "fem.ref.cg_amg@^1"
+params = { rtol = 1e-8 }
+'''
+related = ["linalg.residual"]
+
+[explain."step.suspect"]
+causes = ["A time step above the limit of an explicit integrator, in a run that ended before the kernel could be sure"]
+fix = "Do not trust the result. Take a smaller dt0, as the message says, or an implicit integrator, and compare."
+related = ["step.unstable", "time.coarse_dt"]
+
+[explain."output.nodes_only"]
+causes = ["A field of degree 2 or higher on a mesh of first-order cells"]
+fix = "Nothing is wrong with the results, and results.h5 has all of them. For a better picture take more cells, or cells of a higher order, such as order = 2 for the box mesher."
 
 [explain."linalg.fallback"]
 causes = ["The solver of the slot failed, and the one in its `fallback` solved the system"]

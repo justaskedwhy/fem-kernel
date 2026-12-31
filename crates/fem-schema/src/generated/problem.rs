@@ -3126,6 +3126,13 @@ pub enum Value {
         dataset: ::std::option::Option<::std::string::String>,
         #[doc = "HDF5 or PXF file, relative to the problem file"]
         file: ::std::string::String,
+        #[doc = "What a row of the file belongs to: a node of the mesh, a cell, or a dof in the kernel's own order, as in a results.h5. Without it the number of rows says whether it is nodes or cells"]
+        #[serde(
+            default,
+            deserialize_with = "::json_serde::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        location: ::std::option::Option<ValueVariant4Location>,
         #[serde(
             default,
             deserialize_with = "::json_serde::deserialize_some",
@@ -3149,6 +3156,61 @@ impl ::std::convert::From<::std::vec::Vec<Quantity>> for Value {
 impl ::std::convert::From<::std::vec::Vec<::std::vec::Vec<Quantity>>> for Value {
     fn from(value: ::std::vec::Vec<::std::vec::Vec<Quantity>>) -> Self {
         Self::Variant6(value)
+    }
+}
+#[doc = "What a row of the file belongs to: a node of the mesh, a cell, or a dof in the kernel's own order, as in a results.h5. Without it the number of rows says whether it is nodes or cells"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ValueVariant4Location {
+    #[serde(rename = "node")]
+    Node,
+    #[serde(rename = "cell")]
+    Cell,
+    #[serde(rename = "dof")]
+    Dof,
+}
+impl ::std::convert::TryFrom<&str> for ValueVariant4Location {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ValueVariant4Location {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for ValueVariant4Location {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Node => f.write_str("node"),
+            Self::Cell => f.write_str("cell"),
+            Self::Dof => f.write_str("dof"),
+        }
+    }
+}
+impl ::std::str::FromStr for ValueVariant4Location {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "node" => Ok(Self::Node),
+            "cell" => Ok(Self::Cell),
+            "dof" => Ok(Self::Dof),
+            _ => Err("invalid value".into()),
+        }
     }
 }
 #[doc = " Error types."]

@@ -451,6 +451,9 @@ pub fn unused_coefficients(doc: &ProblemFile, pipe: &Pipeline, names: &Names, d:
     }
 }
 
+/// A linear solver with a larger tolerance than this gets a warning.
+const LOOSE: f64 = 1e-3;
+
 /// Settings that ask for something the chosen modules or the problem do not
 /// have: they would be accepted and do nothing.
 pub fn settings(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags) {
@@ -505,6 +508,25 @@ pub fn settings(doc: &ProblemFile, pipe: &Pipeline, forms: &Forms, d: &mut Diags
         ("linalg.default", forms.eigen),
         ("time_integrator", !forms.transient()),
     ];
+    for u in pipe
+        .uses()
+        .into_iter()
+        .filter(|u| u.slot.starts_with("linalg."))
+    {
+        let rtol = u.params.get("rtol").and_then(Json::as_f64);
+        if let Some(r) = rtol.filter(|r| *r > LOOSE) {
+            let m = format!(
+                "with rtol = {r} the solver may stop at a solution that is off by {} % or more",
+                100.0 * r
+            );
+            let x = d.warn(
+                warnings::LINALG_LOOSE,
+                &format!("{}.params.rtol", u.slot),
+                m,
+            );
+            x.help = Some("take 1e-6 or less, unless you want to see how much it matters".into());
+        }
+    }
     for u in pipe.uses() {
         let never = idle.iter().any(|(s, idle)| *idle && u.slot == *s);
         if never && !u.params.is_empty() {

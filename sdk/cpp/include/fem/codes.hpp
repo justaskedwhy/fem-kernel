@@ -453,6 +453,8 @@ inline constexpr Code reload_lost{"host.reload_lost"};
 namespace linalg {
 /// A linalg module failed and its fallback took over
 inline constexpr Code fallback{"linalg.fallback"};
+/// A linear solver may stop with an error of 0.1 % or more
+inline constexpr Code loose{"linalg.loose"};
 /// A symmetric matrix is not positive definite, so the solver took a method for general matrices
 inline constexpr Code not_positive_definite{"linalg.not_positive_definite"};
 }  // namespace linalg
@@ -475,6 +477,8 @@ inline constexpr Code unused{"nonlinear.unused"};
 }  // namespace nonlinear
 
 namespace output {
+/// A field has a higher degree than the mesh, and the files for ParaView show it at the mesh nodes only
+inline constexpr Code nodes_only{"output.nodes_only"};
 /// An output was written at the nearest step instead of the requested time
 inline constexpr Code snapped{"output.snapped"};
 }  // namespace output
@@ -511,6 +515,11 @@ inline constexpr Code deprecated{"schema.deprecated"};
 /// A message from a newer minor schema version has fields this kernel ignores
 inline constexpr Code newer_minor{"schema.newer_minor"};
 }  // namespace schema
+
+namespace step {
+/// The last steps of a run turn around and grow, as when the time step is too large
+inline constexpr Code suspect{"step.suspect"};
+}  // namespace step
 
 namespace store {
 /// Memory use above the warning threshold, or growing like a leak

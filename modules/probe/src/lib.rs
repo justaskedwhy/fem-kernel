@@ -15,7 +15,7 @@
 
 use fem_mesh::{RefCell, RefCellRegistry};
 use fem_module_rt::{
-    CellNodes, Cx, ErrorObject, Module, Obj, Reply, Res, Stop, bad_param, codes, fail,
+    CellNodes, Cx, ErrorCode, ErrorObject, Module, Obj, Reply, Res, Stop, bad_param, codes, fail,
 };
 use fem_space::{BasisTable, Element, Lagrange};
 use fem_units::Unit;
@@ -24,6 +24,9 @@ use std::sync::Arc;
 
 /// How far outside the reference cell a point still counts as inside.
 const EDGE: f64 = 1e-9;
+
+/// A point where a discontinuous field has more than one value.
+const ON_A_SIDE: ErrorCode = ErrorCode("fem.ref.probe.on_a_side");
 
 /// The module.
 #[derive(Debug, Default)]
@@ -232,6 +235,9 @@ impl Module for Probe {
         let coords = mesh.f64("points")?;
         let blocks = blocks(mesh)?;
         let dofs = CellNodes::read(space)?;
+        // No cell shares a node with another: a discontinuous field.
+        let own = dofs.count() == number(&space.meta()["num_nodes"]);
+        let mut said = Vec::new();
         let mut scalars = Map::new();
         let mut units = Map::new();
         let unit = solution.unit("values").filter(|u| *u != "1");
@@ -245,13 +251,22 @@ impl Module for Probe {
             let mut x = [0.0; 3];
             x[..gdim].copy_from_slice(p);
             let (b, c, xi, first) =
-                find(&blocks, dim, coords, &x, cx.stop())?.ok_or_else(|| {
+                find(&blocks, dim, coords, &x, (0, cx.stop()))?.ok_or_else(|| {
                     bad_param(
                         &format!("points[{k}]"),
                         format!("{p:?} lies outside the mesh"),
                     )
                 })?;
             let d = dofs.cell(first + c);
+            if own {
+                let other = find(&blocks, dim, coords, &x, (first + c + 1, cx.stop()))?;
+                if let Some((_, k2, _, f2)) = other {
+                    let (a, b) = (first + c, f2 + k2);
+                    said.push(format!(
+                        "points[{k}] is on the side of the cells {a} and {b}, where {field} may have a value in each; the probe takes that of cell {a}"
+                    ));
+                }
+            }
             let phi = blocks[b].basis(d.len(), xi)?;
             for s in 0..nc {
                 let v: f64 = phi
@@ -269,9 +284,11 @@ impl Module for Probe {
                 scalars.insert(name, json!(v));
             }
         }
-        Ok(Reply::new()
+        let reply = Reply::new()
             .value("scalars", Value::Object(scalars))
-            .value("scalar_units", Value::Object(units)))
+            .value("scalar_units", Value::Object(units));
+        let all = said.into_iter();
+        Ok(all.fold(reply, |r, w| r.warning(ON_A_SIDE, w)))
     }
 }
 
@@ -279,19 +296,22 @@ impl Module for Probe {
 /// the blocks before.
 type Found = (usize, usize, [f64; 3], usize);
 
-/// The first cell that holds `p`.
+/// The first cell from number `from` on that holds `p`.
 fn find(
     blocks: &[Block<'_>],
     dim: usize,
     coords: &[f64],
     p: &[f64; 3],
-    stop: Stop<'_>,
+    (from, stop): (usize, Stop<'_>),
 ) -> Res<Option<Found>> {
     let mut t = BasisTable::default();
     let mut first = 0;
     for (b, blk) in blocks.iter().enumerate() {
         for (c, nodes) in blk.conn.chunks_exact(blk.nodes).enumerate() {
             stop.at(c)?;
+            if first + c < from {
+                continue;
+            }
             let at = |n: &i32| {
                 let n = *n as usize * 3;
                 [coords[n], coords[n + 1], coords[n + 2]]

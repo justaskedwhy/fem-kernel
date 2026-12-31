@@ -461,6 +461,8 @@ class warnings:
     class linalg:
         #: A linalg module failed and its fallback took over
         fallback = Code("linalg.fallback", None)
+        #: A linear solver may stop with an error of 0.1 % or more
+        loose = Code("linalg.loose", None)
         #: A symmetric matrix is not positive definite, so the solver took a method for general matrices
         not_positive_definite = Code("linalg.not_positive_definite", None)
 
@@ -483,6 +485,8 @@ class warnings:
 
 
     class output:
+        #: A field has a higher degree than the mesh, and the files for ParaView show it at the mesh nodes only
+        nodes_only = Code("output.nodes_only", None)
         #: An output was written at the nearest step instead of the requested time
         snapped = Code("output.snapped", None)
 
@@ -518,6 +522,11 @@ class warnings:
         deprecated = Code("schema.deprecated", None)
         #: A message from a newer minor schema version has fields this kernel ignores
         newer_minor = Code("schema.newer_minor", None)
+
+
+    class step:
+        #: The last steps of a run turn around and grow, as when the time step is too large
+        suspect = Code("step.suspect", None)
 
 
     class store:

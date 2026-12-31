@@ -260,6 +260,37 @@ impl Run {
         Ok(Flow::Next)
     }
 
+    /// Files for ParaView have the values at the mesh nodes, and those of a
+    /// higher degree are not in them.
+    fn nodes_only(&mut self, mesh: &Mesh) {
+        let orders = mesh.blocks().iter().map(|b| match b {
+            fem_mesh::CellBlock::Fixed { order, .. } => *order,
+            fem_mesh::CellBlock::Poly { .. } => 1,
+        });
+        let order = orders.min().unwrap_or(1);
+        for f in &self.forms.fields {
+            let at = format!("fields.{}.space.degree", f.name);
+            let said = self
+                .d
+                .list
+                .0
+                .iter()
+                .any(|x| x.path == at && x.code == warnings::OUTPUT_NODES_ONLY);
+            if self.pipe.writers.is_empty() || f.degree <= order || said {
+                continue;
+            }
+            let m = format!(
+                "the ParaView file shows {} at the mesh nodes only: its degree is {}, that of the mesh {order}",
+                f.name, f.degree
+            );
+            let x = self.d.note(warnings::OUTPUT_NODES_ONLY, &at, m);
+            x.help = Some(
+                "the results are not less exact, and results.h5 has all of them; to see more in the picture take more cells, or cells of a higher order"
+                    .into(),
+            );
+        }
+    }
+
     /// The forms once more, on the mesh's real dimensions: the one call
     /// back into fem-plan.
     pub(super) fn relower(&mut self) -> Res<Flow> {
@@ -327,6 +358,7 @@ impl Run {
             facts.regions(&self.problem.doc, &self.pipe, (f, &self.ucx), &mut self.d);
         }
         facts.points(&self.pipe, &self.ucx, &mut self.d);
+        self.nodes_only(&mesh);
         let fields = self.forms.fields.len();
         self.build = Build {
             mesh: Some(mesh),

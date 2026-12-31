@@ -659,6 +659,8 @@ struct Value5 {
     std::optional<std::string> dataset{};
     /// HDF5 or PXF file, relative to the problem file
     std::string file{};
+    /// What a row of the file belongs to: a node of the mesh, a cell, or a dof in the kernel's own order, as in a results.h5. Without it the number of rows says whether it is nodes or cells
+    std::optional<std::string> location{};
     std::optional<std::string> units{};
 
     /// Reads and checks it; throws `schema.invalid`.

@@ -367,4 +367,9 @@ impl<'a> CellNodes<'a> {
             None => &self.all[c * self.width..(c + 1) * self.width],
         }
     }
+
+    /// Those of all cells together; one that cells share counts for each.
+    pub fn count(&self) -> usize {
+        self.all.len()
+    }
 }

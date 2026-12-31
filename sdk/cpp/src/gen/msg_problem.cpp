@@ -754,10 +754,11 @@ json Value4::to_json() const {
 }
 
 Value5 Value5::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"dataset", "file", "units"}, true);
+    const Fields f(j, at, {"dataset", "file", "location", "units"}, true);
     Value5 o;
     f.maybe("dataset", o.dataset, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("file", o.file, [](const json& j, const std::string& at) { return get_text(j, at); });
+    f.maybe("location", o.location, [](const json& j, const std::string& at) { return get_choice(j, at, {"node", "cell", "dof"}); });
     f.maybe("units", o.units, [](const json& j, const std::string& at) { return get_text(j, at); });
     return o;
 }
@@ -766,6 +767,7 @@ json Value5::to_json() const {
     json o = json::object();
     put(o, "dataset", dataset);
     put(o, "file", file);
+    put(o, "location", location);
     put(o, "units", units);
     return o;
 }
