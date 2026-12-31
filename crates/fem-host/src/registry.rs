@@ -44,6 +44,15 @@ pub struct ModuleRecord {
     pub root: PathBuf,
     /// The tree hash of the folder (D-105).
     pub hash: Hash256,
+    /// The same with what was built here, so of everything that runs: what
+    /// [`KnownModules`](crate::KnownModules) lets run (D-169). Without a
+    /// build it is `hash`.
+    pub run_hash: Hash256,
+    /// What was built here, which `hash` leaves out.
+    pub built: Vec<String>,
+    /// The sources changed since that build; see
+    /// [`check_build`](Self::check_build).
+    pub stale_build: bool,
     /// BLAKE3 of the manifest file alone.
     pub manifest_hash: Hash256,
     /// SPDX id, recorded in the run report (D-018).
@@ -53,6 +62,25 @@ pub struct ModuleRecord {
 }
 
 impl ModuleRecord {
+    /// Refuses a library that is older than the sources beside it: what runs
+    /// would not be what the lock says.
+    pub fn check_build(&self) -> Result<(), ErrorObject> {
+        if !self.stale_build {
+            return Ok(());
+        }
+        let m = format!(
+            "{}: the source changed after the build of {}",
+            self.label(),
+            self.built.join(", ")
+        );
+        Err(ErrorObject::new(codes::HOST_BUILD_STALE, m)
+            .with_module(self.id.as_str())
+            .with_hint(format!(
+                "build it again with `fem modules build {}`",
+                self.id
+            )))
+    }
+
     /// The module type (`linalg`, `mesher`, ...).
     pub fn module_type(&self) -> String {
         self.manifest.module.type_.to_string()
@@ -233,14 +261,17 @@ fn io_err(path: &Path, e: std::io::Error) -> ErrorObject {
 /// [`ATTESTATION_FILE`], which names this hash. See [`tree_files`] for
 /// what a build made.
 pub fn tree_hash(root: &Path) -> Result<Hash256, ErrorObject> {
-    let files = tree_files(root)?;
+    Ok(hash_of(&tree_files(root)?))
+}
+
+fn hash_of(files: &[(String, Hash256)]) -> Hash256 {
     let mut h = blake3::Hasher::new();
-    for (rel, fh) in &files {
+    for (rel, fh) in files {
         h.update(rel.as_bytes());
         h.update(&[0]);
         h.update(&fh.0);
     }
-    Ok(Hash256(*h.finalize().as_bytes()))
+    Hash256(*h.finalize().as_bytes())
 }
 
 /// Every file of a module folder with its BLAKE3 hash, sorted by path
@@ -249,34 +280,112 @@ pub fn tree_hash(root: &Path) -> Result<Hash256, ErrorObject> {
 /// bytes on every machine, and the lock is for all of them. A built file
 /// that changed since then counts like any other.
 pub fn tree_files(root: &Path) -> Result<Vec<(String, Hash256)>, ErrorObject> {
-    let mut out = Vec::new();
-    walk(root, root, &mut out)?;
-    out.retain(|(f, _)| f != ATTESTATION_FILE);
-    let built = built_files(root);
-    out.retain(|(f, h)| built.get(f) != Some(&h.to_string()));
-    out.sort();
-    Ok(out)
+    let text = std::fs::read_to_string(root.join(MANIFEST_FILE)).unwrap_or_default();
+    let manifest = fem_schema::from_toml::<Manifest>(&text).ok();
+    Ok(Tree::read(root, manifest.as_ref())?.files)
 }
 
-/// The files that a build added to an installed module, with their hashes.
+/// The files that a build added to an installed module, with their hashes,
+/// and the hash of the sources they were built from.
 const BUILT: &str = ".fem/build.json";
 
-fn built_files(root: &Path) -> BTreeMap<String, String> {
-    let text = std::fs::read_to_string(root.join(BUILT)).unwrap_or_default();
-    serde_json::from_str(&text).unwrap_or_default()
+/// The files of a module folder.
+struct Tree {
+    /// What the hash of the module covers.
+    files: Vec<(String, Hash256)>,
+    /// What was built here and is as it was then.
+    built: Vec<(String, Hash256)>,
+    /// The files changed since the build.
+    stale: bool,
+}
+
+impl Tree {
+    /// `.fem/build.json` lies in the folder like any other file, so it is
+    /// believed only for files that a build can have made: those that the
+    /// manifest loads or runs, and the shared libraries beside them.
+    fn read(root: &Path, manifest: Option<&Manifest>) -> Result<Tree, ErrorObject> {
+        let mut all = Vec::new();
+        walk(root, root, &mut all)?;
+        all.retain(|(f, _)| f != ATTESTATION_FILE);
+        all.sort();
+        let text = std::fs::read_to_string(root.join(BUILT)).unwrap_or_default();
+        let note: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        let products = manifest.map(products).unwrap_or_default();
+        let hash_then = |f: &str| {
+            // Before the source was noted, the files were the whole document.
+            let h = note.get("files").unwrap_or(&note).get(f)?;
+            can_be_built(&products, f).then(|| h.as_str().unwrap_or_default().to_string())
+        };
+        let (made, sources): (Vec<_>, Vec<_>) =
+            all.into_iter().partition(|(f, _)| hash_then(f).is_some());
+        let source = note.get("source").and_then(|s| s.as_str());
+        let stale = !made.is_empty() && source.is_some_and(|s| s != hash_of(&sources).to_hex());
+        let (built, changed): (Vec<_>, Vec<_>) = made
+            .into_iter()
+            .partition(|(f, h)| hash_then(f) == Some(h.to_string()));
+        let mut files = sources;
+        files.extend(changed);
+        files.sort();
+        Ok(Tree {
+            files,
+            built,
+            stale,
+        })
+    }
+}
+
+/// The files the manifest runs or loads that are in the module's folder: the
+/// library of a T2 driver, a program named with a `/`.
+pub fn products(manifest: &Manifest) -> Vec<PathBuf> {
+    let drivers = manifest.entry.driver.iter();
+    let files = drivers.filter_map(|d| match &d.library {
+        Some(l) => Some(l.as_str()),
+        None => d
+            .command
+            .first()
+            .map(String::as_str)
+            .filter(|c| c.contains('/')),
+    });
+    let own = files.map(|f| PathBuf::from(f.strip_prefix("{root}/").unwrap_or(f)));
+    own.filter(|f| stays_inside(f)).collect()
+}
+
+/// Whether a file name is one of a shared library.
+pub fn is_shared_library(name: &str) -> bool {
+    [".so", ".dylib"].iter().any(|e| name.ends_with(e)) || name.contains(".so.")
+}
+
+fn can_be_built(products: &[PathBuf], file: &str) -> bool {
+    let file = Path::new(file);
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let mut all = products.iter();
+    all.any(|p| p == file || (is_shared_library(&name) && p.parent() == file.parent()))
+}
+
+/// A relative path without `..`.
+fn stays_inside(p: &Path) -> bool {
+    use std::path::Component::{CurDir, Normal};
+    p.components().all(|c| matches!(c, Normal(_) | CurDir))
 }
 
 /// Notes that `files` (relative to `root`) were built from the module's
-/// sources, so that its hash is that of the sources.
-pub fn record_built(root: &Path, files: &[PathBuf]) -> std::io::Result<()> {
-    let mut all = BTreeMap::new();
+/// sources as they are now, so that its hash is that of the sources.
+pub fn record_built(root: &Path, files: &[PathBuf]) -> Result<(), ErrorObject> {
+    let mut hashes = BTreeMap::new();
     for f in files {
-        let hash = blake3::hash(&std::fs::read(root.join(f))?);
-        all.insert(slashed(f), Hash256(*hash.as_bytes()).to_string());
+        let bytes = std::fs::read(root.join(f)).map_err(|e| io_err(&root.join(f), e))?;
+        let hash = Hash256(*blake3::hash(&bytes).as_bytes());
+        hashes.insert(slashed(f), hash.to_string());
     }
+    let mut sources = Vec::new();
+    walk(root, root, &mut sources)?;
+    sources.retain(|(f, _)| f != ATTESTATION_FILE && !hashes.contains_key(f));
+    sources.sort();
+    let note = serde_json::json!({"files": hashes, "source": hash_of(&sources).to_hex()});
     let path = root.join(BUILT);
-    std::fs::create_dir_all(path.parent().unwrap_or(root))?;
-    std::fs::write(path, serde_json::to_string_pretty(&all)? + "\n")
+    std::fs::create_dir_all(path.parent().unwrap_or(root)).map_err(|e| io_err(&path, e))?;
+    let text = serde_json::to_string_pretty(&note).unwrap_or_default() + "\n";
+    std::fs::write(&path, text).map_err(|e| io_err(&path, e))
 }
 
 /// A relative path with `/` between its parts.
@@ -358,9 +467,18 @@ pub fn load_module(root: &Path, origin: Origin) -> Result<ModuleRecord, ErrorObj
         ErrorObject::new(code, format!("{}: {m}", mpath.display()))
             .with_detail("path", mpath.display().to_string())
     })?;
+    let tree = Tree::read(root, Some(&manifest))?;
+    let hash = hash_of(&tree.files);
+    let run_hash = match tree.built.is_empty() {
+        true => hash,
+        false => hash_of(&[&tree.files[..], &tree.built].concat()),
+    };
     Ok(ModuleRecord {
         license: manifest.module.license.clone().unwrap_or_default(),
-        hash: tree_hash(root)?,
+        hash,
+        run_hash,
+        built: tree.built.into_iter().map(|(f, _)| f).collect(),
+        stale_build: tree.stale,
         manifest_hash: Hash256(*blake3::hash(text.as_bytes()).as_bytes()),
         id,
         version,
@@ -376,6 +494,15 @@ fn check_contents(m: &Manifest) -> Result<(), (fem_ids::ErrorCode, String)> {
     let table =
         crate::negotiate::unit_table(m).map_err(|e| (e.code(), format!("[units] aliases: {e}")))?;
     let sides = m.ports.iter().flat_map(|p| [&p.inputs, &p.outputs]);
+    for d in &m.entry.driver {
+        let out = d.library.as_deref().filter(|l| !stays_inside(Path::new(l)));
+        if let Some(l) = out {
+            let m = format!(
+                "library {l:?} is outside of the module's folder; the hash in modules.lock would not cover it"
+            );
+            return Err((codes::HOST_MANIFEST, m));
+        }
+    }
     for (port, p) in sides.flatten() {
         for (path, u) in &p.units {
             table
@@ -859,7 +986,7 @@ impl ModulesLock {
 
 /// Version of the conformance suites (semver): a new test is a minor bump.
 /// It is here because the host reads the records they leave (D-116).
-pub const CONFORMANCE_SUITE: &str = "1.0.0";
+pub const CONFORMANCE_SUITE: &str = "1.1.0";
 
 /// What checking an installed module against the lock found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -928,82 +1055,6 @@ pub fn check_lock(
     } else {
         LockState::NotConformant
     })
-}
-
-/// The trust-on-first-use index `~/.fem/modules/index` (D-105): one line
-/// `id@version <hash>` per module version ever seen.
-#[derive(Clone, Debug, Default)]
-pub struct TofuIndex {
-    path: Option<PathBuf>,
-    seen: BTreeMap<String, String>,
-}
-
-impl TofuIndex {
-    /// Reads the index at `path` (missing = empty).
-    pub fn load(path: &Path) -> Result<TofuIndex, ErrorObject> {
-        let mut seen = BTreeMap::new();
-        if let Ok(text) = std::fs::read_to_string(path) {
-            for line in text.lines() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') {
-                    continue;
-                }
-                if let Some((k, h)) = line.split_once(' ') {
-                    seen.insert(k.to_string(), h.trim().to_string());
-                }
-            }
-        }
-        Ok(TofuIndex {
-            path: Some(path.to_path_buf()),
-            seen,
-        })
-    }
-
-    /// The user's index, `~/.fem/modules/index`.
-    pub fn user() -> Result<TofuIndex, ErrorObject> {
-        match home_dir() {
-            Some(h) => TofuIndex::load(&h.join(".fem").join("modules").join("index")),
-            None => Ok(TofuIndex::default()),
-        }
-    }
-
-    /// Records a module, or refuses it when this id@version was seen
-    /// with other content (`registry.version_reused`).
-    pub fn check_and_record(&mut self, rec: &ModuleRecord) -> Result<bool, ErrorObject> {
-        let key = rec.label();
-        let hash = rec.hash.to_hex();
-        match self.seen.get(&key) {
-            Some(h) if *h == hash => Ok(false),
-            Some(h) => Err(ErrorObject::new(
-                codes::REGISTRY_VERSION_REUSED,
-                format!(
-                    "{key} was installed before with other content (hash {}, now {}); a changed module needs a new version",
-                    &h[..12.min(h.len())],
-                    &hash[..12]
-                ),
-            )
-            .with_module(rec.id.as_str())),
-            None => {
-                self.seen.insert(key, hash);
-                Ok(true)
-            }
-        }
-    }
-
-    /// Writes the index back.
-    pub fn save(&self) -> Result<(), ErrorObject> {
-        let Some(path) = &self.path else {
-            return Ok(());
-        };
-        if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d).map_err(|e| io_err(d, e))?;
-        }
-        let mut s = String::from("# id@version tree-hash, first seen\n");
-        for (k, h) in &self.seen {
-            s.push_str(&format!("{k} {h}\n"));
-        }
-        std::fs::write(path, s).map_err(|e| io_err(path, e))
-    }
 }
 
 /// One line of `fem modules diff`.

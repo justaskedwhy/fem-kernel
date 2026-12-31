@@ -16,14 +16,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use fem_host::registry::{ATTESTATION_FILE, CONFORMANCE_SUITE, home_dir};
-use fem_host::{ModuleRecord, Origin};
+use fem_host::{KnownModules, ModuleRecord, Origin, Trust};
 use fem_ids::codes;
 use fem_schema::generated::lock::LockedModuleConformance;
 use fem_schema::{Attestation, ConformanceReport, ErrorObject};
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use serde_json::{Value, json};
 
-use crate::conformance::{CONFORMANCE_DIR, module_folder, reached};
+use crate::conformance::{CONFORMANCE_DIR, loosened, module_folder, reached};
 use crate::tools::{ModulesScope, Res};
 
 /// The keys a person trusts, below their home folder.
@@ -117,7 +117,7 @@ pub fn modules_attest(
     let public = hex(pair.public_key().as_ref());
     let mut a = json!({
         "attestation_version": 1, "module": m.id.as_str(), "version": m.version.to_string(),
-        "tree_hash": m.hash.to_hex(), "suite": report.suite, "level": level,
+        "tree_hash": m.hash.to_hex(), "suite": report.suite, "level": level, "loosened": loosened(&report),
         "signer": signer, "signed": report.started, "key": public,
     });
     a["signature"] = json!(hex(pair.sign(&signed_bytes(&a)).as_ref()));
@@ -135,8 +135,8 @@ pub enum Attested {
     /// There is none.
     None,
     /// It counts: a signer of `~/.fem/trusted-signers.toml`, by the name
-    /// given there, and the level.
-    Trusted(String, String),
+    /// given there, the level and how many tolerances were loosened for it.
+    Trusted(String, String, u64),
     /// Signed as it should be, by someone who is not in that file: name and
     /// key.
     Unknown(String, String),
@@ -184,7 +184,7 @@ pub fn attested(m: &ModuleRecord) -> Attested {
         ));
     }
     match trusted().get(a.key.as_str()) {
-        Some(name) => Attested::Trusted(name.clone(), a.level.to_string()),
+        Some(name) => Attested::Trusted(name.clone(), a.level.to_string(), a.loosened.unwrap_or(0)),
         None => Attested::Unknown(a.signer.to_string(), a.key.to_string()),
     }
 }
@@ -194,16 +194,17 @@ pub fn attested(m: &ModuleRecord) -> Attested {
 pub fn accept_attestation(scope: &ModulesScope, id: &str) -> Res<Attested> {
     let m = crate::show::find(scope, id)?;
     let what = attested(&m);
-    if let Attested::Trusted(name, level) = &what {
+    if let Attested::Trusted(name, level, loosened) = &what {
         let mut lock = scope.lock()?;
         let c: LockedModuleConformance = serde_json::from_value(json!({
-            "kernel_api": fem_host::KERNEL_API, "suite": CONFORMANCE_SUITE, "level": level,
+            "kernel_api": fem_host::KERNEL_API, "suite": CONFORMANCE_SUITE, "level": level, "loosened": loosened,
             "passed": true, "tree_hash": m.hash.to_hex(), "attested_by": name,
         }))
         .map_err(|e| ErrorObject::new(codes::SCHEMA_INVALID, format!("lock record: {e}")))?;
         lock.pin(&m);
         lock.set_conformance(&m.id, c);
         lock.save(&scope.lock_path())?;
+        KnownModules::user().trust(&m, Trust::Attested)?;
     }
     Ok(what)
 }

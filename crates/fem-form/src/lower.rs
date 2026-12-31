@@ -933,6 +933,78 @@ fn as_measure(src: &str, a: &Ast) -> Result<Option<Measure>> {
 /// checked graph and splits it into terms. `src` is the text the AST came
 /// from (for messages).
 pub fn lower(ast: &Ast, src: &str, sym: &Symbols) -> Result<WeakForm> {
+    let parts = parts(ast);
+    if parts.is_empty() {
+        return Err(FormError::Parse(
+            ast.span.render(src, "the weak form has no terms"),
+        ));
+    }
+    lower_parts(&parts, src, sym)
+}
+
+/// The terms of a form, with their signs once all are on the left.
+fn parts(ast: &Ast) -> Vec<(bool, &Ast)> {
+    let mut parts = Vec::new();
+    match &ast.kind {
+        AstKind::Equation(l, r) => {
+            flatten_sum(l, true, &mut parts);
+            flatten_sum(r, false, &mut parts);
+        }
+        _ => flatten_sum(ast, true, &mut parts),
+    }
+    parts
+}
+
+/// Every define and every term of a form whose units are wrong, where
+/// [`parse_form`] stops at the first: for `[units] check = "warn"`. A term
+/// that uses such a define is not looked at.
+pub fn unit_errors(src: &str, sym: &Symbols) -> Result<Vec<FormError>> {
+    let ast = parse(src)?;
+    let mut found = Vec::new();
+    let mut sym = sym.clone();
+    let mut defines: Vec<(usize, String)> = std::mem::take(&mut sym.defines)
+        .into_iter()
+        .enumerate()
+        .collect();
+    let mut k = 0;
+    while k < defines.len() {
+        sym.defines = defines[..=k].iter().map(|(_, d)| d.clone()).collect();
+        let place = defines[k].0;
+        match lower_parts(&[], src, &sym) {
+            Ok(_) => {
+                k += 1;
+                continue;
+            }
+            Err(e @ FormError::Units(_)) => {
+                let m = e.message();
+                let m = m.split_once(IN_DEFINE).map_or(m, |(m, _)| m);
+                found.push(e.with_message(format!("{m}{IN_DEFINE}{place}")));
+            }
+            // It uses one of those.
+            Err(_) => {}
+        }
+        defines.remove(k);
+    }
+    sym.defines = defines.into_iter().map(|(_, d)| d).collect();
+    let mut first = None;
+    for p in parts(&ast) {
+        match lower_parts(&[p], src, &sym) {
+            Err(e @ FormError::Units(_)) => found.push(e),
+            Err(_) => {}
+            Ok(_) => match first {
+                None => first = Some(p),
+                Some(f) => {
+                    if let Err(e @ FormError::Units(_)) = lower_parts(&[f, p], src, &sym) {
+                        found.push(e);
+                    }
+                }
+            },
+        }
+    }
+    Ok(found)
+}
+
+fn lower_parts(parts: &[(bool, &Ast)], src: &str, sym: &Symbols) -> Result<WeakForm> {
     let ctx = Arc::new(GraphCtx {
         dim: sym.dim,
         gdim: sym.gdim,
@@ -951,22 +1023,9 @@ pub fn lower(ast: &Ast, src: &str, sym: &Symbols) -> Result<WeakForm> {
         lw.define(d)
             .map_err(|e| e.with_message(format!("{}{IN_DEFINE}{k}", e.message())))?;
     }
-    let mut parts = Vec::new();
-    match &ast.kind {
-        AstKind::Equation(l, r) => {
-            flatten_sum(l, true, &mut parts);
-            flatten_sum(r, false, &mut parts);
-        }
-        _ => flatten_sum(ast, true, &mut parts),
-    }
-    if parts.is_empty() {
-        return Err(FormError::Parse(
-            ast.span.render(src, "the weak form has no terms"),
-        ));
-    }
     let mut terms = Vec::new();
     let mut spans = Vec::new();
-    for (sign, t) in parts {
+    for &(sign, t) in parts {
         let mut factors = Vec::new();
         flatten_product(t, &mut factors);
         let mut measure = None;

@@ -440,7 +440,9 @@ Usage: fem modules [OPTIONS] <COMMAND>
 Commands:
   list    List installed modules with their lock state
   show    What a module does: its params, geometry keys, ports and an example
-  verify  Check installed modules against modules.lock
+  verify  Check the project's modules against modules.lock
+  trust   Let modules that came with a project run on this computer
+  build   Build an installed C++ module again, pin it and test it
   lock    Pin the installed versions and hashes in modules.lock
   add     Install a module into the project, pin it and test it
   update  Move modules to newer versions, pin them and test them
@@ -499,20 +501,127 @@ Example:
 
 The tables and keys of the problem file itself: see `fem keys`.
 ==== fem modules verify --help
-Check installed modules against modules.lock
+Check the project's modules against modules.lock.
+
+Ends with a line such as "4 match, 1 not pinned: x", and with exit code 1 unless all of them match. Modules that come with the kernel are left out.
 
 Usage: fem modules verify [OPTIONS]
 
 Options:
-      --project <PROJECT>  Project folder [default: .]
-      --module-dir <DIR>   Extra folder to search for modules first
-  -h, --help               Print help
+      --project <PROJECT>
+          Project folder
+          
+          [default: .]
+
+      --module-dir <DIR>
+          Extra folder to search for modules first
+
+  -h, --help
+          Print help (see a summary with '-h')
 
 Global options:
-      --log <LOG>      Console output format: compiler-style text, or JSON lines for scripts and CI [default: pretty] [possible values: pretty, json]
-  -v, --verbose...     More console output: the log too (-v info, -vv debug, -vvv trace)
-  -q, --quiet...       Less console output (-q errors only, -qq nothing but the result)
-      --color <COLOR>  Colors on the console [default: auto] [possible values: auto, always, never]
+      --log <LOG>
+          Console output format: compiler-style text, or JSON lines for scripts and CI
+          
+          [default: pretty]
+          [possible values: pretty, json]
+
+  -v, --verbose...
+          More console output: the log too (-v info, -vv debug, -vvv trace)
+
+  -q, --quiet...
+          Less console output (-q errors only, -qq nothing but the result)
+
+      --color <COLOR>
+          Colors on the console
+          
+          [default: auto]
+          [possible values: auto, always, never]
+==== fem modules trust --help
+Let modules that came with a project run on this computer.
+
+A project from somebody else brings its own programs along, so its modules run only once they are tested or accepted here. This notes the contents they have now in ~/.fem/known-modules.
+
+Usage: fem modules trust [OPTIONS] <IDS>...
+
+Arguments:
+  <IDS>...
+          The module ids
+
+Options:
+      --project <PROJECT>
+          Project folder
+          
+          [default: .]
+
+      --module-dir <DIR>
+          Extra folder to search for modules first
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+      --log <LOG>
+          Console output format: compiler-style text, or JSON lines for scripts and CI
+          
+          [default: pretty]
+          [possible values: pretty, json]
+
+  -v, --verbose...
+          More console output: the log too (-v info, -vv debug, -vvv trace)
+
+  -q, --quiet...
+          Less console output (-q errors only, -qq nothing but the result)
+
+      --color <COLOR>
+          Colors on the console
+          
+          [default: auto]
+          [possible values: auto, always, never]
+
+Example:
+  fem modules trust mylab.my_solver
+==== fem modules build --help
+Build an installed C++ module again, pin it and test it.
+
+For after a change of its source: a library that is older than the source beside it does not run.
+
+Usage: fem modules build [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          The module's id
+
+Options:
+      --project <PROJECT>
+          Project folder
+          
+          [default: .]
+
+      --module-dir <DIR>
+          Extra folder to search for modules first
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options:
+      --log <LOG>
+          Console output format: compiler-style text, or JSON lines for scripts and CI
+          
+          [default: pretty]
+          [possible values: pretty, json]
+
+  -v, --verbose...
+          More console output: the log too (-v info, -vv debug, -vvv trace)
+
+  -q, --quiet...
+          Less console output (-q errors only, -qq nothing but the result)
+
+      --color <COLOR>
+          Colors on the console
+          
+          [default: auto]
+          [possible values: auto, always, never]
 ==== fem modules lock --help
 Pin the installed versions and hashes in modules.lock
 

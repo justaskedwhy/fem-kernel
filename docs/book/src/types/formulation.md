@@ -87,7 +87,7 @@ Newton's method asks for the first two many times in a step. The old values stay
 is accepted; only then comes the third call. So never keep new values in `ctx.state`.
 
 `block.meta["dt"]` is the time since the last accepted solution, in the unit of time of the problem. A rate is
-`(new - old) / dt`. In a problem without `[time]`, and in `fem conform`, there is no `dt`: read it with
+`(new - old) / dt`. In a problem without `[time]` there is no `dt`: read it with
 `block.meta.get("dt", 0.0)`, and choose formulas that do not divide by it.
 
 This is one point of a Maxwell element, a spring in series with a damper, held at a strain of 1 percent. Backward Euler for
@@ -130,12 +130,18 @@ a field with `kind = "qp_state"`, and the case says how its new values follow fr
 [[conformance.cases]]
 problem = "conformance/problem.toml"
 params = { tau = 0.5 }
-qp_state = { ev = "ev" }
+dt = 0.1          # the step that the tests call the module with; 0.1 when it is left out
+dt_name = "step"  # its name in the weak form and below
+qp_state = { ev = "(ev + step/tau*eps)/(1 + step/tau)" }
 ```
 
-The tests have no time step, so for a material that changes only with time the new values are the old ones. That
-its law in time is right, only a problem of your own shows: one with `[time]`, `[expect.exact]` and
-`[expect.convergence]` with `vary = "time.dt0"`.
+The tests assemble at t = 0 and at t = 0.37, each time after a step of `dt`. With `dt_name`, that step is a
+coefficient of the problem: the weak form in the file and the new values use it, as `step/tau` does here. Without
+it, a module that uses `dt` differs from its weak form, and the test says so. `eps` stands for the
+strain, which the example writes out in components.
+
+The tests make one step. That many steps come to the right answer, a problem of your own shows: one with
+`[time]`, `[expect.exact]` and `[expect.convergence]` with `vary = "time.dt0"`.
 
 ## What the kernel checks
 

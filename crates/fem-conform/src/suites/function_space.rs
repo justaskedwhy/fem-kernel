@@ -189,7 +189,7 @@ fn valid(cx: &mut Ctx) -> R {
 }
 
 fn solves(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-9);
+    let tol = cx.tol(1e-9, 1e-7);
     for case in cx.cases.clone() {
         if case.problem.is_some() {
             let mut p = cx.problem(&case)?;
@@ -255,7 +255,7 @@ fn off_affine(s: &FunctionSpace, u: &[f64]) -> R<f64> {
 }
 
 fn interpolates(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-10);
+    let tol = cx.tol(1e-10, 1e-8);
     let all = spaces(cx)?;
     let mut seen = 0;
     for m in &all {
@@ -281,7 +281,7 @@ fn interpolates(cx: &mut Ctx) -> R {
 }
 
 fn transfers(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-10);
+    let tol = cx.tol(1e-10, 1e-8);
     let all = spaces(cx)?;
     let mut seen = 0;
     for m in all.iter().filter(|m| m.order == 1) {
@@ -333,7 +333,7 @@ fn conforming(s: &FunctionSpace, mut u: Vec<f64>) -> Vec<f64> {
 }
 
 fn continuous(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-10);
+    let tol = cx.tol(1e-10, 1e-8);
     let all = spaces(cx)?;
     let mut seen = 0;
     for m in &all {
@@ -356,7 +356,7 @@ fn continuous(cx: &mut Ctx) -> R {
 }
 
 fn jacobian(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-6);
+    let tol = cx.tol(1e-6, 1e-5);
     const H: f64 = 1e-5;
     let all = spaces(cx)?;
     for m in &all {
@@ -461,7 +461,7 @@ fn independent(m: &Made) -> R {
 }
 
 fn extracts(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-10);
+    let tol = cx.tol(1e-10, 1e-8);
     let all = spaces(cx)?;
     for m in &all {
         independent(m)?;

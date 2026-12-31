@@ -1,0 +1,13 @@
+# E3 in plane strain with nu = 0.4999 on 100 triangles: too few for P2 displacements alone,
+# which give 7.87 here, and enough with the pressure.
+schema = "fem.problem/1.0"
+include = ["nearly_incompressible.toml"]
+
+[meta]
+name = "E3 Cook's membrane, nearly incompressible, coarse mesh"
+
+[geometry]
+files = ["cook_coarse.msh"]
+
+[expect]
+"probe.u[0][1]" = { value = 8.075, rtol = 0.02 }

@@ -105,6 +105,13 @@ pub struct LockedModuleConformance {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub level: ::std::option::Option<LockedModuleConformanceLevel>,
+    #[doc = "How many tests used a looser tolerance than their own, as [conformance.tolerances] of the manifest asks"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub loosened: ::std::option::Option<u64>,
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",

@@ -370,7 +370,7 @@ fn conforming(cx: &mut Ctx) -> R {
 }
 
 fn volume(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-10);
+    let tol = cx.tol(1e-10, 1e-8);
     let mut known = 0;
     for m in meshes(cx)? {
         let Some(want) = m.measure else { continue };

@@ -60,7 +60,7 @@ develop.
 - After every change to the code, with `cmake --build build`: the kernel loads the library, not the source. With `--dev`
   a run that is going on takes the new one over.
 - After an update of the kernel, for T2, when the line `t2 abi` of `fem version` has another number than before. It counts
-  the versions of the interface for libraries. A library for another number is refused with `host.abi_version`: install the
+  the versions of the interface for libraries, `fem_module.h`. A library for another number is refused with `host.abi_version`: install the
   SDK of the new kernel, delete `build/` and build again. With the same number the old library goes on working. A T1 module speaks
   through messages and has no such number.
 

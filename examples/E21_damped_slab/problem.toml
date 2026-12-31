@@ -1,0 +1,54 @@
+# E21: a concrete slab on elastic ground, let go 2 mm above its rest. It swings up and down as
+# a whole, and the ground damps it. SI units.
+schema = "fem.problem/1.0"
+
+[meta]
+name = "E21 damped slab"
+description = "m dt2(u) + c dt(u) + k u = 0, a damped oscillation"
+
+[geometry]
+shape = "rectangle"
+size = ["4 m", "2 m"]
+
+[mesher]
+use = "fem.ref.box_mesher@^1"
+params = { cells = [4, 2], cell = "quad" }
+
+[fields.u]
+space = { degree = 1 }
+units = "m"
+
+# Mass, damping and stiffness, each per area of the ground. Without damping the slab would
+# swing with sqrt(k/m) = 200 rad/s; c is 5 % of the critical damping.
+[coefficients]
+m = "500 kg*m^-2"
+c = "1e4 N*s*m^-3"
+k = "20 MN*m^-3"
+
+[equations]
+weak_form = "m*dt2(u)*v*dx + c*dt(u)*v*dx + k*u*v*dx = 0"
+
+[initial.u]
+value = "2 mm"
+rate = "0 m/s"
+
+# A period and a half.
+[time]
+end = "50 ms"
+dt0 = "1 ms"
+
+[time_integrator]
+use = "fem.ref.newmark@^1"
+
+[linalg.default]
+use = "fem.ref.direct@^1"
+
+# In an expression t counts in seconds. The slab swings with sqrt(200^2 - 10^2) rad/s.
+[expect.exact]
+u = { expr = "0.002*exp(-10*t)*(cos(sqrt(39900)*t) + 10/sqrt(39900)*sin(sqrt(39900)*t))", units = "m" }
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "time.dt0"
+levels = 4
+rate = { value = 2.0, tol = 0.1 }

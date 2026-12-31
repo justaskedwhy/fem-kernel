@@ -4,7 +4,7 @@
 
 use std::fmt::Write;
 
-use fem_host::{LockState, Origin, UpdatePolicy, check_lock};
+use fem_host::{KnownModules, LockState, Origin, UpdatePolicy, check_lock};
 use serde_json::{Value, json};
 
 use crate::attest::{Attested, attested};
@@ -18,6 +18,13 @@ pub fn info_json(scope: &ModulesScope, id: &str) -> Res<Value> {
     let entry = lock.get(&m.id);
     let state = match check_lock(&lock, &m, UpdatePolicy::Locked) {
         _ if m.origin == Origin::Builtin => "part of the kernel".to_string(),
+        _ if m.stale_build => "the source changed after the build".into(),
+        Ok(LockState::Ok) if !KnownModules::user().trusts(&m) => {
+            format!(
+                "ok, but not accepted on this computer: `fem modules trust {}`",
+                m.id
+            )
+        }
         Ok(LockState::Ok) => "ok".into(),
         Ok(LockState::Unpinned) => "not in modules.lock".into(),
         Ok(LockState::NotConformant) => "pinned, but it did not pass the conformance tests".into(),
@@ -25,8 +32,8 @@ pub fn info_json(scope: &ModulesScope, id: &str) -> Res<Value> {
     };
     let attestation = match attested(&m) {
         Attested::None => Value::Null,
-        Attested::Trusted(name, level) => {
-            json!({"signer": name, "level": level, "trusted": true})
+        Attested::Trusted(name, level, loosened) => {
+            json!({"signer": name, "level": level, "loosened": loosened, "trusted": true})
         }
         Attested::Unknown(name, key) => json!({"signer": name, "key": key, "trusted": false}),
         Attested::Wrong(why) => json!({"wrong": why}),
@@ -46,7 +53,7 @@ pub fn info_json(scope: &ModulesScope, id: &str) -> Res<Value> {
         "module": m.id.as_str(), "version": m.version.to_string(), "type": m.module_type(),
         "license": m.license, "authors": man.module.authors, "folder": m.root,
         "found_in": format!("{:?}", m.origin).to_lowercase(),
-        "hash": m.hash.to_hex(), "lock": state,
+        "hash": m.hash.to_hex(), "built": m.built, "lock": state,
         "source": entry.and_then(|e| e.source.as_ref()),
         "conformance": entry.and_then(|e| e.conformance.as_ref()),
         "attestation": attestation,
@@ -100,6 +107,7 @@ pub fn info_text(scope: &ModulesScope, id: &str) -> Res<String> {
         );
     }
     line("hash", text(&v["hash"]));
+    line("built here", list(&v["built"]));
     line("lock", text(&v["lock"]));
     let c = &v["conformance"];
     if c.is_object() {

@@ -48,6 +48,12 @@ that of the trial function and that of the coefficients. The highest sum is the 
 | `f*v*dx` with `f = { expr = "..." }` | 2 p + 1: the expression counts as a polynomial of order p + 1 |
 | `T*inner(grad(u), grad(v))*dx`, where `T` is a field of order q | 2 p + q |
 
+On `tri` and `tet` a rule of degree n is exact when it integrates every product `x^i y^j z^k` with `i + j + k <= n`.
+On `quad` and `hex` **each** exponent goes up to n: elements of order 1 on a quad have the function `x y`, so a mass matrix
+there has `x^2 y^2`, and a rule for degree 2 must have it right. On a `wedge` it is `i + j <= n` in the triangle, and `k <= n`
+along the axis. A Gauss rule with enough points per direction does this by itself; one with fewer points, made for the sum of the
+exponents, does not.
+
 So the module must have rules at least up to degree 2 p. One with a smaller `max_degree` is refused by `fem check`, which names the
 degree that it needs. A higher rule than the one asked for is allowed; only the points cost time.
 
@@ -67,7 +73,7 @@ An integral over the boundary, `ds`, or between cells, `dS`, is one over the **s
 | `hex` | `quad` |
 | `wedge`, `pyramid` | `tri` and `quad` |
 
-A module for triangles without `line` in its `cell_types` works until the first traction, flux or Robin term. Then `fem check` says:
+A rule for `tri` alone is not enough as soon as a weak form has `ds` or `dS`: their integrals need one on `line`. A module for triangles without `line` in its `cell_types` works until the first traction, flux or Robin term. Then `fem check` says:
 
 ```text
 quadrature of degree 3 on line: mylab.my_quadrature@0.1.0 works on tri cells (capability cell_types), the mesh has line
@@ -81,7 +87,7 @@ For a cell type or degree that you do not have, raise `FemError(codes.element.un
 ## What the kernel checks
 
 - Weights sum to the reference cell measure within 1e-12.
-- Strict mode: exact on monomials up to the declared degree.
+- Strict mode: exact on monomials up to the declared degree, on quads and hexes with every exponent up to it.
 
 `fem conform --explain conform.quadrature.001` and `fem conform --list` say what the [conformance tests](../writing/testing.md) of this type look at.
 

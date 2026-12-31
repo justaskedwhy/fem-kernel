@@ -140,6 +140,14 @@ impl std::fmt::Debug for Engine {
     }
 }
 
+/// The largest sum of a row's sizes: rounding in `A x` goes with it.
+fn widest(a: &fem_assembly::CsrMatrix) -> f64 {
+    let rows = a.pattern.indptr.windows(2);
+    let row = |w: &[i64]| a.data[w[0] as usize..w[1] as usize].iter();
+    rows.map(|w| row(w).map(|v| v.abs()).sum())
+        .fold(0.0, f64::max)
+}
+
 impl Engine {
     /// A new engine.
     pub fn new(rt: Arc<Runtime>, store: Store, grant: usize) -> Engine {
@@ -579,24 +587,9 @@ impl Engine {
         let size = |v: &mut dyn Iterator<Item = f64>| v.map(|x| x * x).sum::<f64>().sqrt();
         let off = size(&mut ax.iter().zip(&b).map(|(p, q)| p - q));
         // Rounding in A x, which is all that a stiff system leaves.
-        let rows = a.pattern.indptr.windows(2);
-        let widest = rows
-            .map(|w| {
-                a.data[w[0] as usize..w[1] as usize]
-                    .iter()
-                    .map(|v| v.abs())
-                    .sum::<f64>()
-            })
-            .fold(0.0, f64::max);
-        let round = 1e-12 * widest * size(&mut x.iter().copied());
+        let round = 1e-12 * widest(&a) * size(&mut x.iter().copied());
         let norm = size(&mut b.iter().copied());
-        // What the solver was asked for, with some room.
-        let g = self.linalg.lock().unwrap_or_else(|e| e.into_inner());
-        let asked = g
-            .get(slot)
-            .and_then(|s| s.params.get("rtol"))
-            .and_then(Value::as_f64);
-        let limit = (10.0 * asked.unwrap_or(0.0)).clamp(1e-7, 1e-6);
+        let limit = self.residual_limit(slot);
         if off <= limit * norm + round {
             return Ok(());
         }
@@ -642,9 +635,9 @@ impl Engine {
         if let Some(i) = host.instance(id) {
             takes_matrix(&i, slot, &a)?;
         }
-        let mut spec = staged(CallSpec::run("eigen").input("a", a));
-        if let Some(b) = b {
-            spec = spec.input("b", b);
+        let mut spec = staged(CallSpec::run("eigen").input("a", a.clone()));
+        if let Some(b) = &b {
+            spec = spec.input("b", b.clone());
         }
         for k in ["nev", "which", "target"] {
             if let Some(v) = params.get(k).filter(|v| !v.is_null()) {
@@ -659,7 +652,116 @@ impl Engine {
             )
         })?;
         let report = out.output("report").map(|r| r.meta().clone());
-        Ok((r, report.unwrap_or(Value::Null)))
+        let report = report.unwrap_or(Value::Null);
+        let done = r.meta()["converged"].as_u64();
+        let asked = params.get("nev").and_then(Value::as_u64);
+        let fewer = matches!((done, asked), (Some(d), Some(n)) if d < n);
+        if fewer || report.get("converged") == Some(&Value::Bool(false)) {
+            let of = match (done, asked) {
+                (Some(d), Some(n)) => format!("{d} of {n} modes converged"),
+                _ => format!("the modes did not converge: {report}"),
+            };
+            let mut e = ErrorObject::new(
+                codes::LINALG_EIGEN_NOT_CONVERGED,
+                format!("linalg.{slot}: {of}"),
+            );
+            if let (Some(d), Some(n)) = (done, asked) {
+                e = e.with_detail("converged", d).with_detail("nev", n);
+            }
+            return Err(e.with_stage("solve"));
+        }
+        self.check_modes(slot, &a, b.as_deref(), &r)?;
+        Ok((r, report))
+    }
+
+    /// Eigenvalues and vectors are finite and, with `--validate strict`,
+    /// solve `K x = lambda M x`.
+    fn check_modes(
+        &self,
+        slot: &str,
+        a: &PxfObject,
+        b: Option<&PxfObject>,
+        r: &PxfObject,
+    ) -> Res<()> {
+        if self.validate == Validate::Off {
+            return Ok(());
+        }
+        let bad = |e: fem_assembly::AssemblyError| ErrorObject::new(e.code(), e.to_string());
+        let pxf = |e: fem_pxf::PxfError| ErrorObject::new(e.code(), e.to_string());
+        let read = |name: &str| -> Res<Vec<[f64; 2]>> {
+            match r.get(name) {
+                Some(a) => a.to_vec().map_err(pxf),
+                None => Ok(vec![]),
+            }
+        };
+        let (values, vectors) = (read("values")?, read("vectors")?);
+        let nev = values.len();
+        let odd = |z: &[f64; 2]| !(z[0].is_finite() && z[1].is_finite());
+        let at = values.iter().position(odd).map(|k| (k, "eigenvalue"));
+        let at = at.or_else(|| Some((vectors.iter().position(odd)? % nev.max(1), "eigenvector")));
+        if let Some((k, what)) = at {
+            let m = format!(
+                "linalg.{slot} gave an {what} of mode {} that is not a finite number",
+                k + 1
+            );
+            return Err(ErrorObject::new(codes::LINALG_EIGEN_NOT_CONVERGED, m).with_stage("solve"));
+        }
+        if self.validate < Validate::Strict || nev == 0 || vectors.is_empty() {
+            return Ok(());
+        }
+        let a = fem_assembly::CsrMatrix::from_pxf(a).map_err(bad)?;
+        let b = b.map(fem_assembly::CsrMatrix::from_pxf);
+        let b = b.transpose().map_err(bad)?;
+        let limit = self.residual_limit(slot);
+        let round = 1e-12 * widest(&a);
+        for (k, l) in values.iter().enumerate() {
+            let part = |c: usize| -> Vec<f64> {
+                let of = vectors.iter().skip(k).step_by(nev);
+                of.map(|z| z[c]).collect()
+            };
+            let x = [part(0), part(1)];
+            let ax = [a.matvec(&x[0]), a.matvec(&x[1])];
+            let bx = match &b {
+                Some(b) => [b.matvec(&x[0]), b.matvec(&x[1])],
+                None => x.clone(),
+            };
+            let size = |v: &[Vec<f64>; 2]| v.iter().flatten().map(|x| x * x).sum::<f64>().sqrt();
+            let (re, im) = (l[0], l[1]);
+            let each = 0..ax[0].len();
+            let off: f64 = each
+                .map(|i| {
+                    let p = ax[0][i] - re * bx[0][i] + im * bx[1][i];
+                    let q = ax[1][i] - re * bx[1][i] - im * bx[0][i];
+                    p * p + q * q
+                })
+                .sum::<f64>()
+                .sqrt();
+            let norm = size(&ax) + re.hypot(im) * size(&bx);
+            if size(&x) > 0.0 && off <= limit * norm + round * size(&x) {
+                continue;
+            }
+            let residual = off / norm.max(f64::MIN_POSITIVE);
+            let m = format!(
+                "mode {} of linalg.{slot}, with the eigenvalue {re:e}, does not solve K x = lambda M x: it leaves a residual of {residual:.1e}; at most {limit:.1e} is allowed (--validate strict)",
+                k + 1
+            );
+            return Err(ErrorObject::new(codes::LINALG_RESIDUAL, m)
+                .with_stage("solve")
+                .with_detail("residual", residual)
+                .with_detail("limit", limit));
+        }
+        Ok(())
+    }
+
+    /// The residual that `--validate strict` allows a solver: what it was
+    /// asked for, with some room.
+    fn residual_limit(&self, slot: &str) -> f64 {
+        let g = self.linalg.lock().unwrap_or_else(|e| e.into_inner());
+        let asked = g
+            .get(slot)
+            .and_then(|s| s.params.get("rtol"))
+            .and_then(Value::as_f64);
+        (10.0 * asked.unwrap_or(0.0)).clamp(1e-7, 1e-6)
     }
 
     // ------------------------------------------------------------ history

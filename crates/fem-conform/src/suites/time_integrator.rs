@@ -90,6 +90,24 @@ const TESTS: &[Test] = &[
         causes: "The step uses dt although less time is left up to t_end, or dt_taken is not the time that the new state is for. This holds with output = \"grid\" too.",
         run: shortened,
     },
+    Test {
+        id: "conform.time_integrator.010",
+        purpose: "The error on u' = -u + cos(t) or u'' = -0.6 u' - 9u + cos(t) falls with the declared order",
+        level: Level::Strict,
+        needs: ordinary,
+        expects: codes::CONFORMANCE_ACCURACY,
+        causes: "The force of core.assemble.force left out, taken with the wrong sign or at the wrong time: M u'' + C u' + K u = F, so F is added. Or the damping matrix C left out.",
+        run: load,
+    },
+    Test {
+        id: "conform.time_integrator.011",
+        purpose: "The time error with boundary values that change in time falls with the declared order",
+        level: Level::Strict,
+        needs: moving,
+        expects: codes::CONFORMANCE_ACCURACY,
+        causes: "Constrained values of the new state from the old time, or their rates left out of what the free unknowns feel.",
+        run: moving_sides,
+    },
 ];
 
 fn accepts(cx: &Ctx, key: &str) -> Json {
@@ -117,6 +135,15 @@ fn ordinary(cx: &Ctx) -> Result<(), String> {
     match max_order(cx) >= 1.0 {
         true => Ok(()),
         false => Err("it accepts only orders of time derivatives below 1".into()),
+    }
+}
+
+fn moving(cx: &Ctx) -> Result<(), String> {
+    ordinary(cx)?;
+    // As the plan reads it: a module that does not say takes them.
+    match accepts(cx, "time_varying_constraints") == Json::Bool(false) {
+        true => Err("time_varying_constraints is false".into()),
+        false => Ok(()),
     }
 }
 
@@ -423,7 +450,7 @@ fn falls(coarse: f64, fine: f64, order: f64, tol: f64, what: &str) -> R {
 }
 
 fn order_ode(cx: &mut Ctx) -> R {
-    let tol = cx.tol(0.2);
+    let tol = cx.tol(0.2, 0.5);
     orders(cx, |cx, case, order| {
         let name = ode(cx);
         let exact = match name {
@@ -464,6 +491,47 @@ fn damped(cx: &mut Ctx, case: &Case, order: f64, tol: f64) -> R {
     }
 }
 
+/// The error in the L2 norm at the end of a solution of the pack, whose error
+/// in space is zero.
+fn error_of(cx: &mut Ctx, case: &Case, name: &str, n: u32) -> R<f64> {
+    let p = problems::solution(name, "tri", if name.ends_with("sides") { 4 } else { 1 }, 1);
+    let end = p["time"]["end"].as_float().unwrap_or(1.0);
+    let p = with(cx, case, p, end / f64::from(n), &[end]);
+    cx.measure(&p, "error.l2")
+}
+
+fn load(cx: &mut Ctx) -> R {
+    let tol = cx.tol(0.2, 0.5);
+    let second = max_order(cx) >= 2.0;
+    orders(cx, |cx, case, order| {
+        let mut name = match second {
+            true => "damped_oscillation_with_load",
+            false => "decay_with_load",
+        };
+        let mut errors = halved(|n| error_of(cx, case, name, n));
+        if second && matches!(&errors, Err(Stop::Fail(e)) if refusal(e)) {
+            // A scheme for u'' alone, which says so.
+            name = "oscillation_with_load";
+            errors = halved(|n| error_of(cx, case, name, n));
+        }
+        let (coarse, fine) = errors?;
+        falls(coarse, fine, order, tol, &name.replace('_', " "))
+    })
+}
+
+fn moving_sides(cx: &mut Ctx) -> R {
+    let tol = cx.tol(0.2, 0.5);
+    let (name, what) = match max_order(cx) >= 2.0 {
+        true => ("wave_moving_sides", "the wave equation"),
+        false => ("heat_moving_sides", "the heat equation"),
+    };
+    orders(cx, |cx, case, order| {
+        let (coarse, fine) = halved(|n| error_of(cx, case, name, n))?;
+        let what = format!("{what} with moving boundary values");
+        falls(coarse, fine, order, tol, &what)
+    })
+}
+
 /// The errors with `n` steps and with twice as many. The order that they
 /// show is that of the scheme only for small steps: RK4 on u'' = -9u shows
 /// 4.28 from 32 to 64 steps and 4.09 from 128 to 256. A scheme of high order is
@@ -477,7 +545,7 @@ fn halved(mut error: impl FnMut(u32) -> R<f64>) -> R<(f64, f64)> {
 }
 
 fn order_pde(cx: &mut Ctx) -> R {
-    let tol = cx.tol(0.2);
+    let tol = cx.tol(0.2, 0.5);
     let wave = max_order(cx) >= 2.0;
     orders(cx, |cx, case, order| {
         let mut p = problems::solution("heat_2d", "tri", 4, 1);
@@ -519,7 +587,7 @@ fn order_pde(cx: &mut Ctx) -> R {
 }
 
 fn bounded(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-6);
+    let tol = cx.tol(1e-6, 1e-5);
     for case in cx.cases.clone().iter().filter(|c| c.a_stable) {
         // Of first order when the module takes it, else a stiff spring.
         for (name, form) in [
@@ -550,7 +618,7 @@ fn bounded(cx: &mut Ctx) -> R {
 }
 
 fn caputo(cx: &mut Ctx) -> R {
-    let tol = cx.tol(0.2);
+    let tol = cx.tol(0.2, 0.5);
     orders(cx, |cx, case, order| {
         // D^(1/2) u = -u: u(1) = E_(1/2)(-1) = e erfc(1).
         const EXACT: f64 = 0.427_583_576_155_807;

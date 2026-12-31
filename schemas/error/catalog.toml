@@ -146,6 +146,8 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "host.nesting_depth"          = { category = "invalid_params", from = "D-098", meaning = "Service nesting over the limit, with the call chain" }
 "host.service_cycle"          = { category = "invalid_params", from = "D-098", meaning = "Service calls form a cycle" }
 "host.input_modified"         = { category = "invalid_output", from = "D-065", meaning = "A module changed a shared input; caught by the hash check where memory seals are not available" }
+"host.not_trusted"            = { category = "invalid_input", from = "D-169", meaning = "The project brings a module that was neither tested nor accepted on this computer" }
+"host.build_stale"            = { category = "invalid_input", from = "D-169", meaning = "The source of a module changed after its library was built" }
 "host.not_conformant"         = { category = "invalid_input", from = "D-116", meaning = "Module has no passing conformance record in modules.lock; allowed only in dev mode" }
 "registry.id_duplicate"       = { category = "invalid_params", from = "D-105", meaning = "Two installed modules with one id" }
 "registry.id_reserved"        = { category = "invalid_params", from = "D-105", meaning = "Id uses fem. or ext. without permission" }
@@ -194,7 +196,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "step.bad_status"             = { category = "invalid_output", from = "D-101", meaning = "Step result with a wrong status, dt_taken or dt_next" }
 "step.nonfinite"              = { category = "numerical", from = "D-141", meaning = "A new solution has NaN or infinity in it; says who gave it first" }
 "step.unstable"               = { category = "numerical", from = "D-141", meaning = "The solution blows up because the time step is too large for the integrator" }
-"linalg.residual"             = { category = "invalid_output", from = "D-137", meaning = "With --validate strict: the solution of a linear solver does not solve the system" }
+"linalg.residual"             = { category = "invalid_output", from = "D-137", meaning = "With --validate strict: the solution of a linear solver does not solve the system, or a mode not its eigenvalue problem" }
 "replay.differs"              = { category = "invalid_output", from = "D-141", meaning = "A replayed call does something else than it did in the run" }
 "nonlinear.not_converged"     = { category = "numerical", from = "D-101", meaning = "core.nonlinear.solve hit max iterations" }
 "nonlinear.diverged"          = { category = "numerical", from = "D-101", meaning = "Residual grew past the divergence limit" }
@@ -883,6 +885,16 @@ causes = ["A module writes into an array it was given"]
 fix = "In the module: copy the array before changing it."
 details = ["port: the input that changed"]
 
+[explain."host.not_trusted"]
+causes = ["The project comes from somebody else, or from another computer of yours, with its modules/ and modules.lock", "A module that was accepted here changed since then"]
+fix = "Look where the modules are from: they are programs that run with your rights. Then accept them with `fem modules trust <id>`, or test them here with `fem conform <id>`. In a script that sets up a computer, run one of the two after the checkout."
+related = ["host.not_conformant", "host.lock_mismatch"]
+
+[explain."host.build_stale"]
+causes = ["Files of an installed C++ module were edited, and the library that `fem modules add` built is still the old one"]
+fix = "Run `fem modules build <id>`, which builds, pins and tests the module as it is now, or put the files back."
+related = ["host.lock_mismatch", "host.not_trusted"]
+
 [explain."host.not_conformant"]
 causes = ["A new module that was not tested yet", "A module that was changed after its test"]
 fix = "Run `fem conform <folder or id>`; it records the result in modules.lock. While you write the module, use --dev: the results are then marked as unverified."
@@ -897,8 +909,8 @@ causes = ["The id of a module starts with fem. or ext."]
 fix = "Choose an id of the form <publisher>.<name>, such as mylab.my_solver."
 
 [explain."registry.version_reused"]
-causes = ["The files of a module changed and its version did not"]
-fix = "In the module: raise the version when you publish a change."
+causes = ["The files of a module changed and its version did not", "Two modules have the same id and version"]
+fix = "In the module: raise the version when you publish a change. While you work on a module, run it from its own folder with `--module-dir <folder> --dev` instead of adding it. The list of what was added is ~/.fem/known-modules, a line for each."
 related = ["host.lock_mismatch"]
 
 [explain."registry.update_blocked"]
@@ -1276,7 +1288,7 @@ fix = "Use a solver for general matrices, such as fem.ref.direct."
 related = ["linalg.singular"]
 
 [explain."linalg.eigen_not_converged"]
-causes = ["More eigenvalues asked for than the mesh can show", "Eigenvalues that lie very close together"]
+causes = ["More eigenvalues asked for than the mesh can show", "Eigenvalues that lie very close together", "The solver gave a mode that is not a finite number"]
 fix = "Ask for fewer in `nev` of [eigen], or raise the iterations of the solver."
 
 [explain."mesher.geometry_invalid"]

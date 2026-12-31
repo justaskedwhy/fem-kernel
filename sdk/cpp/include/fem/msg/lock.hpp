@@ -15,6 +15,8 @@ struct LockedModuleConformance {
     std::optional<std::string> attested_by{};
     std::optional<std::string> kernel_api{};
     std::optional<std::string> level{};
+    /// How many tests used a looser tolerance than their own, as [conformance.tolerances] of the manifest asks
+    std::optional<std::int64_t> loosened{};
     std::optional<bool> passed{};
     /// BLAKE3 of the report in .fem/conformance
     std::optional<std::string> report_hash{};

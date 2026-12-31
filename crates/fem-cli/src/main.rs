@@ -357,8 +357,37 @@ The tables and keys of the problem file itself: see `fem keys`.")]
         #[command(flatten)]
         scope: ScopeArgs,
     },
-    /// Check installed modules against modules.lock.
+    /// Check the project's modules against modules.lock.
+    ///
+    /// Ends with a line such as "4 match, 1 not pinned: x", and with exit code
+    /// 1 unless all of them match. Modules that come with the kernel are left
+    /// out.
     Verify(ScopeArgs),
+    /// Let modules that came with a project run on this computer.
+    ///
+    /// A project from somebody else brings its own programs along, so its
+    /// modules run only once they are tested or accepted here. This notes the
+    /// contents they have now in ~/.fem/known-modules.
+    #[command(after_help = "\
+Example:
+  fem modules trust mylab.my_solver")]
+    Trust {
+        /// The module ids.
+        #[arg(required = true)]
+        ids: Vec<String>,
+        #[command(flatten)]
+        scope: ScopeArgs,
+    },
+    /// Build an installed C++ module again, pin it and test it.
+    ///
+    /// For after a change of its source: a library that is older than the
+    /// source beside it does not run.
+    Build {
+        /// The module's id.
+        id: String,
+        #[command(flatten)]
+        scope: ScopeArgs,
+    },
     /// Pin the installed versions and hashes in modules.lock.
     Lock {
         /// Only these module ids (default: all).
@@ -967,7 +996,7 @@ fn print_rows(con: &Console, rows: &[tools::ModuleRow], about: bool) {
             let _ = writeln!(
                 o,
                 "{}",
-                json!({"module": r.label, "type": r.module_type, "origin": r.origin, "path": r.root, "hash": r.hash, "lock": r.lock, "description": r.description})
+                json!({"module": r.label, "type": r.module_type, "origin": r.origin, "path": r.root, "hash": r.hash, "lock": r.lock, "built": r.built, "description": r.description})
             );
         } else if about {
             let _ = writeln!(o, "{:<28} {}", r.label, r.description);
@@ -1053,12 +1082,27 @@ fn modules(con: &Console, cmd: &ModulesCmd) -> i32 {
             false => print_text(con, tools::module_text(&scope(s), id)),
         },
         ModulesCmd::Verify(s) => match tools::modules_verify(&scope(s)) {
-            Ok(rows) => {
-                print_rows(con, &rows, false);
+            Ok(v) => verified(con, &v),
+            Err(e) => fail(con, &e).max(1),
+        },
+        ModulesCmd::Trust { ids, scope: s } => match tools::modules_trust(&scope(s), ids) {
+            Ok(all) => {
+                for l in all {
+                    println!("{l} may run on this computer");
+                }
                 0
             }
             Err(e) => fail(con, &e),
         },
+        ModulesCmd::Build { id, scope: s } => {
+            match tools::modules_build(&scope(s), id, &|m| con.say(m)) {
+                Ok((label, folder)) => {
+                    println!("built and pinned {label}");
+                    conform::basic(con, s, folder)
+                }
+                Err(e) => fail(con, &[e]),
+            }
+        }
         ModulesCmd::Lock { ids, scope: s } => match tools::modules_lock(&scope(s), ids) {
             Ok(p) => {
                 for l in p {
@@ -1108,6 +1152,35 @@ fn modules(con: &Console, cmd: &ModulesCmd) -> i32 {
             Err(e) => fail(con, &[e]),
         },
     }
+}
+
+/// `fem modules verify`: the verdict is the last line.
+fn verified(con: &Console, v: &tools::Verified) -> i32 {
+    if !v.rows.is_empty() {
+        print_rows(con, &v.rows, false);
+    }
+    if !v.errors.is_empty() {
+        fail(con, &v.errors);
+    }
+    if con.json {
+        println!(
+            "{}",
+            json!({"verified": v.ok(), "verdict": v.verdict(), "not_pinned": v.unpinned()})
+        );
+    } else {
+        for r in v.rows.iter().filter(|r| !r.built.is_empty()) {
+            println!(
+                "{}: built here, not pinned: {}",
+                r.label,
+                r.built.join(", ")
+            );
+        }
+        println!("{}", v.verdict());
+        if !v.unpinned().is_empty() {
+            println!("`fem modules lock` pins what is there now");
+        }
+    }
+    i32::from(!v.ok())
 }
 
 /// `fem modules update`; the worst exit code of the tests.

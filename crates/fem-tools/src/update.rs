@@ -2,7 +2,7 @@
 //! the level allows. A module that came from git is fetched again at its
 //! newest tag; of any other, a newer version that is installed is pinned.
 
-use fem_host::{ModuleRecord, ModulesLock, Origin, UpdatePolicy};
+use fem_host::{KnownModules, ModuleRecord, ModulesLock, Origin, UpdatePolicy};
 use fem_ids::codes;
 use fem_schema::ErrorObject;
 use semver::Version;
@@ -141,8 +141,11 @@ fn one(
             new.label()
         )));
     }
+    let mut known = KnownModules::user();
+    known.check_version(&new)?;
     swap(&dest, got.dir.path(), &new, say)?;
     let installed = fem_host::load_module(&dest, Origin::Project)?;
+    known.record_version(&installed)?;
     let mut lock = scope.lock()?;
     lock.pin(&installed);
     lock.set_source(&installed.id, &got.url, &got.commit);

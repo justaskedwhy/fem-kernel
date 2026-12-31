@@ -1,5 +1,6 @@
 # The equation of this module written as a weak form. `fem conform` runs it as it stands and
-# with the module in place of [equations], and compares the matrices and vectors.
+# with the module in place of [equations], and compares the matrices and vectors. "step" is the
+# time step: `fem conform` gives it a value, as dt_name in fem-module.toml says.
 schema = "fem.problem/1.0"
 
 [units]
@@ -33,6 +34,7 @@ m2 = [[0, 1], [1, 0]]
 lam = 1
 mu = 1
 mu1 = 2
+tau = 0.5
 
 [equations]
 define = [
@@ -40,7 +42,8 @@ define = [
   "old = 2*dot(ev, c0)*inner(grad(v), m0) + 2*dot(ev, c1)*inner(grad(v), m1) + dot(ev, c2)*inner(grad(v), m2)",
 ]
 weak_form = """
-lam*div(u)*div(v)*dx + 2*(mu + mu1)*inner(eps, sym(grad(v)))*dx - mu1*old*dx = 0
+lam*div(u)*div(v)*dx + 2*(mu + mu1/(1 + step/tau))*inner(eps, sym(grad(v)))*dx
+  - mu1/(1 + step/tau)*old*dx = 0
 """
 
 [[bc]]

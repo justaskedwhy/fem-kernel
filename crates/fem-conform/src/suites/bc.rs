@@ -9,7 +9,7 @@ use toml::Table;
 
 use super::Suite;
 use crate::ctx::{Case, Ctx, R, Record, Rig, contract, difference, ensure, largest, skip, within};
-use crate::{Level, Test, problems};
+use crate::{Level, Test, always, problems};
 
 /// The suite.
 pub const SUITE: Suite = Suite {
@@ -64,6 +64,15 @@ const TESTS: &[Test] = &[
         run: pairs,
     },
     super::perf("conform.bc.006"),
+    Test {
+        id: "conform.bc.007",
+        purpose: "The case's problem has its known answer",
+        level: Level::Strict,
+        needs: always,
+        expects: codes::EXPECT_FAILED,
+        causes: "Values of the right shape and unit that are wrong; or [expect] in the problem of [[conformance.cases]] has the wrong value.",
+        run: |cx| super::answers(cx, |cx, case| problem(cx, case).map(Some)),
+    },
 ];
 
 fn kinds(cx: &Ctx, any: &[&str]) -> Result<(), String> {
@@ -99,7 +108,9 @@ fn problem(cx: &Ctx, case: &Case) -> R<Table> {
         Some(_) => cx.problem(case)?,
         None => problems::solution("linear_2d", "tri", 4, 1),
     };
-    p.remove("expect");
+    if case.problem.is_none() {
+        p.remove("expect");
+    }
     // A problem of its own already says where the module goes.
     let uses = |b: &toml::Value| {
         let u = b.get("use").and_then(toml::Value::as_str).unwrap_or("");
@@ -212,7 +223,7 @@ fn once(cx: &mut Ctx) -> R {
 }
 
 fn rates(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-6);
+    let tol = cx.tol(1e-6, 1e-5);
     const H: f64 = 1e-4;
     let highest = cx.capability("derivatives").as_u64().unwrap_or(0);
     for case in cx.cases.clone() {

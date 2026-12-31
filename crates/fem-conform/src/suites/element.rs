@@ -108,7 +108,7 @@ const TESTS: &[Test] = &[
 ];
 
 fn nodal(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-10);
+    let tol = cx.tol(1e-10, 1e-8);
     let mut seen = false;
     each(cx, &mut |_, _, cell, el| {
         let Some(f) = el.functionals() else {
@@ -355,7 +355,7 @@ fn scaled(mut g: Vec<Vec<f64>>) -> (Vec<Vec<f64>>, Vec<f64>) {
 }
 
 fn unisolvent(cx: &mut Ctx) -> R {
-    let most = cx.tol(1e8);
+    let most = cx.tol(1e8, 1e10);
     each(cx, &mut |_, _, cell, el| {
         let of = format!("order {} on {}", el.spec().order, cell.name);
         let c = match el.functionals() {
@@ -377,7 +377,7 @@ fn unisolvent(cx: &mut Ctx) -> R {
 }
 
 fn polynomials(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-9);
+    let tol = cx.tol(1e-9, 1e-7);
     each(cx, &mut |_, _, cell, el| {
         let s = el.spec();
         // Spaces for fluxes and fields of order k have all polynomials of
@@ -435,7 +435,7 @@ fn polynomials(cx: &mut Ctx) -> R {
 }
 
 fn derivatives(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-6);
+    let tol = cx.tol(1e-6, 1e-5);
     const H: f64 = 1e-5;
     each(cx, &mut |_, _, cell, el| {
         let pts = inside(&cell.vertices);
@@ -470,7 +470,7 @@ fn derivatives(cx: &mut Ctx) -> R {
 }
 
 fn traces(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-10);
+    let tol = cx.tol(1e-10, 1e-8);
     let Some(trace) = cx.capability("continuity").as_str().and_then(Trace::of) else {
         return skip("L2 elements are not continuous");
     };

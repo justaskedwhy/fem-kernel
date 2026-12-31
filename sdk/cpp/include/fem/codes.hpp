@@ -73,6 +73,8 @@ inline constexpr Code unsupported{"form.unsupported", Category::unsupported};
 namespace host {
 /// T2 ABI too old or new
 inline constexpr Code abi_version{"host.abi_version", Category::unsupported};
+/// The source of a module changed after its library was built
+inline constexpr Code build_stale{"host.build_stale", Category::invalid_input};
 /// A module changed a shared input; caught by the hash check where memory seals are not available
 inline constexpr Code input_modified{"host.input_modified", Category::invalid_output};
 /// Installed folder hash differs from modules.lock
@@ -87,6 +89,8 @@ inline constexpr Code nesting_depth{"host.nesting_depth", Category::invalid_para
 inline constexpr Code no_tier{"host.no_tier", Category::unsupported};
 /// Module has no passing conformance record in modules.lock; allowed only in dev mode
 inline constexpr Code not_conformant{"host.not_conformant", Category::invalid_input};
+/// The project brings a module that was neither tested nor accepted on this computer
+inline constexpr Code not_trusted{"host.not_trusted", Category::invalid_input};
 /// Port connection type mismatch
 inline constexpr Code port_type{"host.port_type", Category::invalid_input};
 /// Port connection units mismatch
@@ -111,7 +115,7 @@ inline constexpr Code breakdown{"linalg.breakdown", Category::numerical};
 inline constexpr Code eigen_not_converged{"linalg.eigen_not_converged", Category::numerical};
 /// Iterative linear solve hit its limit
 inline constexpr Code not_converged{"linalg.not_converged", Category::numerical};
-/// With --validate strict: the solution of a linear solver does not solve the system
+/// With --validate strict: the solution of a linear solver does not solve the system, or a mode not its eigenvalue problem
 inline constexpr Code residual{"linalg.residual", Category::invalid_output};
 /// Matrix singular or factorization broke down
 inline constexpr Code singular{"linalg.singular", Category::numerical};

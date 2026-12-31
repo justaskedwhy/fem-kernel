@@ -49,6 +49,10 @@ struct AuthorError {
 struct ConformanceCase {
     /// For time integrators: with these params the solution stays bounded for every step size (A-stable)
     std::optional<bool> a_stable{};
+    /// For formulations: the time step that the tests give as block.meta dt, in the unit of time of the problem (default 0.1)
+    std::optional<double> dt{};
+    /// For formulations: the name of that time step in the weak form of the case and in qp_state, e.g. "step". A module that uses dt needs it
+    std::optional<std::string> dt_name{};
     /// For formulations, in the place of a problem: the form of the common test problems that the module computes, which it is then compared with on several cells and orders
     std::optional<std::string> form{};
     /// For meshers: the exact length, area or volume of the domain, in the mesh's length unit
@@ -59,7 +63,7 @@ struct ConformanceCase {
     std::optional<std::map<std::string, json>> params{};
     /// A problem file in the module's folder to test it in, for modules that the common test problems do not fit. The suite puts the module into its slot. For a formulation it holds the weak form of the same equation, which the module is compared with (D-134)
     std::optional<std::string> problem{};
-    /// For formulations: field = its new value as an expression of the unknowns and the old values, e.g. "alpha + u*u"
+    /// For formulations: field = its new value as an expression of the unknowns, the old values and the time step (dt_name), e.g. "alpha + u*u"
     std::optional<std::map<std::string, std::string>> qp_state{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -100,7 +104,7 @@ struct ManifestConformance {
     std::optional<std::vector<ConformanceCase>> cases{};
     /// Standard example = why the module does not claim to solve it; `fem test --examples` skips it. A folder such as E04_stokes, or one problem file such as E03_cooks_membrane/problem
     std::optional<std::map<std::string, std::string>> not_for{};
-    /// Test id = its tolerance, when the method cannot meet the default; at most 100 times the default
+    /// Test id = its tolerance, when the method cannot meet the default. Each test has the most that it allows (0.5 for an order); the summary and modules.lock count the loosened ones
     std::optional<std::map<std::string, double>> tolerances{};
 
     /// Reads and checks it; throws `schema.invalid`.

@@ -102,6 +102,11 @@
               "description": "BLAKE3 of the report in .fem/conformance",
               "pattern": "^[0-9a-f]{64}$"
             },
+            "loosened": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many tests used a looser tolerance than their own, as [conformance.tolerances] of the manifest asks"
+            },
             "kernel_api": {
               "type": "string"
             },

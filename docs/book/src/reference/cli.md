@@ -254,7 +254,9 @@ and what modules put there are kept from run to run. All of it is made again whe
 | `fem modules update [<ID>]...` | takes the newest versions: the newest tag in git, or the newest one installed; tests and pins them. `--dry-run` only says what would change, `--to <VERSION>` takes this one |
 | `fem modules attest <MODULE>` | signs the result of the last `fem conform` with the key in the file `--key`, or a `--new-key` made there, for `--signer`; see [Publishing a module](../writing/publishing.md#a-signed-test-result) |
 | `fem modules lock` | pins what is installed |
-| `fem modules verify` | compares what is installed with the lock |
+| `fem modules verify` | compares the modules of the project with the lock and ends with a line such as "4 match, 1 not pinned: mylab.my_solver@1.0.0". Exit code 1 when one differs or is not pinned, and when there is no lock or no such project. The kernel's own modules are left out; files that `fem modules add` built are listed as "built here, not pinned" |
+| `fem modules trust <ID>...` | lets modules that came with a project run on this computer, as they are now. `fem check` and `fem run` stop at one that was neither tested nor accepted here, whatever the lock says: see [A project from somebody else](../writing/publishing.md#a-project-from-somebody-else) |
+| `fem modules build <ID>` | builds an installed C++ module again after a change of its source, pins it and tests it |
 | `fem modules diff <A> <B>` | what changed between two copies |
 
 `--project` and `--module-dir` are as for `fem run`; `diff` takes neither.

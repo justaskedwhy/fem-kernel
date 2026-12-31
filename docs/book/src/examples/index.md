@@ -22,6 +22,8 @@ Problems with a known answer, which ship in `examples/`. Each checks itself with
 | [E16: the Laplace–Beltrami operator on the unit sphere](E16_sphere.md) |
 | [E18: flux, Robin and free sides](E18_flux_and_robin.md) |
 | [E19: a vibrating cantilever](E19_vibrating_cantilever.md) |
+| [E20: a wall of two materials](E20_layered_wall.md) |
+| [E21: a damped oscillation](E21_damped_slab.md) |
 
 ## Planned
 

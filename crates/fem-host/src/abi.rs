@@ -28,7 +28,12 @@ use crate::handle::{
 };
 
 /// The ABI version this kernel speaks.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
+
+/// `sizeof`, as the tables have it.
+const fn size<T>() -> u32 {
+    size_of::<T>() as u32
+}
 
 /// The header, for SDKs and `fem schema`.
 pub const HEADER: &str = include_str!("../include/fem_module.h");
@@ -81,6 +86,7 @@ type CancelledFn = unsafe extern "C" fn(*mut c_void) -> i32;
 #[derive(Debug)]
 pub struct FemHostApi {
     abi_version: u32,
+    struct_size: u32,
     cx: *mut c_void,
     service: ServiceFn,
     batch: BatchFn,
@@ -105,6 +111,7 @@ type CallFn = unsafe extern "C" fn(
 #[derive(Debug)]
 struct FemModuleV1 {
     abi_version: u32,
+    struct_size: u32,
     state: *mut c_void,
     call: Option<CallFn>,
     free_result: Option<unsafe extern "C" fn(*mut c_void, *mut FemResult)>,
@@ -208,7 +215,8 @@ impl T2Handle {
             )
         })?;
         let mut table = FemModuleV1 {
-            abi_version: 0,
+            abi_version: ABI_VERSION,
+            struct_size: size::<FemModuleV1>(),
             state: std::ptr::null_mut(),
             call: None,
             free_result: None,
@@ -229,13 +237,23 @@ impl T2Handle {
             }
         }
         if table.abi_version != ABI_VERSION {
-            return Err(err(
-                &module,
-                codes::HOST_ABI_VERSION,
-                format!(
-                    "module speaks ABI {}, the kernel {ABI_VERSION}",
-                    table.abi_version
-                ),
+            let m = format!(
+                "{} was built for version {} of the module ABI, this kernel has version {ABI_VERSION}",
+                library.display(),
+                table.abi_version
+            );
+            return Err(err(&module, codes::HOST_ABI_VERSION, m)
+                .with_hint("build the module again with the SDK of this kernel"));
+        }
+        if table.struct_size != size::<FemModuleV1>() {
+            let m = format!(
+                "{} gives a fem_module_v1 of {} bytes; in version {ABI_VERSION} of the module ABI it has {}",
+                library.display(),
+                table.struct_size,
+                size::<FemModuleV1>()
+            );
+            return Err(err(&module, codes::HOST_ABI_VERSION, m).with_hint(
+                "set struct_size to sizeof(fem_module_v1), with the fem_module.h of this kernel",
             ));
         }
         if table.call.is_none() {
@@ -287,6 +305,7 @@ impl T2Handle {
         };
         let api = FemHostApi {
             abi_version: ABI_VERSION,
+            struct_size: size::<FemHostApi>(),
             cx: (&raw const cx).cast_mut().cast(),
             service: host_service,
             batch: host_batch,
@@ -649,4 +668,37 @@ pub fn input_segments(inputs: &[(String, Arc<PxfObject>)]) -> Vec<Segment> {
         }
     }
     segs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The declarations of the header without comments and spacing.
+    fn declarations() -> String {
+        let mut left = HEADER;
+        let mut all = String::new();
+        while let Some((before, rest)) = left.split_once("/*") {
+            all += before;
+            all += " ";
+            left = rest.split_once("*/").expect("a comment ends").1;
+        }
+        all += left;
+        all.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// A module built with the old header reads the wrong places of the new
+    /// tables, and only the version can tell.
+    #[test]
+    fn another_header_is_another_version() {
+        const KNOWN: [(u32, &str); 2] = [(1, "43c484e728072547"), (2, "78fd8c9c4a70a768")];
+        let hash = blake3::hash(declarations().as_bytes()).to_hex();
+        let line = (ABI_VERSION, &hash[..16]);
+        assert!(HEADER.contains(&format!("#define FEM_ABI_VERSION {ABI_VERSION}u")));
+        assert!(
+            KNOWN.last() == Some(&line),
+            "the declarations of fem_module.h changed: raise FEM_ABI_VERSION there, ABI_VERSION \
+             here and in fem-module-rt, then add this line: {line:?}"
+        );
+    }
 }

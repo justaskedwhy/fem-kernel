@@ -6,29 +6,26 @@ use std::process::Command;
 use fem_host::ModuleRecord;
 use fem_ids::codes;
 use fem_schema::ErrorObject;
-use fem_schema::generated::manifest::DriverTier;
 
 type Res<T> = Result<T, ErrorObject>;
 
 /// Lines of a failed build that the error shows.
 const TAIL: usize = 15;
 
-/// The files the manifest runs or loads that are in the module's folder: the
-/// library of a T2 driver, a program named with a `/`.
-pub fn products(rec: &ModuleRecord) -> Vec<PathBuf> {
-    let drivers = rec.manifest.entry.driver.iter();
-    let files = drivers.filter_map(|d| match d.tier {
-        DriverTier::T2 => d.library.clone(),
-        _ => d.command.first().filter(|c| c.contains('/')).cloned(),
-    });
-    let own = files.map(PathBuf::from).filter(|f| f.is_relative());
-    own.collect()
+/// The files of the build, by the manifest.
+fn products(rec: &ModuleRecord) -> Vec<PathBuf> {
+    fem_host::registry::products(&rec.manifest)
+}
+
+/// Does the module come with a CMake project?
+pub fn has_source(rec: &ModuleRecord) -> bool {
+    rec.root.join("CMakeLists.txt").is_file()
 }
 
 /// Does the module have a CMake project whose products are not there yet?
 pub fn is_needed(rec: &ModuleRecord) -> bool {
     let all = products(rec);
-    rec.root.join("CMakeLists.txt").is_file() && all.iter().any(|f| !rec.root.join(f).exists())
+    has_source(rec) && all.iter().any(|f| !rec.root.join(f).exists())
 }
 
 /// Builds the module in a temporary folder and gives what belongs in the
@@ -80,8 +77,7 @@ pub fn build(rec: &ModuleRecord) -> Res<Built> {
         let beside = std::fs::read_dir(work.path().join(folder)).map_err(|e| bad(e.to_string()))?;
         for f in beside.flatten() {
             let name = f.file_name().to_string_lossy().into_owned();
-            let shared =
-                [".so", ".dylib"].iter().any(|e| name.ends_with(e)) || name.contains(".so.");
+            let shared = fem_host::registry::is_shared_library(&name);
             if shared && f.path().is_file() {
                 files.push(folder.join(name));
             }
@@ -102,13 +98,18 @@ pub struct Built {
 impl Built {
     /// Copies the products into an installed module and notes them there, so
     /// that the hash of the module stays that of its sources (D-144).
-    pub fn copy_to(&self, module: &Path) -> std::io::Result<()> {
+    pub fn copy_to(&self, module: &Path) -> Res<()> {
         for f in &self.files {
             let to = module.join(f);
-            if let Some(p) = to.parent() {
-                std::fs::create_dir_all(p)?;
-            }
-            std::fs::copy(self.work.path().join(f), to)?;
+            let folder = to.parent().unwrap_or(module);
+            // Beside the old file first: a run may have that one loaded.
+            let new = to.with_extension("new");
+            std::fs::create_dir_all(folder)
+                .and_then(|()| std::fs::copy(self.work.path().join(f), &new))
+                .and_then(|_| std::fs::rename(&new, &to))
+                .map_err(|e| {
+                    ErrorObject::new(codes::PLAN_PROBLEM, format!("{}: {e}", to.display()))
+                })?;
         }
         fem_host::registry::record_built(module, &self.files)
     }

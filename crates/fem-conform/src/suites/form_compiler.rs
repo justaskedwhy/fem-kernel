@@ -55,6 +55,9 @@ const TESTS: &[Test] = &[
     super::perf("conform.form_compiler.005"),
 ];
 
+/// The times to compare at: at 0, a kernel that ignores the time is right.
+const TIMES: [f64; 2] = [0.0, 0.37];
+
 /// Kernels compiled, and found in the cache.
 fn counts(rig: &Rig) -> (u64, u64) {
     let n = rig.prepared.as_ref().and_then(|p| p.compiled.clone());
@@ -107,7 +110,7 @@ fn loads(cx: &mut Ctx) -> R {
 }
 
 fn agrees(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-10);
+    let tol = cx.tol(1e-10, 1e-8);
     let mut made = 0;
     let mut left = 0;
     each(cx, "form_compiler", |cx, name, p, rig| {
@@ -119,12 +122,16 @@ fn agrees(cx: &mut Ctx) -> R {
         made += counts(rig).0;
         let kernel = cx.reference_rig(p)?;
         let u = state(kernel.engine.system()?.n());
-        same(
-            &assemble(rig, 0.0, &u)?,
-            &assemble(&kernel, 0.0, &u)?,
-            tol,
-            name,
-        )
+        for t in TIMES {
+            let what = format!("{name} at t = {t}");
+            same(
+                &assemble(rig, t, &u)?,
+                &assemble(&kernel, t, &u)?,
+                tol,
+                &what,
+            )?;
+        }
+        Ok(())
     })?;
     some(made, left)
 }
@@ -141,7 +148,7 @@ fn some(made: u64, refused: usize) -> R {
 }
 
 fn threads(cx: &mut Ctx) -> R {
-    let tol = cx.tol(1e-13);
+    let tol = cx.tol(1e-13, 1e-11);
     let (mut made, mut left) = (0, 0);
     for (name, params, mut p) in all_problems(cx)? {
         if cx.cases.iter().all(|c| c.problem.is_none()) {
@@ -155,12 +162,15 @@ fn threads(cx: &mut Ctx) -> R {
         made += counts(&many).0;
         left += fallbacks(&many).len();
         let u = state(one.engine.system()?.n());
-        same(
-            &assemble(&many, 0.0, &u)?,
-            &assemble(&one, 0.0, &u)?,
-            tol,
-            &name,
-        )?;
+        for t in TIMES {
+            let what = format!("{name} at t = {t}");
+            same(
+                &assemble(&many, t, &u)?,
+                &assemble(&one, t, &u)?,
+                tol,
+                &what,
+            )?;
+        }
         cx.done(many);
         cx.done(one);
     }

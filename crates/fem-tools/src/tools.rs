@@ -4,7 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-use fem_host::{LockState, ModuleRecord, ModulesLock, Origin, Registry, SearchPath, UpdatePolicy};
+use fem_host::{
+    KnownModules, LockState, ModuleRecord, ModulesLock, Origin, Registry, SearchPath, Trust,
+    UpdatePolicy,
+};
 use fem_ids::codes;
 use fem_schema::{ErrorObject, Schema};
 use serde_json::Value;
@@ -66,12 +69,22 @@ pub struct ModuleRow {
     pub hash: String,
     /// `ok`, `unpinned`, `not conformant`, or the lock error.
     pub lock: String,
+    /// Whether the lock names this version of it.
+    pub pinned: bool,
+    /// The files that were built here, which the hash does not cover.
+    pub built: Vec<String>,
     /// The lock error, if any (`verify` fails on it).
     pub error: Option<ErrorObject>,
 }
 
-fn row(rec: &ModuleRecord, lock: &ModulesLock) -> ModuleRow {
-    let (state, error) = match fem_host::check_lock(lock, rec, UpdatePolicy::Locked) {
+fn row(rec: &ModuleRecord, lock: &ModulesLock, known: &KnownModules) -> ModuleRow {
+    let state = rec
+        .check_build()
+        .and_then(|()| fem_host::check_lock(lock, rec, UpdatePolicy::Locked));
+    let (state, error) = match state {
+        Ok(LockState::Ok) if rec.origin != Origin::Builtin && !known.trusts(rec) => {
+            ("ok, not accepted on this computer".to_string(), None)
+        }
         Ok(LockState::Ok) => ("ok".to_string(), None),
         Ok(LockState::Unpinned) => ("unpinned".to_string(), None),
         Ok(LockState::NotConformant) => ("pinned, no conformance record".to_string(), None),
@@ -84,7 +97,9 @@ fn row(rec: &ModuleRecord, lock: &ModulesLock) -> ModuleRow {
         description: rec.manifest.module.description.clone().unwrap_or_default(),
         root: rec.root.clone(),
         hash: rec.hash.to_hex()[..12].to_string(),
+        pinned: state != "unpinned",
         lock: state,
+        built: rec.built.clone(),
         error,
     }
 }
@@ -115,10 +130,11 @@ pub fn modules_list(
     }
     let reg = scope.registry()?;
     let lock = scope.lock().map_err(|e| vec![e])?;
+    let known = KnownModules::user();
     let of_type = |r: &&ModuleRecord| ty.is_none_or(|t| r.module_type() == t);
     let has = |r: &&ModuleRecord| hook.is_none_or(|h| r.hook(h).is_some());
     let all = reg.modules().filter(of_type).filter(has);
-    let mut rows: Vec<ModuleRow> = all.map(|r| row(r, &lock)).collect();
+    let mut rows: Vec<ModuleRow> = all.map(|r| row(r, &lock, &known)).collect();
     rows.sort_by(|a, b| a.label.cmp(&b.label));
     Ok(rows)
 }
@@ -170,17 +186,83 @@ pub fn operators_list(
     Ok(rows)
 }
 
-/// `fem modules verify`: [`modules_list`] plus every lock entry whose module
-/// is no longer installed. Fails (the error list) when anything does not
-/// match the lock.
-pub fn modules_verify(scope: &ModulesScope) -> Result<Vec<ModuleRow>, Vec<ErrorObject>> {
+/// What `fem modules verify` found.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Verified {
+    /// The modules of the project: those in its folder and those its lock
+    /// names. Built-in ones come and go with the kernel.
+    pub rows: Vec<ModuleRow>,
+    /// What does not match the lock, or is not installed.
+    pub errors: Vec<ErrorObject>,
+}
+
+impl Verified {
+    fn matching(&self) -> usize {
+        let ok = |r: &&ModuleRow| r.pinned && r.error.is_none();
+        self.rows.iter().filter(ok).count()
+    }
+
+    /// The labels of the modules that the lock does not name.
+    pub fn unpinned(&self) -> Vec<&str> {
+        let not = self.rows.iter().filter(|r| !r.pinned);
+        not.map(|r| r.label.as_str()).collect()
+    }
+
+    /// Whether the project runs what its lock says.
+    pub fn ok(&self) -> bool {
+        self.errors.is_empty() && self.unpinned().is_empty()
+    }
+
+    /// "4 match, 1 not pinned: x".
+    pub fn verdict(&self) -> String {
+        let mut all = vec![format!("{} match", self.matching())];
+        let not = self.unpinned();
+        if !not.is_empty() {
+            all.push(format!("{} not pinned: {}", not.len(), not.join(", ")));
+        }
+        if !self.errors.is_empty() {
+            all.push(format!("{} wrong", self.errors.len()));
+        }
+        all.join(", ")
+    }
+}
+
+/// `fem modules verify`: compares the modules of the project with its lock.
+/// Fails without a project or a lock, and with an installation that cannot be
+/// read.
+pub fn modules_verify(scope: &ModulesScope) -> Result<Verified, Vec<ErrorObject>> {
+    let bad = |code, m: String, hint: &str| vec![ErrorObject::new(code, m).with_hint(hint)];
+    if !scope.project.is_dir() {
+        let m = format!("there is no folder {}", scope.project.display());
+        let hint = "--project takes the folder with modules/ and modules.lock";
+        return Err(bad(codes::PLAN_PROBLEM, m, hint));
+    }
+    if !scope.lock_path().is_file() {
+        let whole = std::path::absolute(&scope.project);
+        let whole = whole.unwrap_or_else(|_| scope.project.clone());
+        let m = format!("there is no modules.lock in {}", whole.display());
+        let hint =
+            "the first `fem run` writes it, or `fem modules lock`; --project names another folder";
+        return Err(bad(codes::PLAN_PROBLEM, m, hint));
+    }
     let reg = scope.registry()?;
     let lock = scope.lock().map_err(|e| vec![e])?;
-    let rows: Vec<ModuleRow> = reg.modules().map(|r| row(r, &lock)).collect();
-    let mut errs: Vec<ErrorObject> = rows.iter().filter_map(|r| r.error.clone()).collect();
+    let known = KnownModules::user();
+    // What else lies in the user's own folder is no business of this project.
+    let of_project = |r: &&ModuleRecord| match r.origin {
+        Origin::Builtin => false,
+        Origin::Project | Origin::Extra => true,
+        Origin::User | Origin::Env => lock.get(&r.id).is_some(),
+    };
+    let rows: Vec<ModuleRow> = reg
+        .modules()
+        .filter(of_project)
+        .map(|r| row(r, &lock, &known))
+        .collect();
+    let mut errors: Vec<ErrorObject> = rows.iter().filter_map(|r| r.error.clone()).collect();
     for (id, m) in &lock.entries {
         if !reg.modules().any(|r| r.id.as_str() == id) {
-            errs.push(ErrorObject::new(
+            errors.push(ErrorObject::new(
                 codes::PLAN_MODULE_MISSING,
                 format!(
                     "{id}@{} is in modules.lock but not installed",
@@ -189,7 +271,7 @@ pub fn modules_verify(scope: &ModulesScope) -> Result<Vec<ModuleRow>, Vec<ErrorO
             ));
         }
     }
-    if errs.is_empty() { Ok(rows) } else { Err(errs) }
+    Ok(Verified { rows, errors })
 }
 
 /// `fem modules lock [ID...]`: pins the installed version and hash of the
@@ -249,6 +331,14 @@ fn install(
         lock.save(&scope.lock_path())
     };
     let rec = fem_host::load_module(from, Origin::Extra)?;
+    let mut known = KnownModules::user();
+    // Whoever works on a module names its folder with --module-dir.
+    let real = |p: &Path| p.canonicalize().ok();
+    let own = scope.extra.iter().filter_map(|d| real(d));
+    let own = real(from).is_some_and(|f| own.into_iter().any(|d| f.starts_with(d)));
+    if !own {
+        known.check_version(&rec)?;
+    }
     let dest = scope.project.join("modules").join(rec.id.as_str());
     if dest.exists() {
         let old = fem_host::load_module(&dest, Origin::Project)?;
@@ -261,7 +351,10 @@ fn install(
                     dest.display()
                 ),
             )
-            .with_hint("remove that folder first, or bump the module's version"));
+            .with_hint("raise the version in the new one's fem-module.toml, then remove that folder; `fem modules diff` shows what changed"));
+        }
+        if !own {
+            known.record_version(&rec)?;
         }
         // The sources came with the project, not yet what is built of them.
         if let Some(b) = built(&old, say)? {
@@ -271,6 +364,9 @@ fn install(
         return Ok(old.label());
     }
     let made = built(&rec, say)?;
+    if !own {
+        known.record_version(&rec)?;
+    }
     copy_dir(from, &dest)?;
     if let Some(b) = made {
         place(&b, &dest)?;
@@ -278,6 +374,58 @@ fn install(
     let installed = fem_host::load_module(&dest, Origin::Project)?;
     pin(&installed)?;
     Ok(installed.label())
+}
+
+/// `fem modules build`: builds an installed C++ module again from its files
+/// as they are now and pins it. Gives its label and its folder.
+pub fn modules_build(scope: &ModulesScope, id: &str, say: &dyn Fn(&str)) -> Res<(String, PathBuf)> {
+    let rec = crate::show::find(scope, id)?;
+    let bad = |m: String| ErrorObject::new(codes::PLAN_PROBLEM, m).with_module(rec.id.as_str());
+    if rec.origin == Origin::Builtin {
+        return Err(bad(format!("{} is part of the kernel", rec.label())));
+    }
+    if !crate::build::has_source(&rec) {
+        return Err(bad(format!(
+            "{} has no CMakeLists.txt in {}: there is nothing to build",
+            rec.label(),
+            rec.root.display()
+        )));
+    }
+    say(&format!("building {} with CMake", rec.label()));
+    place(&crate::build::build(&rec)?, &rec.root)?;
+    let new = fem_host::load_module(&rec.root, rec.origin)?;
+    let mut lock = scope.lock()?;
+    lock.pin(&new);
+    lock.save(&scope.lock_path())?;
+    Ok((new.label(), new.root))
+}
+
+/// `fem modules trust`: lets modules of the project run on this computer as
+/// they are now (D-169). Gives their labels.
+pub fn modules_trust(
+    scope: &ModulesScope,
+    ids: &[String],
+) -> Result<Vec<String>, Vec<ErrorObject>> {
+    let mut all = Vec::new();
+    let mut errs = Vec::new();
+    for id in ids {
+        match crate::show::find(scope, id) {
+            Ok(r) if r.origin == Origin::Builtin => {
+                let m = format!("{} is part of the kernel and always runs", r.label());
+                errs.push(ErrorObject::new(codes::PLAN_PROBLEM, m));
+            }
+            Ok(r) => all.push(r),
+            Err(e) => errs.push(e),
+        }
+    }
+    if !errs.is_empty() {
+        return Err(errs);
+    }
+    let mut known = KnownModules::user();
+    for r in &all {
+        known.trust(r, Trust::Accepted).map_err(|e| vec![e])?;
+    }
+    Ok(all.iter().map(ModuleRecord::label).collect())
 }
 
 /// Builds a module that comes as source.
@@ -290,8 +438,7 @@ pub(crate) fn built(rec: &ModuleRecord, say: &dyn Fn(&str)) -> Res<Option<crate:
 }
 
 pub(crate) fn place(b: &crate::build::Built, dest: &Path) -> Res<()> {
-    let bad = |e| ErrorObject::new(codes::PLAN_PROBLEM, format!("{}: {e}", dest.display()));
-    b.copy_to(dest).map_err(bad)
+    b.copy_to(dest)
 }
 
 pub(crate) fn copy_dir(from: &Path, to: &Path) -> Res<()> {

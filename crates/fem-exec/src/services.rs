@@ -564,9 +564,8 @@ pub fn register(host: &Host, eng: &Arc<Engine>) -> Res<()> {
                 OpRef::Named(n) => {
                     sys.named(&n)?;
                     let s = sys.clone();
-                    e.par("assemble.lumped", move |ctx| {
-                        s.matrix(ctx, &[(1.0, &s.named[&n])], At::time(0.0))
-                    })?
+                    let d = e.par("assemble.lumped", move |ctx| s.row_sums(ctx, &s.named[&n]))?;
+                    return e.reply_vec(cx, &d, sys.forms.unit());
                 }
             };
             let p = &m.pattern;

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use fem_host::registry::CONFORMANCE_SUITE;
-use fem_host::{MANIFEST_FILE, ModuleRecord, Origin};
+use fem_host::{KnownModules, MANIFEST_FILE, ModuleRecord, Origin, Trust};
 use fem_ids::codes;
 use fem_schema::generated::lock::LockedModuleConformance;
 use fem_schema::{ConformanceReport, ErrorObject};
@@ -50,6 +50,8 @@ pub struct Recorded {
     pub report: PathBuf,
     /// The level written to `modules.lock`; `None` when nothing was.
     pub level: Option<&'static str>,
+    /// How many tests passed with a tolerance that the manifest loosened.
+    pub loosened: usize,
 }
 
 /// The highest level without a failed test, when every test of it ran.
@@ -68,6 +70,21 @@ pub(crate) fn reached(r: &ConformanceReport) -> Option<&'static str> {
     Some(if strict { "strict" } else { "basic" })
 }
 
+/// How many tests had a tolerance that the manifest loosened: a pass is
+/// worth less with them, so everything that says "passed" says this too.
+pub(crate) fn loosened(r: &ConformanceReport) -> usize {
+    r.tests.iter().filter(|t| t.tolerance.is_some()).count()
+}
+
+/// "strict, 2 tolerances loosened".
+pub fn level_text(level: &str, loosened: u64) -> String {
+    match loosened {
+        0 => level.to_string(),
+        1 => format!("{level}, 1 tolerance loosened"),
+        n => format!("{level}, {n} tolerances loosened"),
+    }
+}
+
 fn installed(scope: &ModulesScope, r: &ConformanceReport) -> Option<ModuleRecord> {
     let reg = scope.registry().ok()?;
     let mut all = reg.modules();
@@ -80,7 +97,14 @@ fn installed(scope: &ModulesScope, r: &ConformanceReport) -> Option<ModuleRecord
 /// module. Only a module that is installed in the project has an entry;
 /// built-in ones need none. A run of some tests only (`--only`) is no
 /// result.
-pub fn record_conformance(scope: &ModulesScope, r: &ConformanceReport) -> Res<Recorded> {
+///
+/// A pass also lets the module, whose folder is `folder`, run on this
+/// computer (D-169).
+pub fn record_conformance(
+    scope: &ModulesScope,
+    folder: &Path,
+    r: &ConformanceReport,
+) -> Res<Recorded> {
     let io = |p: &Path, e: std::io::Error| {
         ErrorObject::new(codes::PXF_IO, format!("{}: {e}", p.display()))
     };
@@ -94,14 +118,25 @@ pub fn record_conformance(scope: &ModulesScope, r: &ConformanceReport) -> Res<Re
     let none = Recorded {
         report: report.clone(),
         level: None,
+        loosened: loosened(r),
     };
     if r.complete != Some(true) {
         return Ok(none);
     }
+    let level = reached(r);
+    let tested = fem_host::load_module(folder, Origin::Builtin);
+    let tested = tested
+        .ok()
+        .filter(|m| m.hash.to_hex() == *r.module.tree_hash);
+    if let (Some(m), Some(_)) = (tested, level) {
+        // The kernel's own need no permission.
+        if !m.id.as_str().starts_with("fem.") {
+            KnownModules::user().trust(&m, Trust::Tested)?;
+        }
+    }
     let Some(m) = installed(scope, r).filter(|m| m.origin != Origin::Builtin) else {
         return Ok(none);
     };
-    let level = reached(r);
     let mut lock = scope.lock()?;
     if level.is_none() && lock.get(&m.id).is_none() {
         return Ok(none);
@@ -121,6 +156,7 @@ pub fn record_conformance(scope: &ModulesScope, r: &ConformanceReport) -> Res<Re
             "suite": r.suite,
             "level": level.unwrap_or("basic"),
             "passed": level.is_some(),
+            "loosened": loosened(r),
             "tree_hash": r.module.tree_hash,
             "report_hash": blake3::hash(text.as_bytes()).to_hex().as_str(),
         }))
@@ -128,5 +164,5 @@ pub fn record_conformance(scope: &ModulesScope, r: &ConformanceReport) -> Res<Re
         lock.set_conformance(&m.id, c);
     }
     lock.save(&scope.lock_path())?;
-    Ok(Recorded { report, level })
+    Ok(Recorded { level, ..none })
 }

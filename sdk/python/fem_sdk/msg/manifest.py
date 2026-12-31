@@ -23,12 +23,14 @@ class AuthorError(Closed):
 
 class ConformanceCase(Closed):
     a_stable: bool | None = _F(default=None, description="For time integrators: with these params the solution stays bounded for every step size (A-stable)")
-    form: Literal["mass", "laplace", "elasticity", "advection", "neo_hookean", "fractional"] | None = _F(default=None, description="For formulations, in the place of a problem: the form of the common test problems that the module computes, which it is then compared with on several cells and orders")
+    dt: float | None = _F(default=None, description="For formulations: the time step that the tests give as block.meta dt, in the unit of time of the problem (default 0.1)")
+    dt_name: Annotated[str, _F(pattern="^[A-Za-z_][A-Za-z0-9_]*$")] | None = _F(default=None, description="For formulations: the name of that time step in the weak form of the case and in qp_state, e.g. \"step\". A module that uses dt needs it")
+    form: Literal["mass", "laplace", "elasticity", "advection", "neo_hookean", "fractional", "load_in_time"] | None = _F(default=None, description="For formulations, in the place of a problem: the form of the common test problems that the module computes, which it is then compared with on several cells and orders")
     measure: float | None = _F(default=None, description="For meshers: the exact length, area or volume of the domain, in the mesh's length unit")
     order: float | None = _F(default=None, description="For time integrators: the convergence order with these params")
     params: dict[str, Any] | None = _F(default=None, description="Params of the module's slot")
     problem: str | None = _F(default=None, description="A problem file in the module's folder to test it in, for modules that the common test problems do not fit. The suite puts the module into its slot. For a formulation it holds the weak form of the same equation, which the module is compared with (D-134)")
-    qp_state: dict[str, str] | None = _F(default=None, description="For formulations: field = its new value as an expression of the unknowns and the old values, e.g. \"alpha + u*u\"")
+    qp_state: dict[str, str] | None = _F(default=None, description="For formulations: field = its new value as an expression of the unknowns, the old values and the time step (dt_name), e.g. \"alpha + u*u\"")
 
 
 class Driver(Closed):
@@ -75,7 +77,7 @@ class ManifestConformance(Closed):
 
     cases: list[ConformanceCase] | None = _F(default=None, description="Settings to test the module with; without any it is tested once, with its default params")
     not_for: dict[str, str] | None = _F(default=None, description="Standard example = why the module does not claim to solve it; `fem test --examples` skips it. A folder such as E04_stokes, or one problem file such as E03_cooks_membrane/problem")
-    tolerances: dict[str, float] | None = _F(default=None, description="Test id = its tolerance, when the method cannot meet the default; at most 100 times the default")
+    tolerances: dict[str, float] | None = _F(default=None, description="Test id = its tolerance, when the method cannot meet the default. Each test has the most that it allows (0.5 for an order); the summary and modules.lock count the loosened ones")
 
 
 class ManifestEntry(Closed):

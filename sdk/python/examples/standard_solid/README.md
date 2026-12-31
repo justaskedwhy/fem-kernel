@@ -34,9 +34,9 @@ target/release/fem run sdk/python/examples/standard_solid/problem.toml \
 target/release/fem conform sdk/python/examples/standard_solid
 ```
 
-The conformance tests have no time step. There `b.meta` has no `dt`, the module takes 0, and
-they check the elastic part and the old `ev`. The time behaviour is checked by `problem.toml`,
-`prestrained.toml` and the module's own tests, which need no kernel:
+The conformance tests call the module with a step of 0.1. `dt_name = "step"` in the case gives
+that step a name, so that the weak form and the new `ev` can be written with it. `problem.toml`,
+`prestrained.toml` and the module's own tests, which need no kernel, check many steps:
 
 ```sh
 cd sdk/python/examples/standard_solid && pytest

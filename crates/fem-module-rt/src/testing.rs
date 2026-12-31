@@ -239,7 +239,8 @@ impl<M: Module> Loaded<M> {
     /// Opens the module and configures it.
     pub fn new(params: Value) -> Res<Loaded<M>> {
         let mut table = FemModuleV1 {
-            abi_version: 0,
+            abi_version: crate::abi::ABI_VERSION,
+            struct_size: crate::abi::size::<FemModuleV1>(),
             state: std::ptr::null_mut(),
             call: None,
             free_result: None,
@@ -306,7 +307,8 @@ impl<M: Module> Loaded<M> {
             cancelled: self.cancelled,
         };
         let api = FemHostApi {
-            abi_version: 1,
+            abi_version: crate::abi::ABI_VERSION,
+            struct_size: crate::abi::size::<FemHostApi>(),
             cx: (&raw mut k).cast(),
             service,
             batch,

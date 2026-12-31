@@ -942,7 +942,11 @@ struct FakeKernel::Impl::Library final : Driver {
         if (open == nullptr) throw std::runtime_error(file + " exports no fem_module_open_v1; is FEM_MODULE(...) missing?");
         if (const int rc = open(&table); rc != 0) throw std::runtime_error("fem_module_open_v1 returned " + std::to_string(rc));
         if (table.abi_version != FEM_ABI_VERSION || table.call == nullptr)
-            throw ProtocolError("the module speaks another ABI version");
+            throw ProtocolError("the module was built for version " + std::to_string(table.abi_version) +
+                                " of the module ABI, this SDK has version " + std::to_string(FEM_ABI_VERSION));
+        if (table.struct_size != sizeof(fem_module_v1))
+            throw ProtocolError("the module's table has " + std::to_string(table.struct_size) + " bytes instead of " +
+                                std::to_string(sizeof(fem_module_v1)));
     }
     ~Library() override {
         if (table.close != nullptr) table.close(table.state);
@@ -955,7 +959,7 @@ struct FakeKernel::Impl::Library final : Driver {
     }
 
     json call(const std::string& method, const json& params, const std::vector<fem_buffer>& bufs) {
-        const fem_host_api api{FEM_ABI_VERSION, this, service, batch, alloc, log, free_result, is_cancelled};
+        const fem_host_api api{FEM_ABI_VERSION, sizeof(fem_host_api), this, service, batch, alloc, log, free_result, is_cancelled};
         const std::string text = params.dump();
         fem_result out{};
         pending = nullptr;
@@ -1032,7 +1036,7 @@ struct FakeKernel::Impl::Library final : Driver {
 
     Impl& kernel;
     void* lib = nullptr;
-    fem_module_v1 table{};
+    fem_module_v1 table{FEM_ABI_VERSION, sizeof(fem_module_v1), nullptr, nullptr, nullptr, nullptr};
     std::vector<std::unique_ptr<Kept>> kept;
     std::exception_ptr pending;
 };

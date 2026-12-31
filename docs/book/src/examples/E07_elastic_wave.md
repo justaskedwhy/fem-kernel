@@ -11,12 +11,19 @@ traction is free. The divergence-free field u = cos(√2 π t) (sin(πx) cos(πy
 |---|---|
 | `problem.toml` | Newmark with average acceleration, β = 1/4 and γ = 1/2 |
 | `central_difference.toml` | Central differences with a lumped mass matrix, explicit |
+| `central_difference_mesh.toml` | The same on three meshes |
 | `central_difference_rate.toml` | The same for a wave driven by a load, with three time steps |
 
 **Check.** Newmark: the L2 error at t = 0.5 falls with order 2 in the time
 step, and the energy changes by less than 1e-6 of its value. Central
-differences: the L2 error at t = 0.5 is below 1e-3, with a step below the
-stability limit, and falls with order 2 in the time step.
+differences: the L2 error at t = 0.5 is below 5e-5, with a step below the
+stability limit, and falls with order 3 in the cell size and order 2 in the
+time step.
+
+The bound of 5e-5 needs a mass matrix that is lumped well. Quadrilaterals of
+degree 2 give 2.7e-5 with `hrz`; triangles of degree 2 and quadrilaterals of
+degree 3 lose their order with it, and miss the bound by a factor of seven or
+more.
 
 The stability limit makes the time steps of central differences so small that
 the error of the mesh hides theirs. The order is therefore measured for u =
@@ -172,7 +179,31 @@ u = { expr = [
 ] }
 
 [expect]
-"error.l2" = { value = 0, atol = 1e-3 }
+"error.l2" = { value = 0, atol = 5e-5 }
+```
+
+## `central_difference_mesh.toml`
+
+```toml
+# E7 with central differences: the order in the mesh. HRZ lumping keeps the order 3 of
+# degree 2 on quadrilaterals. The step is so small that its own error does not show.
+schema = "fem.problem/1.0"
+include = ["central_difference.toml"]
+
+[meta]
+name = "E7 elastic wave, central differences on finer meshes"
+
+[mesher]
+params = { cells = 4 }
+
+[time]
+dt0 = 0.001
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "mesh.refine"
+levels = 3
+rate = { value = 3.0, tol = 0.2 }
 ```
 
 ## `central_difference_rate.toml`

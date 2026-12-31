@@ -316,11 +316,26 @@ fn modules_lock_verify_and_add() {
         "{s}"
     );
 
+    // Nothing compared is no pass: no lock, no such project (review 01-6).
+    for args in [&[][..], &["--project", "/nope"]] {
+        let o = p.fem(&[&["modules", "verify"], args].concat());
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    }
+    let o = p.fem(&["modules", "lock", "test.direct", "test.be", "test.mesher"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let o = p.fem(&["modules", "verify"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let verdict = "3 match, 1 not pinned: test.direct0@0.1.0\n";
+    assert!(text(&o).contains(verdict), "{}", text(&o));
+
     let o = p.fem(&["modules", "lock"]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert!(p.root.join("modules.lock").exists());
     let o = p.fem(&["modules", "verify"]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let said = String::from_utf8_lossy(&o.stdout);
+    assert!(said.ends_with("4 match\n"), "{said}");
+    assert!(!said.contains("fem.ref."), "{said}");
 
     // Changed content under the same version is caught.
     let copy = p.root.join("direct-copy");
@@ -486,7 +501,40 @@ fn modules_add_builds_a_cmake_project() {
     let o = p.fem(&["modules", "verify"]);
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     std::fs::write(&run, &was).unwrap();
+    // The other modules of the project are not pinned here.
     let o = p.fem(&["modules", "verify"]);
+    let s = text(&o);
+    assert!(s.contains("1 match, 3 not pinned"), "{s}");
+    assert!(
+        s.contains("test.direct0@0.1.0: built here, not pinned: build/run"),
+        "{s}"
+    );
+
+    // The source changes and the lock follows it, but not the old build
+    // (review 12-2).
+    let notes = dir.join("notes.txt");
+    std::fs::write(&notes, "changed").unwrap();
+    let o = p.fem(&["modules", "lock"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let o = p.fem(&["modules", "verify"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let s = text(&o);
+    assert!(s.contains("host.build_stale"), "{s}");
+    assert!(s.contains("the source changed after the build"), "{s}");
+    assert!(s.contains("`fem modules build test.direct0`"), "{s}");
+    let o = p.fem(&["modules", "build", "test.direct0"]);
+    assert!(
+        text(&o).contains("built and pinned test.direct0@0.1.0"),
+        "{}",
+        text(&o)
+    );
+    let o = p.fem(&["modules", "verify"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let o = p.fem(&["modules", "build", "test.direct"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("nothing to build"), "{}", text(&o));
+    std::fs::remove_file(&notes).unwrap();
+    let o = p.fem(&["modules", "build", "test.direct0"]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
 
     // A clone of the project has the sources only, and builds them.

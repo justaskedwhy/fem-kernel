@@ -20,6 +20,13 @@ pub struct Attestation {
     pub key: AttestationKey,
     #[doc = "The highest level that passed"]
     pub level: AttestationLevel,
+    #[doc = "How many tests passed with a tolerance that the manifest of the module loosened"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub loosened: ::std::option::Option<u64>,
     pub module: AttestationModule,
     #[doc = "Ed25519 signature, hex, of this document without `signature`, as JSON with sorted keys and no spaces"]
     pub signature: AttestationSignature,

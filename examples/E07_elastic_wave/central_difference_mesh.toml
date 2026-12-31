@@ -1,0 +1,19 @@
+# E7 with central differences: the order in the mesh. HRZ lumping keeps the order 3 of
+# degree 2 on quadrilaterals. The step is so small that its own error does not show.
+schema = "fem.problem/1.0"
+include = ["central_difference.toml"]
+
+[meta]
+name = "E7 elastic wave, central differences on finer meshes"
+
+[mesher]
+params = { cells = 4 }
+
+[time]
+dt0 = 0.001
+
+[expect.convergence]
+quantity = "error.l2"
+vary = "mesh.refine"
+levels = 3
+rate = { value = 3.0, tol = 0.2 }

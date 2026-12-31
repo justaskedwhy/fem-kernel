@@ -857,6 +857,8 @@ pub fn lower(
         places,
         unread,
         fields,
+        whole: Default::default(),
+        said: Default::default(),
     };
     for def in doc.equations.iter().flat_map(|e| &e.define) {
         base.define(def);
@@ -1118,37 +1120,37 @@ struct Reader<'a> {
     /// Coefficients whose value could not be read.
     unread: Vec<String>,
     fields: &'a [FieldDef],
+    /// The symbols with their units, once a form was read without.
+    whole: std::cell::RefCell<Option<Symbols>>,
+    /// Mistakes in defines that were shown.
+    said: std::cell::RefCell<BTreeSet<String>>,
 }
 
 impl Reader<'_> {
     /// Parses one form at `at`. When only its units are wrong and
     /// `[units] check` lets that pass, it is read again with every symbol
-    /// dimensionless, and `sym` stays so.
+    /// dimensionless, and `sym` stays so. "warn" names every term of every
+    /// form that does not match.
     fn form(&self, text: &str, sym: &mut Symbols, at: &str, d: &mut Diags) -> Option<WeakForm> {
         let e = match parse_form(text, sym) {
-            Ok(f) => return Some(f),
+            Ok(f) => {
+                if let Some(whole) = &*self.whole.borrow() {
+                    self.warn_units(text, whole, at, d);
+                }
+                return Some(f);
+            }
             Err(e) => e,
         };
         let unread = |n: &String| e.message().contains(&format!("unknown name '{n}'"));
         if matches!(e, FormError::UnknownSymbol(_)) && self.unread.iter().any(unread) {
             return None;
         }
-        // A mistake in a define is shown there.
-        let (message, at) = match e.message().split_once(fem_form::IN_DEFINE) {
-            Some((m, k)) => {
-                let place = k.parse().ok().and_then(|k: usize| self.places.get(k));
-                (m, place.map_or(at, String::as_str))
-            }
-            None => (e.message(), at),
-        };
+        let (message, at) = self.place(&e, at);
         if matches!(e, FormError::Units(_)) && self.ucx.check != Check::Error {
             let plain = sym.without_units();
             if let Ok(f) = parse_form(text, &plain) {
-                if self.ucx.check == Check::Warn {
-                    d.warn(warnings::UNITS_MISMATCH, at, message);
-                    d.point_into_form();
-                }
-                *sym = plain;
+                self.warn_units(text, sym, at, d);
+                *self.whole.borrow_mut() = Some(std::mem::replace(sym, plain));
                 return Some(f);
             }
         }
@@ -1163,6 +1165,35 @@ impl Reader<'_> {
             x.help = Some(h);
         }
         None
+    }
+
+    /// The text of a mistake and where it is: one in a define is shown there.
+    fn place<'e>(&'e self, e: &'e FormError, at: &'e str) -> (&'e str, &'e str) {
+        match e.message().split_once(fem_form::IN_DEFINE) {
+            Some((m, k)) => {
+                let place = k.parse().ok().and_then(|k: usize| self.places.get(k));
+                (m, place.map_or(at, String::as_str))
+            }
+            None => (e.message(), at),
+        }
+    }
+
+    /// A warning for each term whose units do not match, unless they are
+    /// not to be looked at.
+    fn warn_units(&self, text: &str, sym: &Symbols, at: &str, d: &mut Diags) {
+        if self.ucx.check != Check::Warn {
+            return;
+        }
+        for e in fem_form::unit_errors(text, sym).unwrap_or_default() {
+            let (message, at) = self.place(&e, at);
+            // A define is read with every form.
+            let define = e.message().contains(fem_form::IN_DEFINE);
+            if define && !self.said.borrow_mut().insert(message.to_string()) {
+                continue;
+            }
+            d.warn(warnings::UNITS_MISMATCH, at, message);
+            d.point_into_form();
+        }
     }
 
     /// For a shape that is wrong because a displacement has two components

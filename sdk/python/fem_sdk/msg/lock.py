@@ -33,6 +33,7 @@ class LockedModuleConformance(Closed):
     attested_by: str | None = _F(default=None, description="Taken from the attestation.json of this trusted signer; the tests did not run here")
     kernel_api: str | None = None
     level: Literal["basic", "strict", "perf"] | None = None
+    loosened: Annotated[int, _F(ge=0)] | None = _F(default=None, description="How many tests used a looser tolerance than their own, as [conformance.tolerances] of the manifest asks")
     passed: bool | None = None
     report_hash: Annotated[str, _F(pattern="^[0-9a-f]{64}$")] | None = _F(default=None, description="BLAKE3 of the report in .fem/conformance")
     suite: str | None = None

@@ -94,6 +94,10 @@ int call(void* state, const fem_host_api* host, const char* method, const char* 
     auto& me = *static_cast<Instance*>(state);
     int rc = 0;
     try {
+        if (host->abi_version != FEM_ABI_VERSION || host->struct_size != sizeof(fem_host_api))
+            throw Error(codes::host::abi_version,
+                        "the kernel has version " + std::to_string(host->abi_version) +
+                            " of the module ABI, this module version " + std::to_string(FEM_ABI_VERSION));
         me.link.api = host;
         me.link.begin();
         me.link.add(bufs, nbufs);
@@ -125,8 +129,14 @@ void close(void* state) {
 }  // namespace
 
 int detail::open(const ModuleInfo& info, fem_module_v1* t) noexcept {
+    // The first two fields are at the same place in every version; the rest of
+    // the kernel's table may be shorter than ours.
+    if (t->abi_version != FEM_ABI_VERSION || t->struct_size != sizeof(fem_module_v1)) {
+        t->abi_version = FEM_ABI_VERSION;
+        return 0;
+    }
     try {
-        *t = {FEM_ABI_VERSION, new Instance(info), call, free_result, close};
+        *t = {FEM_ABI_VERSION, sizeof(fem_module_v1), new Instance(info), call, free_result, close};
         return 0;
     } catch (...) {
         return 1;

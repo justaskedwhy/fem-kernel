@@ -100,6 +100,9 @@ pub fn modules(alloc: &Arc<Allocator>) -> Vec<GivenModule> {
                 manifest,
                 root: ".".into(),
                 hash,
+                run_hash: hash,
+                built: Vec::new(),
+                stale_build: false,
                 manifest_hash: hash,
                 origin: Origin::Builtin,
             };

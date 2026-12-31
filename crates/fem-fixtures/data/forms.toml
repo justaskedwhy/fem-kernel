@@ -53,3 +53,13 @@ about = "a Caputo derivative of order 1/2 with diffusion"
 weak_form = "dt_frac(u, 0.5)*v*dx + inner(grad(u), grad(v))*dx"
 symmetric = true
 orders = [0.5, 0.0]
+
+[[form]]
+name = "load_in_time"
+about = "(dt u, v) + (k grad u, grad v) - (f, v) - t (u, v), with a load that changes in time"
+weak_form = "dt(u)*v*dx + k*inner(grad(u), grad(v))*dx - f*v*dx - t*u*v*dx"
+symmetric = true
+orders = [1.0, 0.0]
+[form.coefficients]
+k = ["1 + 0.5*x"]
+f = ["(1 + x)*cos(3*t)"]

@@ -81,6 +81,8 @@ class form:
 class host:
     #: T2 ABI too old or new
     abi_version = Code("host.abi_version", "unsupported")
+    #: The source of a module changed after its library was built
+    build_stale = Code("host.build_stale", "invalid_input")
     #: A module changed a shared input; caught by the hash check where memory seals are not available
     input_modified = Code("host.input_modified", "invalid_output")
     #: Installed folder hash differs from modules.lock
@@ -95,6 +97,8 @@ class host:
     no_tier = Code("host.no_tier", "unsupported")
     #: Module has no passing conformance record in modules.lock; allowed only in dev mode
     not_conformant = Code("host.not_conformant", "invalid_input")
+    #: The project brings a module that was neither tested nor accepted on this computer
+    not_trusted = Code("host.not_trusted", "invalid_input")
     #: Port connection type mismatch
     port_type = Code("host.port_type", "invalid_input")
     #: Port connection units mismatch
@@ -119,7 +123,7 @@ class linalg:
     eigen_not_converged = Code("linalg.eigen_not_converged", "numerical")
     #: Iterative linear solve hit its limit
     not_converged = Code("linalg.not_converged", "numerical")
-    #: With --validate strict: the solution of a linear solver does not solve the system
+    #: With --validate strict: the solution of a linear solver does not solve the system, or a mode not its eigenvalue problem
     residual = Code("linalg.residual", "invalid_output")
     #: Matrix singular or factorization broke down
     singular = Code("linalg.singular", "numerical")
@@ -579,6 +583,7 @@ ALL = {
     "form.unknown_symbol": form.unknown_symbol,
     "form.unsupported": form.unsupported,
     "host.abi_version": host.abi_version,
+    "host.build_stale": host.build_stale,
     "host.input_modified": host.input_modified,
     "host.lock_mismatch": host.lock_mismatch,
     "host.manifest": host.manifest,
@@ -586,6 +591,7 @@ ALL = {
     "host.nesting_depth": host.nesting_depth,
     "host.no_tier": host.no_tier,
     "host.not_conformant": host.not_conformant,
+    "host.not_trusted": host.not_trusted,
     "host.port_type": host.port_type,
     "host.port_units": host.port_units,
     "host.service_cycle": host.service_cycle,
