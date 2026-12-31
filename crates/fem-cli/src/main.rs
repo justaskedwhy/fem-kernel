@@ -648,7 +648,9 @@ fn parse_size(s: &str) -> Result<u64, String> {
 
 /// Installs the log subscriber (D-061): every event as a JSON line in the
 /// run folder's log, and on the console as the -v / -q level asks.
-fn install_log(path: &std::path::Path, con: &Console) {
+/// The file has the debug level with -v or in dev mode: at about 8 KB a step
+/// it would soon be larger than the results.
+fn install_log(path: &std::path::Path, con: &Console, dev: bool) {
     use tracing_subscriber::Layer;
     use tracing_subscriber::filter::LevelFilter;
     use tracing_subscriber::layer::SubscriberExt;
@@ -657,16 +659,19 @@ fn install_log(path: &std::path::Path, con: &Console) {
         .append(true)
         .open(path)
         .ok();
-    let file_level = if con.level >= 2 {
-        LevelFilter::TRACE
-    } else {
-        LevelFilter::DEBUG
+    use tracing_subscriber::fmt::format::FmtSpan;
+    let (file_level, spans) = match con.level {
+        2.. => (LevelFilter::TRACE, FmtSpan::CLOSE),
+        1 => (LevelFilter::DEBUG, FmtSpan::CLOSE),
+        _ if dev => (LevelFilter::DEBUG, FmtSpan::CLOSE),
+        // One line for every call of a module is too much too.
+        _ => (LevelFilter::INFO, FmtSpan::NONE),
     };
     let file_layer = file.map(|f| {
         tracing_subscriber::fmt::layer()
             .json()
             // The end of a span has the time it took.
-            .with_span_events(tracing_subscriber::fmt::format::FmtSpan::CLOSE)
+            .with_span_events(spans)
             .with_writer(std::sync::Mutex::new(f))
             .with_filter(file_level)
     });
@@ -708,24 +713,50 @@ fn install_log(path: &std::path::Path, con: &Console) {
     let _ = tracing::subscriber::set_global_default(sub);
 }
 
+/// Ends the program, and what modules still run with it.
+fn quit(code: i32) -> ! {
+    fem_host::end_all_modules();
+    std::process::exit(code)
+}
+
+/// Whether this process was started with a signal turned off, as `nohup`
+/// does with the hang-up.
+fn ignored(signal: i32) -> bool {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let mask = status.lines().find_map(|l| l.strip_prefix("SigIgn:"));
+    let mask = mask.and_then(|m| u64::from_str_radix(m.trim(), 16).ok());
+    mask.is_some_and(|m| m >> (signal - 1) & 1 == 1)
+}
+
 /// Ctrl-C (L-52): the first asks for a graceful stop (finish the step,
 /// checkpoint, report), the second for an immediate one (stop after the
 /// current call, report what is known); a third ends the process.
+///
+/// The terminal sends Ctrl-C to the program and not to the modules, which
+/// have process groups of their own: whoever ends this process ends them.
 fn install_ctrl_c(cancel: Arc<AtomicU8>) {
-    use signal_hook::consts::{SIGINT, SIGTERM};
-    let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT, SIGTERM]) else {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let mut all = vec![SIGINT, SIGTERM];
+    if !ignored(SIGHUP) {
+        all.push(SIGHUP);
+    }
+    let Ok(mut signals) = signal_hook::iterator::Signals::new(all) else {
         return;
     };
     std::thread::spawn(move || {
         let mut n = 0u8;
-        for _ in signals.forever() {
+        for s in signals.forever() {
+            // The terminal is gone, as it would be without this thread.
+            if s == SIGHUP {
+                quit(129);
+            }
             n = n.saturating_add(1);
             match n {
                 1 => eprintln!(
                     "\ninterrupt: finishing the current step, then stopping (Ctrl-C again to stop now)"
                 ),
                 2 => eprintln!("\ninterrupt: stopping the running call"),
-                _ => std::process::exit(130),
+                _ => quit(130),
             }
             cancel.store(n.min(2), Ordering::SeqCst);
         }
@@ -790,7 +821,7 @@ fn plan(
             return out.status.exit_code();
         }
     };
-    install_log(&session.log_path(), con);
+    install_log(&session.log_path(), con, session.problem().settings.dev);
     tracing::info!(problem = %a.problem.display(), dry_run = dry, "fem start");
     let out = match dry {
         true => session.check(),
@@ -798,7 +829,7 @@ fn plan(
             let (con, all) = (con.clone(), a.all);
             session.run_alone(LastWords(Arc::new(move |out| {
                 console::outcome(&con, out, all);
-                std::process::exit(out.status.exit_code());
+                quit(out.status.exit_code());
             })))
         }
     };
@@ -1483,6 +1514,10 @@ fn schema(con: &Console, a: &SchemaArgs) -> i32 {
 fn main() {
     let cli = Cli::parse();
     let con = Console::new(&cli.common);
+    if matches!(cli.cmd, Command::Run(_) | Command::Check(_)) {
+        // They catch what goes wrong in the kernel and say it themselves.
+        fem_exec::quiet_panics();
+    }
     let code = match &cli.cmd {
         Command::Run(a) => {
             // An empty path stands for the latest run.
@@ -1588,7 +1623,7 @@ fn main() {
             0
         }
     };
-    std::process::exit(code);
+    quit(code);
 }
 
 #[cfg(test)]

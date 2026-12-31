@@ -68,6 +68,20 @@ pub fn footprint(_pid: u32) -> Option<Footprint> {
     None
 }
 
+/// Bytes free for this user on the disk with `dir`; `None` when the system
+/// does not say.
+pub fn free_space(dir: &std::path::Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statvfs is plain numbers, for which zeros are valid.
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: a string that ends in 0 and a place for the answer.
+    let ok = unsafe { libc::statvfs(path.as_ptr(), &mut s) } == 0;
+    // The types of the fields differ between systems.
+    #[allow(clippy::unnecessary_cast)]
+    ok.then(|| (s.f_bavail as u64).saturating_mul(s.f_frsize as u64))
+}
+
 /// Hands freed heap back to the system, where the C library keeps it.
 pub fn trim_heap() {
     // SAFETY: malloc_trim takes a number and may be called at any time, from

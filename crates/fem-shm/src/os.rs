@@ -118,6 +118,9 @@ pub(crate) fn shared(bytes: usize, id: SegmentId, huge: HugePages) -> Result<Mem
         if unsafe { libc::ftruncate(fd.as_raw_fd(), len) } != 0 {
             return Err(ShmError::last_os("ftruncate"));
         }
+        // A module that shrinks it would crash the kernel, which has it
+        // mapped (SIGBUS).
+        fix_size(&fd);
     } else {
         return Ok(Memory::EmptyShared { fd });
     }
@@ -250,6 +253,20 @@ pub(crate) fn seal(fd: BorrowedFd<'_>) -> Result<(), ShmError> {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn seal(_fd: BorrowedFd<'_>) -> Result<(), ShmError> {
     Err(ShmError::SealUnsupported)
+}
+
+/// Forbids to resize a shared segment, from the start. Does nothing where
+/// there are no seals.
+fn fix_size(fd: &OwnedFd) {
+    #[cfg(target_os = "linux")]
+    {
+        let seals = libc::F_SEAL_GROW | libc::F_SEAL_SHRINK;
+        // SAFETY: `fd` is a valid memfd created with MFD_ALLOW_SEALING;
+        // failure leaves it as it was.
+        unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_ADD_SEALS, seals) };
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = fd;
 }
 
 /// Maps a shared segment created by another process, from its handle.

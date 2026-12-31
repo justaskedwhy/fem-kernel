@@ -186,6 +186,51 @@ pub struct ExpectResult {
     )]
     pub value: ::std::option::Option<f64>,
 }
+#[doc = "`ModuleTotal`"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleTotal {
+    #[doc = "Of these, what the kernel took around the module"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub around_s: ::std::option::Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub bytes_in: ::std::option::Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub bytes_out: ::std::option::Option<u64>,
+    pub calls: u64,
+    pub module: ::std::string::String,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub peak_memory: ::std::option::Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub seconds: ::std::option::Option<f64>,
+    #[doc = "Services of the kernel that it asked for"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub services: ::std::option::Option<u64>,
+}
 #[doc = "`ModuleUse`"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -496,8 +541,16 @@ impl<'de> ::serde::Deserialize<'de> for OutputHash {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RunRecord {
+    #[doc = "The first and the last calls; all of them with --keep-intermediates"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub calls: ::std::vec::Vec<CallRecord>,
+    #[doc = "Calls between those that the list does not have"]
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub calls_left_out: ::std::option::Option<u64>,
     #[doc = "Dev mode was on (D-023)"]
     #[serde(
         default,
@@ -530,6 +583,9 @@ pub struct RunRecord {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub finished: ::std::option::Option<::std::string::String>,
+    #[doc = "The files the problem reads, such as its mesh, as it names them, with the BLAKE3 of their content; `fem run --resume` compares them"]
+    #[serde(default, skip_serializing_if = "::std::collections::HashMap::is_empty")]
+    pub inputs: ::std::collections::HashMap<::std::string::String, RunRecordInputsValue>,
     pub kernel: RunRecordKernel,
     #[serde(
         default,
@@ -537,6 +593,9 @@ pub struct RunRecord {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub memory: ::std::option::Option<RunRecordMemory>,
+    #[doc = "What each module cost, every call counted"]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub module_calls: ::std::vec::Vec<ModuleTotal>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub modules: ::std::vec::Vec<ModuleUse>,
     #[doc = "Every module that took part has passed fem conform. false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)"]
@@ -580,6 +639,64 @@ pub struct RunRecord {
     pub steps: ::std::option::Option<u64>,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<Note>,
+}
+#[doc = "`RunRecordInputsValue`"]
+#[derive(:: serde :: Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct RunRecordInputsValue(::std::string::String);
+impl ::std::ops::Deref for RunRecordInputsValue {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<RunRecordInputsValue> for ::std::string::String {
+    fn from(value: RunRecordInputsValue) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for RunRecordInputsValue {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::with_flags("^[0-9a-f]{64}$", "u").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[0-9a-f]{64}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RunRecordInputsValue {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for RunRecordInputsValue {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for RunRecordInputsValue {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for RunRecordInputsValue {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 #[doc = "`RunRecordKernel`"]
 #[derive(

@@ -1,8 +1,10 @@
 /* A T2 test module for fem-host's tests: `scale` (y = 2x + 1, like the
  * Rust test module), `tamper` (writes into its input),
  * `wait` (runs until it is cancelled), `meet` (waits for another thread
- * in the same operation) and `kernel.eval`
+ * in the same operation), `late` (writes into what `scale` returned),
+ * `stray` (its own thread asks the kernel) and `kernel.eval`
  * (a mass-matrix kernel; build with -DSCALE=1.01 for a wrong one). */
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,6 +57,23 @@ static char *dup(const char *s) {
     return d;
 }
 
+/* What `scale` returned last. */
+static double *last;
+
+static void *stray(void *arg) {
+    const fem_host_api *host = arg;
+    fem_result r;
+    fem_buffer b;
+    memset(&r, 0, sizeof r);
+    host->log(host->cx, 2, "from another thread");
+    int rc = host->service(host->cx, "core.memory.alloc", "{\"bytes\":8}", &r);
+    int named = r.json != NULL && strstr(r.json, "host.wrong_thread") != NULL;
+    host->free_result(host->cx, &r);
+    int refused = host->alloc(host->cx, 8, &b);
+    host->is_cancelled(host->cx);
+    return rc != 0 && named && refused ? arg : NULL;
+}
+
 static int call(void *state, const fem_host_api *host, const char *method, const char *params,
                 const fem_buffer *bufs, size_t nbufs, fem_result *out) {
     (void)state;
@@ -87,6 +106,19 @@ static int call(void *state, const fem_host_api *host, const char *method, const
         out->json = dup("{}");
         return 0;
     }
+    if (strstr(params, "\"operation\":\"late\"")) {
+        if (last) last[0] += 1.0;
+        out->json = dup("{}");
+        return 0;
+    }
+    if (strstr(params, "\"operation\":\"stray\"")) {
+        pthread_t t;
+        void *ok = NULL;
+        pthread_create(&t, NULL, stray, (void *)host);
+        pthread_join(t, &ok);
+        out->json = dup(ok ? "{}" : "{\"code\":\"host.module_error\",\"category\":\"internal\",\"message\":\"answered\"}");
+        return ok ? 0 : 1;
+    }
     if (strstr(params, "\"operation\":\"wait\"")) { /* until it is told to stop */
         while (!host->is_cancelled(host->cx)) {}
         out->json = dup("{\"code\":\"runtime.cancelled\",\"category\":\"timeout_cancelled\",\"message\":\"stopped\"}");
@@ -104,6 +136,7 @@ static int call(void *state, const fem_host_api *host, const char *method, const
     if (host->alloc(host->cx, (size_t)n * 8, &y) != 0) return 1;
     double *Y = (double *)y.ptr;
     for (long i = 0; i < n; i++) Y[i] = 2.0 * x[i] + 1.0;
+    last = Y;
     host->log(host->cx, 2, "scaled in T2");
     char *j = malloc(1024);
     snprintf(j, 1024,

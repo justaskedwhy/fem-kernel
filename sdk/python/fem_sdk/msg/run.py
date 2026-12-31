@@ -40,6 +40,17 @@ class ExpectResult(Closed):
     value: float | None = None
 
 
+class ModuleTotal(Closed):
+    around_s: Annotated[float, _F(ge=0)] | None = _F(default=None, description="Of these, what the kernel took around the module")
+    bytes_in: Annotated[int, _F(ge=0)] | None = None
+    bytes_out: Annotated[int, _F(ge=0)] | None = None
+    calls: Annotated[int, _F(ge=0)]
+    module: str
+    peak_memory: Annotated[int, _F(ge=0)] | None = None
+    seconds: Annotated[float, _F(ge=0)] | None = None
+    services: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Services of the kernel that it asked for")
+
+
 class ModuleUse(Closed):
     hash: Annotated[str, _F(pattern="^[0-9a-f]{64}$")]
     id: str
@@ -85,15 +96,18 @@ class Output(Closed):
 class RunRecord(Closed):
     """run.json: the record of one run in its run folder runs/<timestamp>_<hash>/ (D-061, D-091). Written by fem-exec at the start of execution and rewritten at the end; `fem report` reads it. Enough to replay any call: module versions and hashes, parameters, input hashes (spec, Determinism)."""
 
-    calls: list[CallRecord] | None = None
+    calls: list[CallRecord] | None = _F(default=None, description="The first and the last calls; all of them with --keep-intermediates")
+    calls_left_out: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Calls between those that the list does not have")
     dev: bool | None = _F(default=None, description="Dev mode was on (D-023)")
     dry_run: bool | None = _F(default=None, description="true for fem check (D-091)")
     errors: list[Note] | None = None
     exit_code: int | None = None
     expect: list[ExpectResult] | None = _F(default=None, description="Results of the [expect] checks (D-050)")
     finished: str | None = _F(default=None, description="RFC 3339 UTC")
+    inputs: dict[str, Annotated[str, _F(pattern="^[0-9a-f]{64}$")]] | None = _F(default=None, description="The files the problem reads, such as its mesh, as it names them, with the BLAKE3 of their content; `fem run --resume` compares them")
     kernel: RunRecordKernel
     memory: RunRecordMemory | None = None
+    module_calls: list[ModuleTotal] | None = _F(default=None, description="What each module cost, every call counted")
     modules: list[ModuleUse] | None = None
     modules_tested: bool | None = _F(default=None, description="Every module that took part has passed fem conform. false when a module without a passing conformance record took part, which only dev mode allows: the outputs are unverified (D-011, D-023)")
     outputs: list[Output] | None = None

@@ -38,7 +38,8 @@ mod stage;
 mod store;
 
 pub use budget::{
-    Budget, Owner, Reservation, StoreHook, StoreWarning, default_limit, share_of_ram,
+    Budget, Machine, Owner, Reservation, SPILL_AT, StoreHook, StoreWarning, default_limit, machine,
+    share_of_ram,
 };
 pub use cache::CacheKey;
 pub use checkpoint::{MANIFEST, RestoreReport};

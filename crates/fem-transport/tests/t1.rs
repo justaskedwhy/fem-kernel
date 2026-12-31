@@ -378,3 +378,131 @@ fn t0_round_trip_with_a_shell_script() {
         assert!(e.to_string().contains("boom"));
     });
 }
+
+/// Whether the process still runs; a zombie does not.
+#[cfg(target_os = "linux")]
+fn runs(pid: u64) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let state = stat.rsplit(')').next().unwrap_or_default().trim().chars();
+    state.clone().next().is_some_and(|c| c != 'Z' && c != 'X')
+}
+
+#[cfg(target_os = "linux")]
+fn ends(pid: u64) -> bool {
+    (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(20));
+        !runs(pid)
+    })
+}
+
+/// [12-3]: a letter that is not UTF-8 closed the module's stderr, and a line
+/// without an end was kept whole.
+#[test]
+fn odd_output_is_read_to_the_end() {
+    let _g = DESCRIPTORS.read().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    rt().block_on(async {
+        let mut p = ModuleProcess::spawn(spec(dir.path(), rust_echo()))
+            .await
+            .unwrap();
+        let r = p.call("odd_output", json!({}), None, &mut NoServices).await;
+        r.unwrap().unwrap();
+        let e = p.call("crash", json!({}), None, &mut NoServices).await;
+        let TransportError::Closed { stderr, .. } = e.unwrap_err() else {
+            panic!("not closed");
+        };
+        let text = |l: &str| stderr.iter().any(|x| x == l);
+        assert!(text("L\u{fffd}nge = 3") && text("after"), "{stderr:.100?}");
+        let long = stderr.iter().map(String::len).max().unwrap();
+        assert!((MAX_LINE..MAX_LINE + 100).contains(&long), "{long}");
+    });
+}
+
+/// [12-4]: the clock started after the request was sent, and the cancel
+/// message waited for the same reader without a limit.
+#[test]
+fn a_deadline_counts_while_a_large_request_is_sent() {
+    let _g = DESCRIPTORS.read().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let large = json!({"text": "x".repeat(4 << 20)});
+    let soon = Some(Duration::from_millis(200));
+    rt().block_on(async {
+        let mut p = ModuleProcess::spawn(spec(dir.path(), rust_echo()))
+            .await
+            .unwrap();
+        // It reads again within the grace: the frame is finished, the late
+        // answer is taken, and the process can be used as before.
+        let deaf = json!({"ms": 600});
+        p.call("deaf", deaf, None, &mut NoServices)
+            .await
+            .unwrap()
+            .unwrap();
+        let e = p.call("echo", large.clone(), soon, &mut NoServices).await;
+        assert_eq!(e.unwrap_err().code(), codes::TRANSPORT_TIMEOUT);
+        let alive = p
+            .cancel_pending(Duration::from_secs(20), &mut NoServices)
+            .await;
+        assert!(alive.unwrap());
+        let r = p.call("echo", json!({"x": 1}), None, &mut NoServices).await;
+        assert_eq!(r.unwrap().unwrap()["x"], 1);
+        // It does not.
+        let deaf = json!({"ms": 60_000});
+        p.call("deaf", deaf, None, &mut NoServices)
+            .await
+            .unwrap()
+            .unwrap();
+        let t = std::time::Instant::now();
+        let e = p.call("echo", large.clone(), soon, &mut NoServices).await;
+        assert_eq!(e.unwrap_err().code(), codes::TRANSPORT_TIMEOUT);
+        let alive = p
+            .cancel_pending(Duration::from_millis(300), &mut NoServices)
+            .await;
+        assert!(!alive.unwrap());
+        p.kill().await;
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    });
+}
+
+/// [12-5]: what a module started went on after it.
+#[test]
+#[cfg(target_os = "linux")]
+fn what_a_module_started_ends_with_it() {
+    let _g = DESCRIPTORS.read().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    rt().block_on(async {
+        for how in ["kill", "drop", "shutdown"] {
+            let mut p = ModuleProcess::spawn(spec(dir.path(), rust_echo()))
+                .await
+                .unwrap();
+            let r = p
+                .call("start_other", json!({}), None, &mut NoServices)
+                .await;
+            let other = r.unwrap().unwrap()["pid"].as_u64().unwrap();
+            assert!(runs(other));
+            match how {
+                "kill" => p.kill().await,
+                "drop" => drop(p),
+                _ => drop(p.shutdown(Duration::from_secs(5)).await.unwrap()),
+            }
+            assert!(ends(other), "{how}");
+        }
+        // T0: the call is given up while a program of its script runs.
+        let alloc = Allocator::new(Arc::new(NoopHook));
+        let pid = dir.path().join("pid");
+        let script = format!("sleep 300 & echo $! > {}; wait", pid.display());
+        let call = T0Call {
+            module: ModuleId::new("test.t0"),
+            command: vec!["sh".into(), "-c".into(), script],
+            dir: dir.path().join("call"),
+            params: json!({}),
+            inputs: vec![],
+            outputs: vec![],
+            optional: vec![],
+            env: vec![],
+        };
+        let run = tokio::time::timeout(Duration::from_millis(500), t0::run(&call, &alloc));
+        assert!(run.await.is_err());
+        let other = std::fs::read_to_string(&pid).unwrap();
+        assert!(ends(other.trim().parse().unwrap()));
+    });
+}

@@ -630,15 +630,27 @@ pub fn report_text(run: &Path) -> Res<String> {
             ));
         }
     }
-    if let Some(Value::Array(calls)) = r.get("calls") {
-        let total: f64 = calls
-            .iter()
-            .filter_map(|c| c.get("duration_s").and_then(Value::as_f64))
-            .sum();
+    for (n, (file, hash)) in r["inputs"].as_object().into_iter().flatten().enumerate() {
+        let head = if n == 0 { "inputs  " } else { "        " };
+        let hash = hash.as_str().unwrap_or_default();
         s.push_str(&format!(
-            "calls    {} ({total:.3} s in modules)\n",
-            calls.len()
+            "{head} {file} {}\n",
+            hash.get(..12).unwrap_or(hash)
         ));
+    }
+    if let Some(Value::Array(calls)) = r.get("calls") {
+        // Older records have no totals; the list was whole then.
+        let (n, total) = match r.get("module_calls").and_then(Value::as_array) {
+            Some(all) => {
+                let sum = |k: &str| all.iter().filter_map(|m| m[k].as_f64()).sum::<f64>();
+                (sum("calls") + sum("services"), sum("seconds"))
+            }
+            None => {
+                let seconds = calls.iter().filter_map(|c| c["duration_s"].as_f64());
+                (calls.len() as f64, seconds.sum())
+            }
+        };
+        s.push_str(&format!("calls    {n} ({total:.3} s in modules)\n"));
     }
     if let Some(Value::Array(o)) = r.get("outputs") {
         let mark = match r.get("modules_tested") {

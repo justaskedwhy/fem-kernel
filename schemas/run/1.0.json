@@ -47,7 +47,10 @@
       "items": { "$ref": "#/$defs/Setting" }
     },
     "modules": { "type": "array", "items": { "$ref": "#/$defs/ModuleUse" } },
-    "calls": { "type": "array", "items": { "$ref": "#/$defs/CallRecord" } },
+    "inputs": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "description": "The files the problem reads, such as its mesh, as it names them, with the BLAKE3 of their content; `fem run --resume` compares them" },
+    "calls": { "type": "array", "items": { "$ref": "#/$defs/CallRecord" }, "description": "The first and the last calls; all of them with --keep-intermediates" },
+    "calls_left_out": { "type": "integer", "minimum": 0, "description": "Calls between those that the list does not have" },
+    "module_calls": { "type": "array", "items": { "$ref": "#/$defs/ModuleTotal" }, "description": "What each module cost, every call counted" },
     "steps": { "type": "integer", "minimum": 0, "description": "Committed time steps" },
     "outputs": { "type": "array", "items": { "$ref": "#/$defs/Output" } },
     "memory": {
@@ -97,6 +100,21 @@
         "license": { "type": "string" },
         "interface": { "type": "string", "description": "Negotiated, e.g. linalg/1.0" },
         "params": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "ModuleTotal": {
+      "type": "object",
+      "required": ["module", "calls"],
+      "properties": {
+        "module": { "type": "string" },
+        "calls": { "type": "integer", "minimum": 0 },
+        "services": { "type": "integer", "minimum": 0, "description": "Services of the kernel that it asked for" },
+        "seconds": { "type": "number", "minimum": 0 },
+        "around_s": { "type": "number", "minimum": 0, "description": "Of these, what the kernel took around the module" },
+        "bytes_in": { "type": "integer", "minimum": 0 },
+        "bytes_out": { "type": "integer", "minimum": 0 },
+        "peak_memory": { "type": "integer", "minimum": 0 }
       },
       "additionalProperties": false
     },

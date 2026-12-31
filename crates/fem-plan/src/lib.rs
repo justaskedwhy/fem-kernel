@@ -16,6 +16,7 @@ pub mod expr;
 pub mod facts;
 pub mod files;
 pub mod formulation;
+pub mod goon;
 pub mod graph;
 pub mod load;
 pub mod lower;

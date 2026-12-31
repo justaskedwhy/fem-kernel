@@ -11,7 +11,7 @@ use fem_pxf::codec::bin;
 use fem_runtime::TaskCtx;
 use fem_shm::{Allocator, HugePages, Segment, SegmentSpec};
 
-use crate::budget::{Budget, Owner, Reservation, StoreHook, StoreWarning};
+use crate::budget::{Budget, Owner, Reservation, SPILL_AT, StoreHook, StoreWarning};
 use crate::history::History;
 use crate::stage::{QpState, StepState};
 use crate::{Result, StoreError};
@@ -385,19 +385,20 @@ impl Store {
         Ok(seg)
     }
 
-    /// Spills unleased objects (furthest next use first) until `bytes` more
-    /// fit, then the oldest history chunks. Fails with `store.over_budget`
-    /// and the biggest holders when even that is not enough.
+    /// Spills unleased objects (furthest next use first), then the oldest
+    /// history chunks, until the run is below [`Budget::spill_at`] with
+    /// `bytes` more. Fails with `store.over_budget` and the biggest holders
+    /// when even that does not keep it under the limit.
     pub fn make_room(&mut self, ctx: &TaskCtx, bytes: u64) -> Result<()> {
-        if self.budget.fits(bytes) {
+        let need = self.budget.excess(bytes);
+        if need == 0 {
             return Ok(());
         }
-        let need = bytes - self.budget.free();
         let picked = self.pick_spill(need);
         if !picked.is_empty() {
             self.spill_objects(ctx, &picked)?;
         }
-        if !self.budget.fits(bytes) {
+        if self.budget.excess(bytes) > 0 {
             self.spill_history_chunks(bytes)?;
         }
         if !self.budget.fits(bytes) {
@@ -532,10 +533,11 @@ impl Store {
                 code: warnings::STORE_SPILLING,
                 owner: None,
                 message: format!(
-                    "objects are being spilled to disk ({count} objects, {bytes} bytes so far this time); limit {} bytes",
+                    "objects are being spilled to disk ({count} objects, {bytes} bytes so far this time); that starts at {:.0}% of the budget of {} bytes",
+                    SPILL_AT * 100.0,
                     self.budget.limit()
                 ),
-                hint: "raise --mem or [memory] limit to keep everything in RAM; results do not change".into(),
+                hint: "raise --mem or `budget` in [memory] to keep everything in RAM; results do not change".into(),
             });
         }
     }
@@ -597,7 +599,7 @@ impl Store {
                         self.budget.warn_at() * 100.0,
                         self.holders_text()
                     ),
-                    hint: "the store will spill to disk when the limit is reached".into(),
+                    hint: "what could be moved to disk is there already; a run that passes its budget is stopped".into(),
                 });
             }
         } else {

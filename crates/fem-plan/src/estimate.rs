@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 
 use crate::expect::{Study, Vary};
 use crate::lower::Forms;
-use crate::resolve::Pipeline;
+use crate::resolve::{Pipeline, Times};
 
 /// What a run will hold, as far as the problem file tells.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -50,6 +50,8 @@ pub struct Estimate {
     pub points: u64,
     /// Bytes of one kept time step, for a transient problem.
     pub step: Option<u64>,
+    /// Bytes of the outputs that wait in memory for results.h5.
+    pub outputs: u64,
     /// The linear solver and the bytes it says that it will hold itself.
     pub solver: Option<(String, u64)>,
 }
@@ -405,6 +407,7 @@ fn of_grid(g: &Grid, spaces: &[Space], forms: &Forms) -> Option<Estimate> {
         least: surely.checked_mul(16)?.checked_add(vectors)?,
         points: at_points(forms, (cell, cells)),
         step: forms.stepped().then_some(dofs * 8),
+        outputs: 0,
         solver: None,
     })
 }
@@ -567,6 +570,7 @@ impl Counted {
             least: surely * VECTORS,
             points: self.cells().map(|c| at_points(forms, *c)).sum(),
             step: forms.stepped().then_some(dofs * 8),
+            outputs: 0,
             solver: None,
         })
     }
@@ -625,6 +629,33 @@ pub fn try_budget(need: u64, ram: u64) -> String {
 }
 
 impl Estimate {
+    /// Counts the outputs that are in memory together: they go to
+    /// results.h5 at every checkpoint, or else at the end (D-167). The
+    /// writers get every field once more, at the nodes of the mesh.
+    pub(crate) fn keep_outputs(&mut self, times: &Times, writers: bool) {
+        let whole = times.end - times.start;
+        let share = |part: f64| match whole > 0.0 {
+            true => (part / whole).clamp(0.0, 1.0),
+            false => 1.0,
+        };
+        let part = match (times.checkpoint_steps, times.checkpoint_every) {
+            (Some(n), _) => share(n as f64 * times.dt0),
+            (None, Some(dt)) => share(dt),
+            (None, None) => 1.0,
+        };
+        let steps = times.every_steps.filter(|_| times.dt0 > 0.0);
+        let of_steps = steps.map_or(0.0, |n| whole / times.dt0 / n.max(1) as f64);
+        let count = (times.outputs.len() as f64 + of_steps) * part;
+        let one = self.dofs as f64 * 8.0 * if writers { 2.0 } else { 1.0 };
+        self.outputs = (count.ceil() * one) as u64;
+    }
+
+    /// The outputs go to the disk once the run holds `spill_at` bytes.
+    pub fn cap_outputs(&mut self, spill_at: u64) {
+        let rest = self.total() - self.outputs;
+        self.outputs = self.outputs.min(spill_at.saturating_sub(rest));
+    }
+
     /// Heap of the kernel while a matrix is assembled. It is free again when
     /// the solver starts, so only the larger of the two counts.
     pub fn assembling(&self) -> u64 {
@@ -639,6 +670,7 @@ impl Estimate {
             .saturating_add(self.points)
             .saturating_add(self.matrices)
             .saturating_add(self.vectors)
+            .saturating_add(self.outputs)
             .saturating_add(solver.max(self.assembling()))
     }
 
@@ -647,7 +679,7 @@ impl Estimate {
         json!({
             "cells": self.cells, "dofs": self.dofs, "nnz": self.nnz,
             "total": self.total(), "program": PROGRAM, "points": self.points, "mesh": self.mesh, "matrices": self.matrices,
-            "vectors": self.vectors, "assembling": self.assembling(), "least": self.least, "per_kept_step": self.step,
+            "vectors": self.vectors, "outputs": self.outputs, "assembling": self.assembling(), "least": self.least, "per_kept_step": self.step,
             "solver": self.solver.as_ref().map(|s| json!({"module": s.0, "bytes": s.1})),
         })
     }
@@ -684,8 +716,12 @@ pub fn line(memory: &Value) -> String {
         None | Some(0) => String::new(),
         Some(b) => format!(", fields at quadrature points {}", bytes(b)),
     };
+    let outputs = match n("outputs") {
+        None | Some(0) => String::new(),
+        Some(b) => format!(", outputs {}", bytes(b)),
+    };
     format!(
-        "memory: about {}{of} for {} cells and {} unknowns (the program itself {}, mesh {}, matrices {}, vectors {}{points}{own}){rest}{step}",
+        "memory: about {}{of} for {} cells and {} unknowns (the program itself {}, mesh {}, matrices {}, vectors {}{points}{outputs}{own}){rest}{step}",
         bytes(total),
         count(cells),
         count(dofs),
@@ -794,6 +830,43 @@ mod tests {
         // The same numbers as the rules themselves have.
         assert_eq!([2, 4].map(|q| Shape::Hex.points(q)), [8, 27]);
         assert_eq!([2, 4].map(|q| Shape::Tri.points(q)), [6, 12]);
+    }
+
+    #[test]
+    fn outputs_count_until_they_are_written() {
+        let mut times = Times {
+            unit: fem_units::Unit::ONE,
+            start: 0.0,
+            end: 10.0,
+            dt0: 0.1,
+            max_rejects: 1,
+            outputs: (0..=100).map(|k| f64::from(k) / 10.0).collect(),
+            every_steps: None,
+            checkpoint_every: None,
+            checkpoint_steps: None,
+            checkpoint_keep: 1,
+            interpolate: false,
+        };
+        let mut e = Estimate {
+            dofs: 1000,
+            ..Estimate::default()
+        };
+        let none = e.total();
+        e.keep_outputs(&times, false);
+        assert_eq!(e.outputs, 101 * 8000);
+        assert_eq!(e.total(), none + 101 * 8000);
+        e.keep_outputs(&times, true);
+        assert_eq!(e.outputs, 202 * 8000);
+        times.checkpoint_every = Some(1.0);
+        e.keep_outputs(&times, false);
+        assert_eq!(e.outputs, 11 * 8000);
+        let say = line(&json!({"budget_bytes": 1u64 << 30, "estimate": e.json()}));
+        assert!(say.contains(", outputs 85.9 KiB"), "{say}");
+        // They do not stay in memory when there is no room.
+        e.cap_outputs(none + 5);
+        assert_eq!(e.outputs, 5);
+        e.cap_outputs(0);
+        assert_eq!(e.outputs, 0);
     }
 
     #[test]

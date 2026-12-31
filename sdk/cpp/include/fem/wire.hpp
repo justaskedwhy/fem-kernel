@@ -61,6 +61,9 @@ public:
     virtual void notify(const std::string& method, const json& params) = 0;
     /// New zeroed memory: segment name and offset.
     virtual std::pair<std::string, std::size_t> alloc(std::size_t bytes);
+    /// The memory `segment` holds an output of the call, which is over: the module
+    /// may only read it from now on, where the operating system can see to that.
+    virtual void hand_over(const std::string& segment);
 
     /// Stops the running call. Any thread may ask.
     void cancel();
@@ -76,6 +79,9 @@ private:
     mutable std::mutex stop_lock_;
     stop_source stop_;
 };
+
+/// Splits `shm://<segment>/<offset>`.
+std::pair<std::string, std::size_t> parse_ref(const std::string& ref);
 
 /// Throws what a failed service call means: `Cancelled` or a `ServiceError`.
 [[noreturn]] void service_failed(json error);
@@ -97,13 +103,16 @@ public:
     std::byte* alloc(std::size_t bytes, std::string unit);
     /// The unit of the array that `p` lies in; empty when unknown.
     std::string unit_at(const void* p) const;
-    void forget_units() { units_.clear(); }
+    /// The call is over: what came during it can no longer be read.
+    void end_call();
 
     Link& link;
 
 private:
     /// Address of an array in kernel memory = its unit.
     mutable std::map<const void*, std::string> units_;
+    /// Shared by the arrays of the running call.
+    std::shared_ptr<bool> ended_ = std::make_shared<bool>(false);
 };
 
 // ------------------------------------------------------------- arguments

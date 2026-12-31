@@ -290,6 +290,14 @@ fn messages_name_the_aliases() {
     assert_eq!(UnitTable::builtin().name_in(&m), m);
 }
 
+#[test]
+fn deep_nesting_is_an_error() {
+    let deep = |n: usize| format!("{}m{}", "(".repeat(n), ")".repeat(n));
+    assert_eq!(Unit::parse(&deep(100)).unwrap(), Unit::parse("m").unwrap());
+    let e = Unit::parse(&deep(200_000)).unwrap_err();
+    assert!(e.to_string().contains("at most 100 parentheses"), "{e}");
+}
+
 proptest! {
     #[test]
     fn round_trip(a in arb_unit()) {

@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use super::solve::Start;
 use super::*;
 use crate::sched::Flow;
+use fem_host::checkpoints::last_checkpoint;
+use fem_plan::goon;
 use fem_plan::resolve::time_tolerance;
 
 fn io_err(e: std::io::Error) -> ErrorObject {
@@ -29,9 +31,13 @@ impl Run {
         if self.time.is_none() {
             return Ok(());
         }
+        // The outputs up to here first: whoever goes on from the checkpoint
+        // reads them.
+        self.save_outputs()?;
         let dir = self.folder.path("checkpoints");
         let dir = dir.join(format!("step_{:06}", self.steps));
         let modules = self.save_modules(&dir);
+        let problem = self.problem_path();
         let Some(l) = &mut self.time else {
             return Ok(());
         };
@@ -44,7 +50,10 @@ impl Run {
         std::fs::create_dir_all(&dir).map_err(io_err)?;
         let numbers: Vec<u64> = ids.iter().map(|i| i.0).collect();
         let meta = json!({"t": l.t, "dt": l.dt, "step": self.steps, "next_out": l.next_out,
-            "states": numbers, "histories": self.eng.history_names(), "modules": modules});
+            "states": numbers, "histories": self.eng.history_names(), "modules": modules,
+            "inputs": self.inputs, "command": self.command, "energy": l.energy,
+            "newton_iterations": self.stats.get("newton_iterations"),
+            "problem": problem});
         std::fs::write(dir.join("loop.json"), meta.to_string()).map_err(io_err)?;
         let (to, list) = (dir.clone(), ids.clone());
         self.eng.with_store_ctx("checkpoint", move |st, ctx| {
@@ -141,48 +150,123 @@ impl Run {
         Ok(Flow::Next)
     }
 
-    /// The run folder and the checkpoint `--resume` goes on from.
-    fn find_checkpoint(&self, run: &Path) -> Res<(PathBuf, PathBuf)> {
+    /// The run folder and the checkpoint `--resume` goes on from. It must be
+    /// one of the problem as it is now.
+    pub(super) fn find_checkpoint(&self, run: &Path) -> Res<(PathBuf, PathBuf)> {
         let none = |m: String| ErrorObject::new(codes::STORE_CHECKPOINT, m).with_stage("solve");
-        let same = |r: &Path| {
-            std::fs::read_to_string(r.join("problem.toml"))
-                .ok()
-                .as_deref()
-                == Some(self.problem.text.as_str())
-        };
-        let last = |r: &Path| -> Option<PathBuf> {
-            let dirs = std::fs::read_dir(r.join("checkpoints")).ok()?;
-            let dirs = dirs.flatten().map(|e| e.path());
-            dirs.filter(|p| p.join("manifest.json").exists()).max()
+        let changes = |r: &Path| -> Option<Vec<String>> {
+            let old = std::fs::read_to_string(r.join("problem.toml")).ok()?;
+            Some(goon::changes(&old, &self.problem.text))
         };
         let runs = self.folder.root.parent().unwrap_or(Path::new("."));
-        if run.as_os_str().is_empty() {
+        let (run, (cp, l), changed) = if run.as_os_str().is_empty() {
             let dirs = std::fs::read_dir(runs).map_err(io_err)?;
             let mut dirs: Vec<PathBuf> = dirs.flatten().map(|e| e.path()).collect();
+            dirs.retain(|p| *p != self.folder.root);
             dirs.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
-            return dirs
-                .into_iter()
-                .rev()
-                .filter(|p| *p != self.folder.root && same(p))
-                .find_map(|p| last(&p).map(|c| (p, c)))
-                .ok_or_else(|| {
-                    none(format!(
-                        "no run of this problem in {} has a checkpoint",
-                        runs.display()
-                    ))
-                });
+            let all = dirs.into_iter().rev();
+            let mut all = all.filter_map(|p| Some((last_checkpoint(&p)?, changes(&p)?, p)));
+            let here = self.problem_path();
+            // The newest of this problem, or else of what it was before.
+            let (mut found, mut before) = (None, None);
+            for (c, changed, p) in &mut all {
+                if changed.is_empty() {
+                    found = Some((p, c, changed));
+                    break;
+                }
+                if before.is_none() && c.1["problem"] == here.as_str() {
+                    before = Some((p, c, changed));
+                }
+            }
+            found.or(before).ok_or_else(|| {
+                none(format!(
+                    "no run of this problem in {} has a checkpoint",
+                    runs.display()
+                ))
+            })?
+        } else {
+            // A name under runs/ will do.
+            let named = runs.join(run);
+            let run = if run.exists() { run } else { &named };
+            if !run.is_dir() {
+                return Err(none(format!("there is no run {}", run.display())));
+            }
+            let changed = changes(run)
+                .ok_or_else(|| none(format!("{} is not the folder of a run", run.display())))?;
+            let cp = last_checkpoint(run)
+                .ok_or_else(|| none(format!("{} has no checkpoint", run.display())))?;
+            (run.to_path_buf(), cp, changed)
+        };
+        let refuse = |m: String| {
+            let e = ErrorObject::new(codes::RESUME_PROBLEM_CHANGED, m).with_stage("solve");
+            e.with_hint("put it back as it was, or start a new run without --resume; free to change are `end` in [time], [output], [checkpoint], [expect] and [runtime]")
+        };
+        if !changed.is_empty() {
+            const MOST: usize = 5;
+            let mut list = changed.clone();
+            list.truncate(MOST);
+            if changed.len() > MOST {
+                list.push(format!("and {} more", changed.len() - MOST));
+            }
+            let m = format!(
+                "the problem has changed since the run {}: {}",
+                run.display(),
+                list.join("; ")
+            );
+            return Err(refuse(m).with_detail("changes", json!(changed)));
         }
-        // A name under runs/ will do.
-        let named = runs.join(run);
-        let run = if run.exists() { run } else { &named };
-        if !same(run) {
-            return Err(none(format!(
-                "{} is not a run of this problem as it is now",
+        // Those of older checkpoints are not known.
+        for (file, was) in l["inputs"].as_object().into_iter().flatten() {
+            let now = self.inputs.get(file).map(String::as_str);
+            if now != was.as_str() {
+                let what = if now.is_some() {
+                    "has changed"
+                } else {
+                    "is gone"
+                };
+                let m = format!("{file} {what} since that run ({})", run.display());
+                return Err(refuse(m).with_detail("file", file.clone()));
+            }
+        }
+        let (t, end) = (l["t"].as_f64().unwrap_or(0.0), self.times.as_ref());
+        if let Some(x) = end.filter(|x| x.end < t - time_tolerance(x.start, x.end)) {
+            let m = format!(
+                "time.end = {} is before the last checkpoint of {}, which is at t = {t}",
+                x.end,
                 run.display()
-            )));
+            );
+            return Err(refuse(m).with_hint(format!("give an end after t = {t}")));
         }
-        let cp = last(run).ok_or_else(|| none(format!("{} has no checkpoint", run.display())))?;
-        Ok((run.to_path_buf(), cp))
+        Ok((run, cp))
+    }
+
+    /// The problem file, wherever `fem` was called.
+    fn problem_path(&self) -> String {
+        let p = &self.problem.path;
+        let whole = std::path::absolute(p).unwrap_or_else(|_| p.clone());
+        whole.display().to_string()
+    }
+
+    /// The arguments of `fem run` for a run that goes on from this one.
+    pub(super) fn command(opts: &PlanOptions) -> Vec<String> {
+        let path = |p: &Path| p.display().to_string();
+        let mut all = vec![path(&opts.problem)];
+        for s in &opts.overrides {
+            all.extend(["--set".into(), s.clone()]);
+        }
+        if let Some(p) = &opts.project_dir {
+            all.extend(["--project".into(), path(p)]);
+        }
+        for d in &opts.module_dirs {
+            all.extend(["--module-dir".into(), path(d)]);
+        }
+        if let Some(m) = opts.mem {
+            all.extend(["--mem".into(), m.to_string()]);
+        }
+        if opts.dev {
+            all.push("--dev".into());
+        }
+        all
     }
 
     /// Reads the last checkpoint of an earlier run, and that run's outputs
@@ -196,8 +280,7 @@ impl Run {
             )
             .with_hint("run it again, or leave out [expect.convergence] and [adapt]"));
         }
-        let from = self.opts.resume.clone().unwrap_or_default();
-        let (run, cp) = self.find_checkpoint(&from)?;
+        let (run, cp) = self.resume_from.clone().unwrap_or_default();
         let text = std::fs::read_to_string(cp.join("loop.json")).map_err(io_err)?;
         let l: Value = serde_json::from_str(&text)
             .map_err(|e| ErrorObject::new(codes::STORE_CHECKPOINT, e.to_string()))?;
@@ -215,7 +298,7 @@ impl Run {
         self.eng.with_store_ctx("restore", move |st, ctx| {
             st.restore(ctx, &from).map_err(store_err)
         })?;
-        for id in ids {
+        for id in ids.iter().copied() {
             let o = self
                 .eng
                 .with_store_ctx("restore", move |st, ctx| st.get(ctx, id).map_err(store_err))?;
@@ -231,6 +314,9 @@ impl Run {
                 ));
             }
             states.push(v);
+        }
+        // Equal parts of the state are one object.
+        for id in ids.into_iter().collect::<std::collections::BTreeSet<_>>() {
             let _ = self.eng.store().drop_ref(id);
         }
         self.see_points(&sys)?;
@@ -249,11 +335,22 @@ impl Run {
         tracing::info!(target: "plan", checkpoint = %cp.display(), step, "resumed");
         self.stats
             .insert("resumed_from", json!(cp.display().to_string()));
+        if let Some(n) = l["newton_iterations"].as_u64() {
+            self.stats.insert("newton_iterations", json!(n));
+        }
+        let energy = l["energy"]
+            .as_array()
+            .map(|x| (x[0].as_f64(), x[1].as_f64()));
+        // The outputs may be others now, and the end.
+        let times = self.times.as_ref().expect("transient");
+        let tol = time_tolerance(times.start, times.end);
+        let next_out = times.outputs.iter().take_while(|o| **o <= t + tol).count();
         self.start_loop(Start {
             states,
             t,
             dt: l["dt"].as_f64().unwrap_or(0.0),
-            next_out: l["next_out"].as_u64().unwrap_or(1) as usize,
+            next_out,
+            energy: energy.and_then(|(e, d)| e.zip(d)),
         })
     }
 
@@ -269,7 +366,19 @@ impl Run {
             ));
             return Ok(());
         }
-        let names = fem_pxf::hdf5::names(file).map_err(pxf_err)?;
+        let names = match fem_pxf::hdf5::names(file) {
+            Ok(n) => n,
+            // It was killed while it wrote there. The state is elsewhere.
+            Err(e) => {
+                let m = format!(
+                    "{} cannot be read ({e}); the outputs of the run resumed from are missing here",
+                    file.display()
+                );
+                self.host
+                    .warn(ErrorObject::new(warnings::STORE_RESUME_OUTPUTS, m));
+                return Ok(());
+            }
+        };
         let path: Arc<Path> = file.into();
         for n in 0.. {
             let mut fields = sys.fields.iter().map(|f| format!("{}_{n:06}", f.def.name));

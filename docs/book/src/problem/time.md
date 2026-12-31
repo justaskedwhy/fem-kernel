@@ -127,9 +127,27 @@ An integrator that takes a step in several parts asks for smaller steps on its o
 This needs a `[time_integrator]`. In a problem with [load steps](#load-steps), which has none, `retry_smaller_dt`
 is refused.
 
-Ctrl-C finishes the running step, writes a checkpoint and stops. A second one stops right
-away. `fem run problem.toml --resume` goes on from the last checkpoint, in a new run
-folder, and gives the same numbers as a run without a stop.
+## Stopping and going on
+
+```toml
+[checkpoint]
+every = "10 s"                  # of the time of the problem, not of the clock
+# every = { every_steps = 100 } # or a number of steps
+```
+
+A checkpoint has the state of the run, and `results.h5` gets every output so far with it. So a run that
+is killed keeps [its results up to there](../reference/run-folder.md#what-a-stopped-run-keeps).
+
+Ctrl-C finishes the running step, writes a checkpoint, with or without `[checkpoint]`, and stops. It
+prints the command that goes on from there. A second one stops right away.
+
+`fem run problem.toml --resume` goes on from the last checkpoint, in a new run
+folder, and gives the same numbers as a run without a stop. It has to be the same problem:
+
+- These may change: `end` in `[time]`, `[output]`, `[checkpoint]`, `[expect]` and `[runtime]`. A later `end`
+  makes a finished run longer. Comments and the order of the tables do not matter.
+- Anything else is refused with `resume.problem_changed`, which names the keys.
+- So is a mesh, or another file that the problem reads, that is not the one of that run.
 
 ## Eigenvalues
 

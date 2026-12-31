@@ -142,7 +142,16 @@ struct P<'a> {
     k: usize,
     /// Names that stand for something else; they win over the built-in ones.
     names: &'a [(String, Expr)],
+    /// Calls of `expr` that are open.
+    open: usize,
 }
+
+/// Expressions are worked on by functions that call themselves, once a level;
+/// deeper ones would overflow the stack. A sum of n terms has n levels.
+const MOST_LEVELS: usize = 1000;
+/// And as deep as this in parentheses and functions, which cost the parser
+/// more.
+const MOST_OPEN: usize = 200;
 
 impl P<'_> {
     fn peek(&self) -> &Tok {
@@ -173,10 +182,36 @@ impl P<'_> {
         }
     }
 
-    fn expr(&mut self, min_bp: u8) -> Result<Expr, ExprError> {
-        let mut lhs = match self.next() {
-            Tok::Num(v) => Expr::Num(v),
-            Tok::Op('-') => Expr::Neg(Box::new(self.expr(5)?)),
+    /// `levels` of an expression, unless they are too many.
+    fn fits(&self, levels: usize) -> Result<usize, ExprError> {
+        if levels > MOST_LEVELS {
+            return self.err(format!(
+                "the expression is too long: {MOST_LEVELS} terms or levels are the most; `file` takes values from a table"
+            ));
+        }
+        Ok(levels)
+    }
+
+    /// An expression and its levels.
+    fn expr(&mut self, min_bp: u8) -> Result<(Expr, usize), ExprError> {
+        if self.open == MOST_OPEN {
+            return self.err(format!(
+                "too many parentheses or functions inside each other: {MOST_OPEN} are the most"
+            ));
+        }
+        self.open += 1;
+        let r = self.expr_in(min_bp);
+        self.open -= 1;
+        r
+    }
+
+    fn expr_in(&mut self, min_bp: u8) -> Result<(Expr, usize), ExprError> {
+        let (mut lhs, mut levels) = match self.next() {
+            Tok::Num(v) => (Expr::Num(v), 1),
+            Tok::Op('-') => {
+                let (e, n) = self.expr(5)?;
+                (Expr::Neg(Box::new(e)), self.fits(n + 1)?)
+            }
             Tok::Op('+') => self.expr(5)?,
             Tok::Op('(') => {
                 let e = self.expr(0)?;
@@ -201,17 +236,21 @@ impl P<'_> {
                 break;
             }
             self.next();
-            let rhs = self.expr(r)?;
+            let (rhs, right) = self.expr(r)?;
+            levels = self.fits(levels.max(right) + 1)?;
             lhs = Expr::Bin(op, Box::new(lhs), Box::new(rhs));
         }
-        Ok(lhs)
+        Ok((lhs, levels))
     }
 
-    fn name(&mut self, n: &str) -> Result<Expr, ExprError> {
+    fn name(&mut self, n: &str) -> Result<(Expr, usize), ExprError> {
         if let Some((_, e)) = self.names.iter().find(|(k, _)| k == n) {
-            return Ok(e.clone());
+            return Ok((e.clone(), e.levels()));
         }
-        match n {
+        if let Some((f, nargs)) = Func::of(n) {
+            return self.call(n, f, nargs);
+        }
+        let e = match n {
             "t" => Ok(Expr::T),
             "pi" => Ok(Expr::Num(std::f64::consts::PI)),
             "y" => Ok(Expr::X(1)),
@@ -230,24 +269,29 @@ impl P<'_> {
                 }
             }
             _ => {
-                let Some((f, nargs)) = Func::of(n) else {
-                    return self.err(format!(
-                        "unknown name '{n}' (point expressions know x[i], x, y, z, t, pi and exp, log, sqrt, sin, cos, abs, min, max, pow, ifelse)"
-                    ));
-                };
-                self.expect('(')?;
-                let mut args = vec![self.expr(0)?];
-                while *self.peek() == Tok::Op(',') {
-                    self.next();
-                    args.push(self.expr(0)?);
-                }
-                self.expect(')')?;
-                if args.len() != nargs {
-                    return self.err(format!("{n} takes {nargs} argument(s), got {}", args.len()));
-                }
-                Ok(Expr::Call(f, args))
+                return self.err(format!(
+                    "unknown name '{n}' (point expressions know x[i], x, y, z, t, pi and exp, log, sqrt, sin, cos, abs, min, max, pow, ifelse)"
+                ));
             }
+        };
+        Ok((e?, 1))
+    }
+
+    fn call(&mut self, n: &str, f: Func, nargs: usize) -> Result<(Expr, usize), ExprError> {
+        self.expect('(')?;
+        let (first, mut levels) = self.expr(0)?;
+        let mut args = vec![first];
+        while *self.peek() == Tok::Op(',') {
+            self.next();
+            let (e, n) = self.expr(0)?;
+            levels = levels.max(n);
+            args.push(e);
         }
+        self.expect(')')?;
+        if args.len() != nargs {
+            return self.err(format!("{n} takes {nargs} argument(s), got {}", args.len()));
+        }
+        Ok((Expr::Call(f, args), self.fits(levels + 1)?))
     }
 }
 
@@ -263,12 +307,23 @@ impl Expr {
             toks: lex(src)?,
             k: 0,
             names,
+            open: 0,
         };
-        let e = p.expr(0)?;
+        let (e, _) = p.expr(0)?;
         if *p.peek() != Tok::End {
             return p.err("unexpected text after the expression");
         }
         Ok(e)
+    }
+
+    /// How deep it is.
+    fn levels(&self) -> usize {
+        1 + match self {
+            Expr::Num(_) | Expr::X(_) | Expr::T => 0,
+            Expr::Neg(a) => a.levels(),
+            Expr::Bin(_, a, b) => a.levels().max(b.levels()),
+            Expr::Call(_, a) => a.iter().map(Expr::levels).max().unwrap_or(0),
+        }
     }
 
     /// The expression times `by`.
@@ -363,13 +418,25 @@ impl Expr {
         self.diff(Var::X(i))
     }
 
+    /// Of a sum, whose many levels must not each take the stack that the
+    /// other rules do.
     fn diff(&self, v: Var) -> Expr {
+        if !self.depends_on(v) {
+            return Expr::Num(0.0);
+        }
+        match self {
+            Expr::Bin(op @ ('+' | '-'), p, q) => {
+                Expr::Bin(*op, Box::new(p.diff(v)), Box::new(q.diff(v)))
+            }
+            _ => self.diff_other(v),
+        }
+    }
+
+    #[inline(never)]
+    fn diff_other(&self, v: Var) -> Expr {
         use Expr::*;
         let b = |e: Expr| Box::new(e);
         let mul = |p: Expr, q: Expr| Bin('*', b(p), b(q));
-        if !self.depends_on(v) {
-            return Num(0.0);
-        }
         // a^n with a constant exponent.
         let power = |a: &Expr, n: f64| {
             mul(
@@ -380,7 +447,6 @@ impl Expr {
         match self {
             T | X(_) => Num(1.0),
             Neg(a) => Neg(b(a.diff(v))),
-            Bin(op @ ('+' | '-'), p, q) => Bin(*op, b(p.diff(v)), b(q.diff(v))),
             Bin('*', p, q) => Bin(
                 '+',
                 b(mul(p.diff(v), (**q).clone())),
@@ -472,6 +538,30 @@ fn constant(e: &Expr) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_and_deep_expressions_have_a_limit() {
+        // The stack of a worker thread, not that of the program.
+        let sum = |n: usize| vec!["x*t"; n].join(" + ");
+        let e = Expr::parse(&sum(950)).unwrap();
+        assert_eq!(e.eval(&[1.0], 2.0), 1900.0);
+        assert_eq!(e.dt().eval(&[1.0], 2.0), 950.0);
+        assert_eq!(e.dt().dt().eval(&[1.0], 2.0), 0.0);
+        // Every level of a product makes the derivative one deeper.
+        let e2 = Expr::parse(&vec!["t"; 300].join("*")).unwrap();
+        assert_eq!(e2.dt().eval(&[1.0], 1.0), 300.0);
+        let say = |s: &str| Expr::parse(s).unwrap_err().message;
+        assert!(say(&sum(200_000)).contains("too long"));
+        let deep = |n: usize| format!("{}x{}", "(".repeat(n), ")".repeat(n));
+        assert!(Expr::parse(&deep(190)).is_ok());
+        assert!(say(&deep(200_000)).contains("inside each other"));
+        assert!(say(&"-".repeat(200_000)).contains("inside each other"));
+        assert!(say(&"sin(".repeat(200_000)).contains("inside each other"));
+        // Names count with what they stand for.
+        let names = [("k".to_string(), e)];
+        let e = Expr::parse_with(&vec!["k"; 200].join(" + "), &names).unwrap_err();
+        assert!(e.message.contains("too long"), "{e}");
+    }
 
     #[test]
     fn parses_and_evaluates() {

@@ -145,7 +145,7 @@ impl ::std::fmt::Display for BcOnArrayItem {
 )]
 #[serde(deny_unknown_fields)]
 pub struct Checkpoint {
-    #[doc = "How often: a time such as \"10 s\", or { every_steps = 100 }"]
+    #[doc = "How often: a time of the problem such as \"10 s\", not of the clock, or { every_steps = 100 }. Each checkpoint also writes the outputs so far to results.h5, which a killed run keeps"]
     #[serde(
         default,
         deserialize_with = "::json_serde::deserialize_some",
@@ -160,7 +160,7 @@ pub struct Checkpoint {
     )]
     pub keep: ::std::option::Option<::std::num::NonZeroU64>,
 }
-#[doc = "How often: a time such as \"10 s\", or { every_steps = 100 }"]
+#[doc = "How often: a time of the problem such as \"10 s\", not of the clock, or { every_steps = 100 }. Each checkpoint also writes the outputs so far to results.h5, which a killed run keeps"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq, PartialOrd)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum CheckpointEvery {

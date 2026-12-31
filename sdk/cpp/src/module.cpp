@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
+#include <utility>
 
 namespace fem {
 
@@ -276,25 +278,42 @@ json Session::initialize(const json& p) {
             {"operations", std::move(operations)}};
 }
 
+void Session::shutdown() {
+    if (std::exchange(shut_down_, true)) return;
+    module_->shutdown(*ctx_);
+}
+
+void Session::hand_over(const json& output) {
+    const auto header = output.find("header");
+    if (header == output.end() || !header->contains("arrays")) return;
+    std::set<std::string> names;
+    for (const auto& [_, a] : header->at("arrays").items())
+        names.insert(parse_ref(a.at("ref").get<std::string>()).first);
+    for (const auto& n : names) ctx_->wire().link.hand_over(n);
+}
+
 json Session::handle(const std::string& method, const json& params) {
     Ctx& ctx = *ctx_;
     ctx.metrics = json::object();
     const ScratchScope scratch;
     struct Forget {
         Wire& w;
-        ~Forget() { w.forget_units(); }
+        ~Forget() { w.end_call(); }
     } const forget{ctx.wire()};
 
     if (method == "run") {
         const std::string operation = params.value("operation", "");
         if (const OperationSpec* op = module_->interface().find(operation)) op->check(params);
-        return module_->dispatch(ctx, operation, params);
+        json r = module_->dispatch(ctx, operation, params);
+        if (const auto o = r.find("outputs"); o != r.end())
+            for (const json& output : *o) hand_over(output);
+        return r;
     }
     if (method == "initialize") return initialize(params);
     if (method == "configure") {
         module_->configure(ctx, Params(params));
     } else if (method == "shutdown") {
-        module_->shutdown(ctx);
+        shutdown();
     } else if (method == "checkpoint") {
         return {{"data", module_->checkpoint(ctx)}};
     } else if (method == "restore") {

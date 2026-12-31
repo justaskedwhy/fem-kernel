@@ -77,6 +77,25 @@ FEM_TEST(copies_outlive_their_source) {
     FEM_CHECK(a.span<double>()[0] == 9.0 && kept.span<double>()[0] == 1.0 && kept.unit() == "m");
 }
 
+FEM_TEST(views_check_their_indices_in_a_debug_build) {
+    std::vector<double> four(4);
+    const fem::view<double, 2> a(four.data(), 2, 2);
+    a(1, 1) = 3.0;
+    FEM_CHECK(four[3] == 3.0 && a.extent(1) == 2);
+    const std::experimental::mdspan<double, std::experimental::dextents<std::size_t, 2>> plain = a;
+    FEM_CHECK(plain(1, 1) == 3.0);
+#ifndef NDEBUG
+    // The same place as (1, 1).
+    FEM_CHECK_ERROR(a(0, 3), codes::pxf::index_range);
+    FEM_CHECK_ERROR(a(-1, 0), codes::pxf::index_range);
+    try {
+        a(0, 3) = 1.0;
+    } catch (const fem::Error& e) {
+        FEM_CHECK(e.message() == "index 3 on axis 1, which has 2 entries");
+    }
+#endif
+}
+
 FEM_TEST(systems_have_the_solutions_they_claim) {
     using namespace fem::testing;
     const auto residual = [](const System& s, const std::vector<double>& u, const std::vector<double>& du) {

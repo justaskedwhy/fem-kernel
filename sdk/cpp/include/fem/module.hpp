@@ -251,17 +251,21 @@ public:
 
     /// Answers one request; throws `fem::Error`.
     json handle(const std::string& method, const json& params);
+    /// Ends the module, the first time.
+    void shutdown();
 
     Ctx& ctx() noexcept { return *ctx_; }
     Module& module() noexcept { return *module_; }
 
 private:
     json initialize(const json& params);
+    void hand_over(const json& output);
 
     ModuleInfo info_;
     std::string transport_;
     std::unique_ptr<Ctx> ctx_;
     std::unique_ptr<Module> module_;
+    bool shut_down_ = false;
 };
 
 namespace detail {

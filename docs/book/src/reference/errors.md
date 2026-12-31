@@ -87,11 +87,13 @@ A code without a category takes the one of the error that caused it.
 | `host.no_tier` | `unsupported` | No usable tier | Build the module as its README says, then look again with `fem modules list`. |
 | `host.not_conformant` | `invalid_input` | Module has no passing conformance record in modules.lock; allowed only in dev mode | Run `fem conform <folder or id>`; it records the result in modules.lock. While you write the module, use --dev: the results are then marked as unverified. |
 | `host.not_trusted` | `invalid_input` | The project brings a module that was neither tested nor accepted on this computer | Look where the modules are from: they are programs that run with your rights. Then accept them with `fem modules trust <id>`, or test them here with `fem conform <id>`. In a script that sets up a computer, run one of the two after the checkout. |
+| `host.output_modified` | `invalid_output` | A module changed an output after it had handed it over; caught by the hash check of --dev and --validate strict | In the module: give every output memory of its own (`ctx.alloc`, or a new array), and copy what is to be changed later. |
 | `host.port_type` | `invalid_input` | Port connection type mismatch | In the module: compare its outputs with the page of its type in the guide. `fem conform` tests this. |
 | `host.port_units` | `invalid_input` | Port connection units mismatch | In the module: convert the values, or name the unit they are in. |
 | `host.service_cycle` | `invalid_params` | Service calls form a cycle | Compute the inner part in the module, or take it from a third one. |
 | `host.service_failed` |  | A service call failed; category and cause come from the inner error | When there are errors below it, the last one is where it began: `fem explain` its code. If not, the message itself says what the kernel refused. |
 | `host.service_missing` | `unsupported` | Module asked for a service no one provides | Add the module that has the service as a [[service_provider]]; in the module, list the services in [requires.services]. |
+| `host.wrong_thread` | `invalid_params` | A thread of a library module asked the kernel for something; only the thread of the call may | In the module: let the threads compute only. Ask the kernel before they start or after they ended. `ctx.check_cancel()` is safe from any thread. |
 
 ## `integrator`
 
@@ -136,6 +138,7 @@ A code without a category takes the one of the error that caused it.
 
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
+| `module.ended_input` | `invalid_params` | An object of an earlier call was read; its memory ended with that call | In the module: keep a copy, `matrix_ = in.matrix().copy()`. The memory of an input belongs to the kernel and is used for something else after the call. |
 | `module.not_implemented` | `unsupported` | Optional operation not implemented | Choose another module of the same type; `fem modules show <id>` lists what each one can do. |
 | `module.out_of_memory` | `crash` | Module ran out of its own memory | Use a coarser mesh or an iterative solver, or lower --mem to leave more for modules. |
 | `module.unhandled_exception` | `crash` | Uncaught exception inside a module (SDK safety net) | The traceback is in the log of the run folder. Report it to the author of the module, or run `fem conform` on it if it is yours. |
@@ -214,6 +217,12 @@ A code without a category takes the one of the error that caused it.
 | Code | Category | Meaning | What to do |
 |---|---|---|---|
 | `replay.differs` | `invalid_output` | A replayed call does something else than it did in the run | Run the problem again with --keep-intermediates and replay that run. |
+
+## `resume`
+
+| Code | Category | Meaning | What to do |
+|---|---|---|---|
+| `resume.problem_changed` | `invalid_input` | The problem or one of its files is not what it was in the run to go on from | Put back what the message names and resume again, or start a new run without `--resume`. Free to change are `end` in [time], [output], [checkpoint], [expect] and [runtime]; `--mem` gives another budget. |
 
 ## `run`
 
@@ -328,6 +337,7 @@ A code without a category takes the one of the error that caused it.
 | `adapt.first_guess` | The solution could not be moved to the next mesh of [adapt], whose solve starts from the initial values | The answer does not depend on it when the solver converges, so nothing for a linear problem. In a transform of your own, compare the parent map with the cells: fem conform tests it. |
 | `adapt.tolerance` | The meshes of [adapt] ran out before the error estimate was small enough | Allow more meshes or cells, use elements of a higher degree, or accept a larger error. |
 | `bc.shared` | Two [[bc]] tables give a point that both have, such as a corner, different values; the first table counts | Nothing, when it does not matter which value the corner has; the difference gets smaller on a finer mesh. Otherwise put the table that must count first, or let the values agree where the sides meet. |
+| `checkpoint.never_due` | [checkpoint] every is longer than the run, so that there is no checkpoint | Give a time shorter than the run, or count steps. |
 | `form.compiler_fallback` | Compiled kernel rejected; reference evaluator used | The result is right, only slower: the kernel evaluated the form itself. Report it to the author of the form compiler. |
 | `form.finite_difference` | An opaque operator's derivative uses finite differences | Nothing, if Newton converges well. Otherwise the module needs a `derivative` for the operator. |
 | `form.unused_coefficient` | An entry of [coefficients] that no equation uses | Write the coefficient into the form, or take it out of [coefficients]. |
@@ -359,7 +369,7 @@ A code without a category takes the one of the error that caused it.
 | `schema.newer_minor` | A message from a newer minor schema version has fields this kernel ignores | Nothing, if the results are fine. Upgrade the kernel to use the new fields. |
 | `step.suspect` | The last steps of a run turn around and grow, as when the time step is too large | Do not trust the result. Take a smaller dt0, as the message says, or an implicit integrator, and compare. |
 | `store.high_usage` | Memory use above the warning threshold, or growing like a leak | Watch the peak in `fem report`. Raise --mem before you refine the mesh further. |
-| `store.resume_outputs` | The run resumed from has no results.h5; its earlier outputs are missing in the new run | Its earlier outputs cannot be had back; the new run has those from the checkpoint on. |
+| `store.resume_outputs` | The run resumed from has no results.h5 that can be read; its earlier outputs are missing in the new run | Its earlier outputs cannot be had back; the new run has those from the checkpoint on. |
 | `store.spilling` | Objects are being spilled to disk | Nothing: the results are the same, the run is slower. A higher --mem avoids it. |
 | `store.state_not_saved` | A module kept something between calls that is not in the checkpoint the run goes on from | Give the module both: checkpoint returns what the next step needs, and restore, which is called after init, puts it back. Until then the resumed run may differ a little from one without a stop. |
 | `time.coarse_dt` | Fewer than ten steps to a period of the motion | Take a dt0 of a tenth of the period the message names, or smaller: with fewer steps the integrator makes the motion too slow and damps it. When that motion does not matter, allow the warning in [diagnostics]. |

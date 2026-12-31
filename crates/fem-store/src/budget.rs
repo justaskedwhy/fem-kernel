@@ -3,6 +3,7 @@
 //! segment it creates and frees.
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 // Not `cfg(loom)`: tokio reads that flag too, and then does not build here.
@@ -13,6 +14,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use fem_ids::{ErrorCode, HistoryId, ModuleId, SegmentId, TaskId};
 use fem_shm::{BackingKind, ReleaseHook};
+
+/// The share of the budget from which objects go to disk. At the whole of it
+/// the run is stopped, so that would be too late.
+pub const SPILL_AT: f64 = 0.7;
 
 /// Who holds or asked for memory. Used for reservations, for the
 /// "biggest holders" list in `store.over_budget`, and in warnings.
@@ -135,11 +140,27 @@ impl Budget {
         self.outside.store(bytes, Ordering::Release);
     }
 
+    /// All that counts: segments, promises, and what is outside of them.
+    fn taken(&self) -> u64 {
+        let own = self.used().saturating_add(self.reserved());
+        own.saturating_add(self.outside())
+    }
+
     /// Bytes that can still be allocated without passing the limit.
     pub fn free(&self) -> u64 {
-        let taken = self.used().saturating_add(self.reserved());
-        self.limit
-            .saturating_sub(taken.saturating_add(self.outside()))
+        self.limit.saturating_sub(self.taken())
+    }
+
+    /// Where spilling starts, in bytes ([`SPILL_AT`]).
+    pub fn spill_at(&self) -> u64 {
+        (self.limit as f64 * SPILL_AT) as u64
+    }
+
+    /// By how much the run would be above [`Budget::spill_at`] with `bytes`
+    /// more; 0 below it.
+    pub fn excess(&self, bytes: u64) -> u64 {
+        let then = self.taken().saturating_add(bytes);
+        then.saturating_sub(self.spill_at())
     }
 
     /// True if `bytes` more fit under the limit.
@@ -281,15 +302,91 @@ pub struct StoreWarning {
     pub hint: String,
 }
 
-/// The default limit: 60% of physical RAM (D-065). Falls back to 4 GiB when
-/// the RAM size cannot be read.
+/// The default limit: 60% of the memory there is for the run (D-065). Falls
+/// back to 4 GiB when that cannot be read.
 pub fn default_limit() -> u64 {
-    physical_ram().map(|r| r / 10 * 6).unwrap_or(4 << 30)
+    machine().map(|m| m.bytes / 10 * 6).unwrap_or(4 << 30)
 }
 
-/// A share of the physical RAM in bytes, for a budget given in percent.
+/// A share of the memory there is for the run in bytes, for a budget given
+/// in percent.
 pub fn share_of_ram(share: f64) -> u64 {
-    (default_limit() as f64 / 0.6 * share) as u64
+    let all = machine().map_or((4u64 << 30) as f64 / 0.6, |m| m.bytes as f64);
+    (all * share) as u64
+}
+
+/// The memory there is for this process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Machine {
+    /// Bytes: the RAM, or the limit of a container or batch job when that is
+    /// smaller.
+    pub bytes: u64,
+    /// The file that sets the limit, when it is not the RAM.
+    pub limit: Option<PathBuf>,
+}
+
+/// Read once: it is asked for often, and a run keeps its budget.
+pub fn machine() -> Option<Machine> {
+    static ALL: std::sync::OnceLock<Option<Machine>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| smaller(physical_ram(), cgroup_limit()))
+        .clone()
+}
+
+fn smaller(ram: Option<u64>, group: Option<(u64, PathBuf)>) -> Option<Machine> {
+    match (ram, group) {
+        (ram, Some((bytes, file))) if ram.is_none_or(|r| bytes < r) => Some(Machine {
+            bytes,
+            limit: Some(file),
+        }),
+        (ram, _) => ram.map(|bytes| Machine { bytes, limit: None }),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn cgroup_limit() -> Option<(u64, PathBuf)> {
+    let own = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    limit_in(&own, Path::new("/sys/fs/cgroup"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn cgroup_limit() -> Option<(u64, PathBuf)> {
+    None
+}
+
+/// The smallest memory limit of the control groups in `own`, the text of
+/// `/proc/self/cgroup`, and of those above them. A batch system often sets it
+/// on a group further up. In a container the path may be that of the host,
+/// which is not there; the group at the top is the container's own then.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn limit_in(own: &str, root: &Path) -> Option<(u64, PathBuf)> {
+    let mut least: Option<(u64, PathBuf)> = None;
+    for line in own.lines() {
+        // `0::/path` for version 2, `4:cpu,memory:/path` for version 1.
+        let mut parts = line.splitn(3, ':').skip(1);
+        let (Some(kinds), Some(path)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let (top, file) = match kinds {
+            "" => (root.to_path_buf(), "memory.max"),
+            k if k.split(',').any(|k| k == "memory") => {
+                (root.join("memory"), "memory.limit_in_bytes")
+            }
+            _ => continue,
+        };
+        let path = Path::new(path.trim_start_matches('/'));
+        for up in path.ancestors() {
+            let file = top.join(up).join(file);
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            // `max` when there is none; version 1 has a huge number.
+            let Ok(n) = text.trim().parse::<u64>() else {
+                continue;
+            };
+            if n > 0 && least.as_ref().is_none_or(|l| n < l.0) {
+                least = Some((n, file));
+            }
+        }
+    }
+    least
 }
 
 #[cfg(target_os = "linux")]
@@ -312,6 +409,48 @@ fn physical_ram() -> Option<u64> {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn physical_ram() -> Option<u64> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [10-5]: only the RAM of the machine counted.
+    #[test]
+    fn the_limit_of_a_container_or_batch_job_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let put = |name: &str, text: &str| {
+            let p = root.join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, text).unwrap();
+            p
+        };
+        // Version 2: the limit is on the job, two groups up.
+        put("slurm/job_7/step_0/user/memory.max", "max\n");
+        let job = put("slurm/job_7/memory.max", "17179869184\n");
+        put("slurm/memory.max", "max\n");
+        let own = "0::/slurm/job_7/step_0/user\n";
+        assert_eq!(limit_in(own, root), Some((16 << 30, job.clone())));
+        // A path of the host, seen from a container.
+        assert_eq!(limit_in("0::/docker/abc\n", root), None);
+        let top = put("memory.max", "1073741824\n");
+        assert_eq!(limit_in("0::/docker/abc\n", root), Some((1 << 30, top)));
+        // Version 1, beside other controllers.
+        let one = put("memory/batch/memory.limit_in_bytes", "2147483648\n");
+        let own = "5:cpu,cpuacct:/batch\n4:memory:/batch\n1:name=systemd:/batch\n";
+        assert_eq!(limit_in(own, root), Some((2 << 30, one.clone())));
+
+        let m = smaller(Some(256 << 30), Some((16 << 30, job.clone())));
+        assert_eq!(m.unwrap().limit, Some(job));
+        // No limit, in version 1.
+        let m = smaller(Some(256 << 30), Some((9223372036854771712, one)));
+        let ram = Machine {
+            bytes: 256 << 30,
+            limit: None,
+        };
+        assert_eq!(m, Some(ram));
+    }
 }
 
 #[cfg(all(test, fem_loom))]

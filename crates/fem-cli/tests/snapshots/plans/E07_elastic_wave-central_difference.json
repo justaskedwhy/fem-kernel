@@ -345,11 +345,12 @@
       "matrices": 2621440,
       "mesh": 11032,
       "nnz": 65536,
+      "outputs": 69696,
       "per_kept_step": 17424,
       "points": 0,
       "program": 15728640,
       "solver": {"bytes":2090102,"module":"fem.ref.direct"},
-      "total": 20590606,
+      "total": 20660302,
       "vectors": 139392
     },
     "shared": []

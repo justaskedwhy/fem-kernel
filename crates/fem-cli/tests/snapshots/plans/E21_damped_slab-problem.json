@@ -383,11 +383,12 @@
       "matrices": 3744,
       "mesh": 488,
       "nnz": 72,
+      "outputs": 480,
       "per_kept_step": 120,
       "points": 0,
       "program": 15728640,
       "solver": {"bytes":3218,"module":"fem.ref.direct"},
-      "total": 15737050,
+      "total": 15737530,
       "vectors": 960
     },
     "shared": []

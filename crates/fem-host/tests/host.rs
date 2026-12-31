@@ -145,7 +145,7 @@ fn t2_with(dir: &Path, define: &str, value: &str) -> PathBuf {
         value.replace('.', "_")
     ));
     let mut cmd = std::process::Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()));
-    cmd.args(["-shared", "-fPIC", "-O1", "-o"])
+    cmd.args(["-shared", "-fPIC", "-pthread", "-O1", "-o"])
         .arg(&out)
         .arg(format!("-I{}", inc.display()))
         .arg(format!("-D{define}={value}"))
@@ -633,6 +633,79 @@ fn the_hash_check_catches_a_module_writing_to_an_input() {
         assert!(e.message.contains("mmap"), "{e:?}");
     } else {
         assert_eq!(e.code.as_str(), "host.input_modified", "{e:?}");
+    }
+}
+
+/// The kernel's lists belong to the thread of the call; with four threads
+/// in `log` and `alloc` they broke.
+#[test]
+fn only_the_thread_of_the_call_may_ask_the_kernel() {
+    let env = Env::new();
+    let lib = t2_library(&env.root, "1.0");
+    let m = Mod {
+        id: "test.t2",
+        tier: "T2",
+        ..Mod::default()
+    };
+    write_module(&env.modules(), &m, Some(&lib));
+    let host = env.host(false, |_| {});
+    let t2 = host.start("test.t2@0.1", "t2", json!({})).unwrap();
+    // The module itself says "ok": a log line has no way to fail.
+    let e = host.call(t2, CallSpec::run("stray")).unwrap_err();
+    assert_eq!(e.code.as_str(), "host.wrong_thread", "{e:?}");
+    assert!(e.message.contains("called log from a thread"), "{e:?}");
+    // The next call works.
+    let x = input(&host, &[1.0]);
+    host.call(
+        t2,
+        CallSpec::run("scale").input("x", x).output("y", "Vector"),
+    )
+    .unwrap();
+}
+
+/// A module keeps write access to what it returned.
+#[test]
+fn an_output_that_changes_later_is_an_error() {
+    let env = Env::new();
+    let lib = t2_library(&env.root, "1.0");
+    let m = Mod {
+        id: "test.t2",
+        tier: "T2",
+        ..Mod::default()
+    };
+    write_module(&env.modules(), &m, Some(&lib));
+    for check in [true, false] {
+        let host = env.host(false, |c| c.hash_outputs = check);
+        let t2 = host.start("test.t2@0.1", "t2", json!({})).unwrap();
+        let scale = || {
+            let x = input(&host, &[1.0, 2.0]);
+            host.call(
+                t2,
+                CallSpec::run("scale").input("x", x).output("y", "Vector"),
+            )
+        };
+        let kept = scale().unwrap();
+        let second = scale().unwrap();
+        let late = host.call(t2, CallSpec::run("late"));
+        if check {
+            let e = late.unwrap_err();
+            assert_eq!(e.code.as_str(), "host.output_modified", "{e:?}");
+            assert_eq!(e.details["port"], "y");
+        } else {
+            late.unwrap();
+        }
+        // It is said once.
+        host.compare_outputs().unwrap();
+        assert_eq!(vals(&kept.outputs[0].1), [3.0, 5.0]);
+        assert_eq!(vals(&second.outputs[0].1), [4.0, 5.0]);
+        drop(second);
+        host.call(
+            t2,
+            CallSpec::run("scale")
+                .input("x", input(&host, &[1.0]))
+                .output("y", "Vector"),
+        )
+        .unwrap();
     }
 }
 

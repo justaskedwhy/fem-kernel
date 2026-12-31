@@ -225,7 +225,7 @@ pub fn plan(
     json["memory"]["shared"] = json!(shared);
     // How far [adapt] gets shows only in the run: the first mesh counts.
     let study = expect.study.as_ref().filter(|_| adapt.is_none());
-    let estimate = estimate(
+    let mut estimate = estimate(
         host,
         &problem.doc.geometry,
         ucx.length_unit(),
@@ -234,6 +234,9 @@ pub fn plan(
         study,
         dims[0],
     );
+    if let (Some(e), Some(t)) = (&mut estimate, &times) {
+        e.keep_outputs(t, !pipe.writers.is_empty());
+    }
     if let Some(e) = &estimate {
         json["memory"]["estimate"] = e.json();
     }

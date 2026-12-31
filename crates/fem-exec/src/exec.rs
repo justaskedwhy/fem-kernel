@@ -8,6 +8,7 @@ mod build;
 mod checkpoint;
 mod outputs;
 mod points;
+mod results;
 mod solve;
 mod span;
 mod stages;
@@ -62,7 +63,7 @@ fn pxf_err(e: fem_pxf::PxfError) -> ErrorObject {
     ErrorObject::new(e.code(), e.to_string())
 }
 
-/// One output kept in the store until the report (D-079: it may spill).
+/// One output. It is in the store until it is in results.h5 (D-167).
 struct Kept {
     name: String,
     /// The unknown it holds; `None` for what was derived from them.
@@ -72,6 +73,10 @@ struct Kept {
     /// The output time it stands for, when it is not `t`.
     asked: Option<f64>,
     id: ObjectId,
+    /// It is still in the store.
+    here: bool,
+    /// Its hash, once it is written.
+    hash: Option<String>,
 }
 
 struct Run {
@@ -89,6 +94,12 @@ struct Run {
     d: Diags,
     errors: Vec<ErrorObject>,
     kept: Vec<Kept>,
+    /// How many of them are in results.h5.
+    saved: usize,
+    /// Those among them that are still in the store.
+    held: Vec<usize>,
+    /// How often results.h5 was written.
+    writes: u64,
     /// Files the writers wrote.
     files: Vec<std::path::PathBuf>,
     /// Module operators and macros, for lowering on the real mesh.
@@ -142,6 +153,12 @@ struct Run {
     /// What the modules kept at the checkpoint resumed from, until they
     /// have it back.
     saved_modules: (PathBuf, Vec<Value>),
+    /// The run and the checkpoint `--resume` goes on from.
+    resume_from: Option<(PathBuf, PathBuf)>,
+    /// The files the problem reads, with their hashes.
+    inputs: BTreeMap<String, String>,
+    /// What to give `fem run` to go on from this run.
+    command: Vec<String>,
     /// The run resumed from, when its results are unverified.
     unverified_start: Option<String>,
     /// State and time at the end of the current level.
@@ -244,12 +261,31 @@ pub fn drive(
         run.errors.insert(0, e);
         run.status = Status::OutOfMemory;
     }
+    let panicked = |e: &ErrorObject| e.code.as_str() == codes::RUNTIME_PANICKED.as_str();
+    for e in &mut run.errors {
+        if e.hint.is_none() && e.chain().any(panicked) {
+            e.hint = Some(please_report(Some(&run.folder)));
+        }
+    }
+    if run.status != Status::OutOfMemory && run.cancelled() > 0 {
+        // The user stopped it; the module whose call ended for it did
+        // nothing wrong.
+        let stopped = |e: &ErrorObject| e.code.as_str() == codes::RUNTIME_CANCELLED.as_str();
+        let before = run.errors.len();
+        run.errors.retain(|e| !e.chain().any(stopped));
+        if run.errors.len() < before && run.errors.is_empty() {
+            run.status = Status::Interrupted;
+        }
+    }
     let g = run.graph.clone();
     let last = g.nodes.len() - 1..g.nodes.len();
     if let Err(e) = sched.run(&mut run, &g, last) {
-        run.errors.push(e);
         if run.status == Status::Ok {
-            run.status = Status::KernelFailed;
+            run.status = Status::of_error(&e);
+        }
+        // A full disk stops the run, and then its last write too.
+        if !run.errors.iter().any(|x| x.message == e.message) {
+            run.errors.push(e);
         }
     }
     let status = run.status;
@@ -396,6 +432,7 @@ fn begin(
     }
     let mut hc = HostConfig::new(folder.root.clone());
     hc.dev = s.dev;
+    hc.hash_outputs = s.dev || s.validate >= fem_plan::load::Validate::Strict;
     hc.lock = lock;
     hc.update = UpdatePolicy::parse(&s.update).unwrap_or(UpdatePolicy::Locked);
     hc.batch_max_entries = s.batch_max_entries;
@@ -413,6 +450,7 @@ fn begin(
         .flat_map(|x| x.allow.clone())
         .collect();
     hc.keep = s.keep_intermediates && !dry;
+    hc.calls_kept = (!hc.keep).then_some(CALLS_KEPT);
     d.allow(&hc.allow);
     hc.units_check = match ucx.check {
         fem_plan::units::Check::Error => UnitsCheck::Error,
@@ -452,6 +490,24 @@ fn begin(
     // Check 14: the solve must have a chance to fit.
     let limit = eng.store().budget().limit();
     plan["memory"]["budget_bytes"] = json!(limit);
+    let mut estimate = estimate;
+    if let Some(e) = &mut estimate {
+        e.cap_outputs(eng.store().budget().spill_at());
+        plan["memory"]["estimate"] = e.json();
+    }
+    if let Some(m) = fem_store::machine() {
+        let of = m
+            .limit
+            .as_ref()
+            .map_or("the memory of the machine".into(), |f| {
+                format!("the limit of this container or job ({})", f.display())
+            });
+        let (part, all) = (
+            fem_plan::estimate::bytes(limit),
+            fem_plan::estimate::bytes(m.bytes),
+        );
+        tracing::info!(target: "plan", budget = limit, memory = m.bytes, "memory: the budget is {part} of {all}, {of}");
+    }
     let bytes = fem_plan::estimate::bytes;
     let ram = fem_store::share_of_ram(1.0);
     let total = estimate.as_ref().map_or(0, |e| e.total());
@@ -559,6 +615,11 @@ fn begin(
         }
     }
     let changed = crate::since::changed(&opts.runs(), &folder.root, &problem.path, &pipe.uses());
+    let inputs = match dry {
+        true => BTreeMap::new(),
+        false => fem_plan::goon::input_files(&problem.text, &problem.dir),
+    };
+    let command = Run::command(&opts);
     let mut run = Run {
         first_dt: times.as_ref().map_or(0.0, |t| t.dt0),
         opts,
@@ -574,6 +635,9 @@ fn begin(
         d,
         errors: vec![],
         kept: vec![],
+        saved: 0,
+        held: vec![],
+        writes: 0,
         files: vec![],
         names,
         eigenvalues: vec![],
@@ -586,6 +650,9 @@ fn begin(
         mesh: None,
         build: Build::default(),
         saved_modules: Default::default(),
+        resume_from: None,
+        inputs,
+        command,
         unverified_start: None,
         u: vec![],
         t: 0.0,
@@ -715,7 +782,8 @@ pub(crate) fn note(e: &ErrorObject) -> Value {
 
 /// Keeps an attempt that ended before there was a run folder: a file that
 /// cannot be read as a problem. `fem diagnose` finds it.
-pub(crate) fn keep_failed(opts: &PlanOptions, d: &Diags, dry: bool) {
+pub(crate) fn keep_failed(opts: &PlanOptions, out: &Outcome, dry: bool) {
+    let d = &out.diags;
     let Ok(text) = std::fs::read(&opts.problem) else {
         return;
     };
@@ -725,9 +793,63 @@ pub(crate) fn keep_failed(opts: &PlanOptions, d: &Diags, dry: bool) {
     };
     let _ = folder.write("problem.toml", &text);
     let path = opts.problem.display().to_string();
-    let rec = failed_record(&folder, &path, hash, &opts.overrides, d, &rfc3339(), dry);
+    let mut rec = failed_record(&folder, &path, hash, &opts.overrides, d, &rfc3339(), dry);
+    if out.status != Status::PlanFailed {
+        rec["status"] = json!(out.status.name());
+        rec["exit_code"] = json!(out.status.exit_code());
+        rec["errors"] = out.errors.iter().map(note).collect();
+    }
     let _ = folder.write("run.json", &rec.to_string().into_bytes());
     RunFolder::keep_newest(&opts.checks(), CHECKS_KEPT);
+}
+
+/// Does `f`. A panic in it is a bug of the kernel: it becomes the outcome,
+/// and the record in the run folder.
+pub(crate) fn caught<R>(
+    folder: Option<&RunFolder>,
+    opts: &PlanOptions,
+    f: impl FnOnce() -> Result<R, Box<Outcome>>,
+) -> Result<R, Box<Outcome>> {
+    let started = rfc3339();
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    let payload = match r {
+        Ok(r) => return r,
+        Err(p) => p,
+    };
+    let e = fem_runtime::TaskError::Panicked {
+        message: fem_runtime::panic_text(&*payload),
+    };
+    let e = ErrorObject::new(e.code(), e.to_string()).with_hint(please_report(folder));
+    let mut out = Outcome::failed(Diags::default());
+    out.status = Status::KernelFailed;
+    if let Some(folder) = folder {
+        let read = |n: &str| std::fs::read(folder.path(n)).unwrap_or_default();
+        let hash = fem_ids::Hash256(*blake3::hash(&read("problem.toml")).as_bytes());
+        let path = opts.problem.display().to_string();
+        let set = &opts.overrides;
+        let mut rec = failed_record(folder, &path, hash, set, &out.diags, &started, false);
+        rec["status"] = json!(out.status.name());
+        rec["exit_code"] = json!(out.status.exit_code());
+        rec["errors"] = json!([note(&e)]);
+        let text = serde_json::to_string_pretty(&rec).unwrap_or_default();
+        let _ = folder.write("run.json", text.as_bytes());
+        out.record = Some(rec);
+        out.run_dir = Some(folder.root.clone());
+    }
+    out.errors.push(e);
+    Err(Box::new(out))
+}
+
+/// What to do about a bug of the kernel.
+pub(crate) fn please_report(folder: Option<&RunFolder>) -> String {
+    let send = match folder {
+        Some(f) => format!("problem.toml and log.jsonl of {}", f.root.display()),
+        None => "your problem file".into(),
+    };
+    format!(
+        "please report it at {}/issues, with {send}",
+        env!("CARGO_PKG_REPOSITORY")
+    )
 }
 
 /// run.json of a problem that could not be planned.
@@ -755,6 +877,10 @@ fn failed_record(
         "warnings": found(fem_schema::Severity::Warning),
     })
 }
+
+/// How many calls run.json lists, half of them the first ones and half the
+/// last ones; all with --keep-intermediates.
+const CALLS_KEPT: usize = 100;
 
 /// How many folders of `fem check` to keep: the last one is of use, and
 /// some others may still be written.
@@ -805,6 +931,10 @@ impl Run {
 
     /// Phase 7: everything in the graph but its last node, the report.
     fn execute(&mut self, sched: &mut Scheduler) -> Res<Status> {
+        if let Some(from) = &self.opts.resume {
+            // Before anything is computed for it.
+            self.resume_from = Some(self.find_checkpoint(from)?);
+        }
         let g = self.graph.clone();
         match sched.run(self, &g, 0..g.nodes.len() - 1)? {
             Flow::Stop(s) => Ok(s),
@@ -830,8 +960,12 @@ impl Run {
         self.adapting.begin();
         if self.level > 0 {
             // The outputs of the finest level are the run's outputs.
-            for o in self.kept.drain(..) {
+            for o in self.kept.drain(..).filter(|o| o.here) {
                 let _ = self.eng.store().drop_ref(o.id);
+            }
+            self.held.clear();
+            if std::mem::take(&mut self.saved) > 0 {
+                let _ = std::fs::remove_file(self.folder.path("results.h5"));
             }
             self.objects.clear();
             self.settled.clear();
@@ -1027,10 +1161,7 @@ impl Run {
             .t;
         let mut u = vec![0.0; sys.n()];
         for k in fields().filter(|k| k.t == t) {
-            let id = k.id;
-            let obj = self
-                .eng
-                .with_store_ctx("expect", move |st, ctx| st.get(ctx, id).map_err(store_err))?;
+            let obj = self.kept_object(k)?;
             let v = fem_assembly::vector_from_pxf(&obj)
                 .map_err(|e| ErrorObject::new(e.code(), e.to_string()))?;
             u[sys.fields[k.field.expect("filtered")].range()].copy_from_slice(&v);
@@ -1043,8 +1174,10 @@ impl Run {
         if self.status == Status::Ok {
             self.status = self.check_expectations();
         }
+        let same = self.host.compare_outputs();
         self.host.shutdown_all();
-        self.write_results()?;
+        self.save_outputs()?;
+        same?;
         Ok(Flow::Next)
     }
 
@@ -1057,74 +1190,17 @@ impl Run {
         why
     }
 
-    /// results.h5: every output, one group each, read back from the store
-    /// (spilled ones are mapped from their spill files).
-    fn write_results(&mut self) -> Res<()> {
-        if self.kept.is_empty() {
-            return Ok(());
-        }
-        let path = self.folder.path("results.h5");
-        let level = self
-            .problem
-            .doc
-            .output
-            .as_ref()
-            .and_then(|o| o.compression)
-            .unwrap_or(0);
-        let mut objs = Vec::with_capacity(self.kept.len());
-        for k in &self.kept {
-            let id = k.id;
-            let obj = self
-                .eng
-                .with_store_ctx("report", move |st, ctx| st.get(ctx, id).map_err(store_err))?;
-            let opts = fem_pxf::hdf5::H5Options {
-                name: Some(k.name.clone()),
-                compression: u8::try_from(level).ok().filter(|l| *l > 0),
-                ..Default::default()
-            };
-            objs.push((obj, opts));
-        }
-        let items: Vec<_> = objs.iter().map(|(o, p)| (&**o, p.clone())).collect();
-        fem_pxf::hdf5::append_all(&items, &path)
-            .and_then(|()| {
-                let tested = self.unverified().is_empty();
-                let checks = self.problem.settings.validate.name();
-                fem_pxf::hdf5::mark(&path, "modules_tested", &tested.to_string())?;
-                fem_pxf::hdf5::mark(&path, "result_checks", checks)
-            })
-            .map_err(|e| ErrorObject::new(e.code(), e.to_string()))
-    }
-
-    /// What each module cost: its calls, their time and data, and the most
-    /// memory its process held in one of them. A call made during another
-    /// counts in both.
+    /// What each module cost, every call counted.
     fn module_calls(&self) -> Value {
-        #[derive(Default)]
-        struct Sum {
-            calls: u64,
-            services: u64,
-            seconds: f64,
-            around: f64,
-            bytes: (u64, u64),
-            peak: Option<u64>,
-        }
-        let mut all: BTreeMap<String, Sum> = BTreeMap::new();
-        for c in self.host.call_log() {
-            let s = all.entry(c.module).or_default();
-            if c.service.is_some() {
-                s.services += 1;
-                continue;
+        let (all, _) = self.host.call_totals();
+        let one = |(id, s): (String, fem_host::ModuleTotal)| {
+            let mut v = json!({"module": id, "calls": s.calls, "services": s.services,
+                "seconds": s.seconds, "around_s": s.around_s,
+                "bytes_in": s.bytes.0, "bytes_out": s.bytes.1});
+            if let Some(p) = s.peak_memory {
+                v["peak_memory"] = json!(p);
             }
-            s.calls += 1;
-            s.seconds += c.duration_s;
-            s.around += c.around_s;
-            s.bytes = (s.bytes.0 + c.bytes.0, s.bytes.1 + c.bytes.1);
-            s.peak = s.peak.max(c.peak_memory);
-        }
-        let one = |(id, s): (String, Sum)| {
-            json!({"module": id, "calls": s.calls, "services": s.services, "seconds": s.seconds,
-                   "around_s": s.around, "bytes_in": s.bytes.0, "bytes_out": s.bytes.1,
-                   "peak_memory": s.peak})
+            v
         };
         all.into_iter().map(one).collect()
     }
@@ -1163,6 +1239,7 @@ impl Run {
             "kernel": {"version": env!("CARGO_PKG_VERSION"), "kernel_api": fem_host::KERNEL_API, "pxf": "1.0"},
             "problem": {"path": self.problem.path.display().to_string(), "hash": self.problem.hash.to_hex(), "overrides": self.problem.overrides},
             "started": self.started,
+            "inputs": self.inputs,
         })
     }
 
@@ -1192,12 +1269,10 @@ impl Run {
                 t: k.t,
                 asked: k.asked,
                 step: k.step,
-                hash: self
-                    .eng
-                    .store()
-                    .hash_of(k.id)
-                    .map(|h| h.to_hex())
-                    .unwrap_or_default(),
+                hash: k.hash.clone().unwrap_or_else(|| {
+                    let h = self.eng.store().hash_of(k.id);
+                    h.map(|h| h.to_hex()).unwrap_or_default()
+                }),
             })
             .collect();
         let found = |severity| self.d.of(severity).map(|x| plan_note(&self.d, x));
@@ -1305,6 +1380,8 @@ impl Run {
             "settings": settings,
             "modules": modules,
             "calls": calls,
+            "calls_left_out": self.host.call_totals().1,
+            "module_calls": self.module_calls(),
             "steps": self.steps,
             "outputs": outputs.iter().map(record).collect::<Vec<_>>(),
             "memory": {"budget": budget, "peak": peak, "spilled": spilled},
@@ -1323,12 +1400,8 @@ impl Run {
         {
             tracing::error!(target: "plan", "run.json does not match its schema: {e}");
         }
-        let _ = self.folder.write(
-            "run.json",
-            serde_json::to_string_pretty(&rec)
-                .unwrap_or_default()
-                .as_bytes(),
-        );
+        let text = |v: &Value| serde_json::to_string_pretty(v).unwrap_or_default();
+        let mut failed = self.folder.write("run.json", text(&rec).as_bytes()).err();
         let linalg: Value = self
             .eng
             .linalg
@@ -1371,6 +1444,7 @@ impl Run {
             "status": status.name(),
             "wall_s": self.clock.elapsed().as_secs_f64(),
             "steps": self.steps,
+            "results_written": self.writes,
             "memory": {"budget": budget, "peak": peak, "process_peak": process_peak, "spilled_bytes": spilled, "spills": spills},
             "linalg": linalg,
             "stages": self.node_report(),
@@ -1389,12 +1463,19 @@ impl Run {
             "errors": errs,
         });
         if !dry {
-            let _ = self.folder.write(
-                "report.json",
-                serde_json::to_string_pretty(&report)
-                    .unwrap_or_default()
-                    .as_bytes(),
-            );
+            let e = self.folder.write("report.json", text(&report).as_bytes());
+            failed = failed.or(e.err());
+        }
+        // Nothing else says it then: the record is what is missing.
+        let mut status = status;
+        if let Some(e) = failed {
+            if status == Status::Ok {
+                status = Status::KernelFailed;
+            }
+            let known = |x: &ErrorObject| x.code == e.code && x.hint == e.hint && e.hint.is_some();
+            if !self.errors.iter().any(known) {
+                self.errors.push(e);
+            }
         }
         Outcome {
             status,
@@ -1415,6 +1496,34 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bug_of_the_kernel_leaves_a_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let hash = fem_ids::Hash256([0; 32]);
+        let folder = RunFolder::create(dir.path(), Some("a"), &hash).unwrap();
+        let opts = PlanOptions::new("beam.toml");
+        fem_runtime::quiet_panics();
+        let r: Result<(), _> = caught(Some(&folder), &opts, || panic!("no such cell"));
+        let _ = std::panic::take_hook();
+        let out = r.unwrap_err();
+        assert_eq!(out.status.exit_code(), 2);
+        let m = &out.errors[0].message;
+        assert!(
+            m.starts_with(
+                "this is a bug in fem, not in your file: no such cell (crates/fem-exec/src/exec.rs:"
+            ),
+            "{m}"
+        );
+        let hint = out.errors[0].hint.as_deref().unwrap_or_default();
+        assert!(
+            hint.contains("/issues") && hint.contains("log.jsonl"),
+            "{hint}"
+        );
+        let rec = std::fs::read(folder.path("run.json")).unwrap();
+        let rec: fem_schema::generated::run::RunRecord = serde_json::from_slice(&rec).unwrap();
+        assert_eq!(rec.exit_code, Some(2));
+    }
 
     fn load(problem: &str, config: &str, mem: Option<u64>) -> Settings {
         let dir = tempfile::tempdir().unwrap();

@@ -14,18 +14,23 @@ use std::time::Duration;
 use fem_ids::{ModuleId, SegmentId};
 use fem_shm::{Segment, WeakSegment};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader, Interest};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, Interest};
 use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 
 use crate::fdpass;
 use crate::frame::{self, MAX_FRAME};
+use crate::group::Group;
 use crate::message::{Id, Message, RpcError};
 use crate::{Result, TransportError};
 
 /// Lines of stderr kept for `transport.closed`.
 pub const STDERR_TAIL: usize = 20;
+
+/// Longer lines of a module's output are cut here: a progress bar may never
+/// end its line.
+pub const MAX_LINE: usize = 64 << 10;
 
 /// How to start a module process (from its manifest's `[[entry.driver]]`).
 #[derive(Clone, Debug)]
@@ -112,24 +117,75 @@ impl Handler for NoServices {
 pub struct ModuleProcess {
     module: ModuleId,
     child: Child,
+    group: Group,
     sock: UnixStream,
+    /// Bytes that are to be sent, and bytes that came. A call may be given up
+    /// at any point, in the middle of a frame too: what is left of it then
+    /// stays here, and the next message goes on from there.
+    outbox: VecDeque<u8>,
+    inbox: Vec<u8>,
     max_frame: usize,
     next_id: u64,
     pending: Option<u64>,
     shared: BTreeMap<SegmentId, (String, WeakSegment)>,
-    stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    stderr_tail: Tail,
     logs: Vec<JoinHandle<()>>,
 }
 
-fn capture<R: AsyncRead + Unpin + Send + 'static>(
+/// The last lines of a module's stderr.
+pub(crate) type Tail = Arc<Mutex<VecDeque<String>>>;
+
+/// Cuts a stream of bytes into lines. What is not UTF-8 is replaced, and a
+/// line ends at [`MAX_LINE`]; the rest of it is left out.
+#[derive(Default)]
+struct Lines {
+    line: Vec<u8>,
+    cut: bool,
+}
+
+impl Lines {
+    fn take(&mut self, bytes: &[u8], say: &mut dyn FnMut(String)) {
+        for piece in bytes.split_inclusive(|b| *b == b'\n') {
+            let (text, ends) = match piece.strip_suffix(b"\n") {
+                Some(t) => (t, true),
+                None => (piece, false),
+            };
+            if !self.cut {
+                let room = MAX_LINE - self.line.len();
+                self.line.extend_from_slice(&text[..text.len().min(room)]);
+                if text.len() > room {
+                    self.say(" [the rest of this line was left out]", say);
+                    self.cut = true;
+                }
+            }
+            if ends && !std::mem::take(&mut self.cut) {
+                self.say("", say);
+            }
+        }
+    }
+
+    fn end(&mut self, say: &mut dyn FnMut(String)) {
+        if !self.line.is_empty() {
+            self.say("", say);
+        }
+    }
+
+    fn say(&mut self, more: &str, say: &mut dyn FnMut(String)) {
+        let line = std::mem::take(&mut self.line);
+        let line = line.strip_suffix(b"\r").unwrap_or(&line);
+        say(String::from_utf8_lossy(line).into_owned() + more);
+    }
+}
+
+/// Reads one output of a module to its end, into the run log.
+pub(crate) fn capture<R: AsyncRead + Unpin + Send + 'static>(
     module: ModuleId,
     stream: &'static str,
-    r: R,
-    tail: Option<Arc<Mutex<VecDeque<String>>>>,
+    mut r: R,
+    tail: Option<Tail>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut lines = BufReader::new(r).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        let mut say = |line: String| {
             log_line(&module, stream, &line);
             if let Some(t) = &tail {
                 let mut t = t.lock().unwrap_or_else(|p| p.into_inner());
@@ -138,8 +194,22 @@ fn capture<R: AsyncRead + Unpin + Send + 'static>(
                 }
                 t.push_back(line);
             }
+        };
+        let mut lines = Lines::default();
+        let mut buf = vec![0u8; 8 << 10];
+        while let Ok(n @ 1..) = r.read(&mut buf).await {
+            lines.take(&buf[..n], &mut say);
         }
+        lines.end(&mut say);
     })
+}
+
+/// Waits for the logs to have everything, not for ever: a process that left
+/// the group may hold the other end.
+pub(crate) async fn join_logs(logs: &mut Vec<JoinHandle<()>>) {
+    for h in logs.drain(..) {
+        let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
+    }
 }
 
 /// Writes a line of a module's output to the run log. The SDKs write one JSON
@@ -192,9 +262,11 @@ impl ModuleProcess {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            .kill_on_drop(true)
+            .process_group(0);
         fdpass::set_pre_exec(&mut cmd, theirs.as_raw_fd());
         let mut child = cmd.spawn().map_err(|e| spawn_err(e.to_string()))?;
+        let group = Group::of(child.id());
         drop(theirs);
         let tail = Arc::new(Mutex::new(VecDeque::new()));
         let mut logs = Vec::new();
@@ -213,7 +285,10 @@ impl ModuleProcess {
         Ok(ModuleProcess {
             module: spec.module,
             child,
+            group,
             sock,
+            outbox: VecDeque::new(),
+            inbox: Vec::new(),
             max_frame: MAX_FRAME,
             next_id: 1,
             pending: None,
@@ -238,6 +313,11 @@ impl ModuleProcess {
         self.shared.len()
     }
 
+    /// Whether a request was sent whose answer has not come.
+    pub fn is_waiting(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// The version handshake: sends `initialize` with the kernel's offer
     /// and returns the module's choice (spec, "Versioning").
     pub async fn initialize(
@@ -251,6 +331,8 @@ impl ModuleProcess {
     /// own requests and passing its notifications to `handler` meanwhile.
     /// A module error comes back as `Ok(Err(..))`; transport failures as
     /// `Err`. `deadline` is optional: there is no default timeout (D-081).
+    /// It counts from the start of sending: a module that is busy does not
+    /// read, and a large request then waits for it.
     pub async fn call(
         &mut self,
         method: &str,
@@ -258,31 +340,57 @@ impl ModuleProcess {
         deadline: Option<Duration>,
         handler: &mut dyn Handler,
     ) -> Result<std::result::Result<Value, RpcError>> {
+        self.call_with(&[], method, params, deadline, handler).await
+    }
+
+    /// [`ModuleProcess::call`] that shares the segments of the request first,
+    /// within the deadline too.
+    pub async fn call_with(
+        &mut self,
+        share: &[Segment],
+        method: &str,
+        params: Value,
+        deadline: Option<Duration>,
+        handler: &mut dyn Handler,
+    ) -> Result<std::result::Result<Value, RpcError>> {
+        let work = self.exchange(share, method, params, handler);
+        match deadline {
+            None => work.await,
+            Some(d) => match tokio::time::timeout(d, work).await {
+                Ok(r) => r,
+                Err(_) => Err(TransportError::Timeout {
+                    module: self.module.clone(),
+                    after_s: d.as_secs_f64(),
+                }),
+            },
+        }
+    }
+
+    async fn exchange(
+        &mut self,
+        share: &[Segment],
+        method: &str,
+        params: Value,
+        handler: &mut dyn Handler,
+    ) -> Result<std::result::Result<Value, RpcError>> {
         self.close_unused().await?;
+        for seg in share {
+            self.share(seg).await?;
+        }
         let id = self.next_id;
         self.next_id += 1;
-        // Before sending, so that a caller who gives up can still cancel it.
+        self.queue(&Message::request(id, method, params))?;
+        // From here on a caller who gives up has something to cancel.
         self.pending = Some(id);
-        self.send(&Message::request(id, method, params)).await?;
-        let wait = self.wait_response(Id::Num(id), handler);
-        let out = match deadline {
-            None => wait.await,
-            Some(d) => match tokio::time::timeout(d, wait).await {
-                Ok(r) => r,
-                Err(_) => {
-                    return Err(TransportError::Timeout {
-                        module: self.module.clone(),
-                        after_s: d.as_secs_f64(),
-                    });
-                }
-            },
-        };
+        self.flush().await?;
+        let out = self.wait_response(Id::Num(id), handler).await;
         self.pending = None;
         out
     }
 
-    /// After a call's deadline passed, or after its future was dropped: sends `$/cancel` for it and waits up
-    /// to `grace` for the module's answer (D-098, default 2 s). `Ok(true)`
+    /// After a call's deadline passed, or after its future was dropped: sends
+    /// `$/cancel` for it and waits up to `grace` in all, for the module to
+    /// read it and to answer (D-098, default 2 s). `Ok(true)`
     /// when it answered in time, so the process can be used again;
     /// `Ok(false)` when it did not, and the caller should kill it.
     pub async fn cancel_pending(
@@ -293,9 +401,11 @@ impl ModuleProcess {
         let Some(id) = self.pending else {
             return Ok(true);
         };
-        self.notify("$/cancel", json!({ "id": id })).await?;
-        let wait = self.wait_response(Id::Num(id), handler);
-        match tokio::time::timeout(grace, wait).await {
+        let ask = async {
+            self.notify("$/cancel", json!({ "id": id })).await?;
+            self.wait_response(Id::Num(id), handler).await
+        };
+        match tokio::time::timeout(grace, ask).await {
             Ok(Ok(_)) => {
                 self.pending = None;
                 Ok(true)
@@ -364,6 +474,9 @@ impl ModuleProcess {
             json!({"name": name, "len": seg.len(), "sealed": seg.is_sealed()}),
         );
         let bytes = frame::encode(&msg.to_bytes(), self.max_frame)?;
+        // The descriptor goes with the first byte of its message, so nothing
+        // may wait before it.
+        self.flush().await?;
         let sent = self
             .sock
             .async_io(Interest::WRITABLE, || {
@@ -371,11 +484,9 @@ impl ModuleProcess {
             })
             .await
             .map_err(|e| self.io_failure(e))?;
-        if sent < bytes.len() && !frame::write(&mut self.sock, &bytes[sent..]).await {
-            return Err(self.closed().await);
-        }
+        self.outbox.extend(&bytes[sent..]);
         self.shared.insert(seg.id(), (name, seg.downgrade()));
-        Ok(())
+        self.flush().await
     }
 
     /// Tells the module to unmap a segment (`$/segment_closed`).
@@ -404,7 +515,8 @@ impl ModuleProcess {
     }
 
     /// Polite stop: `shutdown`, then wait up to `grace` for the reply and
-    /// the exit, then kill. Returns the exit code if there was one.
+    /// the exit, then kill. What the module started and left running ends
+    /// too. Returns the exit code if there was one.
     pub async fn shutdown(mut self, grace: Duration) -> Result<Option<i32>> {
         let polite = self
             .call("shutdown", json!({}), Some(grace), &mut NoServices)
@@ -416,42 +528,64 @@ impl ModuleProcess {
             Ok(Ok(s)) => Some(s),
             _ => {
                 tracing::warn!(target: "transport", module = %self.module, "did not exit in time; killing");
+                self.group.end();
                 let _ = self.child.kill().await;
                 self.child.wait().await.ok()
             }
         };
-        self.join_logs().await;
+        self.group.end();
+        join_logs(&mut self.logs).await;
         Ok(status.and_then(|s| s.code()))
     }
 
-    /// Kills the process at once (crash handling, kernel exit).
+    /// Kills the process and what it started at once (crash handling, kernel
+    /// exit).
     pub async fn kill(&mut self) {
+        self.group.end();
         let _ = self.child.kill().await;
     }
 
     async fn send(&mut self, msg: &Message) -> Result<()> {
+        self.queue(msg)?;
+        self.flush().await
+    }
+
+    fn queue(&mut self, msg: &Message) -> Result<()> {
         let bytes = frame::encode(&msg.to_bytes(), self.max_frame)?;
-        if !frame::write(&mut self.sock, &bytes).await {
-            return Err(self.closed().await);
-        }
+        self.outbox.extend(bytes);
         Ok(())
     }
 
+    /// Sends what is in the outbox. May be given up at any time.
+    async fn flush(&mut self) -> Result<()> {
+        while !self.outbox.is_empty() {
+            let (next, _) = self.outbox.as_slices();
+            match self.sock.write(next).await {
+                Ok(n @ 1..) => drop(self.outbox.drain(..n)),
+                _ => return Err(self.closed().await),
+            }
+        }
+        // The largest message is not kept room for.
+        self.outbox.shrink_to(64 << 10);
+        Ok(())
+    }
+
+    /// The next message. May be given up at any time.
     async fn recv(&mut self) -> Result<Message> {
-        match frame::read(&mut self.sock, self.max_frame).await? {
-            Some(body) => Message::from_slice(&body),
-            None => Err(self.closed().await),
+        loop {
+            if let Some(body) = frame::split(&mut self.inbox, self.max_frame)? {
+                return Message::from_slice(&body);
+            }
+            self.inbox.reserve(64 << 10);
+            match self.sock.read_buf(&mut self.inbox).await {
+                Ok(1..) => {}
+                _ => return Err(self.closed().await),
+            }
         }
     }
 
     fn io_failure(&self, e: std::io::Error) -> TransportError {
         TransportError::FdPass(format!("module {}: {e}", self.module))
-    }
-
-    async fn join_logs(&mut self) {
-        for h in self.logs.drain(..) {
-            let _ = tokio::time::timeout(Duration::from_secs(2), h).await;
-        }
     }
 
     /// The process is gone (socket closed): collect its exit status and the
@@ -461,11 +595,13 @@ impl ModuleProcess {
         let status = match tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await {
             Ok(Ok(s)) => Some(s),
             _ => {
+                self.group.end();
                 let _ = self.child.kill().await;
                 self.child.wait().await.ok()
             }
         };
-        self.join_logs().await;
+        self.group.end();
+        join_logs(&mut self.logs).await;
         let stderr = self
             .stderr_tail
             .lock()

@@ -146,6 +146,9 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "host.nesting_depth"          = { category = "invalid_params", from = "D-098", meaning = "Service nesting over the limit, with the call chain" }
 "host.service_cycle"          = { category = "invalid_params", from = "D-098", meaning = "Service calls form a cycle" }
 "host.input_modified"         = { category = "invalid_output", from = "D-065", meaning = "A module changed a shared input; caught by the hash check where memory seals are not available" }
+"host.output_modified"        = { category = "invalid_output", from = "D-065", meaning = "A module changed an output after it had handed it over; caught by the hash check of --dev and --validate strict" }
+"host.wrong_thread"           = { category = "invalid_params", from = "D-088", meaning = "A thread of a library module asked the kernel for something; only the thread of the call may" }
+"resume.problem_changed"      = { category = "invalid_input", from = "D-167", meaning = "The problem or one of its files is not what it was in the run to go on from" }
 "host.not_trusted"            = { category = "invalid_input", from = "D-169", meaning = "The project brings a module that was neither tested nor accepted on this computer" }
 "host.build_stale"            = { category = "invalid_input", from = "D-169", meaning = "The source of a module changed after its library was built" }
 "host.not_conformant"         = { category = "invalid_input", from = "D-116", meaning = "Module has no passing conformance record in modules.lock; allowed only in dev mode" }
@@ -222,6 +225,7 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "integrator.step_failed"      = { category = "numerical", from = "D-107", meaning = "Integrator gives up on a step (it may still reject first)" }
 "module.out_of_memory"        = { category = "crash", from = "D-107", meaning = "Module ran out of its own memory" }
 "module.not_implemented"      = { category = "unsupported", from = "D-107", meaning = "Optional operation not implemented" }
+"module.ended_input"          = { category = "invalid_params", from = "D-064", meaning = "An object of an earlier call was read; its memory ended with that call" }
 "module.unhandled_exception"  = { category = "crash", from = "D-108", meaning = "Uncaught exception inside a module (SDK safety net)" }
 
 # ---------- Warnings: never stop a run; --deny-warnings makes them errors ----------
@@ -251,8 +255,9 @@ internal          = { jsonrpc = -32603, meaning = "A kernel bug" }
 "memory.high"                 = { from = "D-153", meaning = "The processes of a run hold more than 80 % of the memory budget" }
 "store.high_usage"            = { from = "D-066", meaning = "Memory use above the warning threshold, or growing like a leak" }
 "store.spilling"              = { level = "info", from = "D-079", meaning = "Objects are being spilled to disk" }
-"store.resume_outputs"        = { from = "D-102", meaning = "The run resumed from has no results.h5; its earlier outputs are missing in the new run" }
+"store.resume_outputs"        = { from = "D-102", meaning = "The run resumed from has no results.h5 that can be read; its earlier outputs are missing in the new run" }
 "store.state_not_saved"       = { from = "D-102", meaning = "A module kept something between calls that is not in the checkpoint the run goes on from" }
+"checkpoint.never_due"        = { from = "D-099", meaning = "[checkpoint] every is longer than the run, so that there is no checkpoint" }
 "host.lease_leak"             = { from = "D-107", meaning = "Leases still held at call end were ended by the kernel" }
 "host.module_warning"         = { from = "D-096", meaning = "A warning a module gave with its result" }
 "host.reload_lost"            = { from = "D-023", meaning = "A module was started again in development mode and something could not be brought over" }
@@ -885,6 +890,22 @@ causes = ["A module writes into an array it was given"]
 fix = "In the module: copy the array before changing it."
 details = ["port: the input that changed"]
 
+[explain."host.output_modified"]
+causes = ["A module keeps the array of an output and uses it again as working memory", "A thread of the module goes on writing after the call"]
+fix = "In the module: give every output memory of its own (`ctx.alloc`, or a new array), and copy what is to be changed later."
+details = ["port: the output that changed", "operation: the call that returned it"]
+related = ["host.input_modified"]
+
+[explain."host.wrong_thread"]
+causes = ["A module in C++ or C calls `ctx.log`, `ctx.alloc` or a service from a `std::thread`, or in an OpenMP loop"]
+fix = "In the module: let the threads compute only. Ask the kernel before they start or after they ended. `ctx.check_cancel()` is safe from any thread."
+related = ["host.service_failed"]
+
+[explain."resume.problem_changed"]
+causes = ["The problem file was edited since the run that `--resume` goes on from", "A mesh or another file that the problem reads was written again", "The run had `--set` values that are missing now, or the other way round"]
+fix = "Put back what the message names and resume again, or start a new run without `--resume`. Free to change are `end` in [time], [output], [checkpoint], [expect] and [runtime]; `--mem` gives another budget."
+related = ["store.checkpoint"]
+
 [explain."host.not_trusted"]
 causes = ["The project comes from somebody else, or from another computer of yours, with its modules/ and modules.lock", "A module that was accepted here changed since then"]
 fix = "Look where the modules are from: they are programs that run with your rights. Then accept them with `fem modules trust <id>`, or test them here with `fem conform <id>`. In a script that sets up a computer, run one of the two after the checkout."
@@ -1309,6 +1330,11 @@ causes = ["The module needs more memory for itself than the machine has left; th
 fix = "Use a coarser mesh or an iterative solver, or lower --mem to leave more for modules."
 related = ["store.over_budget"]
 
+[explain."module.ended_input"]
+causes = ["A C++ module keeps an input or the result of a service in a member, such as `matrix_ = in.matrix()`, and reads it in a later call"]
+fix = "In the module: keep a copy, `matrix_ = in.matrix().copy()`. The memory of an input belongs to the kernel and is used for something else after the call."
+related = ["pxf.bad_ref"]
+
 [explain."module.not_implemented"]
 causes = ["The problem needs an operation that this module leaves out"]
 fix = "Choose another module of the same type; `fem modules show <id>` lists what each one can do."
@@ -1506,8 +1532,20 @@ fix = "Nothing: the results are the same, the run is slower. A higher --mem avoi
 related = ["store.high_usage"]
 
 [explain."store.resume_outputs"]
-causes = ["The run that is resumed was killed before it wrote its results"]
+causes = ["The run that is resumed was killed in the moment in which it wrote its results", "Its results.h5 was removed or moved"]
 fix = "Its earlier outputs cannot be had back; the new run has those from the checkpoint on."
+
+[explain."checkpoint.never_due"]
+causes = ["`every` in [checkpoint] is meant as a number of steps, but is a time of the problem"]
+fix = "Give a time shorter than the run, or count steps."
+before = '''
+[checkpoint]
+every = "1000 s"
+'''
+after = '''
+[checkpoint]
+every = { every_steps = 1000 }
+'''
 
 [explain."host.lease_leak"]
 causes = ["A module asked for a lease on memory and did not give it back"]

@@ -48,14 +48,22 @@ impl Span {
             .chars()
             .count()
             .max(1);
+        // Of a very long line only what is around the place.
+        const AROUND: usize = 100;
+        let line = src[line_start..line_end].chars();
+        let (from, more) = match line.clone().count() > 4 * AROUND {
+            true => (col.saturating_sub(AROUND), 2 * AROUND),
+            false => (0, usize::MAX),
+        };
+        let line: String = line.skip(from).take(more).collect();
         format!(
             "{}:{}: {}\n  {}\n  {}{}",
             line_no,
             col + 1,
             msg,
-            &src[line_start..line_end],
-            " ".repeat(col),
-            "^".repeat(width)
+            line,
+            " ".repeat(col - from),
+            "^".repeat(width.min(more))
         )
     }
 }

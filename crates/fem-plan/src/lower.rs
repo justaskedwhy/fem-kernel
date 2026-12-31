@@ -492,6 +492,20 @@ pub fn field_defs(
             Err(e) => bad(e.to_string()),
         }
     }
+    // The values of `u` at the nodes of the mesh are `u_nodes_000000` in
+    // results.h5, the field `u_nodes` would be that too.
+    let is_there = |n: &str| out.unknowns.iter().any(|f| f.name == n);
+    for f in &out.unknowns {
+        let taken = f.name.strip_suffix("_nodes").filter(|n| is_there(n));
+        if let Some(other) = taken {
+            let m = format!(
+                "the name {} is taken: results.h5 has the values of {other} at the nodes of the mesh under it",
+                f.name
+            );
+            d.error(codes::PLAN_BAD_VALUE, &format!("fields.{}", f.name), m)
+                .help = Some("give one of the two fields another name".into());
+        }
+    }
     let highest = out.unknowns.iter().map(|f| f.degree).max();
     out.set_degrees(highest);
     out

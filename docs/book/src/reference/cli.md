@@ -16,7 +16,7 @@ plans and runs a problem file, and checks its `[expect]`.
 |---|---|
 | `--out <NAME>` | name of the run folder under `runs/`; a time stamp otherwise |
 | `--set <KEY=VALUE>` | changes one value of the file; may be given more than once. The value is written as in the file: `--set time.dt0="1 s"`, `--set 'mesher.params={cells=4}'`. It cannot reach one entry of a list of tables, such as the second `[[bc]]`, only replace the whole list: `--set 'writer=[{use="fem.ref.vtkhdf@^1"}]'` |
-| `--resume [<RUN>]` | goes on from the last checkpoint of an earlier run, in a new run folder |
+| `--resume [<RUN>]` | goes on from the last checkpoint of an earlier run, in a new run folder; [what may change](../problem/time.md#stopping-and-going-on) |
 | `--mem <MEM>` | [memory budget](memory.md) of the whole run: `32G`, `512M` or bytes |
 | `--threads <N>` | worker threads |
 | `--deterministic` | the same bits for any number of threads |
@@ -291,11 +291,11 @@ has one.
 |---|---|
 | 0 | everything worked |
 | 1 | the problem file or its plan has errors; nothing ran |
-| 2 | the kernel failed |
+| 2 | the kernel failed. When it says "this is a bug in fem, not in your file", please report it with the files it names |
 | 3 | a module failed, or did not pass its tests |
 | 4 | the [memory budget](memory.md) is too small, or the run reached it |
 | 5 | the run finished, and `[expect]` found a wrong answer; or a replayed call gave another result |
 | 130 | stopped with Ctrl-C |
 
-Ctrl-C finishes the running step, writes a checkpoint and stops. A second one ends the running
-call, a third the process.
+Ctrl-C finishes the running step, writes a checkpoint and stops, and prints the command that goes on from it. A second one ends the running
+call, a third the process. In all three cases the status of the run is `interrupted`.

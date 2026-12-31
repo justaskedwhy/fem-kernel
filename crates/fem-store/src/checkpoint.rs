@@ -91,7 +91,11 @@ impl Store {
             histories: Vec::new(),
             qp_state: Vec::new(),
         };
-        for &id in ids {
+        // Equal states are one object of the store; it is written once.
+        let mut once = ids.to_vec();
+        once.sort();
+        once.dedup();
+        for &id in &once {
             let obj = self.get(ctx, id)?;
             let file = format!("obj-{}.pxfb", id.0);
             bin::write(&obj, &dir.join(&file)).map_err(|e| fail(&e))?;
@@ -150,7 +154,7 @@ impl Store {
         let tmp = dir.join("manifest.json.tmp");
         std::fs::write(&tmp, text).map_err(|e| fail(&e))?;
         std::fs::rename(&tmp, &manifest_path).map_err(|e| fail(&e))?;
-        tracing::info!(target: "store.checkpoint", dir = %dir.display(), objects = ids.len(), histories = histories.len(), "checkpoint written");
+        tracing::info!(target: "store.checkpoint", dir = %dir.display(), objects = once.len(), histories = histories.len(), "checkpoint written");
         Ok(())
     }
 

@@ -266,7 +266,7 @@ Checkpoints.
 
 | Key | Value | Default | |
 |---|---|---|---|
-| `every` | [Quantity](#quantity) or `{ every_steps }` | | How often: a time such as "10 s", or { every_steps = 100 } |
+| `every` | [Quantity](#quantity) or `{ every_steps }` | | How often: a time of the problem such as "10 s", not of the clock, or { every_steps = 100 }. Each checkpoint also writes the outputs so far to results.h5, which a killed run keeps |
 | `keep` | whole number | `2` | How many to retain |
 
 ## Runtime

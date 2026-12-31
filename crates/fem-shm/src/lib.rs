@@ -53,7 +53,7 @@ mod registry;
 mod segment;
 
 pub use alloc::{Allocator, Backing, BackingKind, HugePages, NoopHook, ReleaseHook, SegmentSpec};
-pub use footprint::{Footprint, footprint, trim_heap};
+pub use footprint::{Footprint, footprint, free_space, trim_heap};
 pub use lease::{ReadGuard, WriteGuard};
 pub use registry::{LeaseArbiter, LeaseMode, LeaseRecord};
 pub use segment::{Segment, ShareHandle, WeakSegment};

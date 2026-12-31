@@ -175,9 +175,10 @@ fn messages_of_a_problem_file() {
 /// `ELSEWHERE` with the test that sees it.
 #[test]
 fn every_warning_has_its_words() {
-    const ELSEWHERE: [(&str, &str); 21] = [
+    const ELSEWHERE: [(&str, &str); 22] = [
         ("adapt.first_guess", "review.rs"),
         ("bc.shared", "review.rs"),
+        ("checkpoint.never_due", "review.rs"),
         ("form.compiler_fallback", "pipeline.rs"),
         ("form.finite_difference", "correctness.rs"),
         ("host.fallback", "correctness.rs"),

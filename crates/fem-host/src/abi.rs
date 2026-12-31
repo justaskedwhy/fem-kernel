@@ -12,7 +12,8 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::AtomicU8;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use fem_ids::{ModuleId, codes};
@@ -140,10 +141,13 @@ impl Stop {
     }
 }
 
-/// What the `cx` pointer points at. `stop` is only read, from any thread of
-/// the module; `frame` belongs to the thread that runs the call.
+/// What the `cx` pointer points at. `frame` belongs to the thread that runs
+/// the call; any thread of the module may read the rest.
 struct CallCx<'a> {
     stop: Stop,
+    thread: ThreadId,
+    /// What another thread asked for first; the call fails for it.
+    strays: OnceLock<&'static str>,
     frame: UnsafeCell<Frame<'a>>,
 }
 
@@ -297,6 +301,8 @@ impl T2Handle {
                 deadline: deadline.map(|d| Instant::now() + d),
                 ctrl_c: self.ctrl_c.clone(),
             },
+            thread: std::thread::current().id(),
+            strays: OnceLock::new(),
             frame: UnsafeCell::new(Frame {
                 cb,
                 owned: Vec::new(),
@@ -345,7 +351,21 @@ impl T2Handle {
             // SAFETY: hands the module its own result back, once.
             unsafe { free(table.state, &mut out) };
         }
-        let CallCx { stop, frame } = cx;
+        let CallCx {
+            stop,
+            strays,
+            frame,
+            ..
+        } = cx;
+        if let Some(what) = strays.into_inner() {
+            let m = format!(
+                "{method} of {} called {what} from a thread of its own; only the thread that the kernel called may ask it for something",
+                self.module
+            );
+            return Err(err(&self.module, codes::HOST_WRONG_THREAD, m).with_hint(
+                "let the threads compute, and ask the kernel before they start or after they ended; is_cancelled (check_cancel) is safe from any thread",
+            ));
+        }
         let segments: Vec<Segment> = frame
             .into_inner()
             .allocated
@@ -503,12 +523,40 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
 }
 
+/// What another thread gets for an answer. It cannot be made for the call,
+/// whose results belong to its own thread.
+const STRAY: &CStr = c"{\"code\": \"host.wrong_thread\", \"category\": \"invalid_params\", \"message\": \"only the thread that the kernel called may ask it for something\"}";
+
+/// The frame of the call, or `None` for another thread than the one that
+/// runs it: the kernel's lists would break. `what` is what it asked for.
+///
 /// # Safety
-/// `cx` is the [`CallCx`] `invoke` passed in, still on its stack, and this
-/// is the thread that runs the call.
-unsafe fn frame<'a>(cx: *mut c_void) -> &'a mut Frame<'a> {
-    // SAFETY: see the function's contract.
-    unsafe { &mut *(*cx.cast::<CallCx<'a>>()).frame.get() }
+/// `cx` is the [`CallCx`] `invoke` passed in, still on its stack.
+unsafe fn frame<'a>(cx: *mut c_void, what: &'static str) -> Option<&'a mut Frame<'a>> {
+    // SAFETY: see the function's contract; `frame` lies in an UnsafeCell and
+    // the rest is only read.
+    let cx = unsafe { &*cx.cast::<CallCx<'a>>() };
+    if std::thread::current().id() != cx.thread {
+        let _ = cx.strays.set(what);
+        return None;
+    }
+    // SAFETY: this is the only thread that gets here.
+    Some(unsafe { &mut *cx.frame.get() })
+}
+
+/// [`STRAY`] as the result of a service.
+fn stray(out: *mut FemResult) -> i32 {
+    if !out.is_null() {
+        let json = STRAY.as_ptr();
+        // SAFETY: the module passed a writable fem_result.
+        unsafe {
+            out.write(FemResult {
+                json,
+                ..FemResult::empty()
+            });
+        }
+    }
+    1
 }
 
 /// # Safety
@@ -565,7 +613,9 @@ unsafe extern "C" fn host_service(
 ) -> i32 {
     guard(2, || {
         // SAFETY: called by the module during `invoke`, with its cx.
-        let f = unsafe { frame(cx) };
+        let Some(f) = (unsafe { frame(cx, "a service") }) else {
+            return stray(out);
+        };
         // SAFETY: C strings from the module.
         let (name, args) = unsafe { (text(name), text(args)) };
         let params: Value = serde_json::from_str(&args).unwrap_or(Value::Null);
@@ -577,7 +627,9 @@ unsafe extern "C" fn host_service(
 unsafe extern "C" fn host_batch(cx: *mut c_void, batch: *const c_char, out: *mut FemResult) -> i32 {
     guard(2, || {
         // SAFETY: as in host_service.
-        let f = unsafe { frame(cx) };
+        let Some(f) = (unsafe { frame(cx, "batch") }) else {
+            return stray(out);
+        };
         // SAFETY: a C string from the module.
         let b = unsafe { text(batch) };
         let params: Value = serde_json::from_str(&b).unwrap_or(Value::Null);
@@ -589,7 +641,9 @@ unsafe extern "C" fn host_batch(cx: *mut c_void, batch: *const c_char, out: *mut
 unsafe extern "C" fn host_alloc(cx: *mut c_void, bytes: usize, out: *mut FemBuffer) -> i32 {
     guard(2, || {
         // SAFETY: as in host_service.
-        let f = unsafe { frame(cx) };
+        let Some(f) = (unsafe { frame(cx, "alloc") }) else {
+            return 1;
+        };
         let r =
             f.cb.request("core.memory.alloc", json!({"bytes": bytes}), Tier::T2);
         let Ok(_) = r.result else {
@@ -623,7 +677,9 @@ unsafe extern "C" fn host_alloc(cx: *mut c_void, bytes: usize, out: *mut FemBuff
 unsafe extern "C" fn host_log(cx: *mut c_void, level: i32, msg: *const c_char) {
     guard((), || {
         // SAFETY: as in host_service.
-        let f = unsafe { frame(cx) };
+        let Some(f) = (unsafe { frame(cx, "log") }) else {
+            return;
+        };
         // SAFETY: a C string from the module.
         let m = unsafe { text(msg) };
         let lv = ["error", "warn", "info", "debug", "trace"]
@@ -640,7 +696,9 @@ unsafe extern "C" fn host_free(cx: *mut c_void, r: *mut FemResult) {
             return;
         }
         // SAFETY: as in host_service.
-        let f = unsafe { frame(cx) };
+        let Some(f) = (unsafe { frame(cx, "free_result") }) else {
+            return;
+        };
         // SAFETY: a fem_result the kernel filled.
         let owner = unsafe { (*r).owner };
         f.owned

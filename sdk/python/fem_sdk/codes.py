@@ -99,6 +99,8 @@ class host:
     not_conformant = Code("host.not_conformant", "invalid_input")
     #: The project brings a module that was neither tested nor accepted on this computer
     not_trusted = Code("host.not_trusted", "invalid_input")
+    #: A module changed an output after it had handed it over; caught by the hash check of --dev and --validate strict
+    output_modified = Code("host.output_modified", "invalid_output")
     #: Port connection type mismatch
     port_type = Code("host.port_type", "invalid_input")
     #: Port connection units mismatch
@@ -109,6 +111,8 @@ class host:
     service_failed = Code("host.service_failed", None)
     #: Module asked for a service no one provides
     service_missing = Code("host.service_missing", "unsupported")
+    #: A thread of a library module asked the kernel for something; only the thread of the call may
+    wrong_thread = Code("host.wrong_thread", "invalid_params")
 
 
 class integrator:
@@ -162,6 +166,8 @@ class mesher:
 
 
 class module:
+    #: An object of an earlier call was read; its memory ended with that call
+    ended_input = Code("module.ended_input", "invalid_params")
     #: Optional operation not implemented
     not_implemented = Code("module.not_implemented", "unsupported")
     #: Module ran out of its own memory
@@ -276,6 +282,11 @@ class registry:
 class replay:
     #: A replayed call does something else than it did in the run
     differs = Code("replay.differs", "invalid_output")
+
+
+class resume:
+    #: The problem or one of its files is not what it was in the run to go on from
+    problem_changed = Code("resume.problem_changed", "invalid_input")
 
 
 class run:
@@ -442,6 +453,11 @@ class warnings:
         shared = Code("bc.shared", None)
 
 
+    class checkpoint:
+        #: [checkpoint] every is longer than the run, so that there is no checkpoint
+        never_due = Code("checkpoint.never_due", None)
+
+
     class form:
         #: Compiled kernel rejected; reference evaluator used
         compiler_fallback = Code("form.compiler_fallback", None)
@@ -538,7 +554,7 @@ class warnings:
     class store:
         #: Memory use above the warning threshold, or growing like a leak
         high_usage = Code("store.high_usage", None)
-        #: The run resumed from has no results.h5; its earlier outputs are missing in the new run
+        #: The run resumed from has no results.h5 that can be read; its earlier outputs are missing in the new run
         resume_outputs = Code("store.resume_outputs", None)
         #: Objects are being spilled to disk
         spilling = Code("store.spilling", None)
@@ -592,11 +608,13 @@ ALL = {
     "host.no_tier": host.no_tier,
     "host.not_conformant": host.not_conformant,
     "host.not_trusted": host.not_trusted,
+    "host.output_modified": host.output_modified,
     "host.port_type": host.port_type,
     "host.port_units": host.port_units,
     "host.service_cycle": host.service_cycle,
     "host.service_failed": host.service_failed,
     "host.service_missing": host.service_missing,
+    "host.wrong_thread": host.wrong_thread,
     "integrator.step_failed": integrator.step_failed,
     "linalg.breakdown": linalg.breakdown,
     "linalg.eigen_not_converged": linalg.eigen_not_converged,
@@ -616,6 +634,7 @@ ALL = {
     "mesh.units": mesh.units,
     "mesh.unknown_cell_type": mesh.unknown_cell_type,
     "mesher.geometry_invalid": mesher.geometry_invalid,
+    "module.ended_input": module.ended_input,
     "module.not_implemented": module.not_implemented,
     "module.out_of_memory": module.out_of_memory,
     "module.unhandled_exception": module.unhandled_exception,
@@ -664,6 +683,7 @@ ALL = {
     "registry.update_blocked": registry.update_blocked,
     "registry.version_reused": registry.version_reused,
     "replay.differs": replay.differs,
+    "resume.problem_changed": resume.problem_changed,
     "run.memory_exceeded": run.memory_exceeded,
     "runtime.budget": runtime.budget,
     "runtime.cancelled": runtime.cancelled,

@@ -46,9 +46,11 @@ use serde_json::Value;
 
 pub use arbiter::TaskArbiter;
 pub use exec::Prepared;
+pub use fem_host::checkpoints::resume_command;
 pub use fem_plan::estimate::line as memory_line;
 pub use fem_plan::load::{expanded, merged};
 pub use fem_plan::{Diags, PlanOptions, RunFolder};
+pub use fem_runtime::quiet_panics;
 pub use watchdog::LastWords;
 
 /// How a run ended; maps onto exit codes (D-092, L-54).
@@ -113,7 +115,9 @@ impl Status {
             | "plan.budget" => Status::OutOfMemory,
             "runtime.cancelled" => Status::Interrupted,
             _ => match area {
-                "plan" | "problem" | "schema" | "units" | "form" | "registry" => Status::PlanFailed,
+                "plan" | "resume" | "problem" | "schema" | "units" | "form" | "registry" => {
+                    Status::PlanFailed
+                }
                 "host" | "transport" | "module" | "linalg" | "integrator" | "mesher" | "step" => {
                     Status::ModuleFailed
                 }
@@ -226,7 +230,8 @@ impl Session {
     }
 
     fn open_in(opts: PlanOptions, runs: &std::path::Path) -> Result<Session, Box<Outcome>> {
-        let problem = load::load(&opts).map_err(|d| Box::new(Outcome::failed(d)))?;
+        let loaded = exec::caught(None, &opts, || Ok(load::load(&opts)));
+        let problem = loaded?.map_err(|d| Box::new(Outcome::failed(d)))?;
         let folder =
             RunFolder::create(runs, opts.out_name.as_deref(), &problem.hash).map_err(|e| {
                 let mut d = Diags::new(problem.sources.clone());
@@ -257,7 +262,7 @@ impl Session {
 
     /// `fem check`: phases 2 to 6 (D-091).
     pub fn check(self) -> Outcome {
-        exec::drive(self.opts, self.problem, self.folder, true, None)
+        self.drive(true, None)
     }
 
     /// Every box before the solve, for programs that look at the system
@@ -268,7 +273,7 @@ impl Session {
 
     /// `fem run`: every phase.
     pub fn run(self) -> Outcome {
-        exec::drive(self.opts, self.problem, self.folder, false, None)
+        self.drive(false, None)
     }
 
     /// [`Session::run`] in a process of its own: all that the process and
@@ -276,13 +281,17 @@ impl Session {
     /// run that passes it is stopped (D-153). `last_words` is for one that
     /// cannot be stopped; it should show the outcome and end the program.
     pub fn run_alone(self, last_words: LastWords) -> Outcome {
-        exec::drive(
-            self.opts,
-            self.problem,
-            self.folder,
-            false,
-            Some(last_words),
-        )
+        self.drive(false, Some(last_words))
+    }
+
+    /// A bug of the kernel ends it with an outcome like any other error.
+    fn drive(self, dry: bool, last_words: Option<LastWords>) -> Outcome {
+        let (folder, opts) = (self.folder.clone(), self.opts.clone());
+        let run = || {
+            let (o, p, f) = (self.opts, self.problem, self.folder);
+            Ok(exec::drive(o, p, f, dry, last_words))
+        };
+        exec::caught(Some(&folder), &opts, run).unwrap_or_else(|o| *o)
     }
 }
 
@@ -290,7 +299,7 @@ impl Session {
 /// folder, for `fem diagnose`. `dry`: it was only to be checked.
 pub fn keep_failed(opts: &PlanOptions, out: &Outcome, dry: bool) {
     if out.run_dir.is_none() {
-        exec::keep_failed(opts, &out.diags, dry);
+        exec::keep_failed(opts, out, dry);
     }
 }
 

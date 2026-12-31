@@ -416,6 +416,14 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Hash256)>) -> Result<(),
             out.push((rel, Hash256(*h.as_bytes())));
         } else if ft.is_dir() {
             walk(root, &path, out)?;
+        } else if !ft.is_file() {
+            // Reading a named pipe would wait for ever.
+            let m = format!(
+                "{} is neither a file nor a folder; a module has only those and links",
+                path.display()
+            );
+            return Err(ErrorObject::new(codes::HOST_MANIFEST, m)
+                .with_hint("remove it from the folder of the module"));
         } else {
             let bytes = std::fs::read(&path).map_err(|e| io_err(&path, e))?;
             out.push((rel, Hash256(*blake3::hash(&bytes).as_bytes())));
@@ -1101,4 +1109,22 @@ pub fn diff(a: &Path, b: &Path) -> Result<(Vec<DiffLine>, Option<String>), Error
         None
     };
     Ok((lines, git))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn a_pipe_in_a_module_folder_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.py"), "").unwrap();
+        let pipe = dir.path().join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let mut all = vec![];
+        let e = walk(dir.path(), dir.path(), &mut all).unwrap_err();
+        assert!(e.message.contains("neither a file nor a folder"), "{e:?}");
+    }
 }

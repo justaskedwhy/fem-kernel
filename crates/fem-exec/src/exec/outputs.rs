@@ -1,5 +1,5 @@
 //! Outputs: into the store, to the postprocessors and to the writers.
-//! results.h5 is written from the store at the end (D-079).
+//! `results.rs` writes results.h5 from the store.
 
 use super::*;
 use crate::sched::Flow;
@@ -65,6 +65,15 @@ pub(super) struct Written {
     nodes: Vec<(String, ObjectId)>,
 }
 
+impl Written {
+    /// Its objects in the store.
+    pub fn ids(&self) -> impl Iterator<Item = ObjectId> + '_ {
+        let derived = self.derived.iter().map(|d| d.2);
+        let nodes = self.nodes.iter().map(|n| n.1);
+        self.ids.iter().copied().chain(derived).chain(nodes)
+    }
+}
+
 /// The node ordering a writer takes: `[output] node_ordering`, else what its
 /// manifest says (the plan checked that they agree).
 fn ordering(doc: &fem_schema::generated::problem::ProblemFile, w: &SlotUse) -> String {
@@ -127,6 +136,8 @@ impl Run {
         self.now_holds("fields", vec![]);
         self.now_holds("derived", vec![]);
         for due in std::mem::take(&mut self.due) {
+            // Once as it is, and once for the writers.
+            self.save_when_full(16 * sys.n() as u64)?;
             let n = self.kept.iter().filter(|k| k.field == Some(0)).count();
             let (t, step) = (due.t, due.step);
             let mut ids = Vec::new();
@@ -149,7 +160,8 @@ impl Run {
                 }
                 let obj = fem_assembly::vector_to_pxf(&self.eng.alloc, v, f.def.unit, meta)
                     .map_err(asm_err)?;
-                ids.push(self.keep_output(name, Some(i), t, step, obj)?);
+                let id = self.keep_output(name, Some(i), t, step, obj)?;
+                ids.push(id);
                 if let Some(k) = self.kept.last_mut() {
                     k.asked = due.asked;
                 }
@@ -184,6 +196,8 @@ impl Run {
             step,
             asked: None,
             id,
+            here: true,
+            hash: None,
         });
         Ok(id)
     }

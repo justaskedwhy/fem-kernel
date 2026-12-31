@@ -91,6 +91,8 @@ inline constexpr Code no_tier{"host.no_tier", Category::unsupported};
 inline constexpr Code not_conformant{"host.not_conformant", Category::invalid_input};
 /// The project brings a module that was neither tested nor accepted on this computer
 inline constexpr Code not_trusted{"host.not_trusted", Category::invalid_input};
+/// A module changed an output after it had handed it over; caught by the hash check of --dev and --validate strict
+inline constexpr Code output_modified{"host.output_modified", Category::invalid_output};
 /// Port connection type mismatch
 inline constexpr Code port_type{"host.port_type", Category::invalid_input};
 /// Port connection units mismatch
@@ -101,6 +103,8 @@ inline constexpr Code service_cycle{"host.service_cycle", Category::invalid_para
 inline constexpr Code service_failed{"host.service_failed"};
 /// Module asked for a service no one provides
 inline constexpr Code service_missing{"host.service_missing", Category::unsupported};
+/// A thread of a library module asked the kernel for something; only the thread of the call may
+inline constexpr Code wrong_thread{"host.wrong_thread", Category::invalid_params};
 }  // namespace host
 
 namespace integrator {
@@ -154,6 +158,8 @@ inline constexpr Code geometry_invalid{"mesher.geometry_invalid", Category::inva
 }  // namespace mesher
 
 namespace module {
+/// An object of an earlier call was read; its memory ended with that call
+inline constexpr Code ended_input{"module.ended_input", Category::invalid_params};
 /// Optional operation not implemented
 inline constexpr Code not_implemented{"module.not_implemented", Category::unsupported};
 /// Module ran out of its own memory
@@ -269,6 +275,11 @@ namespace replay {
 /// A replayed call does something else than it did in the run
 inline constexpr Code differs{"replay.differs", Category::invalid_output};
 }  // namespace replay
+
+namespace resume {
+/// The problem or one of its files is not what it was in the run to go on from
+inline constexpr Code problem_changed{"resume.problem_changed", Category::invalid_input};
+}  // namespace resume
 
 namespace run {
 /// The processes of a run held more than the memory budget; the run was stopped (exit 4)
@@ -434,6 +445,11 @@ namespace bc {
 inline constexpr Code shared{"bc.shared"};
 }  // namespace bc
 
+namespace checkpoint {
+/// [checkpoint] every is longer than the run, so that there is no checkpoint
+inline constexpr Code never_due{"checkpoint.never_due"};
+}  // namespace checkpoint
+
 namespace form {
 /// Compiled kernel rejected; reference evaluator used
 inline constexpr Code compiler_fallback{"form.compiler_fallback"};
@@ -530,7 +546,7 @@ inline constexpr Code suspect{"step.suspect"};
 namespace store {
 /// Memory use above the warning threshold, or growing like a leak
 inline constexpr Code high_usage{"store.high_usage"};
-/// The run resumed from has no results.h5; its earlier outputs are missing in the new run
+/// The run resumed from has no results.h5 that can be read; its earlier outputs are missing in the new run
 inline constexpr Code resume_outputs{"store.resume_outputs"};
 /// Objects are being spilled to disk
 inline constexpr Code spilling{"store.spilling"};

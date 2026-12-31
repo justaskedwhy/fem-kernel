@@ -1,4 +1,10 @@
 // What the SDK does around a module: ports, errors, memory, checkpoints, cancelling.
+#include <unistd.h>
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
 #include <fem/codes.hpp>
 #include <fem/testing.hpp>
 
@@ -83,6 +89,37 @@ FEM_TEST(progress_metrics_and_checkpoints) {
     next.restore(saved);
     FEM_CHECK(next.call("setup", {{"matrix", one().csr()}}).metrics["setups"] == 2);
     next.shutdown();
+}
+
+// It read whatever the memory held by then.
+FEM_TEST(an_input_ends_with_its_call) {
+    auto k = probe("keep");
+    k.call("setup", {{"matrix", one().csr()}});
+    FEM_CHECK_ERROR(solve(k), codes::module::ended_input);
+    auto copy = probe("keep_a_copy");
+    copy.call("setup", {{"matrix", one().csr()}});
+    FEM_CHECK(solve(copy).metrics["kept"] == 1.0);
+}
+
+FEM_TEST(an_output_cannot_be_written_after_its_call) {
+    // A library shares the kernel's memory; there `fem run --dev` compares.
+    auto k = probe("late");
+    if (k.in_process()) return;
+    solve(k);
+    FEM_CHECK_ERROR(solve(k), codes::transport::closed);
+}
+
+FEM_TEST(a_module_ends_once) {
+    const auto file = std::filesystem::temp_directory_path() / ("fem-probe-" + std::to_string(::getpid()));
+    {
+        auto k = probe(file.c_str());
+        solve(k);
+        k.shutdown();
+    }
+    std::ostringstream said;
+    said << std::ifstream(file).rdbuf();
+    std::filesystem::remove(file);
+    FEM_CHECK(said.str() == "end\n");
 }
 
 FEM_TEST_MAIN

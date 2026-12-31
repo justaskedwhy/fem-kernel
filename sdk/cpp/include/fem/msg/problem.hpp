@@ -239,7 +239,7 @@ Quantity parse_Quantity(const json& j, const std::string& at = "Quantity");
 
 /// Checkpoints (D-035)
 struct Checkpoint {
-    /// How often: a time such as "10 s", or { every_steps = 100 }
+    /// How often: a time of the problem such as "10 s", not of the clock, or { every_steps = 100 }. Each checkpoint also writes the outputs so far to results.h5, which a killed run keeps
     std::optional<std::variant<Quantity, CheckpointEvery2>> every{};
     /// How many to retain
     std::optional<std::int64_t> keep{};
