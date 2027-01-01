@@ -37,6 +37,7 @@ class ExpectResult(Closed):
     level: str | None = _F(default=None, description="In a study: which of its levels a single value is from")
     name: str
     passed: bool
+    unit: str | None = _F(default=None, description="The unit of value, expected and error, when they have one")
     value: float | None = None
 
 
@@ -117,7 +118,7 @@ class RunRecord(Closed):
     run_version: Annotated[int, _F(ge=1)]
     settings: list[Setting] | None = _F(default=None, description="Every setting with the place its value came from (D-104)")
     started: str | None = _F(default=None, description="RFC 3339 UTC")
-    status: Literal["planned", "running", "ok", "plan_failed", "kernel_failed", "module_failed", "out_of_memory", "interrupted", "expect_failed"] = _F(description="Maps onto the exit codes 0, 1, 2, 3, 4, 130 and 5 (D-092)")
+    status: Literal["planned", "running", "ok", "plan_failed", "kernel_failed", "module_failed", "out_of_memory", "interrupted", "expect_failed", "warnings_denied", "not_converged"] = _F(description="Maps onto the exit codes 0, 1, 2, 3, 4, 130, 5 and 6: expect_failed and warnings_denied are both 5 (D-092)")
     steps: Annotated[int, _F(ge=0)] | None = _F(default=None, description="Committed time steps")
     warnings: list[Note] | None = None
 

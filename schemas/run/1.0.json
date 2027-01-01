@@ -33,8 +33,8 @@
     "finished": { "type": "string", "description": "RFC 3339 UTC" },
     "status": {
       "type": "string",
-      "enum": ["planned", "running", "ok", "plan_failed", "kernel_failed", "module_failed", "out_of_memory", "interrupted", "expect_failed"],
-      "description": "Maps onto the exit codes 0, 1, 2, 3, 4, 130 and 5 (D-092)"
+      "enum": ["planned", "running", "ok", "plan_failed", "kernel_failed", "module_failed", "out_of_memory", "interrupted", "expect_failed", "warnings_denied", "not_converged"],
+      "description": "Maps onto the exit codes 0, 1, 2, 3, 4, 130, 5 and 6: expect_failed and warnings_denied are both 5 (D-092)"
     },
     "exit_code": { "type": "integer" },
     "dry_run": { "type": "boolean", "description": "true for fem check (D-091)" },
@@ -193,6 +193,7 @@
         "value": { "type": "number" },
         "expected": { "type": "number" },
         "error": { "type": "number" },
+        "unit": { "type": "string", "description": "The unit of value, expected and error, when they have one" },
         "level": { "type": "string", "description": "In a study: which of its levels a single value is from" }
       },
       "additionalProperties": false

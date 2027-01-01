@@ -27,6 +27,9 @@ pub struct Sources {
     pub set: Vec<String>,
     /// One line for every key that a file sets in place of one it includes.
     pub replaced: Vec<String>,
+    /// One line for every key where `~/.fem/config.toml` wins over the
+    /// problem file.
+    pub overruled: Vec<String>,
 }
 
 /// The place of a value.
@@ -62,13 +65,13 @@ impl Sources {
         }
     }
 
-    /// Where the value at `path` is from when that is not the problem file:
-    /// `--set`, or the place in an included file.
+    /// Where the value at `path` is from: `--set`, or the place in one of the
+    /// files when there are several.
     pub fn from(&self, path: &str) -> Option<String> {
         if self.set(path).is_some() {
             return Some("--set".into());
         }
-        let o = self.origin(path).filter(|o| o.file > 0)?;
+        let o = self.origin(path).filter(|_| self.files.len() > 1)?;
         let (name, text) = &self.files[o.file];
         let line = locate(name, text, &o.path, false).map(|s| format!(":{}", s.line));
         Some(format!("{name}{}", line.unwrap_or_default()))
@@ -99,7 +102,7 @@ impl Sources {
     }
 
     /// The `--set` that gave the value at `path`.
-    fn set(&self, path: &str) -> Option<&String> {
+    pub(crate) fn set(&self, path: &str) -> Option<&String> {
         self.set.iter().rfind(|o| {
             let key = o.split('=').next().unwrap_or_default().trim();
             let rest = path.strip_prefix(key);
@@ -164,7 +167,19 @@ impl Diags {
         let msg = match (code.as_str().contains("units"), msg.split_once('\n')) {
             (false, _) => msg,
             (true, None) => self.units.name_in(&msg),
-            (true, Some((m, shown))) => format!("{}\n{shown}", self.units.name_in(m)),
+            (true, Some((m, shown))) => {
+                let mut all = self.units.name_in(m);
+                for l in shown.lines() {
+                    let help = l.starts_with("  = help: ");
+                    all.push('\n');
+                    all += &if help {
+                        self.units.name_in(l)
+                    } else {
+                        l.into()
+                    };
+                }
+                all
+            }
         };
         self.list.push(Diagnostic {
             severity,

@@ -33,13 +33,13 @@ weak_form = "rho*dot(dt2(u), v)*dx + inner(sigma, sym(grad(v)))*dx = 0"
 field = "u"
 on = ["left", "right"]
 value = 0
-params = { component = 0 }
+params = { component = "x" }
 
 [[bc]]
 field = "u"
 on = ["bottom", "top"]
 value = 0
-params = { component = 1 }
+params = { component = "y" }
 
 [initial.u]
 value = { expr = ["sin(pi*x)*cos(pi*y)", "-cos(pi*x)*sin(pi*y)"] }

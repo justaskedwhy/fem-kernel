@@ -1057,7 +1057,7 @@ pub const ERRORS: &[CatalogEntry] = &[
                 "Eigenvalues that lie very close together",
                 "The solver gave a mode that is not a finite number",
             ],
-            fix: "Ask for fewer in `nev` of [eigen], or raise the iterations of the solver.",
+            fix: "Ask for fewer in `nev` of [eigen], or raise `max_subspace` in the params of fem.ref.eigen.",
             before: "",
             after: "",
             related: &[],
@@ -1150,7 +1150,7 @@ pub const ERRORS: &[CatalogEntry] = &[
             causes: &[
                 "A mesh_transform module changed the cells and did not say which new cell comes from which old one",
             ],
-            fix: "In the module: return the output cell_map.",
+            fix: "In the module: return the output `parent`, a CellMap.",
             before: "",
             after: "",
             related: &[],
@@ -3290,6 +3290,8 @@ pub mod warnings {
     pub const PLAN_STATE_KEPT: ErrorCode = ErrorCode("plan.state_kept");
     /// A module's manifest says nothing of the params it was given
     pub const PLAN_UNCHECKED_PARAMS: ErrorCode = ErrorCode("plan.unchecked_params");
+    /// A table or key that does nothing in this kind of problem
+    pub const PLAN_UNUSED_TABLE: ErrorCode = ErrorCode("plan.unused_table");
     /// A module's content hash changed since the last run of this problem
     pub const REGISTRY_HASH_CHANGED: ErrorCode = ErrorCode("registry.hash_changed");
     /// A module of --module-dir is used in place of the installed one with the same id
@@ -3772,6 +3774,25 @@ pub const WARNINGS: &[CatalogEntry] = &[
             before: "",
             after: "",
             related: &["schema.unknown_key"],
+            details: &[],
+        },
+    },
+    CatalogEntry {
+        code: warnings::PLAN_UNUSED_TABLE,
+        category: None,
+        meaning: "A table or key that does nothing in this kind of problem",
+        from: "D-141",
+        level: Level::Warning,
+        explain: Explain {
+            causes: &[
+                "A table for problems with time steps, such as [checkpoint], in one without a time derivative",
+                "A misspelled name of a solver, such as [linalg.eigne]",
+                "A module that asked for the solver is no longer used",
+            ],
+            fix: "Take the table out, or correct its name. If the problem should go in steps, add [time].",
+            before: "",
+            after: "",
+            related: &["plan.idle_params", "plan.unused_key"],
             details: &[],
         },
     },

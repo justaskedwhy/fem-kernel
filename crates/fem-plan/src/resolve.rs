@@ -12,6 +12,7 @@ use fem_schema::generated::problem::{
     ConstraintKind, ConvergenceVary, Eigen, HookSlot, HookSlotUse, ModuleRef, OutputTimes,
     ProblemFile, Slot,
 };
+use fem_schema::words::number;
 use fem_schema::{ErrorObject, Severity, closest, suggest};
 use serde_json::{Map, Value as Json, json};
 
@@ -1157,6 +1158,16 @@ pub fn time_tolerance(start: f64, end: f64) -> f64 {
     1e-12 * (end - start).abs() + 4.0 * f64::EPSILON * start.abs().max(end.abs())
 }
 
+/// Says so when a time between two things is not above 0.
+fn positive(every: f64, at: &str, d: &mut Diags) -> bool {
+    let good = every > 0.0;
+    if !good {
+        let m = format!("every = {} must be more than 0", number(every));
+        d.error(codes::PLAN_BAD_VALUE, at, m);
+    }
+    good
+}
+
 /// The run's time settings, and the checks on them. A problem without time
 /// derivatives has them too when `[time]` gives `end` and `dt0`: it is then
 /// solved step after step, each from the last (load stepping).
@@ -1243,7 +1254,8 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
     }
     if dt0 <= tol {
         let m = format!(
-            "dt0 = {dt0} is too small: times from {start} to {end} that are {tol:.1e} apart are one and the same to the kernel"
+            "dt0 = {} is too small: times from {start} to {end} that are {tol:.1e} apart are one and the same to the kernel",
+            number(dt0)
         );
         d.error(codes::PLAN_TIME_SYSTEM, "time.dt0", m).help =
             Some("give a larger dt0, or split the time into several runs".into());
@@ -1255,7 +1267,7 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
     match out.and_then(|o| o.times.as_ref()) {
         Some(OutputTimes::Every(q)) => {
             if let Some(e) = time(Some(q), "output.times.every", d) {
-                if e > 0.0 {
+                if positive(e, "output.times.every", d) {
                     let n = ((end - start) / e + 1e-9).floor() as usize;
                     outputs.extend((1..=n).map(|k| start + k as f64 * e));
                 }
@@ -1297,10 +1309,14 @@ pub fn times(doc: &ProblemFile, ucx: &UnitCtx, transient: bool, d: &mut Diags) -
         } else if let Ok(q) = serde_json::from_value::<fem_schema::generated::problem::Quantity>(v)
         {
             checkpoint_every = time(Some(&q), "checkpoint.every", d);
+            if let Some(e) = checkpoint_every {
+                positive(e, "checkpoint.every", d);
+            }
             if let Some(e) = checkpoint_every.filter(|e| *e > end - start + tol) {
                 let m = format!(
-                    "no checkpoint will be made: every = {e} is longer than the whole run, which takes {}",
-                    end - start
+                    "no checkpoint will be made: every = {} is longer than the whole run, which takes {}",
+                    number(e),
+                    number(end - start)
                 );
                 d.warn(warnings::CHECKPOINT_NEVER_DUE, "checkpoint.every", m).help =
                     Some("`every` is a time of the problem, not a number of steps; for that write every = { every_steps = 100 }".into());
@@ -1507,6 +1523,9 @@ pub fn check_forms(
                     codes::PLAN_TIME_SYSTEM,
                     "time_integrator.use",
                     format!("{lbl} does not accept {what}"),
+                )
+                .help = Some(
+                    "it needs a time integrator module with `densities = true` in its `accepts`; none is included yet".into(),
                 );
             }
             let own = u.record.capability("accepts");
@@ -1555,7 +1574,7 @@ pub fn check_forms(
                             at,
                             format!(
                                 "output time(s) {off:?} are not multiples of dt0 = {}; {lbl} writes on its own step grid, so they will be {}",
-                                t.dt0,
+                                number(t.dt0),
                                 if t.interpolate { "interpolated" } else { "written at the nearest step" }
                             ),
                         );

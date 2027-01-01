@@ -61,7 +61,8 @@ expressions and keep the history of a run.
 
 There are three ways to connect. A Python module can use T0 and T1, a C++ module all three. The
 code of an operation is the same in T1 and T2; in T0 there are no services, so a module that
-calls back needs one of the others:
+calls back needs one of the others. In T0 nothing stays in memory between calls either: write
+`checkpoint` and `restore`, as for [`--resume`](python.md#checkpoints), or use T1:
 
 | Tier | | For |
 |---|---|---|

@@ -52,8 +52,11 @@ pub struct ElementSpec {
     pub cell_type: String,
     /// Shape of one value: `[]` scalar, `[3]` vector.
     pub value_shape: Vec<usize>,
-    /// Dofs on each vertex, edge, face and cell interior.
+    /// Dofs on each vertex, edge, face and cell interior; the most on a
+    /// face when `faces` has two numbers.
     pub dofs_per_entity: [usize; 4],
+    /// Dofs on a triangle and on a quadrilateral face, where they differ.
+    pub faces: Option<[usize; 2]>,
     /// `"H1"`, `"Hcurl"`, `"Hdiv"` or `"L2"`.
     pub continuity: String,
     /// How it maps.
@@ -76,7 +79,10 @@ impl ElementSpec {
             "dofs_per_entity": {
                 "vertex": self.dofs_per_entity[0],
                 "edge": self.dofs_per_entity[1],
-                "face": self.dofs_per_entity[2],
+                "face": match self.faces {
+                    Some([tri, quad]) => json!({ "tri": tri, "quad": quad }),
+                    None => json!(self.dofs_per_entity[2]),
+                },
                 "cell": self.dofs_per_entity[3],
             },
             "continuity": self.continuity,

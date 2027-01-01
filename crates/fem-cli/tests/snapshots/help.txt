@@ -263,7 +263,7 @@ Options:
           Extra folder to search for modules first
 
       --deny-warnings
-          Plan warnings fail the plan
+          A warning is a failure: one of the plan before anything runs, one of the run at its end, when the results are written
 
       --all
           Show every error of the problem file, not just the first 20
@@ -315,7 +315,7 @@ Options:
       --dev                 Development mode: run modules that are not pinned or conformance checked, with a warning
       --set <KEY=VALUE>     Override a problem-file value: --set time.dt0="0.1 s"
       --module-dir <DIR>    Extra folder to search for modules first
-      --deny-warnings       Plan warnings fail the plan
+      --deny-warnings       A warning is a failure: one of the plan before anything runs, one of the run at its end, when the results are written
       --all                 Show every error of the problem file, not just the first 20
       --project <PROJECT>   Project folder (default: the problem file's folder)
       --validate <LEVEL>    What the run checks of its own results: basic (default), or strict for the residuals of all linear solves and for compiled kernels too [possible values: off, basic, strict]
@@ -697,7 +697,7 @@ Arguments:
           Only these module ids (default: all of modules.lock)
 
 Options:
-      --to <TO>
+      --allow <ALLOW>
           How far the version may move
 
           Possible values:

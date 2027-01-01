@@ -8,7 +8,7 @@ import numpy as np
 from numpy.lib.mixins import NDArrayOperatorsMixin
 
 from . import pxf
-from .errors import ServiceError
+from .errors import service_error
 from .services import Core
 from .shm import address
 
@@ -73,7 +73,8 @@ class Pending(NDArrayOperatorsMixin):
 
 class Batch:
     """The calls of one ``with ctx.batch() as b:`` block. They run in order when
-    the block ends and stop at the first failure."""
+    the block ends and stop at the first failure. An array given as ``out`` has its
+    values only after the block; until then it stands for the result in later calls."""
 
     def __init__(self, ctx: Ctx) -> None:
         self._ctx = ctx
@@ -105,6 +106,8 @@ class Batch:
         if not self._open:
             raise RuntimeError("the batch has ended")
         out = target(method, args)
+        if out is not None and _key(out) not in self._writers:
+            self._no_overlap(out, method)
         # An array an earlier call writes is that call's result until the end.
         args = {k: self._latest(v) for k, v in args.items() if not (k == "out" and out is not None)}
         entry = f"r{len(self._entries)}"
@@ -122,18 +125,42 @@ class Batch:
 
     def _latest(self, v: Any) -> Any:
         if isinstance(v, np.ndarray):
-            return self._writers.get(_key(v), v)
+            if _key(v) in self._writers:
+                return self._writers[_key(v)]
+            self._no_overlap(v, "a call")
+            return v
+        if isinstance(v, pxf.PxfObject):
+            a = pxf.plain(v)
+            if isinstance(a, np.ndarray) and _key(a) in self._writers:
+                return self._writers[_key(a)]
+            for a in v.arrays.values():
+                self._no_overlap(a, "a call")
+            return v
         if isinstance(v, (list, tuple)):
             return [self._latest(x) for x in v]
         if isinstance(v, dict):
             return {k: self._latest(x) for k, x in v.items()}
         return v
 
+    def _no_overlap(self, a: np.ndarray, who: str) -> None:
+        """A part of an array that an earlier call writes has no values yet."""
+        for out in self._outs.values():
+            if np.may_share_memory(a, out) and _overlap(a, out):
+                raise ValueError(
+                    f"{who} in this batch uses a part of an array that an earlier call writes, "
+                    "which is filled only when the batch has run: give the whole array, or make "
+                    "the call after the block"
+                )
+
     def __enter__(self) -> Batch:
+        if self._ctx._batch is not None:
+            raise RuntimeError("a batch is open already: one inside it would run before it")
+        self._ctx._batch = self
         return self
 
     def __exit__(self, kind: object, error: object, trace: object) -> None:
         self._open = False
+        self._ctx._batch = None
         if kind is None and self._entries:
             self._run()
 
@@ -153,9 +180,16 @@ class Batch:
             elif x["status"] == "error" and failed is None:
                 failed = x["error"]
         if failed is not None:
-            raise ServiceError(failed)
+            raise service_error(failed)
         for entry, out in self._outs.items():
             copy_out(self._results[int(entry[1:])].value, out)
+
+
+def _overlap(a: np.ndarray, b: np.ndarray) -> bool:
+    try:
+        return np.shares_memory(a, b, max_work=10_000)
+    except RuntimeError:  # numpy found it too hard to tell
+        return True
 
 
 def _key(a: np.ndarray) -> tuple[int, tuple[int, ...], tuple[int, ...]]:

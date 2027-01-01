@@ -220,16 +220,16 @@ std::string Wire::unit_at(const void* p) const {
 
 // ------------------------------------------------------------- requests
 
-json Request::encode(Wire& w, const std::function<json(const EntryRef*, const double*)>& earlier) const {
+json Request::encode(Wire& w, const Earlier& earlier) const {
     const auto one = [&](const Arg& a) -> json {
         if (a.pending_) {
-            json r = earlier ? earlier(&a.entry_, nullptr) : json(nullptr);
+            json r = earlier ? earlier(&a.entry_, nullptr, 0) : json(nullptr);
             if (r.is_null()) throw std::logic_error(method + ": a result of another batch, or of one that has ended; use its value()");
             return r;
         }
         if (a.raw_) {
             if (earlier)
-                if (json r = earlier(nullptr, a.data_); !r.is_null()) return r;
+                if (json r = earlier(nullptr, reinterpret_cast<const std::byte*>(a.data_), a.size_ * sizeof(double)); !r.is_null()) return r;
             std::string unit = w.unit_at(a.data_);
             Object v("Vector");
             v.set("values", Array(DType::f64, {a.size_}, unit.empty() ? "1" : std::move(unit),
@@ -237,6 +237,18 @@ json Request::encode(Wire& w, const std::function<json(const EntryRef*, const do
             return w.put(v);
         }
         if (a.object_) {
+            if (earlier) {
+                // An object over the memory of an earlier result is that result, when it
+                // is one array; a part of a larger one has no values yet.
+                for (const auto& [_, array] : a.object_->arrays_) {
+                    json r = earlier(nullptr, array.data(), array.nbytes());
+                    if (r.is_null()) continue;
+                    if (a.object_->arrays_.size() == 1) return r;
+                    throw std::logic_error(method + " in a batch uses a " + a.object_->type_ +
+                                           " over an array that an earlier call writes, which is filled only when the "
+                                           "batch has run: make the call after the batch");
+                }
+            }
             json r = w.put(*a.object_);
             return r.contains("ref") ? r["ref"] : r;
         }

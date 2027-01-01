@@ -69,9 +69,10 @@ develop.
 | | |
 |---|---|
 | `in.<port>()`, `in.<param>()` | the inputs. Read-only, and valid during the call only; `.copy()` gives one to keep |
+| `p.get<double>("k", 1.0)` | a param in `configure`, with its default. A value that does not fit the type, such as 2.5 for an `int` or -1 for a `std::size_t`, throws `schema.invalid` |
 | `out.<port>()` | memory to fill; `out.<port>(object)` takes an object that you made |
 | `ctx.core().<object>.<verb>(...)` | the kernel's [services](../reference/services.md) |
-| `ctx.batch(...)` | several services in one message |
+| `ctx.batch(...)` | several services in one message; its arrays are filled when it returns. A call of `ctx.core()` inside of it is an error |
 | `ctx.check_cancel()` | for long loops: throws when the user stops the run. Nothing else can stop a T2 module |
 | `throw fem::Error(fem::codes::linalg::singular, "...")` | what went wrong, with a [code](../reference/errors.md) |
 
@@ -92,6 +93,10 @@ axis 1, which has 2 entries". Other builds do not check.
 What a T1 or T2 module keeps in its members is gone when a run goes on from a checkpoint. Override
 `json checkpoint(fem::Ctx&)`, which returns what to keep, and `void restore(fem::Ctx&, const json&)`,
 which gets it back after `init`. The kernel cannot see the members, so it cannot warn of what is missing.
+
+`ctx.core().cache` and [cached services](manifest.md#service) are found again by the version of the module. After a
+change of the code, raise the version or run `fem cache clear`. With `--dev` the files of the module
+count as well.
 
 `in.dt()` and other times are plain numbers; `in.time_unit()` is their unit.
 

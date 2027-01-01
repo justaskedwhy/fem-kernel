@@ -52,7 +52,7 @@ impl Validate {
 /// Where a setting's value came from (D-104).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// A command-line flag.
+    /// The command line: a flag or `--set`.
     Flag,
     /// `~/.fem/config.toml`.
     Config,
@@ -243,6 +243,7 @@ fn merge(problem: &Path, raw: &str, table: &Table, set: &[String], d: &mut Diags
         origins: all.from,
         set: set.to_vec(),
         replaced: said,
+        overruled: vec![],
     };
     let mut merged = all.table;
     for o in set {
@@ -451,6 +452,17 @@ pub fn load(opts: &PlanOptions) -> Result<Problem, Diags> {
             Ok(x) => doc = x,
             Err(e) => {
                 d.error(codes::PLAN_PROBLEM, "fields", e.to_string());
+            }
+        }
+    }
+    // A direction by its letter is one by its number.
+    for bc in doc.bc.iter_mut().filter(|bc| bc.use_.is_none()) {
+        if let Some(c) = bc.params.get_mut("component") {
+            let n = c
+                .as_str()
+                .and_then(|c| ["x", "y", "z"].iter().position(|x| *x == c));
+            if let Some(n) = n {
+                *c = json!(n);
             }
         }
     }
@@ -907,23 +919,35 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
         }
     }
     let mut list = Vec::new();
+    let sources = d.sources.clone();
+    let set = |key: &str| sources.set(key).and_then(|_| get(doc, key));
     let in_file = |key: &str| get(&config, key).or_else(|| get(doc, key)).is_some();
     // The LLD's name for `runtime.chunk`.
-    let chunk_key = match in_file("runtime.deterministic_chunk") {
-        true => "runtime.deterministic_chunk",
-        false => "runtime.chunk",
-    };
-    // Machine settings: flag > config > problem > default; problem
-    // content: flag > problem > default (D-104).
-    let mut pick = |key: &str, flag: Option<Json>, machine: bool, default: Json| -> Json {
-        let (value, source) = if let Some(v) = flag {
-            (v, Source::Flag)
-        } else if let Some(v) = machine.then(|| get(&config, key)).flatten() {
-            (to_json(v), Source::Config)
-        } else if let Some(v) = get(doc, key) {
-            (to_json(v), Source::Problem)
-        } else {
-            (default, Source::Default)
+    const CHUNK: [&str; 2] = ["runtime.deterministic_chunk", "runtime.chunk"];
+    let named = CHUNK.iter().find(|k| set(k).is_some());
+    let named = named.or(CHUNK.iter().find(|k| in_file(k)));
+    let chunk_key = *named.unwrap_or(&CHUNK[1]);
+    let mut overruled = Vec::new();
+    // The command line wins, then as `who` says (D-104, D-168).
+    let mut pick = |key: &str, flag: Option<Json>, who: Who, default: Json| -> Json {
+        let at_home = get(&config, key).filter(|_| who != Who::Problem);
+        let here = get(doc, key);
+        let (value, source) = match (flag, set(key), at_home, here) {
+            (Some(v), ..) => (v, Source::Flag),
+            (_, Some(v), ..) => (to_json(v), Source::Flag),
+            (_, _, Some(_), Some(v)) if who == Who::Results => (to_json(v), Source::Problem),
+            (_, _, Some(v), here) => {
+                if let Some(o) = here.filter(|o| *o != v) {
+                    let home = opts.config.as_deref().unwrap_or(Path::new(""));
+                    let home = short(home);
+                    let file = display_name(&opts.problem);
+                    let file = sources.place_of(key).unwrap_or(file);
+                    overruled.push(format!("{key} = {v} from {home}, not {o} from {file}"));
+                }
+                (to_json(v), Source::Config)
+            }
+            (_, _, None, Some(v)) => (to_json(v), Source::Problem),
+            (_, _, None, None) => (default, Source::Default),
         };
         list.push(Setting {
             key: key.into(),
@@ -935,59 +959,65 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
     let threads = pick(
         "runtime.threads",
         opts.threads.map(|n| json!(n)),
-        true,
+        Who::Machine,
         json!("auto"),
     );
-    let io = pick("runtime.io_threads", None, true, json!(2));
+    let io = pick("runtime.io_threads", None, Who::Machine, json!(2));
     let det = pick(
         "runtime.deterministic",
         opts.deterministic.then_some(json!(true)),
-        true,
+        Who::Results,
         json!(false),
     );
-    let chunk = pick(chunk_key, None, true, Json::Null);
-    let affinity = pick("runtime.affinity", None, true, json!("off"));
-    let reserve = pick("runtime.module_reserve", None, true, json!(0));
-    let huge = pick("memory.huge_pages", None, true, json!("off"));
-    let huge_min = pick("memory.huge_pages_min", None, true, json!("32 MiB"));
+    let chunk = pick(chunk_key, None, Who::Machine, Json::Null);
+    let affinity = pick("runtime.affinity", None, Who::Machine, json!("off"));
+    let reserve = pick("runtime.module_reserve", None, Who::Machine, json!(0));
+    let huge = pick("memory.huge_pages", None, Who::Machine, json!("off"));
+    let huge_min = pick("memory.huge_pages_min", None, Who::Machine, json!("32 MiB"));
     let budget = pick(
         "memory.budget",
         opts.mem.map(|b| json!(b)),
-        true,
+        Who::Machine,
         json!("60%"),
     );
-    let search = pick("modules.search_path", None, true, json!([]));
-    let update = pick("modules.update", None, true, json!("locked"));
+    let search = pick("modules.search_path", None, Who::Results, json!([]));
+    let update = pick("modules.update", None, Who::Results, json!("locked"));
     let batch = pick(
         "runtime.batch_max_entries",
         None,
-        true,
+        Who::Machine,
         json!(fem_host::batch::DEFAULT_MAX_ENTRIES),
     );
     let dev = pick(
         "dev.enabled",
         opts.dev.then_some(json!(true)),
-        false,
+        Who::Problem,
         json!(false),
     );
-    let _ = pick("units.check", None, false, json!("error"));
+    let _ = pick("units.check", None, Who::Problem, json!("error"));
     let depth = pick(
         "runtime.max_service_depth",
         None,
-        true,
+        Who::Machine,
         json!(fem_host::host::DEFAULT_MAX_DEPTH),
     );
-    let renumber = pick("space.renumber", None, false, json!(true));
-    let topology = pick("mesh.topology", None, false, json!("declared"));
-    let on_numerical = pick("failure.on_numerical", None, false, json!("stop"));
+    let renumber = pick("space.renumber", None, Who::Problem, json!(true));
+    let topology = pick("mesh.topology", None, Who::Problem, json!("declared"));
+    let on_numerical = pick("failure.on_numerical", None, Who::Problem, json!("stop"));
     let validate = opts.validate.as_ref().map(|v| json!(v));
-    let validate = pick("diagnostics.validate", validate, false, json!("basic"));
+    let validate = pick(
+        "diagnostics.validate",
+        validate,
+        Who::Problem,
+        json!("basic"),
+    );
     let keep = pick(
         "diagnostics.keep_intermediates",
         opts.keep_intermediates.then_some(json!(true)),
-        false,
+        Who::Problem,
         json!(false),
     );
+    d.sources.overruled = overruled;
     let threads = match &threads {
         Json::String(s) if s == "auto" => None,
         v => v.as_u64().map(|n| n.max(1) as usize),
@@ -1028,7 +1058,8 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
         }
     };
     // Relative folders start at the file that names them.
-    let from_config = get(&config, "modules.search_path").is_some();
+    let of_home = |s: &Setting| s.key == "modules.search_path" && s.source == Source::Config;
+    let from_config = list.iter().any(of_home);
     let config_dir = opts.config.as_deref().and_then(Path::parent);
     let base = config_dir.filter(|_| from_config).unwrap_or(dir);
     let mut search_path = folders(&search, base);
@@ -1060,6 +1091,27 @@ fn settings(opts: &PlanOptions, doc: &Table, dir: &Path, d: &mut Diags) -> Setti
         topology_declared: topology != "on_demand",
         retry_smaller_dt: on_numerical == "retry_smaller_dt",
         search_path,
+    }
+}
+
+/// Who has the say in a setting that the command line leaves open.
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum Who {
+    /// `~/.fem/config.toml` before the problem file: threads, memory.
+    Machine,
+    /// The problem file before `~/.fem/config.toml`: what may change the
+    /// results, so that a problem runs alike on every machine (D-168).
+    Results,
+    /// Only the problem file.
+    Problem,
+}
+
+/// `~/.fem/config.toml` for a file in the home folder.
+fn short(p: &Path) -> String {
+    let home = fem_host::registry::home_dir();
+    match home.and_then(|h| p.strip_prefix(h).ok().map(Path::to_path_buf)) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => p.display().to_string(),
     }
 }
 

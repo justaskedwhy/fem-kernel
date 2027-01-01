@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use fem_plan::expect::{Expectations, Quantity, Vary};
+use fem_units::Unit;
 use serde_json::{Value, json};
 
 /// One result, for run.json and the console.
@@ -21,6 +22,8 @@ pub struct ExpectResult {
     pub error: f64,
     /// Largest `error` allowed.
     pub allowed: f64,
+    /// The unit of these, when they have one.
+    pub unit: Option<Unit>,
     /// In a study: which of its levels a single value is from.
     pub level: Option<String>,
 }
@@ -35,6 +38,7 @@ impl ExpectResult {
             expected,
             error,
             allowed,
+            unit: None,
             level: None,
         }
     }
@@ -51,6 +55,9 @@ impl ExpectResult {
                 v[k] = json!(x);
             }
         }
+        if let Some(u) = self.unit {
+            v["unit"] = json!(u.canonical());
+        }
         if let Some(l) = &self.level {
             v["level"] = json!(l);
         }
@@ -60,13 +67,15 @@ impl ExpectResult {
 
 impl std::fmt::Display for ExpectResult {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let unit = self.unit.map(|u| format!(" {}", u.readable()));
+        let unit = unit.unwrap_or_default();
         write!(
             f,
-            "{} {}: {} (expected {} within {:.2e}",
+            "{} {}: {}{unit} (expected {}{unit} within {:.2e}",
             if self.passed { "pass" } else { "FAIL" },
             self.name,
             number(self.value),
-            self.expected,
+            fem_schema::words::number(self.expected),
             self.allowed
         )?;
         match &self.level {
@@ -119,6 +128,7 @@ pub fn check(
             e.value,
             e.atol + e.rtol * e.value.abs(),
         );
+        r.unit = Some(e.unit).filter(|u| *u != Unit::ONE);
         r.level = expect.study.as_ref().map(|s| {
             let n = levels.len();
             match s.vary {
@@ -198,6 +208,7 @@ mod tests {
                 quantity: Quantity::Max("u".into(), fem_plan::expect::Part::Value),
                 at: None,
                 value: 1.0,
+                unit: Unit::ONE,
                 rtol: 1.0,
                 atol: 1.0,
             }],

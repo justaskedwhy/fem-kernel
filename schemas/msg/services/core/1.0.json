@@ -158,7 +158,7 @@
     },
     "core.constraints.apply": {
       "version": "1.0",
-      "summary": "Write constraint values at t into a vector, or zeros (homogeneous) for a Newton increment",
+      "summary": "x with the constraint values at t in it, or zeros (homogeneous) for a Newton increment: a new vector. x itself never changes, unless it is given as out too",
       "params": "#/$defs/ConstraintsApplyParams",
       "result": "#/$defs/Ref",
       "returns": "Vector",
@@ -238,10 +238,10 @@
     },
     "core.cache.put": {
       "version": "1.0",
-      "summary": "Store data under hash(module id, version, key inputs); never evicted automatically",
+      "summary": "Store data under hash(module id, version, key inputs), with --dev also its files; never evicted automatically. Says whether it was stored: an entry that is there already stays, so after a change of the code raise the version of the module or run `fem cache clear`",
       "params": "#/$defs/CachePutParams",
-      "result": "#/$defs/None",
-      "returns": null,
+      "result": "#/$defs/CachePutResult",
+      "returns": "Scalar",
       "from": "D-039"
     },
     "core.cache.get": {
@@ -1374,6 +1374,19 @@
       "additionalProperties": false,
       "required": [
         "handle"
+      ]
+    },
+    "CachePutResult": {
+      "type": "object",
+      "properties": {
+        "stored": {
+          "type": "boolean",
+          "description": "False: there was an entry under this key, which is kept"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "stored"
       ]
     },
     "CachePutParams": {

@@ -138,6 +138,9 @@ that of the end of the step here.
 `accept` says how much time the step covered, `dt_taken`, because a step may be shorter than `call.dt`, for example to end on an output
 time. It is more than zero and at most `call.dt`. `dt_next` is what the next call gets as `dt`.
 
+`stop("steady")` ends the run at the state that the step began with. `stop("steady", keep_step=True)` ends it at the new state, which
+the step has to fill as for `accept`; in C++ it is enough to fill it.
+
 A scheme that solves for the new state itself forgets the prescribed values: the matrices do not have their columns, so
 `A u_new = b` is wrong next to a boundary with a value other than zero.
 

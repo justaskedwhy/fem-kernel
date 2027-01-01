@@ -95,20 +95,21 @@ fem run problem.toml --dev --module-dir <folder that holds the module's folder> 
 | | |
 |---|---|
 | `call.inputs.<port>` | the input: an array (`Vector`, `Solution`), or an object of `fem_sdk.pxf` such as `Mesh` and `CsrMatrix`. Read-only |
-| `call.out.<port>` | the output array to fill, in kernel memory. Returning a value works too, and is copied once |
+| `call.out.<port>` | the output array to fill, in kernel memory. It starts as NaN, so an entry that was left out is found. Returning a value works too, and is copied once |
 | `call.<param>` | what the operation is called with: `call.t`, `call.dt`; `call.params` are the module's own params |
-| `ctx.state` | a dict that lasts from call to call |
+| `ctx.state` | a dict that lasts from call to call; not with [T0](#files-instead-of-shared-memory) |
 | `ctx.core.<object>.<verb>` | the kernel's services, such as `ctx.core.linalg.solve(a, b)`. The manifest lists those the module uses in `[requires.services]` |
-| `ctx.batch()` | several services in one message: `with ctx.batch() as b: b.core...`. A result can be the input of the next call |
+| `ctx.batch()` | several services in one message: `with ctx.batch() as b: b.core...`. A result can be the input of the next call; read it after the block, which is when everything is computed |
 | `ctx.alloc(shape, dtype, units)` | memory shared with the kernel |
 | `ctx.log`, `ctx.progress(0.4)` | what the user sees |
-| `ctx.check_cancel()` | call it in long loops; it raises when the user stops the run |
+| `ctx.check_cancel()` | call it in long loops; it raises `Cancelled`, which `except Exception` does not catch, when the user stops the run |
 
 Inputs are valid during the call only. To keep one, copy it: `np.array(x)`.
 
 Raise `FemError(code, message)` for anything that goes wrong. `fem_sdk.codes`
 has the standard codes; a code of your own starts with your module's id and
-names its category.
+names its category. A service of the kernel that could not compute, such as a solve that does
+not converge, raises `NumericalError`, a `FemError` too: catch that one to try a smaller step.
 
 ## Time integrators
 
@@ -124,6 +125,8 @@ def step(ctx, call):
 ```
 
 `dt_taken` is the size the step had, `call.dt` or less, and `dt_next` the one to try next.
+`stop("steady")` ends the run at the state that the step began with, and
+`stop("steady", keep_step=True)` at the new one, which the step has to fill as for `accept`.
 
 `fem_sdk.helpers` has step-size controllers, error norms and a retry loop.
 `examples/backward_euler` is an adaptive integrator with all of it, `examples/newmark` one of

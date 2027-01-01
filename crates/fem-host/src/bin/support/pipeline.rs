@@ -461,13 +461,11 @@ fn by_entity(el: &dyn Element) -> Vec<usize> {
 fn nodal_spec(a: &Allocator, c: &Call<'_>) -> Res<PxfObject> {
     let el = nodal(c)?;
     let dim = el.refcell().dim as usize;
-    let own = |d: usize| el.entity_dofs(d as u8, 0).len();
-    let shared = |d: usize| if d < dim { own(d) } else { 0 };
-    let per = [shared(0), shared(1), shared(2), own(dim)];
+    let per = el.spec().dofs_per_entity;
     let meta = json!({
         "family": "P", "order": c.params["order"], "cell_type": c.params["cell_type"],
         "value_shape": [], "continuity": "H1", "mapping": "identity",
-        "dofs_per_entity": {"vertex": per[0], "edge": per[1], "face": per[2], "cell": per[3]},
+        "dofs_per_entity": el.spec().to_json()["dofs_per_entity"],
     });
     let mut o = Make::new::<types::ElementSpec>(a, meta);
     if c.module == "test.nodal_silent" {

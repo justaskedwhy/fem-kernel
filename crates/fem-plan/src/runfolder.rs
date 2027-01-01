@@ -10,7 +10,7 @@
 //!   log.jsonl      structured log (fem-cli installs the subscriber)
 //!   results.h5     the outputs, one group per output time
 //!   report.json    timings, memory peaks, warnings, module list
-//!   calls/         T0 exchange folders
+//!   modules/       messages of each module, T0 exchange folders
 //!   spill/         spilled objects (kernel binary files, D-066)
 //!   checkpoints/   between-step checkpoints (D-099)
 //! ```
@@ -106,7 +106,7 @@ impl RunFolder {
             let root = runs.join(&id);
             match std::fs::create_dir(&root) {
                 Ok(()) => {
-                    for sub in ["calls", "spill", "checkpoints"] {
+                    for sub in ["spill", "checkpoints"] {
                         std::fs::create_dir_all(root.join(sub)).map_err(|e| io(&root, e))?;
                     }
                     return Ok(RunFolder { root, id });

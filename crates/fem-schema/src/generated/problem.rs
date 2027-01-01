@@ -1818,7 +1818,7 @@ pub struct Output {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub compression: ::std::option::Option<i64>,
-    #[doc = "Fields to write; without it all"]
+    #[doc = "Fields that the [[writer]] modules get, such as files for ParaView; without it all. results.h5 always has every field"]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub fields: ::std::vec::Vec<::std::string::String>,
     #[doc = "Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes (D-017)"]

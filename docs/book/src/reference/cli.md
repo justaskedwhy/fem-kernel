@@ -14,7 +14,7 @@ plans and runs a problem file, and checks its `[expect]`.
 
 | Option | |
 |---|---|
-| `--out <NAME>` | name of the run folder under `runs/`; a time stamp otherwise |
+| `--out <NAME>` | name of the run folder under `runs/`, without `runs/` in front; a time stamp otherwise |
 | `--set <KEY=VALUE>` | changes one value of the file; may be given more than once. The value is written as in the file: `--set time.dt0="1 s"`, `--set 'mesher.params={cells=4}'`. It cannot reach one entry of a list of tables, such as the second `[[bc]]`, only replace the whole list: `--set 'writer=[{use="fem.ref.vtkhdf@^1"}]'` |
 | `--resume [<RUN>]` | goes on from the last checkpoint of an earlier run, in a new run folder; [what may change](../problem/time.md#stopping-and-going-on) |
 | `--mem <MEM>` | [memory budget](memory.md) of the whole run: `32G`, `512M` or bytes |
@@ -23,11 +23,11 @@ plans and runs a problem file, and checks its `[expect]`.
 | `--dev` | for modules that you are writing: see [While you write a module](../writing/testing.md#while-you-write-a-module) |
 | `--validate <LEVEL>` | what the run checks of its own results: `off`, `basic` (the default) or `strict`; see [When a run fails](diagnosis.md) |
 | `--keep-intermediates` | writes the inputs and outputs of every module call to `objects/`, for `fem replay` |
-| `--deny-warnings` | warnings of the plan are errors |
+| `--deny-warnings` | warnings of the plan are errors, and a run that warned ends with exit code 5 after it wrote its results |
 | `--expanded` | prints the problem with the tables of its `include` files and the changes of `--set`, and says where each is from; nothing is checked |
 | `--all` | shows every error of the problem file, not just the first 20 |
 | `--module-dir <DIR>` | searches this folder for modules first, before `modules/` of the project: with the same id, the one here runs, and a line says so. A relative one counts from the current folder |
-| `--project <DIR>` | the folder with `runs/`, `modules/` and `modules.lock`; the one of the problem file otherwise |
+| `--project <DIR>` | the folder with `runs/`, `modules/` and `modules.lock`, which must exist; the one of the problem file otherwise |
 
 At the end it prints the checks of `[expect]`, the values of the postprocessors, the solvers
 used and how many errors and warnings there were. The last line names the run folder, for
@@ -251,7 +251,7 @@ and what modules put there are kept from run to run. All of it is made again whe
 | `fem modules show <ID>` | what a module does: its geometry keys and params with types and defaults, an example, its ports and its own errors |
 | `fem modules add <PATH>` | copies a folder or `git+https://host/repo@tag` to `modules/`, builds it with CMake when it is C++ source, tests it and pins it |
 | `fem modules info <ID>` | where a module is from, whether it may run and why not, its services and its own errors |
-| `fem modules update [<ID>]...` | takes the newest versions: the newest tag in git, or the newest one installed; tests and pins them. `--dry-run` only says what would change, `--to <VERSION>` takes this one |
+| `fem modules update [<ID>]...` | takes the newest versions: the newest tag in git, or the newest one installed; tests and pins them. `--dry-run` only says what would change. `--allow <LEVEL>` says how far a version may move: `patch`, `minor` (the default) or `major`. When a newer one is held back, the command names the smallest level that takes it |
 | `fem modules attest <MODULE>` | signs the result of the last `fem conform` with the key in the file `--key`, or a `--new-key` made there, for `--signer`; see [Publishing a module](../writing/publishing.md#a-signed-test-result) |
 | `fem modules lock` | pins what is installed |
 | `fem modules verify` | compares the modules of the project with the lock and ends with a line such as "4 match, 1 not pinned: mylab.my_solver@1.0.0". Exit code 1 when one differs or is not pinned, and when there is no lock or no such project. The kernel's own modules are left out; files that `fem modules add` built are listed as "built here, not pinned" |
@@ -290,11 +290,13 @@ has one.
 | Code | |
 |---|---|
 | 0 | everything worked |
-| 1 | the problem file or its plan has errors; nothing ran |
+| 1 | the problem file, its plan or its mesh has errors, or the run cannot go on from the checkpoint; nothing was computed |
 | 2 | the kernel failed. When it says "this is a bug in fem, not in your file", please report it with the files it names |
 | 3 | a module failed, or did not pass its tests |
 | 4 | the [memory budget](memory.md) is too small, or the run reached it |
-| 5 | the run finished, and `[expect]` found a wrong answer; or a replayed call gave another result |
+| 5 | the run finished, and `[expect]` found a wrong answer or `--deny-warnings` a warning; or a replayed call gave another result |
+| 6 | a linear, eigenvalue or nonlinear solver did not converge |
+| 64 | the command was written wrongly: an unknown option, or a missing argument |
 | 130 | stopped with Ctrl-C |
 
 Ctrl-C finishes the running step, writes a checkpoint and stops, and prints the command that goes on from it. A second one ends the running

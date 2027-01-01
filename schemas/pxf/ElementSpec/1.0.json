@@ -60,15 +60,38 @@
           "minimum": 0
         },
         "face": {
-          "type": "integer",
-          "minimum": 0
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "tri",
+                "quad"
+              ],
+              "properties": {
+                "tri": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "quad": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          ],
+          "description": "One number for every face, or { tri, quad } where a wedge or a pyramid has more dofs on its quadrilateral faces than on its triangles"
         },
         "cell": {
           "type": "integer",
           "minimum": 0
         }
       },
-      "description": "How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0"
+      "description": "How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0. On a wedge or a pyramid face may be { tri = 0, quad = 1 }"
     },
     "continuity": {
       "enum": [

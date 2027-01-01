@@ -63,6 +63,8 @@ struct ExpectResult {
     std::optional<std::string> level{};
     std::string name{};
     bool passed{};
+    /// The unit of value, expected and error, when they have one
+    std::optional<std::string> unit{};
     std::optional<double> value{};
 
     /// Reads and checks it; throws `schema.invalid`.
@@ -241,7 +243,7 @@ struct RunRecord {
     std::optional<std::vector<Setting>> settings{};
     /// RFC 3339 UTC
     std::optional<std::string> started{};
-    /// Maps onto the exit codes 0, 1, 2, 3, 4, 130 and 5 (D-092)
+    /// Maps onto the exit codes 0, 1, 2, 3, 4, 130, 5 and 6: expect_failed and warnings_denied are both 5 (D-092)
     std::string status{};
     /// Committed time steps
     std::optional<std::int64_t> steps{};

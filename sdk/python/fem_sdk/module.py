@@ -380,7 +380,7 @@ class Session:
         ports = {p.name: p for p in op.outputs}
         given: dict[str, Any] = dict(call.out._values)
         if isinstance(value, StepResult):
-            given["result"] = value.to_json()
+            given["result"] = value
         elif isinstance(value, Mapping) and not _is_one(value, op):
             for name, v in value.items():
                 given[call.out._name(name)] = v
@@ -394,6 +394,8 @@ class Session:
                 )
             given[objects[0].name] = value
         step = given.get("result") if "result" in ports else None
+        ours = isinstance(step, StepResult)
+        keep = step.keep_step if isinstance(step, StepResult) else True
         if isinstance(step, StepResult):
             step = step.to_json()
         status = step.get("status") if isinstance(step, Mapping) else None
@@ -402,9 +404,21 @@ class Session:
         elif (
             isinstance(step, Mapping)
             and status == "stop"
-            and not any(k.startswith("state_new") for k in given)
+            and not (keep and any(k.startswith("state_new") for k in given))
         ):
-            # Stopping without a new state ends the run at the present one.
+            if keep and ours:
+                raise FemError(
+                    codes.step.bad_status,
+                    "stop(keep_step=True) ends the run at the new state, but none was given",
+                )
+            if not keep and isinstance(value, Mapping) and _names_state(value):
+                raise FemError(
+                    codes.step.bad_status,
+                    "the step returned a new state with stop(), which ends the run at the "
+                    "state the step began with: write stop(keep_step=True) to keep the new one, "
+                    "or leave it out",
+                )
+            # The run ends at the present state, whatever was begun of a new one.
             step = {"dt_taken": 0.0, **step}
             given = {"result": step, "state_new": call.inputs.state}
 
@@ -469,6 +483,10 @@ class Session:
         return {"ref": o.ref} if o.ref is not None else wire.put(o)
 
 
+def _names_state(value: Mapping[str, Any]) -> bool:
+    return any(k.startswith("state_new") or k in ("u_new", "v_new", "a_new") for k in value)
+
+
 def _is_one(value: Mapping[str, Any], op: Operation) -> bool:
     """A dict that is the single output itself, such as ``{"points": ..., ...}``."""
     names = {p.name for p in op.outputs}
@@ -509,11 +527,20 @@ def reject(dt_next: float, reason: str | None = None) -> StepResult:
     return _step("rejected", dt_next=dt_next, reason=reason)
 
 
-def stop(reason: str | None = None, *, dt_taken: float | None = None) -> StepResult:
-    """End the run here, as wanted (a steady state, an event). With a new state,
-    ``dt_taken`` is the size its step had, when that is not ``call.dt``. Without one
-    the run ends at the state that the step began with."""
-    return _step("stop", reason=reason, dt_taken=dt_taken)
+def stop(
+    reason: str | None = None, *, keep_step: bool = False, dt_taken: float | None = None
+) -> StepResult:
+    """End the run here, as wanted (a steady state, an event), at the state that the
+    step began with. ``keep_step=True``: at the new state, as after ``accept``;
+    ``dt_taken`` is then the size its step had, when that is not ``call.dt``."""
+    if dt_taken is not None and not keep_step:
+        raise FemError(
+            codes.step.bad_status,
+            "stop(dt_taken=...) goes with keep_step=True: without it the step is dropped",
+        )
+    step = _step("stop", reason=reason, dt_taken=dt_taken)
+    step._keep_step = keep_step
+    return step
 
 
 def _step(status: Any, reason: str | None = None, **numbers: float | None) -> StepResult:

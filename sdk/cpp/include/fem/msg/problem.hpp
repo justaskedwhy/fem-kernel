@@ -305,7 +305,7 @@ struct OutputTimes2 {
 struct Output {
     /// Compress large arrays in results.h5 (gzip): 0 not at all, 1 fast, 9 small
     std::optional<std::int64_t> compression{};
-    /// Fields to write; without it all
+    /// Fields that the [[writer]] modules get, such as files for ParaView; without it all. results.h5 always has every field
     std::optional<std::vector<std::string>> fields{};
     /// Order of the nodes in a cell, in the files: vtk, gmsh, pxf-1 or one of [mesh] node_orderings; without it the one the writer takes (D-017)
     std::optional<std::string> node_ordering{};

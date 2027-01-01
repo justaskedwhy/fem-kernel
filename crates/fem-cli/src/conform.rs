@@ -45,7 +45,7 @@ pub struct ConformArgs {
     #[arg(long)]
     list: bool,
     #[command(flatten)]
-    scope: ScopeArgs,
+    pub scope: ScopeArgs,
     /// Runs the tests of a job file: how `fem conform` starts itself.
     #[arg(long, hide = true, value_name = "FILE")]
     worker: Option<PathBuf>,
@@ -66,7 +66,7 @@ pub struct TestArgs {
     #[arg(long, value_enum, default_value_t = LevelArg::Basic)]
     level: LevelArg,
     #[command(flatten)]
-    scope: ScopeArgs,
+    pub scope: ScopeArgs,
 }
 
 #[derive(Args, Debug)]
@@ -84,7 +84,7 @@ pub struct BenchArgs {
     #[arg(long, default_value_t = 3)]
     repeat: u32,
     #[command(flatten)]
-    scope: ScopeArgs,
+    pub scope: ScopeArgs,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]

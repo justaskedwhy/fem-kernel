@@ -53,13 +53,14 @@ json CallRecord::to_json() const {
 }
 
 ExpectResult ExpectResult::parse(const json& j, const std::string& at) {
-    const Fields f(j, at, {"error", "expected", "level", "name", "passed", "value"}, true);
+    const Fields f(j, at, {"error", "expected", "level", "name", "passed", "unit", "value"}, true);
     ExpectResult o;
     f.maybe("error", o.error, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     f.maybe("expected", o.expected, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     f.maybe("level", o.level, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("name", o.name, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.need("passed", o.passed, [](const json& j, const std::string& at) { return get_bool(j, at); });
+    f.maybe("unit", o.unit, [](const json& j, const std::string& at) { return get_text(j, at); });
     f.maybe("value", o.value, [](const json& j, const std::string& at) { return get_number(j, at, {}, {}); });
     return o;
 }
@@ -71,6 +72,7 @@ json ExpectResult::to_json() const {
     put(o, "level", level);
     put(o, "name", name);
     put(o, "passed", passed);
+    put(o, "unit", unit);
     put(o, "value", value);
     return o;
 }
@@ -300,7 +302,7 @@ RunRecord RunRecord::parse(const json& j, const std::string& at) {
     f.need("run_version", o.run_version, [](const json& j, const std::string& at) { return get_int(j, at, 1, {}); });
     f.maybe("settings", o.settings, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Setting::parse(j, at); }); });
     f.maybe("started", o.started, [](const json& j, const std::string& at) { return get_text(j, at); });
-    f.need("status", o.status, [](const json& j, const std::string& at) { return get_choice(j, at, {"planned", "running", "ok", "plan_failed", "kernel_failed", "module_failed", "out_of_memory", "interrupted", "expect_failed"}); });
+    f.need("status", o.status, [](const json& j, const std::string& at) { return get_choice(j, at, {"planned", "running", "ok", "plan_failed", "kernel_failed", "module_failed", "out_of_memory", "interrupted", "expect_failed", "warnings_denied", "not_converged"}); });
     f.maybe("steps", o.steps, [](const json& j, const std::string& at) { return get_int(j, at, 0, {}); });
     f.maybe("warnings", o.warnings, [](const json& j, const std::string& at) { return get_list(j, at, {}, {}, [](const json& j, const std::string& at) { return Note::parse(j, at); }); });
     return o;

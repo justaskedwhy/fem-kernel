@@ -17,6 +17,7 @@ use fem_schema::generated::problem::{
     EquationsWeakForm, Field, FieldComponents, FieldComponentsString, FieldKind, ProblemFile,
     ProblemFileCoefficientsValue, SpaceComponents, SpaceComponentsString,
 };
+use fem_schema::words::counted;
 use fem_schema::{closest, suggest};
 use fem_units::Unit;
 use serde_json::{Value as Json, json};
@@ -528,7 +529,10 @@ fn field_def(name: &str, f: &Field, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> F
         FieldComponents::String(_) => 1,
     });
     if let Some((a, b)) = from_field.zip(from_space).filter(|(a, b)| a != b) {
-        let m = format!("{name} has {a} components here and {b} in its space");
+        let m = format!(
+            "{name} has {} here and {b} in its space",
+            counted(a, "component")
+        );
         d.error(codes::PLAN_BAD_VALUE, &format!("{p}.components"), m)
             .help = Some("leave one of the two out".into());
     }
@@ -567,7 +571,7 @@ fn field_def(name: &str, f: &Field, ucx: &UnitCtx, gdim: u8, d: &mut Diags) -> F
             match ucx.unit(u).and_then(|given| Ok((given, ucx.own_unit(u)?))) {
                 Ok((given, own)) => {
                     if given != own {
-                        let own = own.canonical();
+                        let own = own.readable();
                         let m = format!(
                             "the results have {name} in {own}, the unit of this problem, not in {u}"
                         );
@@ -1217,8 +1221,8 @@ impl Reader<'_> {
         let odd = |f: &&FieldDef| (2..=3).contains(&f.ncomp) && f.ncomp != n;
         let f = self.fields.iter().find(odd)?;
         Some(format!(
-            "the mesh is in {n}D and {name} has {} components; for a displacement or a velocity write components = {n} in [fields.{name}] space",
-            f.ncomp,
+            "the mesh is in {n}D and {name} has {}; for a displacement or a velocity write components = {n} in [fields.{name}] space",
+            counted(f.ncomp, "component"),
             name = f.name
         ))
     }

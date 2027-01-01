@@ -6,7 +6,8 @@
 //!
 //! Exit codes (D-092, L-54): 0 success, 1 plan errors (nothing ran), 2 the
 //! kernel failed, 3 a module failed or crashed, 4 out of the memory
-//! budget, 5 an `[expect]` check did not hold, 130 interrupted.
+//! budget, 5 an `[expect]` check did not hold or --deny-warnings had one, 6
+//! a method did not converge, 64 wrong usage, 130 interrupted.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -243,7 +244,7 @@ struct PlanArgs {
     /// The problem file.
     problem: PathBuf,
     /// Name of the run folder under runs/ (default: a time stamp).
-    #[arg(long)]
+    #[arg(long, value_parser = plain_name)]
     out: Option<String>,
     /// Memory budget, e.g. 32G, 512M or a byte count (default 60% of RAM).
     #[arg(long, value_parser = parse_size)]
@@ -264,7 +265,8 @@ struct PlanArgs {
     /// Extra folder to search for modules first.
     #[arg(long = "module-dir", value_name = "DIR")]
     module_dir: Vec<PathBuf>,
-    /// Plan warnings fail the plan.
+    /// A warning is a failure: one of the plan before anything runs, one of
+    /// the run at its end, when the results are written.
     #[arg(long)]
     deny_warnings: bool,
     /// Show every error of the problem file, not just the first 20.
@@ -420,7 +422,7 @@ Examples:
         ids: Vec<String>,
         /// How far the version may move.
         #[arg(long, value_enum, default_value_t = UpdateLevel::Minor)]
-        to: UpdateLevel,
+        allow: UpdateLevel,
         /// Say what there is and change nothing.
         #[arg(long)]
         dry_run: bool,
@@ -614,6 +616,22 @@ struct SchemaArgs {
     /// Extra folder to search for modules first.
     #[arg(long = "module-dir", value_name = "DIR", requires = "project")]
     module_dir: Vec<PathBuf>,
+}
+
+/// The name of a run folder: it is made in runs/ and nowhere else.
+fn plain_name(s: &str) -> Result<String, String> {
+    let last = s.trim_end_matches('/').rsplit(['/', '\\']).next();
+    let last = last.unwrap_or_default();
+    if s == last && !["", ".", ".."].contains(&s) {
+        return Ok(s.into());
+    }
+    let runs = s.trim_start_matches("./").strip_prefix("runs/");
+    Err(
+        match runs.is_some_and(|r| r.trim_end_matches('/') == last) && !last.is_empty() {
+            true => format!("write --out {last}, without runs/"),
+            false => "give a plain name, such as --out fine: the folder is made in runs/".into(),
+        },
+    )
 }
 
 /// `32G`, `512M`, `64K`, `1T` (powers of 1024) or plain bytes.
@@ -1154,10 +1172,10 @@ fn modules(con: &Console, cmd: &ModulesCmd) -> i32 {
         }
         ModulesCmd::Update {
             ids,
-            to,
+            allow,
             dry_run,
             scope: s,
-        } => update(con, s, ids, *to, *dry_run),
+        } => update(con, s, ids, *allow, *dry_run),
         ModulesCmd::Info { id, scope: s } => match con.json {
             true => print_json(con, tools::info_json(&scope(s), id)),
             false => print_text(con, tools::info_text(&scope(s), id)),
@@ -1215,8 +1233,8 @@ fn verified(con: &Console, v: &tools::Verified) -> i32 {
 }
 
 /// `fem modules update`; the worst exit code of the tests.
-fn update(con: &Console, s: &ScopeArgs, ids: &[String], to: UpdateLevel, dry: bool) -> i32 {
-    let level = match to {
+fn update(con: &Console, s: &ScopeArgs, ids: &[String], allow: UpdateLevel, dry: bool) -> i32 {
+    let level = match allow {
         UpdateLevel::Patch => fem_host::UpdatePolicy::Patch,
         UpdateLevel::Minor => fem_host::UpdatePolicy::Minor,
         UpdateLevel::Major => fem_host::UpdatePolicy::Major,
@@ -1230,16 +1248,17 @@ fn update(con: &Console, s: &ScopeArgs, ids: &[String], to: UpdateLevel, dry: bo
         if con.json {
             println!(
                 "{}",
-                json!({"module": u.id, "from": u.from, "to": u.to, "held_back": u.held_back, "dry_run": dry})
+                json!({"module": u.id, "from": u.from, "to": u.to, "held_back": u.held_back, "needs": u.needs, "dry_run": dry})
             );
         } else {
             let what = match (&u.to, dry) {
                 (Some(v), true) => format!("{} -> {v} is there", u.from),
                 (Some(v), false) => format!("{} -> {v}", u.from),
+                (None, _) if u.held_back.is_some() => format!("{} is the newest allowed", u.from),
                 (None, _) => format!("{} is up to date", u.from),
             };
-            let more = u.held_back.as_ref();
-            let more = more.map(|v| format!(" ({v} needs --to major)"));
+            let more = u.held_back.as_ref().zip(u.needs);
+            let more = more.map(|(v, level)| format!(" ({v} needs --allow {level})"));
             println!("{} {what}{}", u.id, more.unwrap_or_default());
         }
         if let (Some(v), false) = (&u.to, dry) {
@@ -1510,10 +1529,59 @@ fn schema(con: &Console, a: &SchemaArgs) -> i32 {
     }
 }
 
+/// The exit code of a command line that cannot be read (EX_USAGE).
+const USAGE: i32 = 64;
+
+/// The project folder a command was given or takes.
+fn project_of(cmd: &Command) -> Option<&Path> {
+    use ModulesCmd as M;
+    let scope = match cmd {
+        Command::Run(a) => return a.plan.project.as_deref(),
+        Command::Check(a) => return a.plan.project.as_deref(),
+        Command::Replay(a) => return a.project.as_deref(),
+        Command::Schema(a) => return a.project.as_ref()?.as_deref(),
+        Command::Cache(CacheCmd::Clear { project }) => return Some(project),
+        Command::Modules(m) => match m {
+            M::Verify(scope)
+            | M::List { scope, .. }
+            | M::Show { scope, .. }
+            | M::Trust { scope, .. }
+            | M::Build { scope, .. }
+            | M::Lock { scope, .. }
+            | M::Add { scope, .. }
+            | M::Update { scope, .. }
+            | M::Info { scope, .. }
+            | M::Attest { scope, .. } => scope,
+            M::Diff { .. } => return None,
+        },
+        Command::Conform(a) => &a.scope,
+        Command::Test(a) => &a.scope,
+        Command::Bench(a) => &a.scope,
+        Command::Explain(a) => &a.scope,
+        Command::Services { scope, .. } | Command::Keys { scope, .. } => scope,
+        Command::Doctor(scope) => scope,
+        Command::New(_)
+        | Command::View(_)
+        | Command::Report(_)
+        | Command::Diagnose(_)
+        | Command::Version => return None,
+    };
+    Some(&scope.project)
+}
+
 #[allow(clippy::result_large_err)] // the usual error object, once per command
 fn main() {
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|e| {
+        let _ = e.print();
+        // --help and --version come this way too.
+        quit(if e.exit_code() == 0 { 0 } else { USAGE })
+    });
     let con = Console::new(&cli.common);
+    if let Some(p) = project_of(&cli.cmd).filter(|p| !p.is_dir()) {
+        let m = format!("there is no project folder {}", p.display());
+        let e = ErrorObject::new(fem_ids::codes::PLAN_FILE, m);
+        quit(fail(&con, &[e.with_hint("check the path after --project")]));
+    }
     if matches!(cli.cmd, Command::Run(_) | Command::Check(_)) {
         // They catch what goes wrong in the kernel and say it themselves.
         fem_exec::quiet_panics();

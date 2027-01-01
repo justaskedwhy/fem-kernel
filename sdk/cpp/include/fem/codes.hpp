@@ -518,6 +518,8 @@ inline constexpr Code output_dt_mismatch{"plan.output_dt_mismatch"};
 inline constexpr Code state_kept{"plan.state_kept"};
 /// A module's manifest says nothing of the params it was given
 inline constexpr Code unchecked_params{"plan.unchecked_params"};
+/// A table or key that does nothing in this kind of problem
+inline constexpr Code unused_table{"plan.unused_table"};
 }  // namespace plan
 
 namespace registry {

@@ -278,7 +278,7 @@ What an element module returns from `describe`.
 | `highest_degree` | whole number | | The degree of the highest polynomial in the element, when it is above order: 3 for linear functions with a cubic bubble. The kernel chooses the quadrature by it; without it, by order |
 | `cell_type` (required) | text | | line, tri, quad, tet, hex, wedge, pyramid |
 | `value_shape` (required) | list of whole number | | [] for a scalar element, [2] for one whose functions are vectors in 2D |
-| `dofs_per_entity` (required) | `{ cell, edge, face, vertex }` | | How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0 |
+| `dofs_per_entity` (required) | `{ cell, edge, face, vertex }` | | How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0. On a wedge or a pyramid face may be { tri = 0, quad = 1 } |
 | `continuity` (required) | `"H1"`, `"Hcurl"`, `"Hdiv"`, `"L2"` | | What neighbours share. H1: the values. L2: nothing |
 | `mapping` | `"identity"`, `"covariant_piola"`, `"contravariant_piola"`, `"double_covariant_piola"`, `"double_contravariant_piola"` | `"identity"` | How the functions go from the reference cell to the real one. identity: the values stay |
 

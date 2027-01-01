@@ -9,6 +9,7 @@ use crate::sched::Work;
 use crate::system::{FieldSpace, Operators};
 use fem_mesh::CellBlock;
 use fem_plan::resolve::SpanUse;
+use fem_schema::words::number;
 
 fn blame(s: &SpanUse, code: fem_ids::ErrorCode, m: String) -> ErrorObject {
     ErrorObject::new(code, m)
@@ -132,7 +133,8 @@ impl Run {
                 for (t, v) in before.chain([(t, u)]) {
                     if v.len() != to.len() || v.iter().any(|x| !x.is_finite()) {
                         let m = format!(
-                            "the state at t = {t} must be {} finite values, field after field",
+                            "the state at t = {} must be {} finite values, field after field",
+                            number(t),
                             to.len()
                         );
                         return Err(blame(&s, codes::HOST_PORT_TYPE, m));

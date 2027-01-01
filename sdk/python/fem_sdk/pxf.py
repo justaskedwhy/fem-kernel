@@ -164,8 +164,12 @@ class _ArrayLike(PxfObject, NDArrayOperatorsMixin):
         arrays = values if isinstance(values, Mapping) else {self.MAIN: values}
         super().__init__(arrays, meta, units)
 
+    @property
+    def _main(self) -> np.ndarray:
+        return self.arrays[self.MAIN]
+
     def __array__(self, dtype: Any = None, copy: bool | None = None) -> np.ndarray:
-        a = self.arrays[self.MAIN]
+        a = self._main
         if dtype is not None and np.dtype(dtype) != a.dtype:
             return a.astype(dtype)
         return a.copy() if copy else a
@@ -176,33 +180,32 @@ class _ArrayLike(PxfObject, NDArrayOperatorsMixin):
         return getattr(ufunc, method)(*(plain(x) for x in inputs), **kwargs)
 
     def __getitem__(self, key: Any) -> Any:
-        a = self.arrays
-        return a[key] if isinstance(key, str) else a[self.MAIN][key]
+        return self.arrays[key] if isinstance(key, str) else self._main[key]
 
     def __len__(self) -> int:
-        return len(self.arrays[self.MAIN])
+        return len(self._main)
 
     def __iter__(self) -> Iterator[Any]:
-        return iter(self.arrays[self.MAIN])
+        return iter(self._main)
 
     @property
     def shape(self) -> tuple[int, ...]:
-        return self.arrays[self.MAIN].shape
+        return self._main.shape
 
     @property
     def size(self) -> int:
-        return self.arrays[self.MAIN].size
+        return self._main.size
 
     def copy(self) -> np.ndarray:
         """The values as a numpy array of the module's own."""
-        return self.arrays[self.MAIN].copy()
+        return self._main.copy()
 
     # __eq__ of the mixin compares element by element, as numpy does.
     __hash__ = object.__hash__
 
 
 class Array(_ArrayLike):
-    """A plain array: values, or indices."""
+    """A plain array: values, or indices. It works like the one it holds."""
 
     TYPE = "Array"
 
@@ -210,6 +213,10 @@ class Array(_ArrayLike):
     def data(self) -> np.ndarray:
         """Whichever of the two it holds."""
         return next(iter(self.arrays.values()))
+
+    @property
+    def _main(self) -> np.ndarray:
+        return self.data
 
 
 class Vector(_ArrayLike):
@@ -276,7 +283,8 @@ class CsrMatrix(PxfObject):
     def from_scipy(cls, a: Any, units: str = "1") -> CsrMatrix:
         """From any scipy sparse matrix."""
         a = a.tocsr()
-        a.sort_indices()
+        if not a.has_sorted_indices:
+            a = a.sorted_indices()  # a copy: the matrix of the caller stays as it is
         return cls.build(a.indptr, a.indices, a.data, a.shape, units)
 
     @property
@@ -575,7 +583,7 @@ BY_TYPE: dict[str, type[PxfObject]] = {
 
 def plain(x: Any) -> Any:
     """The numpy array of an object that is one array; anything else as it is."""
-    return x.arrays[x.MAIN] if isinstance(x, _ArrayLike) else x
+    return x._main if isinstance(x, _ArrayLike) else x
 
 
 def coerce(type_name: str, value: Any) -> PxfObject:

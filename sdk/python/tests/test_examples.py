@@ -75,6 +75,7 @@ def test_the_commands_that_try_a_module(tmp_path: Path) -> None:
     assert len(rows) == 8, rows
     first = "examples/E01_poisson/problem.toml --dev --module-dir . "
     (tmp_path / "examples").symlink_to(ROOT / "examples")
+    (tmp_path / "p").mkdir()
     for type_name, start, rest in rows:
         words = shlex.split(rest if "fem run" in start else first + rest)
         module = re.search(r"mylab\.\w+", rest)

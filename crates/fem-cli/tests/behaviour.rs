@@ -718,7 +718,7 @@ fn a_free_field_is_warned_about_unless_allowed() {
     let body = &e7[..e7.find("[expect.exact]").unwrap()];
     let body = with(body, "rho*dot(dt2(u), v)*dx + ", "");
     let body = with(&body, "\"bottom\", \"top\"", "\"left\", \"right\"");
-    let body = with(&body, "component = 1", "component = 0");
+    let body = with(&body, "component = \"y\"", "component = \"x\"");
     let part = |from: &str, to: &str| {
         let (a, b) = (body.find(from).unwrap(), body.find(to).unwrap());
         (a, b)

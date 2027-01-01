@@ -526,6 +526,8 @@ class warnings:
         state_kept = Code("plan.state_kept", None)
         #: A module's manifest says nothing of the params it was given
         unchecked_params = Code("plan.unchecked_params", None)
+        #: A table or key that does nothing in this kind of problem
+        unused_table = Code("plan.unused_table", None)
 
 
     class registry:

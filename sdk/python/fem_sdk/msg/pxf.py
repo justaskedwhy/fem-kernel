@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Union
 
 from pydantic import Field as _F
 
@@ -116,7 +116,7 @@ class ElementSpecMeta(Closed):
 
     cell_type: Annotated[str, _F(pattern="^[a-z][a-z0-9_.]*$")] = _F(description="line, tri, quad, tet, hex, wedge, pyramid")
     continuity: Literal["H1", "Hcurl", "Hdiv", "L2"] = _F(description="What neighbours share. H1: the values. L2: nothing")
-    dofs_per_entity: ElementSpecMetaDofsPerEntity = _F(description="How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0")
+    dofs_per_entity: ElementSpecMetaDofsPerEntity = _F(description="How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0. On a wedge or a pyramid face may be { tri = 0, quad = 1 }")
     family: str = _F(description="A name, such as Lagrange")
     highest_degree: Annotated[int, _F(ge=0)] | None = _F(default=None, description="The degree of the highest polynomial in the element, when it is above order: 3 for linear functions with a cubic bubble. The kernel chooses the quadrature by it; without it, by order")
     mapping: Literal["identity", "covariant_piola", "contravariant_piola", "double_covariant_piola", "double_contravariant_piola"] | None = _F(default=None, description="How the functions go from the reference cell to the real one. identity: the values stay")
@@ -125,12 +125,17 @@ class ElementSpecMeta(Closed):
 
 
 class ElementSpecMetaDofsPerEntity(Closed):
-    """How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0"""
+    """How many dofs sit on each vertex, each edge, each face and inside: { vertex = 1, edge = 1, face = 0, cell = 0 }. In 2D the inside is cell, and face is 0. On a wedge or a pyramid face may be { tri = 0, quad = 1 }"""
 
     cell: Annotated[int, _F(ge=0)]
     edge: Annotated[int, _F(ge=0)]
-    face: Annotated[int, _F(ge=0)]
+    face: Union[Annotated[int, _F(ge=0)], ElementSpecMetaDofsPerEntityFace2] = _F(description="One number for every face, or { tri, quad } where a wedge or a pyramid has more dofs on its quadrilateral faces than on its triangles")
     vertex: Annotated[int, _F(ge=0)]
+
+
+class ElementSpecMetaDofsPerEntityFace2(Closed):
+    quad: Annotated[int, _F(ge=0)]
+    tri: Annotated[int, _F(ge=0)]
 
 
 class ErrorIndicatorMeta(Open):

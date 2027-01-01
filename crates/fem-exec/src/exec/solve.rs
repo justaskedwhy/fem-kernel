@@ -14,6 +14,7 @@ use crate::engine::{Newton, NewtonStep};
 use crate::files::Data;
 use crate::sched::{Flow, Work};
 use crate::system::{At, StartValues};
+use fem_schema::words::number;
 
 /// The time loop between two of its nodes.
 pub(super) struct TimeLoop {
@@ -111,12 +112,12 @@ fn may_retry(e: &ErrorObject) -> bool {
 fn check_result(r: &Value, dt: f64, tol: f64) -> Result<(f64, f64), String> {
     let status = r["status"].as_str().unwrap_or_default();
     // JSON has no NaN: it arrives as null.
-    let number = |k: &str| r[k].as_f64().filter(|x| x.is_finite());
+    let finite = |k: &str| r[k].as_f64().filter(|x| x.is_finite());
     let is = |k: &str| match &r[k] {
         Value::Null => "is missing or not a number".to_string(),
-        x => format!("= {x}"),
+        x => format!("= {}", x.as_f64().map_or(x.to_string(), number)),
     };
-    let next = number("dt_next").filter(|x| *x > 0.0);
+    let next = finite("dt_next").filter(|x| *x > 0.0);
     let next = || match next {
         Some(x) => Ok(x),
         None => Err(format!(
@@ -125,11 +126,12 @@ fn check_result(r: &Value, dt: f64, tol: f64) -> Result<(f64, f64), String> {
         )),
     };
     let taken = |least: f64| {
-        let t = number("dt_taken").filter(|t| *t >= least && *t <= dt * (1.0 + 1e-9) + tol);
+        let t = finite("dt_taken").filter(|t| *t >= least && *t <= dt * (1.0 + 1e-9) + tol);
         t.ok_or_else(|| {
             format!(
-                "returned {status}, and dt_taken {}: give the size of the step it took, above zero and at most dt = {dt}",
-                is("dt_taken")
+                "returned {status}, and dt_taken {}: give the size of the step it took, above zero and at most dt = {}",
+                is("dt_taken"),
+                number(dt)
             )
         })
     };
@@ -266,7 +268,13 @@ impl Run {
             None => Ok(()),
             Some((i, x, a, b)) => Err(ErrorObject::new(
                 codes::PLAN_INITIAL_CONDITIONS,
-                format!("the initial value {a} of {} does not match the boundary value {b} at {x:?}, t = {t0}", sys.fields[i].def.name),
+                format!(
+                    "the initial value {} of {} does not match the boundary value {} at {x:?}, t = {}",
+                    number(a),
+                    sys.fields[i].def.name,
+                    number(b),
+                    number(t0)
+                ),
             )
             .with_stage("solve")),
         }
@@ -412,7 +420,7 @@ impl Run {
         }
         if self.loads.k > 0 {
             (one["step"], one["t"]) = (json!(self.loads.k), json!(self.t));
-            at = format!(" of load step {} (t = {})", self.loads.k, self.t);
+            at = format!(" of load step {} (t = {})", self.loads.k, number(self.t));
         }
         let all = self.stats.entry("newton").or_insert_with(|| json!([]));
         if let Some(l) = all.as_array_mut() {
@@ -841,7 +849,9 @@ impl Run {
         let (n, t, dt) = (l.rejects, l.t, l.dt);
         if n > max {
             let e = format!(
-                "{n} steps in a row failed at t = {t}, the last one with dt = {dt} ([time] max_rejects = {max}); the last failure was {}: {}",
+                "{n} steps in a row failed at t = {}, the last one with dt = {} ([time] max_rejects = {max}); the last failure was {}: {}",
+                number(t),
+                number(dt),
                 why.code.as_str(),
                 why.message
             );
@@ -909,8 +919,9 @@ impl Run {
                         ErrorObject::new(
                             codes::STEP_REJECTED_TOO_OFTEN,
                             format!(
-                                "{} rejected {n} steps in a row at t = {t} ([time] max_rejects = {max})",
+                                "{} rejected {n} steps in a row at t = {} ([time] max_rejects = {max})",
                                 m.record.label(),
+                                number(t),
                             ),
                         ),
                         &m,
@@ -965,8 +976,10 @@ impl Run {
                 return Err(ErrorObject::new(
                     codes::STEP_PAST_END,
                     format!(
-                        "{} stepped to t = {t_new}, past t_end = {end}",
+                        "{} stepped to t = {}, past t_end = {}",
                         m.record.label(),
+                        number(t_new),
+                        number(end)
                     ),
                 ));
             }
@@ -1113,8 +1126,11 @@ impl Run {
                     ErrorObject::new(
                         codes::STEP_OUTPUT_TIME_MISSED,
                         format!(
-                            "{} declares output = \"exact\" but stepped from {t} to {t_new} over output time {o}",
-                            m.record.label()
+                            "{} declares output = \"exact\" but stepped from {} to {} over output time {}",
+                            m.record.label(),
+                            number(t),
+                            number(t_new),
+                            number(o)
                         ),
                     ),
                     m,
@@ -1131,7 +1147,11 @@ impl Run {
                     };
                     self.host.warn(ErrorObject::new(
                         warnings::OUTPUT_SNAPPED,
-                        format!("output at t = {o} written from the step at t = {ts}; off_grid = \"nearest_step\" takes the nearest step"),
+                        format!(
+                            "output at t = {} written from the step at t = {}; off_grid = \"nearest_step\" takes the nearest step",
+                            number(o),
+                            number(ts)
+                        ),
                     ));
                     Some(Due::now(u, ts, step).asked(o))
                 }
@@ -1264,7 +1284,11 @@ impl Run {
             return Err(wrong(m, codes::HOST_PORT_TYPE, e));
         }
         if let Some(k) = u.iter().position(|x| !x.is_finite()) {
-            let e = format!("output.interpolate gave {} in u[{k}] at t = {t}", u[k]);
+            let e = format!(
+                "output.interpolate gave {} in u[{k}] at t = {}",
+                u[k],
+                number(t)
+            );
             return Err(wrong(m, codes::STEP_NONFINITE, e));
         }
         Ok(u)

@@ -72,6 +72,10 @@ pub enum Status {
     Interrupted,
     /// The run finished but an `[expect]` check did not hold.
     ExpectFailed,
+    /// An iterative method did not reach its tolerance.
+    NotConverged,
+    /// The run finished with warnings, and `--deny-warnings` was given.
+    WarningsDenied,
 }
 
 impl Status {
@@ -84,7 +88,8 @@ impl Status {
             Status::ModuleFailed => 3,
             Status::OutOfMemory => 4,
             Status::Interrupted => 130,
-            Status::ExpectFailed => 5,
+            Status::ExpectFailed | Status::WarningsDenied => 5,
+            Status::NotConverged => 6,
         }
     }
 
@@ -99,6 +104,8 @@ impl Status {
             Status::OutOfMemory => "out_of_memory",
             Status::Interrupted => "interrupted",
             Status::ExpectFailed => "expect_failed",
+            Status::NotConverged => "not_converged",
+            Status::WarningsDenied => "warnings_denied",
         }
     }
 
@@ -114,6 +121,14 @@ impl Status {
             | "store.reserve_impossible"
             | "plan.budget" => Status::OutOfMemory,
             "runtime.cancelled" => Status::Interrupted,
+            "linalg.not_converged"
+            | "linalg.breakdown"
+            | "linalg.eigen_not_converged"
+            | "nonlinear.not_converged"
+            | "nonlinear.diverged" => Status::NotConverged,
+            // The mesh of a file or of the user's [geometry]; a mesher module
+            // of somebody else makes a wrong one by the same words.
+            _ if ["mesh", "mesher"].contains(&area) && is_input(c) => Status::PlanFailed,
             _ => match area {
                 "plan" | "resume" | "problem" | "schema" | "units" | "form" | "registry" => {
                     Status::PlanFailed
@@ -125,6 +140,12 @@ impl Status {
             },
         }
     }
+}
+
+/// Whether the category of a code is a mistake in what the user gave.
+fn is_input(code: &str) -> bool {
+    let c = fem_ids::catalog_entry(code).and_then(|c| c.category);
+    c == Some(fem_ids::Category::InvalidInput)
 }
 
 /// One output written to results.h5.

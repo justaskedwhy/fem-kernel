@@ -47,7 +47,7 @@ bool check_service(const std::string& name, const json* params, const json* resu
     }
     if (name == "core.cache.put") {
         if (params != nullptr) core::CachePutParams::parse(*params, "core.cache.put");
-        if (result != nullptr) core::NoResult::parse(*result, "core.cache.put");
+        if (result != nullptr) core::CachePutResult::parse(*result, "core.cache.put");
         return true;
     }
     if (name == "core.constraints.apply") {

@@ -172,6 +172,7 @@ pub fn plan(
     checks::free_motion(&problem.doc, &pipe, &forms, d);
     checks::pairing(&pipe, &forms, &facts.cells, d);
     checks::settings(&problem.doc, &pipe, &forms, d);
+    checks::unused_tables(&problem.doc, &forms, d);
     checks::finite_differences(&forms, d);
     checks::operators(host, &pipe, &forms, times.is_some(), d);
     if let Some(s) = pipe.solver().filter(|_| problem.resume) {

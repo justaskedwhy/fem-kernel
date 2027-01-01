@@ -51,6 +51,24 @@ FEM_TEST(params_say_what_is_wrong) {
     FEM_CHECK_ERROR(p.get<double>("missing"), codes::schema::invalid);
 }
 
+FEM_TEST(params_lose_nothing) {
+    const fem::Params p{{"tol", 0.001}, {"two", 2.0},  {"neg", -1}, {"big", 1e12}, {"yes", true},
+                        {"n", 300},     {"l", {1, 2.5}}, {"huge", 9223372036854775807}, {"x", 1e300}};
+    FEM_CHECK_ERROR(p.get("tol", 1), codes::schema::invalid);  // the fallback asks for an int
+    FEM_CHECK(p.get<double>("tol", 1.0) == 0.001);
+    FEM_CHECK(p.get<int>("two") == 2 && p.get<int>("neg") == -1 && p.get<std::int64_t>("big") == 1000000000000);
+    FEM_CHECK(p.get<double>("n") == 300.0 && p.get<bool>("yes") && p.get<std::uint16_t>("n") == 300);
+    FEM_CHECK_ERROR(p.get<std::size_t>("neg"), codes::schema::invalid);
+    FEM_CHECK_ERROR(p.get<int>("big"), codes::schema::invalid);
+    FEM_CHECK_ERROR(p.get<std::uint8_t>("n"), codes::schema::invalid);
+    FEM_CHECK_ERROR(p.get<int>("yes"), codes::schema::invalid);
+    FEM_CHECK_ERROR(p.get<std::vector<int>>("l"), codes::schema::invalid);
+    FEM_CHECK(p.get<std::vector<double>>("l")[1] == 2.5);
+    FEM_CHECK_ERROR(p.get<double>("huge"), codes::schema::invalid);
+    FEM_CHECK(p.get<std::int64_t>("huge") == 9223372036854775807);
+    FEM_CHECK_ERROR(p.get<float>("x"), codes::schema::invalid);
+}
+
 FEM_TEST(objects_check_themselves) {
     const auto a = fem::CsrMatrix::build(2, 2, std::vector<std::int64_t>{0, 1, 2}, std::vector<std::int32_t>{0, 1},
                                          fem::Array({2.0, 4.0}, "N/m"));

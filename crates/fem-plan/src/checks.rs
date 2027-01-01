@@ -11,6 +11,7 @@ use fem_ids::{codes, warnings};
 use fem_schema::generated::problem::{
     EquationsWeakForm, ProblemFile, ProblemFileCoefficientsValue,
 };
+use fem_schema::words::number;
 use fem_schema::{Diagnostic, Severity, check_value, is_cut, suggest};
 use serde_json::{Map, Value as Json};
 
@@ -170,7 +171,12 @@ pub fn start(doc: &ProblemFile, ucx: &UnitCtx, forms: &Forms, t: f64, d: &mut Di
                 1 => f.name.clone(),
                 _ => format!("component {} of {}", first + i, f.name),
             };
-            let m = format!("{name} is {b} here at the start, t = {t}, but [initial] says {a}");
+            let m = format!(
+                "{name} is {} here at the start, t = {}, but [initial] says {}",
+                number(b),
+                number(t),
+                number(a)
+            );
             let x = d.error(codes::PLAN_INITIAL_CONDITIONS, &format!("bc[{k}].value"), m);
             x.help = Some(
                 "make the two equal at the start; a boundary value may change from there with t"
@@ -237,6 +243,11 @@ pub fn conditions(doc: &ProblemFile, ucx: &UnitCtx, pipe: &Pipeline, forms: &For
             d.no_field(&format!("{p}.field"), &bc.field, &names);
             continue;
         };
+        if serde_json::to_value(&bc.on).is_ok_and(|v| v.as_array().is_some_and(Vec::is_empty)) {
+            let m = "`on` names no boundary, so nothing would be fixed";
+            let x = d.error(codes::PLAN_BAD_VALUE, &format!("{p}.on"), m);
+            x.help = Some("name one, or take this [[bc]] out".into());
+        }
         // A module's own business; the kernel checks what it answers.
         if bc.use_.is_some() {
             continue;
@@ -260,7 +271,7 @@ pub fn conditions(doc: &ProblemFile, ucx: &UnitCtx, pipe: &Pipeline, forms: &For
             }
             Some(_) => {
                 let at = format!("{p}.params.component");
-                let m = format!("component must be 0 to {}", f.ncomp - 1);
+                let m = component_must_be(f.ncomp);
                 d.error(codes::PLAN_BAD_VALUE, &at, m);
                 continue;
             }
@@ -275,6 +286,70 @@ pub fn conditions(doc: &ProblemFile, ucx: &UnitCtx, pipe: &Pipeline, forms: &For
             }
         }
     }
+}
+
+/// What `component` of a [[bc]] can be, for a field of `n` components.
+pub fn component_must_be(n: usize) -> String {
+    match n {
+        1 => "the field has one component: leave `component` out".into(),
+        2 | 3 => format!(
+            "component must be {}, or its number, 0 to {}",
+            ["\"x\" or \"y\"", "\"x\", \"y\" or \"z\""][n - 2],
+            n - 1
+        ),
+        _ => format!("component must be 0 to {}", n - 1),
+    }
+}
+
+/// Tables and keys that do nothing in this kind of problem (each says so
+/// once).
+pub fn unused_tables(doc: &ProblemFile, forms: &Forms, d: &mut Diags) {
+    let no_steps = if forms.eigen {
+        Some("an eigenvalue problem has no time steps")
+    } else if !forms.stepped() && doc.time.is_none() {
+        Some("the problem has no time steps")
+    } else {
+        None
+    };
+    let mut idle = |at: &str, what: &str, why: &str, help: &str| {
+        let m = format!("{what} does nothing here: {why}");
+        d.warn(warnings::PLAN_UNUSED_TABLE, at, m).help = Some(help.into());
+    };
+    if let Some(why) = no_steps {
+        if doc.checkpoint.is_some() {
+            idle("checkpoint", "[checkpoint]", why, "take the table out");
+        }
+        if doc.output.as_ref().is_some_and(|o| o.times.is_some()) {
+            let help = "take the key out; the solution is written once";
+            idle("output.times", "`times` in [output]", why, help);
+        }
+        if forms.eigen && doc.time.is_some() {
+            idle("time", "[time]", why, "take the table out");
+        }
+        // Newton's method starts there, and qp_state fields have it.
+        let used = |f: &String| forms.points.iter().any(|p| p.name == *f);
+        if (forms.eigen || forms.linear) && doc.initial.keys().any(|f| !used(f)) {
+            let why = match forms.eigen {
+                true => why,
+                false => "the problem has no time steps and is linear, so it is solved once",
+            };
+            idle("initial", "[initial]", why, "take the table out");
+        }
+    }
+    let known = ["default".to_string(), "eigen".to_string()];
+    for name in doc.linalg.keys().filter(|n| !known.contains(n)) {
+        if let Some(s) = suggest(name, &known) {
+            let at = format!("linalg.{name}");
+            let x = d.warn(warnings::PLAN_UNUSED_TABLE, &at, unused_solver(name));
+            x.suggestion = Some(format!("did you mean `[linalg.{s}]`?"));
+        }
+    }
+}
+
+/// The message about a solver slot that nobody asks for; the end of a run
+/// says it too, where the plan could not know.
+pub fn unused_solver(name: &str) -> String {
+    format!("[linalg.{name}] does nothing here: no part of the problem asks for this solver")
 }
 
 /// Warns about a component that nothing holds: the equations see the field

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from typing import TypeVar
 
-from ..errors import Cancelled, FemError
+from ..errors import FemError
 
 T = TypeVar("T")
 S = TypeVar("S")
@@ -31,8 +31,6 @@ def retry(
     for s in settings:
         try:
             return attempt(s)
-        except Cancelled:
-            raise
         except FemError as e:
             if e.code not in codes if codes else e.category != "numerical":
                 raise

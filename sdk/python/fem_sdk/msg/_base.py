@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, PrivateAttr
 
 
 class _Model(BaseModel):
@@ -32,3 +32,9 @@ class StepResult(Closed):
     dt_next: float | None = None
     dt_taken: float | None = None
     reason: str | None = None
+    _keep_step: bool = PrivateAttr(default=True)
+
+    @property
+    def keep_step(self) -> bool:
+        """False for a stop at the state that the step began with."""
+        return self._keep_step

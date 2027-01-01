@@ -6,6 +6,7 @@
 namespace fem::msg::core {
 
 struct CacheGetParams;
+struct CachePutResult;
 struct ConstraintsValuesParams;
 struct FormEvalParams;
 struct FormEvalResult;
@@ -64,6 +65,15 @@ struct CacheGetParams {
 
     /// Reads and checks it; throws `schema.invalid`.
     static CacheGetParams parse(const json& j, const std::string& at = "CacheGetParams");
+    json to_json() const;
+};
+
+struct CachePutResult {
+    /// False: there was an entry under this key, which is kept
+    bool stored{};
+
+    /// Reads and checks it; throws `schema.invalid`.
+    static CachePutResult parse(const json& j, const std::string& at = "CachePutResult");
     json to_json() const;
 };
 

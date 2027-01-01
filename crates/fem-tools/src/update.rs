@@ -20,8 +20,20 @@ pub struct Updated {
     pub to: Option<String>,
     /// Newer ones that the level leaves out.
     pub held_back: Option<String>,
+    /// The smallest level that lets the held back one in.
+    pub needs: Option<&'static str>,
     /// Whether the files in `modules/` changed.
     pub fetched: bool,
+}
+
+/// The smallest level that allows the step.
+fn smallest(from: &Version, to: &Version) -> &'static str {
+    let all = [
+        (UpdatePolicy::Patch, "patch"),
+        (UpdatePolicy::Minor, "minor"),
+    ];
+    let first = all.iter().find(|(l, _)| l.allows(from, to));
+    first.map_or("major", |(_, name)| name)
 }
 
 fn bad(m: String) -> ErrorObject {
@@ -85,6 +97,7 @@ fn one(
         from: now.to_string(),
         to: None,
         held_back: None,
+        needs: None,
         fetched: false,
     };
     let Some(source) = &entry.source else {
@@ -92,6 +105,7 @@ fn one(
         let Some(r) = new else { return Ok(out) };
         if !level.allows(&now, &r.version) {
             out.held_back = Some(r.version.to_string());
+            out.needs = Some(smallest(&now, &r.version));
             return Ok(out);
         }
         if r.version == now {
@@ -114,10 +128,12 @@ fn one(
     let newer: Vec<_> = newer.collect();
     let Some((v, tag)) = newer.iter().find(|(v, _)| level.allows(&now, v)) else {
         out.held_back = newer.first().map(|(v, _)| v.to_string());
+        out.needs = newer.first().map(|(v, _)| smallest(&now, v));
         return Ok(out);
     };
     let first = newer.first().filter(|(n, _)| n > v);
     out.held_back = first.map(|(n, _)| n.to_string());
+    out.needs = first.map(|(n, _)| smallest(&now, n));
     out.to = Some(v.to_string());
     if check {
         return Ok(out);

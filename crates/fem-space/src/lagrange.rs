@@ -74,8 +74,7 @@ impl Lagrange {
         }
         let coeffs = poly::invert(&v, n)
             .ok_or_else(|| unsupported(&name, order, "singular Vandermonde matrix"))?;
-        // Most dofs on any entity of the dimension (a wedge's quad faces
-        // carry more than its triangles).
+        // Most dofs on any entity of the dimension.
         let counts = |d: usize| -> usize {
             layout.entity_nodes[d]
                 .iter()
@@ -85,9 +84,22 @@ impl Lagrange {
         };
         let dim = refcell.dim as usize;
         let mut dofs_per_entity = [0usize; 4];
-        for (d, slot) in dofs_per_entity.iter_mut().enumerate().take(dim + 1) {
+        for (d, slot) in dofs_per_entity.iter_mut().enumerate().take(dim) {
             *slot = counts(d);
         }
+        dofs_per_entity[3] = counts(dim);
+        // The quadrilaterals of a wedge carry more than its triangles.
+        let on = |corners: usize| {
+            let all = refcell.sub_entities(2).iter();
+            let mut faces = all.zip(&layout.entity_nodes[2]);
+            faces
+                .find(|(e, _)| e.len() == corners)
+                .map(|(_, n)| n.len())
+        };
+        let faces = match (on(3), on(4)) {
+            (Some(tri), Some(quad)) if dim == 3 && tri != quad => Some([tri, quad]),
+            _ => None,
+        };
         let spec = ElementSpec {
             family: "Lagrange".into(),
             order,
@@ -95,6 +107,7 @@ impl Lagrange {
             cell_type: name,
             value_shape: vec![],
             dofs_per_entity,
+            faces,
             continuity: "H1".into(),
             mapping: MapKind::Identity,
         };

@@ -165,7 +165,7 @@ fn check_reports_match_scale_and_dimension() {
     assert!(matches!(c, UnitCheck::ScaleMismatch { .. }));
     assert_eq!(
         c.hint().unwrap(),
-        "expected 10^-2*m, found 254*10^-4*m: values differ by a factor of 2.54"
+        "expected cm, found in: values differ by a factor of 2.54"
     );
     assert_eq!(c.code().unwrap().as_str(), "units.mismatch");
     let c = check(u("Pa"), u("m"));
@@ -285,9 +285,12 @@ fn messages_name_the_aliases() {
     let m = format!("the value is in {load}, but {} is needed (1)", u("s"));
     assert_eq!(
         t.name_in(&m),
-        format!("the value is in load ({load}), but s is needed (1)")
+        "the value is in load (kPa), but s is needed (1)"
     );
-    assert_eq!(UnitTable::builtin().name_in(&m), m);
+    assert_eq!(
+        UnitTable::builtin().name_in(&m),
+        "the value is in kPa, but s is needed (1)"
+    );
 }
 
 #[test]
@@ -337,5 +340,48 @@ proptest! {
     #[test]
     fn parse_never_panics_on_unit_like_text(s in "[a-zA-Z0-9 ^*/()+.-]{0,24}") {
         let _ = Unit::parse(&s);
+    }
+}
+
+#[test]
+fn people_read_names() {
+    for (text, name) in [
+        ("kg*m^-1*s^-2", "Pa"),
+        ("MPa", "MPa"),
+        ("N*m", "J"),
+        ("N/m^3", "N/m^3"),
+        ("N/mm^3", "N/mm^3"),
+        ("W*m^-1*K^-1", "W/(m*K)"),
+        ("Pa*s", "Pa*s"),
+        ("J/kg/K", "J/(kg*K)"),
+        ("mm", "mm"),
+        ("mm^-2", "mm^-2"),
+        ("3600 s", "h"),
+        ("m/s", "m*s^-1"),
+        ("s^-1", "s^-1"),
+        ("kg*m^-3", "kg*m^-3"),
+        ("K", "K"),
+        ("1", "1"),
+    ] {
+        assert_eq!(u(text).readable(), name, "{text}");
+        assert_eq!(u(name), u(text), "{text}");
+    }
+    let t = UnitTable::builtin();
+    assert_eq!(t.name_in("5 kg*m^-1*s^-2 or 1 m."), "5 Pa or 1 m.");
+}
+
+#[test]
+fn a_name_with_a_prefix_has_a_suggestion() {
+    let t = UnitTable::builtin();
+    for (wrong, meant) in [
+        ("Gpascal", "`GPa`"),
+        ("megapascal", "`MPa`"),
+        ("kilonewtons", "`kN`"),
+        ("millimeters", "`mm`"),
+        ("kilogram", "`kg`"),
+        ("KPa", "`kPa`"),
+        ("Nm", "`N*m`"),
+    ] {
+        assert_eq!(t.meant(wrong).as_deref(), Some(meant), "{wrong}");
     }
 }

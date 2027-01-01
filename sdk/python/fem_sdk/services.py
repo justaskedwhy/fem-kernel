@@ -24,7 +24,7 @@ class Service(NamedTuple):
 
     params: Any
     result: Any
-    #: nothing, object, maybe_object, scalar, numbers, handle or struct
+    #: nothing, object, maybe_object, scalar, flag, numbers, handle or struct
     answer: str
     returns: str | None
     #: argument = type of kernel object it takes
@@ -40,7 +40,7 @@ SERVICES: dict[str, Service] = {
     "core.assemble.matrix": Service(m.AssembleMatrixParams, m.Ref, "object", "CsrMatrix", {"u": "Vector"}),
     "core.assemble.term": Service(m.AssembleTermParams, m.Ref, "object", "CsrMatrix | Vector", {}),
     "core.cache.get": Service(m.CacheGetParams, m.CacheGetResult, "maybe_object", "Object", {}),
-    "core.cache.put": Service(m.CachePutParams, m.NoResult, "nothing", None, {}),
+    "core.cache.put": Service(m.CachePutParams, m.CachePutResult, "flag", None, {}),
     "core.constraints.apply": Service(m.ConstraintsApplyParams, m.Ref, "object", "Vector", {"x": "Vector", "out": "Vector"}),
     "core.constraints.values": Service(m.ConstraintsValuesParams, m.ConstraintsValuesResult, "object", "Vector", {}),
     "core.form.eval": Service(m.FormEvalParams, m.FormEvalResult, "numbers", None, {}),
@@ -147,8 +147,8 @@ class CacheServices(_Group):
         """
         return self._call("core.cache.get", {"key": key})
 
-    def put(self, key: Any, x: Any) -> None:
-        """Store data under hash(module id, version, key inputs); never evicted automatically.
+    def put(self, key: Any, x: Any) -> bool:
+        """Store data under hash(module id, version, key inputs), with --dev also its files; never evicted automatically. Says whether it was stored: an entry that is there already stays, so after a change of the code raise the version of the module or run `fem cache clear`.
 
         key: Key inputs chosen by the module
         """
@@ -159,7 +159,7 @@ class ConstraintsServices(_Group):
     """core.constraints.* services."""
 
     def apply(self, x: VectorLike, t: float | None = None, *, derivative: int | None = None, homogeneous: bool | None = None, out: VectorLike | None = None) -> Vector:
-        """Write constraint values at t into a vector, or zeros (homogeneous) for a Newton increment.
+        """x with the constraint values at t in it, or zeros (homogeneous) for a Newton increment: a new vector. x itself never changes, unless it is given as out too.
 
         t: The time to take loads and prescribed values at, such as t + dt for the end of a step. Required in a problem with [time], unless homogeneous
         """

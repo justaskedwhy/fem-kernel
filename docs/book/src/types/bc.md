@@ -76,9 +76,11 @@ def values(ctx: Ctx, call: ValuesCall) -> dict[str, Any]:
     call.inputs.tags: the tag of the boundary part of each.
     Returns values (N).
     """
-    points = np.asarray(call.inputs.points)
-    # TODO: your values.
-    return {"values": np.full(len(points), call.params.rate * call.t)}
+    points, tags = np.asarray(call.inputs.points), np.asarray(call.inputs.tags)
+    rates = np.full(len(points), call.params.rate)
+    # TODO: your values. One that differs from side to side: rates[tags == 3] = 0.0
+    assert len(tags) == len(points)
+    return {"values": rates * call.t}
 
 
 # Optional: @mod.constraints, for conditions that tie dofs to each other, such as
@@ -93,7 +95,7 @@ The same in C++, from `fem new --lang cpp bc mylab.my_bc`:
 
 class MyBc : public fem::Bc {
 public:
-    void configure(fem::Ctx&, const fem::Params& p) override { rate_ = p.get("rate", 1.0); }
+    void configure(fem::Ctx&, const fem::Params& p) override { rate_ = p.get<double>("rate", 1.0); }
 
     // The prescribed values.
     //

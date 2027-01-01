@@ -24,7 +24,7 @@ from pydantic import ValidationError
 from .. import codes, pxf
 from .._version import KERNEL_API
 from ..ctx import Params, Wire
-from ..errors import Cancelled, FemError, ServiceError
+from ..errors import Cancelled, FemError, service_error
 from ..module import Module, Session, _models
 from ..msg import envelope
 from ..msg.error import Document as ErrorDocument
@@ -108,7 +108,7 @@ class Replayed:
     name: str
     #: what the module returns now, or None after an error
     result: Outcome | None
-    error: Exception | None
+    error: BaseException | None
     #: what it returned then
     kept: Outcome | None
     kept_error: dict[str, Any] | None
@@ -255,6 +255,14 @@ class FakeKernel:
             r = self.call("step", state=state, **p)
             step = r.result
             _check_step(step, dt, tol)
+            for i, x in enumerate(r.state_new if step["status"] != "rejected" else []):
+                if not np.all(np.isfinite(np.asarray(x))):
+                    port = f"state_new[{i}]" if i else "state_new"
+                    never = " in every entry: was it never written?" if np.isnan(x).all() else ""
+                    raise FemError(
+                        codes.step.nonfinite,
+                        f"the step from t = {t} gave a {port} that is not finite{never}",
+                    )
             if step["status"] == "rejected":
                 run.rejects += 1
                 refused += 1
@@ -350,7 +358,7 @@ class FakeKernel:
             assert self._wire is not None
             inputs = {k: self._wire.put(o) for k, o in objects["inputs"].items()}
             r.result = self._run(op, {**call["params"], "operation": operation, "inputs": inputs})
-        except Exception as e:  # noqa: BLE001 (the result has it)
+        except (Exception, Cancelled) as e:  # noqa: BLE001 (the result has it)
             r.error = e
         return r
 
@@ -406,7 +414,7 @@ class FakeKernel:
             result = self._session.handle(method, msg["params"])
         except ProtocolError:
             raise
-        except FemError as e:
+        except (FemError, Cancelled) as e:
             _checked(ErrorDocument, _json(e.to_object(), "the error"), "the error")
             raise
         except Exception as e:
@@ -485,7 +493,7 @@ class FakeKernel:
         try:
             return self._expose(self._service(method, given))
         except FemError as e:
-            raise ServiceError(self._wrapped(method, e)) from None
+            raise service_error(self._wrapped(method, e)) from None
 
     @staticmethod
     def _wrapped(method: str, e: FemError) -> dict[str, Any]:
@@ -508,7 +516,7 @@ class FakeKernel:
         entries = params["requests"]
         if len(entries) > BATCH_MAX:
             e = FemError(codes.batch.too_many, f"{len(entries)} entries, at most {BATCH_MAX}")
-            raise ServiceError(e.to_object())
+            raise service_error(e.to_object())
         made: dict[str, str] = {}
         used: set[str] = set()
 
@@ -627,6 +635,8 @@ class FakeKernel:
             return {"ref": self._keep(self._object(r, kind)), **extra}
         if svc.answer == "scalar":
             return {"value": float(r)}
+        if svc.answer == "flag":
+            return {next(iter(svc.result.model_fields)): bool(r)}
         if svc.answer == "numbers":
             return {"values": [float(x) for x in np.atleast_1d(r)]}
         if svc.answer == "handle":
@@ -1120,14 +1130,18 @@ class FakeKernel:
         for name, h in self._histories.items():
             h.entries = before.get(name, [])
 
-    def _core_cache_put(self, key: Any, x: Any) -> None:
+    def _core_cache_put(self, key: Any, x: Any) -> bool:
+        name = json.dumps(key, sort_keys=True)
+        if name in self._cache:
+            return False  # as in the kernel, what is there stays
         o = x if isinstance(x, pxf.PxfObject) else pxf.coerce("Array", x)
         arrays = {k: a.copy() for k, a in o.arrays.items()}
         o = pxf.PxfObject._received(
             arrays, dict(o.units), {"type": o.TYPE, "meta": o.meta}, None, {}
         )
         o.header = None
-        self._cache[json.dumps(key, sort_keys=True)] = o
+        self._cache[name] = o
+        return True
 
     def _core_cache_get(self, key: Any) -> Any:
         return self._cache.get(json.dumps(key, sort_keys=True))

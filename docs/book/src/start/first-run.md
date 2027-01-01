@@ -92,6 +92,9 @@ rate = { value = 1.0, tol = 0.1 }
 `use = "fem.ref.direct@^1"` names a module and the versions you accept: 1.0 or newer, but
 not 2.0.
 
+Every run writes files for ParaView, unless you choose another `[[writer]]`:
+`fem view examples/E01_poisson/runs/<name>`.
+
 ## Trying things out
 
 `--set` changes one value without touching the file:

@@ -431,8 +431,8 @@ impl ModuleBc {
             let (have, want) = (unit.unwrap_or(Unit::ONE), self.unit);
             let m = format!(
                 "values in {}, the field has {}",
-                have.canonical(),
-                want.canonical()
+                have.readable(),
+                want.readable()
             );
             let e = ErrorObject::new(codes::UNITS_MISMATCH, m).with_hint(hint);
             self.host.unit_mismatch(e.with_stage("bc"))?;
@@ -681,7 +681,7 @@ pub fn given(
             d.error(
                 codes::PLAN_BAD_VALUE,
                 &format!("{p}.params.component"),
-                format!("component must be 0 to {}", def.ncomp - 1),
+                fem_plan::checks::component_must_be(def.ncomp),
             );
             return None;
         }

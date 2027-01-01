@@ -8,6 +8,7 @@ use crate::sched::Flow;
 use fem_host::checkpoints::last_checkpoint;
 use fem_plan::goon;
 use fem_plan::resolve::time_tolerance;
+use fem_schema::words::number;
 
 fn io_err(e: std::io::Error) -> ErrorObject {
     ErrorObject::new(codes::STORE_CHECKPOINT, e.to_string())
@@ -231,11 +232,12 @@ impl Run {
         let (t, end) = (l["t"].as_f64().unwrap_or(0.0), self.times.as_ref());
         if let Some(x) = end.filter(|x| x.end < t - time_tolerance(x.start, x.end)) {
             let m = format!(
-                "time.end = {} is before the last checkpoint of {}, which is at t = {t}",
-                x.end,
-                run.display()
+                "time.end = {} is before the last checkpoint of {}, which is at t = {}",
+                number(x.end),
+                run.display(),
+                number(t)
             );
-            return Err(refuse(m).with_hint(format!("give an end after t = {t}")));
+            return Err(refuse(m).with_hint(format!("give an end after t = {}", number(t))));
         }
         Ok((run, cp))
     }
@@ -305,7 +307,7 @@ impl Run {
             let v = fem_assembly::vector_from_pxf(&o).map_err(asm_err)?;
             if v.len() != sys.n() {
                 return Err(ErrorObject::new(
-                    codes::STORE_CHECKPOINT,
+                    codes::RESUME_PROBLEM_CHANGED,
                     format!(
                         "the checkpoint has {} dofs, the problem {}",
                         v.len(),

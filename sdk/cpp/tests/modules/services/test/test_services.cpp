@@ -49,6 +49,33 @@ FEM_TEST(results_of_an_open_batch_are_refused) {
     FEM_CHECK(false);
 }
 
+FEM_TEST(constraints_write_only_into_out) {
+    System s = systems::scalar_decay();
+    s.constraints[0] = [](double) { return 42.0; };
+    Kernel k("constraints", s);
+    const auto run = k.integrate(0.1, 0.1, {1.0});
+    FEM_CHECK(!run.stopped && run.u.back()[0] == 42.0);
+}
+
+FEM_TEST(objects_over_an_earlier_output_of_a_batch) {
+    Kernel k("batch_object");
+    FEM_CHECK(k.integrate(0.1, 0.1, {1.0}).u.back()[0] == 2.0);
+    const auto says = [](const char* mode, const char* words) {
+        Kernel k(mode);
+        try {
+            k.integrate(0.1, 0.1, {1.0});
+        } catch (const fem::Error& e) {
+            FEM_CHECK(e.message().find(words) != std::string::npos);
+            return;
+        }
+        FEM_CHECK(false);
+    };
+    says("batch_part", "a part of an array");
+    says("batch_part_of_out", "a part of an array");
+    says("batch_beside", "use b.core()");
+    says("batch_inside", "use the outer one");
+}
+
 FEM_TEST(rejects_and_stops) {
     Kernel k("reject_and_stop");
     const Run run = k.integrate(1.0, 0.1, {8.0});

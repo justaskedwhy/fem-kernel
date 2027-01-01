@@ -12,13 +12,11 @@ from ..pxf import plain
 
 def wrms(e: Any, ref: Any, rtol: float, atol: float = 0.0) -> float:
     """The weighted root mean square of ``e``: 1 when the entries are as large as
-    ``atol + rtol |ref|``. The numpy version of ``core.vector.norm`` with
+    ``atol + rtol |ref|``. An entry where that is 0 counts as it is, undivided. The numpy version of ``core.vector.norm`` with
     ``kind="wrms"``; the service also leaves out constrained dofs."""
     e = np.asarray(plain(e))
     w = atol + rtol * np.abs(np.asarray(plain(ref)))
-    if np.any((w == 0) & (e != 0)):
-        return float("inf")
-    q = np.divide(e, w, out=np.zeros_like(e, dtype=float), where=w > 0)
+    q = np.divide(e, w, out=np.array(e, dtype=float), where=w > 0)
     return float(np.sqrt(np.mean(q * q))) if q.size else 0.0
 
 

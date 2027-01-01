@@ -639,8 +639,8 @@ struct FakeKernel::Impl {
             return json::object();
         }
         if (s == "cache.put") {
-            cache.insert_or_assign(p["key"].dump(), known(p["x"]));
-            return json::object();
+            // As in the kernel, what is there stays.
+            return {{"stored", cache.try_emplace(p["key"].dump(), known(p["x"])).second}};
         }
         if (s == "cache.get") {
             const auto i = cache.find(p["key"].dump());
